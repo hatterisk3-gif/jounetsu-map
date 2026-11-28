@@ -15234,6 +15234,8 @@ window.renderWorkRecordVehicleSection_ = async (selectedRefs) => {
     .filter(v => selectedSet.has(vd.normalizeVehicleId(v.id)) || selectedSet.has(vd.formatVehicleLabel(v)) || selectedSet.has(String(v.plateNumber || '')))
     .map(v => vd.formatVehicleLabel(v));
 
+  const canManage = typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin();
+  const escJs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const chipsHtml = vehicles.length
     ? vehicles.map(v => {
       const vid = vd.normalizeVehicleId(v.id);
@@ -15243,12 +15245,25 @@ window.renderWorkRecordVehicleSection_ = async (selectedRefs) => {
       const checked = selectedSet.has(vid) || selectedSet.has(label) || (plate && selectedSet.has(plate));
       const icon = vd.isKeiTruck(v) ? '🛻' : '🚐';
       const loc = String(v.location || '').trim();
-      return `<label style="display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:16px; border:1px solid ${checked ? '#00897B' : '#B2DFDB'}; background:${checked ? '#B2DFDB' : '#fff'}; color:#004D40; font-size:12px; font-weight:${checked ? 'bold' : 'normal'}; cursor:pointer;">
-        <input type="checkbox" class="used-vehicle-check" value="${esc(vid)}" data-name="${esc(label)}" data-vehicle-type="${esc(vType)}" data-plate="${esc(plate)}" ${checked ? 'checked' : ''} onchange="onWorkRecordVehicleCheckChange_(this)">
-        <span>${icon} ${esc(label)}</span>${loc ? `<span style="font-size:10px; color:#546E7A;">(📍${esc(loc)})</span>` : ''}
-      </label>`;
+      const safeVid = escJs(vid);
+      const manageBtns = canManage
+        ? `<span style="display:inline-flex; gap:4px; flex-shrink:0;">`
+          + `<button type="button" title="編集" onclick="event.preventDefault(); event.stopPropagation(); editUsedVehicleFromPicker_('work','','${safeVid}')" style="background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:6px; width:28px; height:26px; padding:0; font-size:12px; font-weight:bold; cursor:pointer; line-height:1;">✏️</button>`
+          + `<button type="button" title="削除" onclick="event.preventDefault(); event.stopPropagation(); deleteUsedVehicleFromPicker_('work','','${safeVid}')" style="background:#fff; color:#C62828; border:1px solid #EF9A9A; border-radius:6px; width:28px; height:26px; padding:0; font-size:12px; font-weight:bold; cursor:pointer; line-height:1;">🗑️</button>`
+          + `</span>`
+        : '';
+      return `<div style="display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box;">
+        <label style="display:flex; align-items:center; gap:5px; flex:1; min-width:0; padding:6px 10px; border-radius:10px; border:1px solid ${checked ? '#00897B' : '#B2DFDB'}; background:${checked ? '#B2DFDB' : '#fff'}; color:#004D40; font-size:12px; font-weight:${checked ? 'bold' : 'normal'}; cursor:pointer;">
+          <input type="checkbox" class="used-vehicle-check" value="${esc(vid)}" data-name="${esc(label)}" data-vehicle-type="${esc(vType)}" data-plate="${esc(plate)}" ${checked ? 'checked' : ''} onchange="onWorkRecordVehicleCheckChange_(this)" style="width:16px; height:16px; flex-shrink:0;">
+          <span style="min-width:0; word-break:break-word;">${icon} ${esc(label)}${loc ? ` <span style="font-size:10px; color:#546E7A; font-weight:normal;">(📍${esc(loc)})</span>` : ''}</span>
+        </label>
+        ${manageBtns}
+      </div>`;
     }).join('')
-    : `<div style="font-size:12px; color:#607D8B;">登録された車両がありません（車両マスタから追加できます）</div>`;
+    : `<div style="font-size:12px; color:#607D8B;">登録された車両がありません${canManage ? '。「＋ 車両を登録」から追加できます' : '（車両マスタから追加できます）'}</div>`;
+  const addBtnHtml = canManage
+    ? `<button type="button" onclick="addUsedVehicleFromPicker_('work','')" style="background:#00897B; color:#fff; border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer; width:100%; box-sizing:border-box;">＋ 車両を登録</button>`
+    : '';
 
   section.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -15262,8 +15277,9 @@ window.renderWorkRecordVehicleSection_ = async (selectedRefs) => {
         ${st.open ? '閉じる ▲' : '車両を選ぶ ▼'}
       </button>
     </div>
-    <div style="display:${st.open ? 'flex' : 'none'}; flex-wrap:wrap; gap:6px; margin-top:8px; padding-top:8px; border-top:1px dashed #80CBC4; max-height:170px; overflow-y:auto;">
+    <div style="display:${st.open ? 'flex' : 'none'}; flex-direction:column; gap:6px; margin-top:8px; padding-top:8px; border-top:1px dashed #80CBC4; max-height:220px; overflow-y:auto;">
       ${chipsHtml}
+      ${addBtnHtml}
     </div>
     <div id="field_vehicle_nextday_box" style="display:none; margin-top:8px;"></div>
   `;
@@ -15330,27 +15346,40 @@ window.buildBulkWorkMemoVehicleSectionHtml_ = (d, uid) => {
     </div>`;
   }
 
+  const canManage = typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin();
   const chips = vehicles.length
     ? vehicles.map(v => {
       const vid = vd.normalizeVehicleId(v.id);
       const label = vd.formatVehicleLabel(v);
       const on = selectedIds.has(vid) || used.some(u => String(u.name || '') === label);
       const icon = vd.isKeiTruck(v) ? '🛻' : '🚐';
-      const safeVid = esc(vid).replace(/'/g, "\\'");
-      const safeLabel = esc(label).replace(/'/g, "\\'");
-      return `<label style="display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:14px; font-size:12px; cursor:pointer; border:1px solid ${on ? '#00897B' : '#B2DFDB'}; background:${on ? '#B2DFDB' : '#fff'}; color:#004D40; font-weight:${on ? 'bold' : 'normal'};">
-        <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleBulkWorkMemoVehicle_('${safeUidAttr}','${safeVid}','${safeLabel}', this.checked)" style="margin:0;">
-        <span>${icon} ${esc(label)}</span>
-      </label>`;
+      const safeVid = esc(vid).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const safeLabel = esc(label).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const manageBtns = canManage
+        ? `<span style="display:inline-flex; gap:4px; flex-shrink:0;">`
+          + `<button type="button" title="編集" onclick="event.preventDefault(); event.stopPropagation(); editUsedVehicleFromPicker_('bulk','${safeUidAttr}','${safeVid}')" style="background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:6px; width:28px; height:26px; padding:0; font-size:12px; font-weight:bold; cursor:pointer; line-height:1;">✏️</button>`
+          + `<button type="button" title="削除" onclick="event.preventDefault(); event.stopPropagation(); deleteUsedVehicleFromPicker_('bulk','${safeUidAttr}','${safeVid}')" style="background:#fff; color:#C62828; border:1px solid #EF9A9A; border-radius:6px; width:28px; height:26px; padding:0; font-size:12px; font-weight:bold; cursor:pointer; line-height:1;">🗑️</button>`
+          + `</span>`
+        : '';
+      return `<div style="display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box;">
+        <label style="display:flex; align-items:center; gap:5px; flex:1; min-width:0; padding:6px 10px; border-radius:10px; font-size:12px; cursor:pointer; border:1px solid ${on ? '#00897B' : '#B2DFDB'}; background:${on ? '#B2DFDB' : '#fff'}; color:#004D40; font-weight:${on ? 'bold' : 'normal'};">
+          <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleBulkWorkMemoVehicle_('${safeUidAttr}','${safeVid}','${safeLabel}', this.checked)" style="margin:0; width:16px; height:16px; flex-shrink:0;">
+          <span style="min-width:0; word-break:break-word;">${icon} ${esc(label)}</span>
+        </label>
+        ${manageBtns}
+      </div>`;
     }).join('')
-    : `<div style="font-size:11px; color:#607D8B;">登録された車両がありません</div>`;
+    : `<div style="font-size:11px; color:#607D8B;">登録された車両がありません${canManage ? '。「＋ 車両を登録」から追加できます' : ''}</div>`;
+  const addBtnHtml = canManage
+    ? `<button type="button" onclick="addUsedVehicleFromPicker_('bulk','${safeUidAttr}')" style="background:#00897B; color:#fff; border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer; width:100%; box-sizing:border-box; margin-top:2px;">＋ 車両を登録</button>`
+    : '';
 
   return `<div style="margin:8px 0; padding:10px 12px; border:1.5px solid #80CBC4; border-radius:10px; background:#E0F2F1; box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
       <div style="font-size:12px; font-weight:bold; color:#00695C;">🛻 使用車両（軽トラ等・任意）</div>
       <button type="button" onclick="collapseBulkWorkMemoVehiclePick_('${safeUidAttr}')" style="background:#fff; color:#00695C; border:1px solid #00897B; border-radius:8px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">完了</button>
     </div>
-    <div style="display:flex; flex-wrap:wrap; gap:6px; max-height:170px; overflow-y:auto;">${chips}</div>
+    <div style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;">${chips}${addBtnHtml}</div>
     ${nextDayHtml}
   </div>`;
 };
@@ -15428,6 +15457,203 @@ window.updateBulkWorkMemoNextDayVehicleField_ = (uid, vid, field, value) => {
     cur.note = String(value || '');
   }
   row.nextDayVehicles[normId] = cur;
+};
+
+/** 使用車両ピッカー：マスタ変更後の再描画（一括入力 / 作業記録） */
+window.refreshUsedVehiclePickerAfterMasterChange_ = (source, uid, opts) => {
+  opts = opts || {};
+  const vd = window.VehicleDispatch;
+  const norm = (x) => vd ? vd.normalizeVehicleId(x) : String(x || '').trim().replace(/^veh:/, '');
+  const deletedId = norm(opts.deletedId || '');
+  const nextId = norm(opts.targetId || '');
+  let nextName = String(opts.targetName || '').trim();
+  const src = source === 'work' ? 'work' : 'bulk';
+
+  if (src === 'work') {
+    const st = window._workRecordVehicleState || (window._workRecordVehicleState = { open: false, selectedIds: [], nextDay: {} });
+    st.open = true;
+    let ids = Array.from(new Set((st.selectedIds || []).map(norm).filter(Boolean)));
+    if (deletedId) {
+      ids = ids.filter(id => id !== deletedId);
+      if (st.nextDay && st.nextDay[deletedId]) delete st.nextDay[deletedId];
+    } else if (nextId) {
+      if (!ids.includes(nextId)) ids.push(nextId);
+    }
+    st.selectedIds = ids;
+    if (typeof window.renderWorkRecordVehicleSection_ === 'function') {
+      window.renderWorkRecordVehicleSection_(ids);
+    }
+    return;
+  }
+
+  const row = (window._bulkWorkMemoDrafts || []).find(d => d && d._uid === uid);
+  if (!row) return;
+  row._vehiclePickOpen = true;
+  if (!Array.isArray(row.usedVehicles)) row.usedVehicles = [];
+  if (deletedId) {
+    row.usedVehicles = row.usedVehicles.filter(v => norm(v.id || v.name) !== deletedId);
+    if (row.nextDayVehicles && row.nextDayVehicles[deletedId]) delete row.nextDayVehicles[deletedId];
+  } else if (nextId) {
+    const matched = vd ? vd.findVehicleByRef({ id: nextId, name: nextName }) : null;
+    if (!nextName && matched) nextName = vd.formatVehicleLabel(matched);
+    const label = nextName || (matched ? vd.formatVehicleLabel(matched) : nextId);
+    const hitIdx = row.usedVehicles.findIndex(v => norm(v.id || v.name) === nextId);
+    const nextItem = {
+      id: nextId,
+      name: label,
+      plateNumber: matched ? String(matched.plateNumber || '').trim() : '',
+      vehicleType: matched ? String(matched.vehicleType || matched.type || '').trim() : ''
+    };
+    if (hitIdx >= 0) row.usedVehicles[hitIdx] = Object.assign({}, row.usedVehicles[hitIdx], nextItem);
+    else row.usedVehicles.push(nextItem);
+  }
+  if (typeof window.refreshBulkWorkMemoExtras_ === 'function') {
+    window.refreshBulkWorkMemoExtras_(uid);
+  }
+};
+
+window.resolveUsedVehiclePickerItem_ = (vehicleId) => {
+  const vd = window.VehicleDispatch;
+  const rawId = vd ? vd.normalizeVehicleId(vehicleId) : String(vehicleId || '').trim().replace(/^veh:/, '');
+  if (!rawId) return null;
+  if (typeof window.resolveFuelPickerTargetItem_ === 'function') {
+    const hit = window.resolveFuelPickerTargetItem_(rawId, 'vehicle');
+    if (hit) return hit;
+  }
+  if (vd && typeof vd.findVehicleByRef === 'function') {
+    return vd.findVehicleByRef({ id: rawId });
+  }
+  return (Array.isArray(window.pdlMobileVehicles) ? window.pdlMobileVehicles : [])
+    .find(v => v && String(v.id) === String(rawId)) || null;
+};
+
+window.editUsedVehicleFromPicker_ = (source, uid, vehicleId) => {
+  if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
+    if (typeof customAlert === 'function') customAlert('編集は管理者権限のみ実行できます。');
+    return;
+  }
+  const src = source === 'work' ? 'work' : 'bulk';
+  const item = window.resolveUsedVehiclePickerItem_(vehicleId);
+  if (!item) {
+    if (typeof customAlert === 'function') customAlert('車両が見つかりません');
+    return;
+  }
+  if (typeof window.openMachineItemEditorModal !== 'function') {
+    if (typeof customAlert === 'function') customAlert('編集画面を開けませんでした。');
+    return;
+  }
+  const vd = window.VehicleDispatch;
+  const rawId = vd ? vd.normalizeVehicleId(item.id || vehicleId) : String(item.id || vehicleId || '').replace(/^veh:/, '');
+  window._usedVehiclePickerEditCtx = {
+    source: src,
+    uid: String(uid || ''),
+    targetId: rawId
+  };
+  window.openMachineItemEditorModal({
+    mode: 'edit',
+    kind: 'vehicle',
+    item: item,
+    afterSave: (rec, savedOptionId) => {
+      const ctx = window._usedVehiclePickerEditCtx || { source: src, uid: uid };
+      window._usedVehiclePickerEditCtx = null;
+      let nextId = String(savedOptionId || '').trim().replace(/^veh:/, '');
+      if (!nextId && rec) nextId = String(rec.id || rawId || '').replace(/^veh:/, '');
+      if (!nextId) nextId = rawId;
+      let label = '';
+      if (vd && rec) label = vd.formatVehicleLabel(Object.assign({}, rec, { id: nextId }));
+      if (!label && typeof window.buildEquipmentDisplayLabel_ === 'function' && rec) {
+        label = String(window.buildEquipmentDisplayLabel_(Object.assign({}, rec, { isVehicle: true })) || '').trim();
+      }
+      if (!label && rec) {
+        label = String(rec.aliasName || rec.plateNumber || rec.name || '').trim();
+      }
+      window.refreshUsedVehiclePickerAfterMasterChange_(ctx.source || src, ctx.uid || uid, {
+        targetId: nextId,
+        targetName: label
+      });
+    }
+  });
+};
+
+window.deleteUsedVehicleFromPicker_ = async (source, uid, vehicleId) => {
+  if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
+    if (typeof customAlert === 'function') customAlert('削除は管理者権限のみ実行できます。');
+    return;
+  }
+  const src = source === 'work' ? 'work' : 'bulk';
+  const item = window.resolveUsedVehiclePickerItem_(vehicleId);
+  if (!item) {
+    if (typeof customAlert === 'function') customAlert('車両が見つかりません');
+    return;
+  }
+  const vd = window.VehicleDispatch;
+  const rawId = vd ? vd.normalizeVehicleId(item.id || vehicleId) : String(item.id || vehicleId || '').replace(/^veh:/, '');
+  const label = (vd ? vd.formatVehicleLabel(item) : '')
+    || item.aliasName || item.plateNumber || item.name || rawId || '名称未設定';
+  if (typeof customConfirm === 'function') {
+    if (!(await customConfirm(`車両「${label}」をマスタから削除しますか？\n※この操作は取り消せません。`))) return;
+  }
+  try {
+    await callGAS('vehicle_deleteVehicle', { id: rawId });
+    if (Array.isArray(window.pdlMobileVehicles)) {
+      window.pdlMobileVehicles = window.pdlMobileVehicles.filter(v => String(v.id) !== String(rawId));
+    }
+    try {
+      if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
+      else try { localStorage.removeItem('passionMapInitData'); } catch (eInitCache) { }
+      try { localStorage.removeItem('pMapAdminInitData'); } catch (eAdminCache) { }
+    } catch (e) { }
+    window.refreshUsedVehiclePickerAfterMasterChange_(src, uid, { deletedId: rawId });
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast(`🗑️ 車両「${label}」をマスタから削除しました`, 'ok');
+    }
+  } catch (e) {
+    if (typeof customAlert === 'function') customAlert(e.message || '削除に失敗しました');
+  }
+};
+
+window.addUsedVehicleFromPicker_ = (source, uid) => {
+  if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
+    if (typeof customAlert === 'function') customAlert('追加は管理者権限のみ実行できます。');
+    return;
+  }
+  const src = source === 'work' ? 'work' : 'bulk';
+  if (typeof window.openMachineItemEditorModal !== 'function') {
+    if (typeof customAlert === 'function') customAlert('登録画面を開けませんでした。');
+    return;
+  }
+  window._usedVehiclePickerEditCtx = {
+    source: src,
+    uid: String(uid || ''),
+    targetId: ''
+  };
+  window.openMachineItemEditorModal({
+    mode: 'add',
+    kind: 'vehicle',
+    workCategory: '車両',
+    afterSave: (rec, optionId) => {
+      const ctx = window._usedVehiclePickerEditCtx || { source: src, uid: uid };
+      window._usedVehiclePickerEditCtx = null;
+      const vd = window.VehicleDispatch;
+      let nextId = String(optionId || '').trim().replace(/^veh:/, '');
+      if (!nextId && rec) {
+        if (typeof window.getMobileVehicleOptionId_ === 'function') {
+          nextId = String(window.getMobileVehicleOptionId_(rec) || '').replace(/^veh:/, '');
+        } else {
+          nextId = String(rec.id || '').replace(/^veh:/, '');
+        }
+      }
+      let label = '';
+      if (vd && rec) label = vd.formatVehicleLabel(Object.assign({}, rec, { id: nextId }));
+      if (!label && rec) {
+        label = String(rec.aliasName || rec.plateNumber || rec.name || '').trim();
+      }
+      window.refreshUsedVehiclePickerAfterMasterChange_(ctx.source || src, ctx.uid || uid, {
+        targetId: nextId,
+        targetName: label
+      });
+    }
+  });
 };
 
 window.buildBulkWorkMemoConfirmNextDayTruckHtml_ = (drafts, ymd) => {
@@ -31796,6 +32022,13 @@ window.deleteMachineItemEditorModal = async () => {
       window._fuelPickerEditCtx = null;
       window.refreshFuelPickerAfterMasterChange_(ctx.uid, ctx.scope, {
         deletedId: String(ctx.targetId || optionId || '')
+      });
+    }
+    if (window._usedVehiclePickerEditCtx && typeof window.refreshUsedVehiclePickerAfterMasterChange_ === 'function') {
+      const uvCtx = window._usedVehiclePickerEditCtx;
+      window._usedVehiclePickerEditCtx = null;
+      window.refreshUsedVehiclePickerAfterMasterChange_(uvCtx.source, uvCtx.uid, {
+        deletedId: String(uvCtx.targetId || optionId || '')
       });
     }
     if (typeof window.refreshBulkWorkMemoAfterMaintTargetChange_ === 'function'

@@ -15,7 +15,7 @@
   <script src="exit-guard.js?v=1786240000001"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000403"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000528">
+  <link rel="stylesheet" href="schedule.css?v=1788600000532">
   <link rel="stylesheet" href="cad.css?v=1788600000507">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000415">
@@ -64,6 +64,10 @@
       <button type="button" id="btnAttendanceTop" class="sched-top-btn" onclick="openAttendanceCalendar()" title="出勤暦"
         style="color:#1565C0; background:#E3F2FD; border:1px solid #90CAF9; font-weight:bold;">
         🗓️ 出勤暦
+      </button>
+      <button type="button" id="btnWorkAssignTop" class="sched-top-btn" onclick="openWorkAssignPlanner()" title="作業割振"
+        style="color:#6A1B9A; background:#F3E5F5; border:1px solid #CE93D8; font-weight:bold;">
+        🧑‍🌾 作業割振
       </button>
       <button type="button" id="btnReleaseNotes" class="sched-top-btn" onclick="openReleaseNotesModal_()" title="更新情報"
         style="position:relative; color:#00695C; background:#E0F2F1; border:1px solid #26A69A; font-weight:bold;">
@@ -1236,14 +1240,29 @@
   <!-- 出勤カレンダー -->
   <div id="attendanceCalendarModal"
     style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:10020; align-items:center; justify-content:center;">
-    <div
-      style="background:#fff; width:min(720px,96vw); max-height:92vh; border-radius:10px; display:flex; flex-direction:column; overflow:hidden;">
+    <div id="attendanceCalendarDialog"
+      style="background:#fff; width:min(720px,96vw); max-height:92vh; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; transition:width .18s ease;">
       <div
         style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:linear-gradient(135deg,#1B5E20,#2E7D32); color:#fff;">
-        <span style="font-weight:bold; font-size:16px;">🗓️ 出勤カレンダー</span>
+        <span style="font-weight:bold; font-size:16px;">🗓️ 出勤カレンダー・シフト</span>
         <span style="cursor:pointer; font-size:24px; line-height:1;" onclick="closeAttendanceCalendar()">×</span>
       </div>
       <div style="padding:12px 16px; overflow:auto; flex:1;" id="attendanceCalendarBody">
+      </div>
+    </div>
+  </div>
+
+  <!-- 自動作業予定（1時間単位） -->
+  <div id="workAssignModal"
+    style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:10021; align-items:center; justify-content:center;">
+    <div id="workAssignDialog"
+      style="background:#fff; width:min(1280px,98vw); max-height:94vh; border-radius:10px; display:flex; flex-direction:column; overflow:hidden;">
+      <div
+        style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:linear-gradient(135deg,#4A148C,#7B1FA2); color:#fff;">
+        <span style="font-weight:bold; font-size:16px;">🧑‍🌾 自動作業予定（1時間単位）</span>
+        <span style="cursor:pointer; font-size:24px; line-height:1;" onclick="closeWorkAssignPlanner()">×</span>
+      </div>
+      <div style="padding:12px 16px; overflow:auto; flex:1;" id="workAssignBody">
       </div>
     </div>
   </div>
@@ -1363,13 +1382,13 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000531';
+    const cacheBust = '1788600000532';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
     const bootstrapFiles = [
       'api-client.js', 'cultivation_modal.html', 'weather-agri.js', 'schedule.js', 'cad.js', 'day-planner.js',
-      'attendance-calendar.js', 'market.js', 'tracking.js',
+      'shift-generator.js', 'work-assign-engine.js', 'work-assign-planner.js', 'attendance-calendar.js', 'market.js', 'tracking.js',
       'variety_maker_catalog.js', 'cultivation.js', 'cost_calc.js', 'crop_work.js'
     ];
     const bootstrapTotalSteps = bootstrapFiles.length;
@@ -1491,6 +1510,9 @@
       .then(() => appendScript('schedule.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('schedule.js')))
       .then(() => appendScript('cad.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cad.js')))
       .then(() => appendScript('day-planner.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('day-planner.js')))
+      .then(() => appendScript('shift-generator.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('shift-generator.js')))
+      .then(() => appendScript('work-assign-engine.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('work-assign-engine.js')))
+      .then(() => appendScript('work-assign-planner.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('work-assign-planner.js')))
       .then(() => appendScript('attendance-calendar.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('attendance-calendar.js')))
       .then(() => appendScript('market.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('market.js')))
       .then(() => appendScript('release-notes.js?v=' + cacheBust).catch(function () { }))

@@ -5853,7 +5853,9 @@
       var fetched = await Promise.all([
         restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave'),
         loadAttendanceEventsSupa_(orgId, target.display_name),
-        getSettingValue_(orgId, 'attendance_calendar', { monthlyLeaveLimit: 8, unpaidYearlyLimit: 0 })
+        getSettingValue_(orgId, 'attendance_calendar', { monthlyLeaveLimit: 8, unpaidYearlyLimit: 0 }),
+        getSettingValue_(orgId, 'shift_config', null),
+        getSettingValue_(orgId, 'shift_plan_' + prefix, null)
       ]);
 
       var leaveRows = fetched[0].filter(function (r) {
@@ -5871,8 +5873,16 @@
       });
 
       var settings = Object.assign({ monthlyLeaveLimit: 8, unpaidYearlyLimit: 0 }, fetched[2] || {});
+      var shiftConfig = fetched[3] || null;
+      var shiftPlan = fetched[4] || null;
+      var shiftUserDays = (shiftPlan && shiftPlan.status === 'published' && shiftPlan.assignments && shiftPlan.assignments[target.login_id])
+        ? shiftPlan.assignments[target.login_id]
+        : {};
       var monthLeaves = leaveRows.filter(function (r) { return r.date.indexOf(prefix) === 0; });
-      var unpaidYearCount = leaveRows.filter(function (r) { return r.leaveType !== '有給' && r.date.indexOf(year + '-') === 0; }).length;
+      var quotaMonthLeaves = monthLeaves.filter(function (r) { return r.leaveType !== '出荷休み'; });
+      var unpaidYearCount = leaveRows.filter(function (r) {
+        return r.leaveType !== '有給' && r.leaveType !== '出荷休み' && r.date.indexOf(year + '-') === 0;
+      }).length;
 
       return {
         success: true, year: year, month: month,
@@ -5880,7 +5890,7 @@
         isAdmin: req ? isAdminRole_(req.role) : false,
         settings: settings,
         paidLeave: buildPaidSummaryForMember_(target, leaveRows, new Date()),
-        monthLeaveCount: monthLeaves.length,
+        monthLeaveCount: quotaMonthLeaves.length,
         monthLeaveLimit: settings.monthlyLeaveLimit,
         unpaidYearCount: unpaidYearCount,
         unpaidYearlyLimit: settings.unpaidYearlyLimit,
@@ -5888,7 +5898,9 @@
         leaveDays: monthLeaves,
         allLeaveDays: leaveRows,
         weeklyOffDays: Array.isArray(target.weekly_off_days) ? target.weekly_off_days : [],
-        workExceptions: Array.isArray(target.work_day_exceptions) ? target.work_day_exceptions : []
+        workExceptions: Array.isArray(target.work_day_exceptions) ? target.work_day_exceptions : [],
+        shiftUserDays: shiftUserDays,
+        shiftConfig: shiftConfig
       };
     });
 
@@ -5898,7 +5910,7 @@
       var leaveType = String(params.leaveType || '有給').trim();
       var note = String(params.note || '').trim();
       if (!dateYmd) return { success: false, message: '日付が不正です' };
-      if (['有給', '公休', 'その他'].indexOf(leaveType) < 0) return { success: false, message: '休暇種別が不正です' };
+      if (['有給', '公休', '出荷休み', 'その他'].indexOf(leaveType) < 0) return { success: false, message: '休暇種別が不正です' };
       if (leaveType === '有給' && !note) {
         return { success: false, message: '有給を設定するには理由を入力してください', code: 'PAID_LEAVE_REASON_REQUIRED' };
       }
@@ -5920,16 +5932,17 @@
       var existing = myLeaves.filter(function (r) { return normYmdStr_(r.work_date) === dateYmd; })[0];
       var settings = Object.assign({ monthlyLeaveLimit: 8, unpaidYearlyLimit: 0 }, await getSettingValue_(orgId, 'attendance_calendar', {}));
 
-      if (!params.force) {
+      if (!params.force && leaveType !== '出荷休み') {
         var ym = dateYmd.slice(0, 7);
-        var mCount = mappedLeaves.filter(function (r) { return r.date.indexOf(ym) === 0; }).length;
-        if (settings.monthlyLeaveLimit > 0 && (mCount + (existing ? 0 : 1)) > settings.monthlyLeaveLimit) {
+        var mCount = mappedLeaves.filter(function (r) { return r.leaveType !== '出荷休み' && r.date.indexOf(ym) === 0; }).length;
+        var addM = (!existing || existing.event_type === '出荷休み') ? 1 : 0;
+        if (settings.monthlyLeaveLimit > 0 && (mCount + addM) > settings.monthlyLeaveLimit) {
           return { success: false, message: '月の休み上限（' + settings.monthlyLeaveLimit + '日）を超えます', code: 'MONTHLY_LIMIT' };
         }
         if (leaveType !== '有給') {
           var yPrefix = dateYmd.slice(0, 5);
-          var uCount = mappedLeaves.filter(function (r) { return r.leaveType !== '有給' && r.date.indexOf(yPrefix) === 0; }).length;
-          var addU = (!existing || existing.event_type === '有給') ? 1 : 0;
+          var uCount = mappedLeaves.filter(function (r) { return r.leaveType !== '有給' && r.leaveType !== '出荷休み' && r.date.indexOf(yPrefix) === 0; }).length;
+          var addU = (!existing || existing.event_type === '有給' || existing.event_type === '出荷休み') ? 1 : 0;
           if (settings.unpaidYearlyLimit > 0 && (uCount + addU) > settings.unpaidYearlyLimit) {
             return { success: false, message: '年間の公休・その他の上限（' + settings.unpaidYearlyLimit + '日）を超えます', code: 'YEARLY_UNPAID_LIMIT' };
           }
@@ -6170,6 +6183,484 @@
         };
       });
       return { success: true, staff: staff, settings: Object.assign({ monthlyLeaveLimit: 8, unpaidYearlyLimit: 0 }, fetched[1] || {}) };
+    });
+
+    function shiftMonthYm_(year, month) {
+      return year + '-' + ('0' + month).slice(-2);
+    }
+
+    function prevYearMonth_(year, month) {
+      var y = parseInt(year, 10) || new Date().getFullYear();
+      var m = (parseInt(month, 10) || 1) - 1;
+      if (m < 1) { m = 12; y--; }
+      return { year: y, month: m, ym: shiftMonthYm_(y, m) };
+    }
+
+    function computeShiftMetaFromPlan_(plan, year, month) {
+      var dutyCounts = {};
+      var trailingWorkStreaks = {};
+      if (!plan || !plan.assignments) {
+        return { dutyCounts: dutyCounts, trailingWorkStreaks: trailingWorkStreaks };
+      }
+      var daysCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      var ymPrefix = shiftMonthYm_(year, month) + '-';
+      Object.keys(plan.assignments).forEach(function (uid) {
+        var row = plan.assignments[uid] || {};
+        var dutyN = 0;
+        var streak = 0;
+        for (var d = 1; d <= daysCount; d++) {
+          var ymd = ymPrefix + ('0' + d).slice(-2);
+          var cell = row[ymd];
+          var code = cell && cell.code;
+          if (code === 'duty') {
+            dutyN++;
+            streak++;
+          } else if (code === 'work') {
+            streak++;
+          } else {
+            streak = 0;
+          }
+        }
+        dutyCounts[uid] = dutyN;
+        trailingWorkStreaks[uid] = streak;
+      });
+      return { dutyCounts: dutyCounts, trailingWorkStreaks: trailingWorkStreaks };
+    }
+
+    function sanitizeShiftConfig_(raw) {
+      if (typeof global !== 'undefined' && global.PassionMapShiftEngine && typeof global.PassionMapShiftEngine.normalizeShiftConfig === 'function') {
+        return global.PassionMapShiftEngine.normalizeShiftConfig(raw);
+      }
+      return (raw && typeof raw === 'object') ? raw : {};
+    }
+
+    registerAction('getShiftMonthData', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req) return { success: false, message: 'アクセス権限がありません' };
+
+      var year = parseInt(params.year, 10) || new Date().getFullYear();
+      var month = parseInt(params.month, 10) || (new Date().getMonth() + 1);
+      var ym = shiftMonthYm_(year, month);
+      var prev = prevYearMonth_(year, month);
+
+      var fetched = await Promise.all([
+        getSettingValue_(orgId, 'shift_config', null),
+        getSettingValue_(orgId, 'shift_plan_' + ym, null),
+        getSettingValue_(orgId, 'shift_plan_' + prev.ym, null),
+        restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave')
+      ]);
+
+      var isAdmin = isAdminRole_(req.role);
+      var config = sanitizeShiftConfig_(fetched[0]);
+      var rawPlan = fetched[1];
+      var prevPlan = fetched[2];
+      var visiblePlan = (isAdmin || (rawPlan && rawPlan.status === 'published')) ? rawPlan : null;
+
+      var staff = members.map(function (m) {
+        return {
+          userId: m.login_id,
+          userName: m.display_name,
+          role: m.role,
+          dept: m.department || '',
+          location: m.location || '',
+          weeklyOffDays: Array.isArray(m.weekly_off_days) ? m.weekly_off_days : [],
+          workExceptions: Array.isArray(m.work_day_exceptions) ? m.work_day_exceptions : []
+        };
+      });
+
+      var monthLeaves = fetched[3].map(function (r) {
+        var mapped = mapLeaveRow_(r);
+        var p = r.payload || {};
+        mapped.source = String(p.source || '');
+        return mapped;
+      }).filter(function (r) {
+        return r.date && r.date.indexOf(ym + '-') === 0;
+      });
+
+      return {
+        success: true,
+        year: year,
+        month: month,
+        ym: ym,
+        isAdmin: isAdmin,
+        isPublished: !!(rawPlan && rawPlan.status === 'published'),
+        config: config,
+        plan: visiblePlan,
+        prevPlanMeta: computeShiftMetaFromPlan_(prevPlan, prev.year, prev.month),
+        staff: staff,
+        monthLeaves: monthLeaves
+      };
+    });
+
+    registerAction('saveShiftConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req || !isAdminRole_(req.role)) {
+        return { success: false, message: '管理者のみシフトルールを変更できます' };
+      }
+
+      var config = sanitizeShiftConfig_(params.config);
+      await upsertSettingValue_(orgId, 'shift_config', config, req.display_name || params.requesterId || '');
+
+      var updatedMembers = 0;
+      var weeklyUpdates = params.staffWeeklyOffUpdates;
+      if (weeklyUpdates && typeof weeklyUpdates === 'object') {
+        var uids = Object.keys(weeklyUpdates);
+        for (var i = 0; i < uids.length; i++) {
+          var uid = uids[i];
+          var target = findMemberInList_(members, uid, '');
+          if (!target) continue;
+          var rawArr = Array.isArray(weeklyUpdates[uid]) ? weeklyUpdates[uid] : [];
+          var nextDays = [];
+          rawArr.forEach(function (x) {
+            var n = parseInt(x, 10);
+            if (!isNaN(n) && n >= 0 && n <= 6 && nextDays.indexOf(n) < 0) nextDays.push(n);
+          });
+          nextDays.sort(function (a, b) { return a - b; });
+          var curDays = Array.isArray(target.weekly_off_days) ? target.weekly_off_days.slice().sort(function (a, b) { return a - b; }) : [];
+          if (JSON.stringify(curDays) === JSON.stringify(nextDays)) continue;
+
+          var keptEx = (Array.isArray(target.work_day_exceptions) ? target.work_day_exceptions : []).filter(function (ymd) {
+            var pts = String(ymd || '').split('-');
+            if (pts.length !== 3) return false;
+            var wd = new Date(Date.UTC(Number(pts[0]), Number(pts[1]) - 1, Number(pts[2]))).getUTCDay();
+            return nextDays.indexOf(wd) >= 0;
+          });
+          await restFetch('rest/v1/org_members?id=eq.' + encodeURIComponent(target.id), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ weekly_off_days: nextDays, work_day_exceptions: keptEx })
+          });
+          updatedMembers++;
+        }
+      }
+
+      return {
+        success: true,
+        config: config,
+        updatedMembers: updatedMembers,
+        message: 'シフトルールを保存しました'
+      };
+    });
+
+    registerAction('saveShiftPlan', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req || !isAdminRole_(req.role)) {
+        return { success: false, message: '管理者のみシフトを保存できます' };
+      }
+
+      var year = parseInt(params.year, 10);
+      var month = parseInt(params.month, 10);
+      if (!year || !month || month < 1 || month > 12 || !params.plan || typeof params.plan !== 'object') {
+        return { success: false, message: 'シフトデータが不正です' };
+      }
+      var ym = shiftMonthYm_(year, month);
+      var nextPlan = Object.assign({}, params.plan, {
+        year: year,
+        month: month,
+        status: params.plan.status === 'published' ? 'published' : 'draft',
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.display_name || params.requesterId || ''
+      });
+
+      await upsertSettingValue_(orgId, 'shift_plan_' + ym, nextPlan, nextPlan.updatedBy);
+      return { success: true, ym: ym, plan: nextPlan, message: 'シフト下書きを保存しました' };
+    });
+
+    registerAction('publishShiftPlan', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req || !isAdminRole_(req.role)) {
+        return { success: false, message: '管理者のみシフトを確定できます' };
+      }
+
+      var year = parseInt(params.year, 10);
+      var month = parseInt(params.month, 10);
+      if (!year || !month || month < 1 || month > 12 || !params.plan || typeof params.plan !== 'object') {
+        return { success: false, message: 'シフトデータが不正です' };
+      }
+      var ym = shiftMonthYm_(year, month);
+      var nowIso = new Date().toISOString();
+      var actorName = req.display_name || params.requesterId || '';
+      var nextPlan = Object.assign({}, params.plan, {
+        year: year,
+        month: month,
+        status: 'published',
+        publishedAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: actorName
+      });
+
+      await upsertSettingValue_(orgId, 'shift_plan_' + ym, nextPlan, actorName);
+
+      var syncSummary = { users: 0, created: 0, updated: 0, deleted: 0 };
+      if (params.syncToCalendar !== false && nextPlan.assignments && typeof nextPlan.assignments === 'object') {
+        var allLeaves = await restSelectAll_(
+          'attendance_records',
+          'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave'
+        );
+        var ymPrefix = ym + '-';
+        var daysCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        var assignKeys = Object.keys(nextPlan.assignments);
+
+        for (var mi = 0; mi < assignKeys.length; mi++) {
+          var uid = assignKeys[mi];
+          var target = findMemberInList_(members, uid, '');
+          if (!target) continue;
+          syncSummary.users++;
+
+          var userAssign = nextPlan.assignments[uid] || {};
+          var weeklyOff = Array.isArray(target.weekly_off_days) ? target.weekly_off_days : [];
+          var oldEx = Array.isArray(target.work_day_exceptions) ? target.work_day_exceptions : [];
+          var nextEx = oldEx.filter(function (d) { return String(d || '').indexOf(ymPrefix) !== 0; });
+
+          var userLeavesByDate = {};
+          for (var li = 0; li < allLeaves.length; li++) {
+            var lr = allLeaves[li];
+            var dStr = normYmdStr_(lr.work_date);
+            if (!dStr || dStr.indexOf(ymPrefix) !== 0) continue;
+            var lp = lr.payload || {};
+            if ((lp.userId && lp.userId === target.login_id) || userMatch_(lr.user_name, target.display_name)) {
+              userLeavesByDate[dStr] = lr;
+            }
+          }
+
+          for (var dayNum = 1; dayNum <= daysCount; dayNum++) {
+            var dateYmd = ymPrefix + ('0' + dayNum).slice(-2);
+            var cell = userAssign[dateYmd];
+            if (!cell || !cell.code) continue;
+            var code = cell.code;
+            var note = String(cell.note || '').trim();
+            var wd = new Date(Date.UTC(year, month - 1, dayNum)).getUTCDay();
+
+            if ((code === 'work' || code === 'duty') && weeklyOff.indexOf(wd) >= 0) {
+              if (nextEx.indexOf(dateYmd) < 0) nextEx.push(dateYmd);
+            }
+
+            var existing = userLeavesByDate[dateYmd];
+            if (code === 'public_off' || code === 'shipping_off' || code === 'farm_off') {
+              var leaveType = (code === 'public_off') ? '公休' : '出荷休み';
+              if (existing && existing.event_type === '有給' && cell.source !== 'manual') {
+                continue;
+              }
+              var leaveNote = note || (code === 'farm_off' ? '農園定休' : (code === 'shipping_off' ? '出荷休み' : 'シフト公休'));
+              var payload = {
+                userId: target.login_id,
+                leaveType: leaveType,
+                note: leaveNote,
+                source: 'shift_auto',
+                shiftYm: ym,
+                createdBy: actorName,
+                createdAt: nowIso
+              };
+              if (existing) {
+                var ep = existing.payload || {};
+                if (existing.event_type !== leaveType || String(ep.note || '') !== leaveNote || ep.source !== 'shift_auto') {
+                  await restFetch('rest/v1/attendance_records?id=eq.' + encodeURIComponent(existing.id), {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+                    body: JSON.stringify({ event_type: leaveType, payload: payload })
+                  });
+                  syncSummary.updated++;
+                }
+              } else {
+                await restFetch('rest/v1/attendance_records', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+                  body: JSON.stringify({
+                    org_id: orgId,
+                    record_kind: 'leave',
+                    legacy_id: 'leave_' + normUserKey_(target.login_id || target.display_name) + '_' + dateYmd,
+                    member_id: target.id,
+                    user_name: target.display_name,
+                    work_date: dateYmd,
+                    event_type: leaveType,
+                    payload: payload
+                  })
+                });
+                syncSummary.created++;
+              }
+            } else if (code === 'work' || code === 'duty' || code === 'weekly_off') {
+              if (existing && existing.payload && existing.payload.source === 'shift_auto') {
+                await restFetch('rest/v1/attendance_records?id=eq.' + encodeURIComponent(existing.id), {
+                  method: 'DELETE'
+                });
+                syncSummary.deleted++;
+              }
+            }
+          }
+
+          nextEx.sort();
+          var oldExSorted = oldEx.slice().sort();
+          if (JSON.stringify(oldExSorted) !== JSON.stringify(nextEx)) {
+            await restFetch('rest/v1/org_members?id=eq.' + encodeURIComponent(target.id), {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+              body: JSON.stringify({ work_day_exceptions: nextEx })
+            });
+          }
+        }
+      }
+
+      return {
+        success: true,
+        ym: ym,
+        plan: nextPlan,
+        syncSummary: syncSummary,
+        message: 'シフトを確定し、出勤暦へ反映しました'
+      };
+    });
+
+    function addDaysYmdUtc_(ymdStr, deltaDays) {
+      var m = String(ymdStr || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (!m) return '';
+      var dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10) + (parseInt(deltaDays, 10) || 0)));
+      return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2);
+    }
+
+    registerAction('getWorkAssignData', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req) return { success: false, message: 'アクセス権限がありません' };
+
+      var dateYmd = normYmdStr_(params.date) || formatJstNowParts_().ymd;
+      var rangeDays = Math.max(1, Math.min(31, parseInt(params.rangeDays, 10) || 7));
+      var endYmd = addDaysYmdUtc_(dateYmd, rangeDays - 1);
+      var isAdmin = isAdminRole_(req.role);
+
+      var yms = [];
+      for (var di = 0; di < rangeDays; di++) {
+        var dStr = addDaysYmdUtc_(dateYmd, di);
+        var ym = dStr ? dStr.slice(0, 7) : '';
+        if (ym && yms.indexOf(ym) < 0) yms.push(ym);
+      }
+
+      var basePromises = [
+        getSettingValue_(orgId, 'shift_config', null),
+        getSettingValue_(orgId, 'work_assign_' + dateYmd, null),
+        restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave'),
+        restSelectAll_('work_schedules', 'org_id=eq.' + encodeURIComponent(orgId) + '&schedule_kind=eq.work&is_completed=eq.false')
+      ];
+      var ymPromises = yms.map(function (ym) {
+        return getSettingValue_(orgId, 'shift_plan_' + ym, null);
+      });
+
+      var results = await Promise.all(basePromises.concat(ymPromises));
+      var config = sanitizeShiftConfig_(results[0]);
+      var rawPlan = results[1];
+      var allLeaveRows = results[2] || [];
+      var schedRows = results[3] || [];
+
+      var shiftPlansByYm = {};
+      for (var yi = 0; yi < yms.length; yi++) {
+        var sp = results[4 + yi];
+        if (sp && (isAdmin || sp.status === 'published')) {
+          shiftPlansByYm[yms[yi]] = sp;
+        }
+      }
+
+      var staff = members.map(function (m) {
+        return {
+          userId: m.login_id,
+          userName: m.display_name,
+          role: m.role,
+          dept: m.department || '',
+          location: m.location || '',
+          weeklyOffDays: Array.isArray(m.weekly_off_days) ? m.weekly_off_days : [],
+          workExceptions: Array.isArray(m.work_day_exceptions) ? m.work_day_exceptions : []
+        };
+      });
+
+      var leaves = allLeaveRows.map(function (r) {
+        var mapped = mapLeaveRow_(r);
+        var p = r.payload || {};
+        mapped.source = String(p.source || '');
+        if (!mapped.userId && p.userId) mapped.userId = String(p.userId);
+        return mapped;
+      }).filter(function (lv) {
+        return lv.date && lv.date >= dateYmd && lv.date <= endYmd;
+      });
+
+      var tasks = [];
+      for (var ti = 0; ti < schedRows.length; ti++) {
+        var r = schedRows[ti];
+        if (!r || !r.work_name) continue;
+        var p = r.payload || {};
+        tasks.push({
+          id: r.id,
+          workName: String(r.work_name || ''),
+          fieldName: String(r.field_name || ''),
+          cropName: String(r.crop_name || ''),
+          dept: String(r.department || ''),
+          plannedYmd: normYmdStr_(r.planned_date),
+          dueYmd: normYmdStr_(r.due_date),
+          estimatedMinutes: Number(r.estimated_minutes) || parseInt(p.estimateMins, 10) || 0,
+          requiredStaff: parseInt(p.requiredStaff, 10) || 1,
+          notes: String(p.notes || ''),
+          assignedUsers: Array.isArray(r.assigned_users) ? r.assigned_users : []
+        });
+      }
+
+      var visiblePlan = (rawPlan && (isAdmin || rawPlan.status === 'published')) ? rawPlan : null;
+
+      return {
+        success: true,
+        date: dateYmd,
+        isAdmin: isAdmin,
+        config: config,
+        staff: staff,
+        tasks: tasks,
+        leaves: leaves,
+        shiftPlansByYm: shiftPlansByYm,
+        plan: visiblePlan
+      };
+    });
+
+    registerAction('saveWorkAssignPlan', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var members = await loadMembers_(orgId);
+      var req = findMemberInList_(members, params.requesterId || params.userId, '');
+      if (!req || !isAdminRole_(req.role)) {
+        return { success: false, message: '管理者のみ作業予定を保存できます' };
+      }
+
+      var dateYmd = normYmdStr_(params.date);
+      if (!dateYmd || !params.plan || typeof params.plan !== 'object') {
+        return { success: false, message: '保存する作業予定データが不正です' };
+      }
+
+      var publish = !!params.publish;
+      var nowIso = new Date().toISOString();
+      var actorName = req.display_name || params.requesterId || '';
+      var nextPlan = Object.assign({}, params.plan, {
+        date: dateYmd,
+        status: publish ? 'published' : 'draft',
+        updatedAt: nowIso,
+        updatedBy: actorName
+      });
+      if (publish) {
+        nextPlan.publishedAt = nowIso;
+      }
+
+      await upsertSettingValue_(orgId, 'work_assign_' + dateYmd, nextPlan, actorName);
+      return {
+        success: true,
+        plan: nextPlan,
+        message: publish ? '作業予定を確定・公開しました' : '作業予定の下書きを保存しました'
+      };
     });
 
     // ======================================================================
@@ -6504,6 +6995,8 @@
       'getAttendanceCalendar', 'setLeaveDay', 'clearLeaveDay', 'saveWeeklyOffDays',
       'setWorkDayException', 'getAttendanceSettings', 'saveAttendanceSettings',
       'updateStaffHireDate', 'getAttendanceStaffList',
+      'getShiftMonthData', 'saveShiftConfig', 'saveShiftPlan', 'publishShiftPlan',
+      'getWorkAssignData', 'saveWorkAssignPlan',
       'saveTrackingData', 'getTrackingData', 'saveTempWorkRecord', 'getTempWorkRecord', 'clearTempWorkRecord',
       'getClothingRules', 'saveClothingRules', 'getFertilizerRateSettings', 'saveFertilizerRateSettings',
       'getOpsIndex', 'saveOpsRoute', 'deleteOpsRoute'
