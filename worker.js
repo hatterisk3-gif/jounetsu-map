@@ -13998,11 +13998,12 @@ window.collectInstalledPumps = () => {
 };
 
 window.selectWorkCategory = (catName) => {
+  const nextCat = String(catName || '').trim();
   const hiddenInput = document.getElementById('rec_work_category');
-  if (hiddenInput) hiddenInput.value = catName;
+  if (hiddenInput) hiddenInput.value = nextCat;
 
   document.querySelectorAll('.work-category-btn').forEach(btn => {
-    const isSelected = (btn.dataset.category === catName);
+    const isSelected = (btn.dataset.category === nextCat);
     const styles = (typeof window.getWorkMetaChipStyles === 'function')
       ? window.getWorkMetaChipStyles('category', btn.dataset.category, isSelected)
       : { background: isSelected ? '#2196F3' : '#f4f6f8', color: isSelected ? '#fff' : '#333', border: isSelected ? '1px solid #1976D2' : '1px solid #ccc', fontWeight: isSelected ? 'bold' : 'normal' };
@@ -14012,15 +14013,12 @@ window.selectWorkCategory = (catName) => {
     btn.style.fontWeight = styles.fontWeight;
   });
 
-  // カテゴリ変更後はデフォルト作物（共通優先）を選び、作業一覧をすぐ出す
-  const defaultCrop = window.getDefaultWorkCropKey(catName);
-  if (defaultCrop && typeof window.selectWorkCropFilter === 'function') {
-    window.selectWorkCropFilter(defaultCrop);
-  } else {
-    const cropInput = document.getElementById('rec_work_crop_filter');
-    if (cropInput) cropInput.value = '';
-    if (typeof window.renderCropFilterButtons === 'function') window.renderCropFilterButtons('');
-    if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions(catName, '');
+  // 作物→カテゴリ→作業名: カテゴリ変更で作物選択は消さない。現在の作物で作業一覧を出す
+  const cropKeys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
+    ? window.getSelectedWorkCropFilterKeys()
+    : [];
+  if (typeof window.renderWorkOptions === 'function') {
+    window.renderWorkOptions(nextCat || 'すべて', cropKeys);
   }
   if (typeof window.refreshFieldTargetUI === 'function') window.refreshFieldTargetUI();
   if (typeof window.refreshMaintenanceSection === 'function') window.refreshMaintenanceSection();
@@ -14028,7 +14026,14 @@ window.selectWorkCategory = (catName) => {
   if (typeof window.refreshFieldMachinerySectionVisibility === 'function') window.refreshFieldMachinerySectionVisibility();
   // 選択変更に合わせて管理バー（選択中を編集/削除）を更新
   if (typeof window.renderCategoryAdminBar === 'function') {
-    window.renderCategoryAdminBar(catName);
+    window.renderCategoryAdminBar(nextCat);
+  }
+  if (nextCat && typeof window.isMetaTargetCategory_ === 'function' && !window.isMetaTargetCategory_(nextCat)) {
+    window._workRecordCategoryPickOpen = false;
+    window._workRecordWorkPickOpen = true;
+  }
+  if (typeof window.refreshWorkRecordTaskPickSections_ === 'function') {
+    window.refreshWorkRecordTaskPickSections_();
   }
   // 準備／片づけ・掃除：対象カテゴリ→対象作業UI
   if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(catName)) {
@@ -14562,8 +14567,8 @@ window.renderCropFilterButtons = (selectedCropKeys) => {
   const wrapper = document.getElementById('work_crop_buttons_wrapper');
   if (!wrapper) return;
   const p = loadedPolygons[activePolyId];
-  const category = document.getElementById('rec_work_category')?.value || 'すべて';
-  const options = window.getCropOptionsForCategory(category, p);
+  // 作物→カテゴリ→作業名のため、作物一覧はカテゴリ未選択でも全件出す
+  const options = window.getCropOptionsForCategory('すべて', p);
   let keys = window.normalizeCropFilterKeys_(
     selectedCropKeys != null ? selectedCropKeys : window.getSelectedWorkCropFilterKeys()
   );
@@ -14608,8 +14613,50 @@ window.applyWorkCropFilterSelection_ = (keys, opts) => {
     window.renderCropFilterButtons(next);
   }
   window.syncRecordCropFromFilter(next);
-  const category = document.getElementById('rec_work_category')?.value || 'すべて';
-  if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions(category, next);
+  let category = String(document.getElementById('rec_work_category')?.value || '').trim();
+  const namedNow = String(document.getElementById('rec_work_name')?.value || '').trim();
+  // 予想などで作業名だけ入っている場合、作物選択後にカテゴリを補完
+  if (next.length && (!category || category === 'すべて') && namedNow) {
+    const wObj = (typeof pdlWorkMaster !== 'undefined' && Array.isArray(pdlWorkMaster))
+      ? pdlWorkMaster.find(w => String((w && w.name) || '').trim() === namedNow)
+      : null;
+    const wCat = wObj && (typeof window.getWorkMasterCategoryOrEmpty_ === 'function')
+      ? String(window.getWorkMasterCategoryOrEmpty_(wObj) || '').trim()
+      : '';
+    if (wCat) {
+      category = wCat;
+      const catInput = document.getElementById('rec_work_category');
+      if (catInput) catInput.value = wCat;
+    }
+  }
+  // 作物を変えたら、その作物に無いカテゴリは外す
+  if (category && category !== 'すべて' && next.length
+    && typeof window.getCategoryOptionsForCropKeys_ === 'function') {
+    const p = (typeof loadedPolygons !== 'undefined' && typeof activePolyId !== 'undefined')
+      ? loadedPolygons[activePolyId]
+      : null;
+    const allowed = window.getCategoryOptionsForCropKeys_(next, p) || [];
+    if (allowed.indexOf(category) < 0
+      && !(typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(category))) {
+      category = '';
+      const catInput = document.getElementById('rec_work_category');
+      if (catInput) catInput.value = '';
+      const nameEl = document.getElementById('rec_work_name');
+      if (nameEl && !String(window._keepWorkNameWithoutCrop || '').trim()) nameEl.value = '';
+    }
+  }
+  if (typeof window.renderCategoryButtons === 'function') {
+    window.renderCategoryButtons(category);
+  }
+  if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions(category || 'すべて', next);
+  if (next.length) {
+    window._workRecordCropPickOpen = false;
+    if (!category) window._workRecordCategoryPickOpen = true;
+  } else {
+    window._workRecordCropPickOpen = true;
+    window._workRecordCategoryPickOpen = false;
+    window._workRecordWorkPickOpen = false;
+  }
   if (typeof window.refreshWorkNameSectionVisibility === 'function') window.refreshWorkNameSectionVisibility();
   // 作物変更時は詳細作業を作物別に再描画（選択状態は維持）
   // 準備／掃除・片付けカテゴリでは対象作業の詳細を出さない
@@ -14636,77 +14683,279 @@ window.applyWorkCropFilterSelection_ = (keys, opts) => {
   if (typeof window.renderNextWorkPredictions === 'function') window.renderNextWorkPredictions();
   if (typeof window.refreshWorkCostHintUI_ === 'function') window.refreshWorkCostHintUI_();
   if (typeof window.refreshWorkRecordStepUI_ === 'function') window.refreshWorkRecordStepUI_();
-  if (typeof window.refreshWorkNameSectionVisibility === 'function') {
+  if (typeof window.refreshWorkRecordTaskPickSections_ === 'function') {
+    window.refreshWorkRecordTaskPickSections_();
+  } else if (typeof window.refreshWorkNameSectionVisibility === 'function') {
     window.refreshWorkNameSectionVisibility();
   }
 };
 
-/** カテゴリ・作物が揃っているときだけ作業名を出す。準備の次作業セット時は作物なしでも作業名を残す */
+/** 作物→カテゴリ→作業名: 作物とカテゴリが揃っているとき作業名を出す */
 window.isWorkNameSelectionReady = () => {
-  const cat = (document.getElementById('rec_work_category')?.value || '').trim();
-  if (!cat) return false;
   const keys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
     ? window.getSelectedWorkCropFilterKeys()
     : [];
-  if (Array.isArray(keys) && keys.length > 0) return true;
+  const cropReady = Array.isArray(keys) && keys.length > 0;
+  const cat = (document.getElementById('rec_work_category')?.value || '').trim();
+  if (cropReady && cat && cat !== 'すべて') return true;
   const pending = String(window._keepWorkNameWithoutCrop || '').trim();
   const named = String((document.getElementById('rec_work_name') || {}).value || '').trim();
   return !!(pending || named);
 };
 
-window.refreshWorkNameSectionVisibility = () => {
-  const section = document.getElementById('work_name_section');
-  const hint = document.getElementById('work_name_gate_hint');
-  const stepUi = !!document.getElementById('work_record_step_header');
-  const onWorkStep = stepUi && window.getWorkRecordStep_() === 'work';
-  // 編集中はゲートを通さず作業名欄を常に表示（マイページ編集で消えないように）
-  if (typeof currentEditRecordId !== 'undefined' && currentEditRecordId) {
-    if (section) section.style.display = 'block';
-    if (hint) hint.style.display = 'none';
-    if (typeof window.refreshFieldMachinerySectionVisibility === 'function') window.refreshFieldMachinerySectionVisibility();
+/** 選択中の作物に紐づくカテゴリ一覧（作物→カテゴリ絞り込み用） */
+window.getCategoryOptionsForCropKeys_ = (cropKeys, p) => {
+  const keys = (typeof window.normalizeCropFilterKeys_ === 'function')
+    ? window.normalizeCropFilterKeys_(cropKeys)
+    : (Array.isArray(cropKeys) ? cropKeys : []);
+  const all = (typeof window.getWorkCategoryOptionsForUI_ === 'function')
+    ? window.getWorkCategoryOptionsForUI_({ includeAll: false })
+    : [];
+  if (!keys.length) return all.slice();
+  const works = (typeof window.getWorksByCategoryAndCrop === 'function')
+    ? (window.getWorksByCategoryAndCrop('すべて', keys, p) || [])
+    : [];
+  const found = new Set();
+  works.forEach(w => {
+    const c = (typeof window.getWorkMasterCategoryOrEmpty_ === 'function')
+      ? String(window.getWorkMasterCategoryOrEmpty_(w) || '').trim()
+      : String((w && (w.category || w.workCategory)) || '').trim();
+    if (c) found.add(c);
+  });
+  return all.filter(c => {
+    if (found.has(c)) return true;
+    if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(c)) return true;
+    if (typeof window.workCategoryMatches_ === 'function') {
+      return Array.from(found).some(fc => window.workCategoryMatches_(fc, c) || window.workCategoryMatches_(c, fc));
+    }
+    return false;
+  });
+};
+
+window.buildWorkRecordCollapsedPickHtml_ = (opts) => {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const o = opts || {};
+  return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+    <div style="min-width:0; flex:1;">
+      <div style="font-size:10px; color:${o.textColor || '#555'}; font-weight:bold;">${o.icon || ''} ${esc(o.label || '')}</div>
+      <div style="font-size:14px; font-weight:bold; color:${o.textColor || '#333'}; line-height:1.35; margin-top:2px;">✅ ${esc(o.value || '')}</div>
+      ${o.sub ? `<div style="font-size:11px; color:#666; margin-top:2px; line-height:1.35;">${esc(o.sub)}</div>` : ''}
+    </div>
+    <button type="button" onclick="${o.toggleFn || ''}()" style="flex-shrink:0; background:#fff; color:${o.textColor || '#555'}; border:1px solid ${o.borderColor || '#ccc'}; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:bold; cursor:pointer;">変更</button>
+  </div>`;
+};
+
+window.toggleWorkRecordCropPick_ = () => {
+  window._workRecordCropPickOpen = true;
+  window.refreshWorkRecordTaskPickSections_();
+};
+window.toggleWorkRecordCategoryPick_ = () => {
+  window._workRecordCategoryPickOpen = true;
+  window.refreshWorkRecordTaskPickSections_();
+};
+window.toggleWorkRecordWorkPick_ = () => {
+  window._workRecordWorkPickOpen = true;
+  window.refreshWorkRecordTaskPickSections_();
+};
+window.collapseWorkRecordCropPick_ = () => {
+  const keys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
+    ? window.getSelectedWorkCropFilterKeys()
+    : [];
+  if (!keys.length) {
+    if (typeof customAlert === 'function') customAlert('作物を1つ以上選んでください。');
     return;
   }
-  if (stepUi && !onWorkStep) {
-    if (hint) hint.style.display = 'none';
+  window._workRecordCropPickOpen = false;
+  if (!(document.getElementById('rec_work_category')?.value || '').trim()) {
+    window._workRecordCategoryPickOpen = true;
+  }
+  window.refreshWorkRecordTaskPickSections_();
+};
+window.collapseWorkRecordCategoryPick_ = () => {
+  const cat = String(document.getElementById('rec_work_category')?.value || '').trim();
+  if (!cat || cat === 'すべて') {
+    if (typeof customAlert === 'function') customAlert('カテゴリを選んでください。');
     return;
   }
-  const cat = (document.getElementById('rec_work_category')?.value || '').trim();
+  window._workRecordCategoryPickOpen = false;
+  window._workRecordWorkPickOpen = true;
+  window.refreshWorkRecordTaskPickSections_();
+};
+window.collapseWorkRecordWorkPick_ = () => {
+  const named = String(document.getElementById('rec_work_name')?.value || '').trim();
+  if (!named) {
+    if (typeof customAlert === 'function') customAlert('作業名を選んでください。');
+    return;
+  }
+  window._workRecordWorkPickOpen = false;
+  window.refreshWorkRecordTaskPickSections_();
+};
+
+/** 作業記録②: 作物→カテゴリ→作業名の開閉・ゲート表示 */
+window.refreshWorkRecordTaskPickSections_ = () => {
+  const isEdit = (typeof currentEditRecordId !== 'undefined' && currentEditRecordId);
   const keys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
     ? window.getSelectedWorkCropFilterKeys()
     : [];
   const cropReady = Array.isArray(keys) && keys.length > 0;
+  const cat = String(document.getElementById('rec_work_category')?.value || '').trim();
+  const catReady = !!(cat && cat !== 'すべて');
+  const named = String(document.getElementById('rec_work_name')?.value || '').trim();
   const pending = String(window._keepWorkNameWithoutCrop || '').trim();
-  const nameEl = document.getElementById('rec_work_name');
-  const currentName = String((nameEl && nameEl.value) || pending || '').trim();
-  const showWork = !!(cat && (cropReady || currentName));
-  // 予想／準備から作業名だけセットした直後は、作物選択に集中させる
-  const hideChipsUntilCrop = !!(pending && currentName && !cropReady);
 
-  if (section) section.style.display = (showWork && !hideChipsUntilCrop) ? 'block' : 'none';
-  if (hint) {
-    if (cropReady) {
-      hint.style.display = 'none';
-    } else if (cat && currentName) {
-      hint.style.display = 'block';
-      hint.style.background = '#F3E5F5';
-      hint.style.border = '1px solid #CE93D8';
-      hint.style.color = '#6A1B9A';
-      hint.innerHTML = `作業名「${String(currentName).replace(/</g, '&lt;')}」をセットしました。作物を選ぶと詳細が出ます`;
+  if (window._workRecordCropPickOpen == null) window._workRecordCropPickOpen = !cropReady || isEdit;
+  if (window._workRecordCategoryPickOpen == null) window._workRecordCategoryPickOpen = cropReady && !catReady;
+  if (window._workRecordWorkPickOpen == null) window._workRecordWorkPickOpen = !!(catReady && !named);
+
+  const cropOpen = !!window._workRecordCropPickOpen || !cropReady;
+  const catOpen = !!window._workRecordCategoryPickOpen || (cropReady && !catReady);
+  const workOpen = !!window._workRecordWorkPickOpen || (catReady && !named && !pending);
+
+  const cropCollapsed = document.getElementById('work_crop_collapsed');
+  const cropPick = document.getElementById('work_crop_pick_open');
+  const cropClose = document.getElementById('work_crop_close_row');
+  if (cropCollapsed && cropPick) {
+    if (cropReady && !cropOpen) {
+      const labels = keys.map(k => (typeof window.getWorkCropLabel === 'function')
+        ? window.getWorkCropLabel(k)
+        : String(k));
+      cropCollapsed.style.display = 'block';
+      cropCollapsed.innerHTML = window.buildWorkRecordCollapsedPickHtml_({
+        icon: '🌱',
+        label: '作物',
+        value: labels.join('、'),
+        textColor: '#2E7D32',
+        borderColor: '#A5D6A7',
+        toggleFn: 'toggleWorkRecordCropPick_'
+      });
+      cropPick.style.display = 'none';
     } else {
-      hint.style.display = showWork ? 'none' : 'block';
-      hint.style.background = '#FAFAFA';
-      hint.style.border = '1px dashed #BDBDBD';
-      hint.style.color = '#757575';
-      hint.textContent = onWorkStep ? '作物を選ぶと、作業名が表示されます' : 'カテゴリと作物を選ぶと、作業名が表示されます';
+      cropCollapsed.style.display = 'none';
+      cropPick.style.display = 'block';
+      if (cropClose) cropClose.style.display = cropReady ? 'flex' : 'none';
     }
   }
-  if (!showWork && nameEl && nameEl.value && !stepUi) {
-    nameEl.value = '';
-    if (typeof window.handleWorkNameChange === 'function') {
-      try { window.handleWorkNameChange(''); } catch (e) { }
+
+  const catGate = document.getElementById('work_category_gate_hint');
+  const catSection = document.getElementById('work_category_section');
+  const catCollapsed = document.getElementById('work_category_collapsed');
+  const catPick = document.getElementById('work_category_pick_open');
+  const catClose = document.getElementById('work_category_close_row');
+  if (!cropReady && !isEdit) {
+    if (catGate) {
+      catGate.style.display = 'block';
+      catGate.textContent = '作物を選ぶと、カテゴリが表示されます';
+    }
+    if (catSection) catSection.style.display = 'none';
+  } else {
+    if (catGate) catGate.style.display = 'none';
+    if (catSection) catSection.style.display = 'block';
+    if (catCollapsed && catPick) {
+      if (catReady && !catOpen) {
+        catCollapsed.style.display = 'block';
+        catCollapsed.innerHTML = window.buildWorkRecordCollapsedPickHtml_({
+          icon: '📁',
+          label: 'カテゴリ',
+          value: cat,
+          textColor: '#3949AB',
+          borderColor: '#9FA8DA',
+          toggleFn: 'toggleWorkRecordCategoryPick_'
+        });
+        catPick.style.display = 'none';
+      } else {
+        catCollapsed.style.display = 'none';
+        catPick.style.display = 'block';
+        if (catClose) catClose.style.display = catReady ? 'flex' : 'none';
+      }
     }
   }
-  if (typeof window.refreshFieldMachinerySectionVisibility === 'function') window.refreshFieldMachinerySectionVisibility();
+
+  const nameGate = document.getElementById('work_name_gate_hint');
+  const nameSection = document.getElementById('work_name_section');
+  const nameCollapsed = document.getElementById('work_name_collapsed');
+  const namePick = document.getElementById('work_name_pick_open');
+  const nameClose = document.getElementById('work_name_close_row');
+  const showWork = isEdit || (cropReady && catReady);
+  if (!cropReady && !isEdit && named) {
+    if (nameGate) {
+      nameGate.style.display = 'block';
+      nameGate.style.background = '#F3E5F5';
+      nameGate.style.border = '1px solid #CE93D8';
+      nameGate.style.color = '#6A1B9A';
+      nameGate.innerHTML = `作業名「${String(named).replace(/</g, '&lt;')}」をセットしました。作物を選ぶと続けられます`;
+    }
+    if (nameSection) nameSection.style.display = 'none';
+  } else if (!cropReady && !isEdit) {
+    if (nameGate) {
+      nameGate.style.display = 'block';
+      nameGate.style.background = '#FAFAFA';
+      nameGate.style.border = '1px dashed #BDBDBD';
+      nameGate.style.color = '#757575';
+      nameGate.textContent = '作物 → カテゴリの順に選ぶと、作業名が表示されます';
+    }
+    if (nameSection) nameSection.style.display = 'none';
+  } else if (cropReady && !catReady && !isEdit && !(pending && named)) {
+    if (nameGate) {
+      nameGate.style.display = 'block';
+      nameGate.style.background = '#FFF8E1';
+      nameGate.style.color = '#E65100';
+      nameGate.textContent = 'カテゴリを選ぶと、作業名が表示されます';
+    }
+    if (nameSection) nameSection.style.display = 'none';
+  } else if (showWork) {
+    if (nameGate) nameGate.style.display = 'none';
+    if (nameSection) nameSection.style.display = 'block';
+    if (nameCollapsed && namePick) {
+      if (named && !workOpen && !isEdit) {
+        nameCollapsed.style.display = 'block';
+        nameCollapsed.innerHTML = window.buildWorkRecordCollapsedPickHtml_({
+          icon: '🚜',
+          label: '作業名',
+          value: named,
+          sub: cat ? ('カテゴリ: ' + cat) : '',
+          textColor: '#E65100',
+          borderColor: '#FFCC80',
+          toggleFn: 'toggleWorkRecordWorkPick_'
+        });
+        namePick.style.display = 'none';
+      } else {
+        nameCollapsed.style.display = 'none';
+        namePick.style.display = 'block';
+        if (nameClose) nameClose.style.display = named ? 'flex' : 'none';
+      }
+    }
+  } else {
+    if (nameGate) nameGate.style.display = 'none';
+    if (nameSection) nameSection.style.display = 'none';
+  }
+
+  if (typeof window.refreshFieldMachinerySectionVisibility === 'function') {
+    window.refreshFieldMachinerySectionVisibility();
+  }
+};
+
+window.refreshWorkNameSectionVisibility = () => {
+  const stepUi = !!document.getElementById('work_record_step_header');
+  const onWorkStep = stepUi && window.getWorkRecordStep_() === 'work';
+  if (typeof currentEditRecordId !== 'undefined' && currentEditRecordId) {
+    if (typeof window.refreshWorkRecordTaskPickSections_ === 'function') {
+      window._workRecordCropPickOpen = true;
+      window._workRecordCategoryPickOpen = true;
+      window._workRecordWorkPickOpen = true;
+      window.refreshWorkRecordTaskPickSections_();
+    }
+    return;
+  }
+  if (stepUi && !onWorkStep) {
+    const hint = document.getElementById('work_name_gate_hint');
+    const catGate = document.getElementById('work_category_gate_hint');
+    if (hint) hint.style.display = 'none';
+    if (catGate) catGate.style.display = 'none';
+    return;
+  }
+  if (typeof window.refreshWorkRecordTaskPickSections_ === 'function') {
+    window.refreshWorkRecordTaskPickSections_();
+  }
 };
 
 window._fieldMachineFilter = window._fieldMachineFilter || { kind: 'all', mainCategory: '', typeName: '', number: '' };
@@ -17269,17 +17518,42 @@ window.renderCategoryButtons = (selectedCategory) => {
   const wrapper = document.getElementById('work_category_buttons_wrapper');
   if (!wrapper) return;
 
-  const categories = window.getWorkCategoryOptionsForUI_();
-  const currentCat = selectedCategory || (document.getElementById('rec_work_category') ? document.getElementById('rec_work_category').value : 'すべて') || 'すべて';
+  const p = (typeof loadedPolygons !== 'undefined' && typeof activePolyId !== 'undefined')
+    ? loadedPolygons[activePolyId]
+    : null;
+  const cropKeys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
+    ? window.getSelectedWorkCropFilterKeys()
+    : [];
+  let categories = (cropKeys.length && typeof window.getCategoryOptionsForCropKeys_ === 'function')
+    ? window.getCategoryOptionsForCropKeys_(cropKeys, p)
+    : ((typeof window.getWorkCategoryOptionsForUI_ === 'function')
+      ? window.getWorkCategoryOptionsForUI_({ includeAll: false })
+      : []);
+  // 「すべて」は作物→カテゴリの絞り込みでは出さない
+  categories = (categories || []).filter(c => String(c || '').trim() && String(c).trim() !== 'すべて');
+  let currentCat = String(
+    selectedCategory != null
+      ? selectedCategory
+      : (document.getElementById('rec_work_category') ? document.getElementById('rec_work_category').value : '')
+  ).trim();
+  if (currentCat === 'すべて') currentCat = '';
+  if (currentCat && categories.indexOf(currentCat) < 0
+    && !(typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(currentCat))) {
+    categories = [currentCat].concat(categories);
+  }
 
-  wrapper.innerHTML = categories.map(c => {
-    const isSelected = (c === currentCat);
-    const styles = (typeof window.getWorkMetaChipStyles === 'function')
-      ? window.getWorkMetaChipStyles('category', c, isSelected)
-      : { background: isSelected ? '#2196F3' : '#f4f6f8', color: isSelected ? '#fff' : '#333', border: isSelected ? '1px solid #1976D2' : '1px solid #ccc', fontWeight: isSelected ? 'bold' : 'normal' };
-    const safeCat = String(c).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    return `<button type="button" class="work-category-btn" data-category="${String(c).replace(/"/g, '&quot;')}" onclick="selectWorkCategory('${safeCat}')" style="background:${styles.background}; color:${styles.color}; border:${styles.border}; font-weight:${styles.fontWeight}; padding:8px 14px; border-radius:20px; font-size:13px; cursor:pointer;">${c}</button>`;
-  }).join('');
+  if (!categories.length) {
+    wrapper.innerHTML = '<span style="color:#888; font-size:12px;">この作物に該当するカテゴリがありません</span>';
+  } else {
+    wrapper.innerHTML = categories.map(c => {
+      const isSelected = (c === currentCat);
+      const styles = (typeof window.getWorkMetaChipStyles === 'function')
+        ? window.getWorkMetaChipStyles('category', c, isSelected)
+        : { background: isSelected ? '#2196F3' : '#f4f6f8', color: isSelected ? '#fff' : '#333', border: isSelected ? '1px solid #1976D2' : '1px solid #ccc', fontWeight: isSelected ? 'bold' : 'normal' };
+      const safeCat = String(c).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      return `<button type="button" class="work-category-btn" data-category="${String(c).replace(/"/g, '&quot;')}" onclick="selectWorkCategory('${safeCat}')" style="background:${styles.background}; color:${styles.color}; border:${styles.border}; font-weight:${styles.fontWeight}; padding:8px 14px; border-radius:20px; font-size:13px; cursor:pointer;">${c}</button>`;
+    }).join('');
+  }
 
   const hiddenInput = document.getElementById('rec_work_category');
   if (hiddenInput) hiddenInput.value = currentCat;
@@ -20185,7 +20459,15 @@ window.selectWorkChip = (wName) => {
   if (window._keepWorkNameWithoutCrop && name && name !== window._keepWorkNameWithoutCrop) {
     window._keepWorkNameWithoutCrop = '';
   }
+  if (name) {
+    window._workRecordCropPickOpen = false;
+    window._workRecordCategoryPickOpen = false;
+    window._workRecordWorkPickOpen = false;
+  }
   if (typeof window.renderWorkNameAdminBar === 'function') window.renderWorkNameAdminBar(name);
+  if (typeof window.refreshWorkRecordTaskPickSections_ === 'function') {
+    window.refreshWorkRecordTaskPickSections_();
+  }
   if (typeof window.refreshWorkRecordStepUI_ === 'function') {
     window.refreshWorkRecordStepUI_();
   }
@@ -30293,6 +30575,7 @@ window.ensureMachineItemEditorModal = () => {
                 </div>
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">作業カテゴリ（対応可能な作業）</label>
+                  <div style="font-size:11px; color:#888; margin-bottom:6px; line-height:1.4;">カテゴリを選ぶと、その中の作業名だけ表示されます</div>
                   <div id="mie_work_category_rows" style="background:#fafafa; border:1px solid #ddd; border-radius:6px; padding:8px; margin-bottom:6px;"></div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button type="button" onclick="addMachineItemEditorWorkCategoryRow_('')" style="flex:1; min-width:110px; background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">＋ 作業を追加</button>
@@ -30545,16 +30828,66 @@ window.clearMachineItemEditorPhoto = () => {
   window.renderMachineItemEditorPreview();
 };
 
-window.getMachineItemEditorWorkOptionsHtml_ = (selected) => {
-  const cur = String(selected || '').trim();
-  let html = '<option value="">作業を選択...</option>';
-  const names = (typeof pdlWorkMaster !== 'undefined' && Array.isArray(pdlWorkMaster) ? pdlWorkMaster : [])
-    .map(w => String((w && w.name) || w || '').trim())
-    .filter(Boolean);
+window.getMachineItemEditorCategoryForWorkName_ = (workName) => {
+  const name = String(workName || '').trim();
+  if (!name) return '';
+  const list = (typeof pdlWorkMaster !== 'undefined' && Array.isArray(pdlWorkMaster)) ? pdlWorkMaster : [];
+  const hit = list.find(w => String((w && w.name) || w || '').trim() === name);
+  if (!hit) return '';
+  return (typeof window.getWorkMasterCategoryOrEmpty_ === 'function')
+    ? String(window.getWorkMasterCategoryOrEmpty_(hit) || '').trim()
+    : String((hit && (hit.category || hit.workCategory)) || '').trim();
+};
+
+window.getMachineItemEditorCategoryOptionsHtml_ = (selectedCat) => {
+  const cur = String(selectedCat || '').trim();
+  let html = '<option value="">カテゴリを選択...</option>';
+  const cats = (typeof window.getWorkCategoryOptionsForUI_ === 'function')
+    ? window.getWorkCategoryOptionsForUI_({ includeAll: false })
+    : ((typeof window.getValidWorkCategories_ === 'function') ? window.getValidWorkCategories_() : []);
   const seen = new Set();
-  names.forEach(n => {
-    if (seen.has(n)) return;
+  (cats || []).forEach(c => {
+    const name = String(c || '').trim();
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    const sel = name === cur ? ' selected' : '';
+    html += `<option value="${name.replace(/"/g, '&quot;')}"${sel}>${name.replace(/</g, '&lt;')}</option>`;
+  });
+  if (cur && !seen.has(cur)) {
+    html += `<option value="${cur.replace(/"/g, '&quot;')}" selected>${cur.replace(/</g, '&lt;')}</option>`;
+  }
+  return html;
+};
+
+window.getMachineItemEditorWorkOptionsHtml_ = (selected, categoryFilter) => {
+  const cur = String(selected || '').trim();
+  const catFilter = String(categoryFilter || '').trim();
+  if (!catFilter) {
+    let html = '<option value="">先にカテゴリを選択...</option>';
+    if (cur) {
+      html += `<option value="${cur.replace(/"/g, '&quot;')}" selected>${cur.replace(/</g, '&lt;')}</option>`;
+    }
+    return html;
+  }
+  let html = '<option value="">作業名を選択...</option>';
+  const list = (typeof pdlWorkMaster !== 'undefined' && Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []);
+  const names = [];
+  const seen = new Set();
+  list.forEach(w => {
+    const n = String((w && w.name) || w || '').trim();
+    if (!n || seen.has(n)) return;
+    const wCat = (typeof window.getWorkMasterCategoryOrEmpty_ === 'function')
+      ? String(window.getWorkMasterCategoryOrEmpty_(w) || '').trim()
+      : String((w && (w.category || w.workCategory)) || '').trim();
+    const matched = (typeof window.workCategoryMatches_ === 'function')
+      ? window.workCategoryMatches_(wCat, catFilter)
+      : (wCat === catFilter);
+    if (!matched) return;
     seen.add(n);
+    names.push(n);
+  });
+  names.sort((a, b) => String(a).localeCompare(String(b), 'ja'));
+  names.forEach(n => {
     const sel = n === cur ? ' selected' : '';
     html += `<option value="${n.replace(/"/g, '&quot;')}"${sel}>${n.replace(/</g, '&lt;')}</option>`;
   });
@@ -30564,13 +30897,44 @@ window.getMachineItemEditorWorkOptionsHtml_ = (selected) => {
   return html;
 };
 
+window.onMachineItemEditorWorkCategoryFilterChange_ = (catSelectEl) => {
+  const row = catSelectEl && catSelectEl.closest ? catSelectEl.closest('.mie-work-cat-row') : null;
+  if (!row) return;
+  const workSel = row.querySelector('select.mie-work-cat-select');
+  if (!workSel) return;
+  const cat = String(catSelectEl.value || '').trim();
+  const prevWork = String(workSel.value || '').trim();
+  const keepWork = prevWork && (typeof window.getMachineItemEditorCategoryForWorkName_ === 'function')
+    ? ((typeof window.workCategoryMatches_ === 'function')
+      ? window.workCategoryMatches_(window.getMachineItemEditorCategoryForWorkName_(prevWork), cat)
+      : window.getMachineItemEditorCategoryForWorkName_(prevWork) === cat)
+    : false;
+  const nextWork = keepWork ? prevWork : '';
+  workSel.innerHTML = window.getMachineItemEditorWorkOptionsHtml_(nextWork, cat);
+  workSel.disabled = !cat;
+  if (nextWork) workSel.value = nextWork;
+};
+
 window.addMachineItemEditorWorkCategoryRow_ = (value) => {
   const box = document.getElementById('mie_work_category_rows');
   if (!box) return;
+  const workName = String(value || '').trim();
+  const category = workName
+    ? (window.getMachineItemEditorCategoryForWorkName_(workName) || '')
+    : '';
   const row = document.createElement('div');
   row.className = 'mie-work-cat-row';
-  row.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
-  row.innerHTML = `<select class="form-input mie-work-cat-select" style="flex:1; margin-bottom:0; padding:6px 8px;">${window.getMachineItemEditorWorkOptionsHtml_(value || '')}</select><button type="button" onclick="this.closest('.mie-work-cat-row').remove()" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:6px; padding:6px 9px; font-weight:bold; cursor:pointer; flex-shrink:0;">×</button>`;
+  row.style.cssText = 'display:flex; flex-direction:column; gap:4px; margin-bottom:8px; padding-bottom:8px; border-bottom:1px dashed #e0e0e0;';
+  row.innerHTML = `
+    <div style="display:flex; gap:6px; align-items:center;">
+      <select class="form-input mie-work-cat-category" style="flex:1; margin-bottom:0; padding:6px 8px;" onchange="onMachineItemEditorWorkCategoryFilterChange_(this)" title="カテゴリ">
+        ${window.getMachineItemEditorCategoryOptionsHtml_(category)}
+      </select>
+      <button type="button" onclick="this.closest('.mie-work-cat-row').remove()" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:6px; padding:6px 9px; font-weight:bold; cursor:pointer; flex-shrink:0;" title="この行を削除">×</button>
+    </div>
+    <select class="form-input mie-work-cat-select" style="width:100%; box-sizing:border-box; margin-bottom:0; padding:6px 8px;" ${(category || workName) ? '' : 'disabled'} title="作業名">
+      ${window.getMachineItemEditorWorkOptionsHtml_(workName, category)}
+    </select>`;
   box.appendChild(row);
 };
 
@@ -30615,7 +30979,55 @@ window.collectMachineItemEditorWorkCategories_ = () => {
   return Array.from(new Set(vals)).join(', ');
 };
 
+window.refreshMachineItemEditorWorkCategoryRowOptions_ = (preferWorkName, preferCategory) => {
+  const box = document.getElementById('mie_work_category_rows');
+  if (!box) return;
+  const preferName = String(preferWorkName || '').trim();
+  const preferCat = String(preferCategory || '').trim()
+    || (preferName ? window.getMachineItemEditorCategoryForWorkName_(preferName) : '');
+  let assigned = false;
+  Array.from(box.querySelectorAll('.mie-work-cat-row')).forEach(row => {
+    const catSel = row.querySelector('select.mie-work-cat-category');
+    const workSel = row.querySelector('select.mie-work-cat-select');
+    if (!catSel || !workSel) return;
+    let cat = String(catSel.value || '').trim();
+    let work = String(workSel.value || '').trim();
+    if (!work && !assigned && preferName) {
+      work = preferName;
+      if (preferCat) cat = preferCat;
+      assigned = true;
+    }
+    catSel.innerHTML = window.getMachineItemEditorCategoryOptionsHtml_(cat);
+    if (cat) catSel.value = cat;
+    workSel.innerHTML = window.getMachineItemEditorWorkOptionsHtml_(work, cat);
+    workSel.disabled = !cat;
+    if (work) workSel.value = work;
+  });
+  if (!assigned && preferName) {
+    window.addMachineItemEditorWorkCategoryRow_(preferName);
+  }
+};
+
 window.addWorkMasterFromMachineItemEditor_ = async () => {
+  const cats = (typeof window.getWorkCategoryOptionsForUI_ === 'function')
+    ? window.getWorkCategoryOptionsForUI_({ includeAll: false })
+    : ((typeof window.getValidWorkCategories_ === 'function') ? window.getValidWorkCategories_() : []);
+  let category = '';
+  if (Array.isArray(cats) && cats.length) {
+    const box = document.getElementById('mie_work_category_rows');
+    const focusedCat = box
+      ? Array.from(box.querySelectorAll('select.mie-work-cat-category'))
+        .map(s => String(s.value || '').trim())
+        .find(Boolean)
+      : '';
+    const catHint = focusedCat || cats[0] || '';
+    const rawCat = (typeof customPrompt === 'function')
+      ? await customPrompt(`作業のカテゴリを入力してください（例: ${cats.slice(0, 3).join('、')}）:`, catHint)
+      : prompt(`作業のカテゴリを入力してください（例: ${cats.slice(0, 3).join('、')}）:`, catHint);
+    if (rawCat == null) return;
+    category = String(rawCat).trim();
+  }
+  if (!category) category = '共通';
   const raw = (typeof customPrompt === 'function')
     ? await customPrompt('新しい作業名（作業マスタ）を入力してください（例：耕起、定植、草刈）:', '')
     : prompt('新しい作業名（作業マスタ）を入力してください（例：耕起、定植、草刈）:');
@@ -30625,12 +31037,12 @@ window.addWorkMasterFromMachineItemEditor_ = async () => {
   if (typeof pdlWorkMaster === 'undefined' || !Array.isArray(pdlWorkMaster)) window.pdlWorkMaster = [];
   const exists = pdlWorkMaster.some(w => String((w && w.name) || w || '').trim() === name);
   if (!exists) {
-    pdlWorkMaster.push({ name: name, category: '共通' });
+    pdlWorkMaster.push({ name: name, category: category });
     try {
       const updated = await callGAS('manageMaster', {
         masterType: 'work',
         manageAction: 'add',
-        value: { name: name, category: '共通' },
+        value: { name: name, category: category },
         userName: (typeof currentUser !== 'undefined' ? currentUser : '') || '管理者'
       });
       if (Array.isArray(updated)) {
@@ -30639,23 +31051,7 @@ window.addWorkMasterFromMachineItemEditor_ = async () => {
       }
     } catch (e) { }
   }
-  const box = document.getElementById('mie_work_category_rows');
-  if (!box) return;
-  const selects = Array.from(box.querySelectorAll('select.mie-work-cat-select'));
-  let assigned = false;
-  selects.forEach(sel => {
-    const cur = String(sel.value || '').trim();
-    let nextVal = cur;
-    if (!cur && !assigned) {
-      nextVal = name;
-      assigned = true;
-    }
-    sel.innerHTML = window.getMachineItemEditorWorkOptionsHtml_(nextVal);
-    if (nextVal) sel.value = nextVal;
-  });
-  if (!assigned && !selects.some(s => String(s.value || '').trim() === name)) {
-    window.addMachineItemEditorWorkCategoryRow_(name);
-  }
+  window.refreshMachineItemEditorWorkCategoryRowOptions_(name, category);
   if (typeof window.showRecordSyncToast === 'function') {
     window.showRecordSyncToast(`✅ 作業マスタ「${name}」を追加しました`, 'ok');
   }
@@ -31371,9 +31767,64 @@ window.syncMachineEditorMaintSectionUi_ = () => {
   if (show) window.refreshMachineItemEditorMaintLists_();
 };
 
-window.closeMachineItemEditorModal = () => {
+window.captureMachineItemEditorSnapshot_ = () => {
+  const st = window._machineItemEditorState || {};
+  const kind = st.kind === 'vehicle' ? 'vehicle' : 'machine';
+  const fields = (typeof window.readMachineItemEditorFormFields_ === 'function')
+    ? window.readMachineItemEditorFormFields_(kind)
+    : {};
+  const photoSig = Array.isArray(st.photoItems)
+    ? st.photoItems.map(p => [
+      String((p && p.url) || ''),
+      (p && p.base64) ? '1' : '0',
+      (p && p.isMain) ? '1' : '0'
+    ].join(':')).join('|')
+    : '';
+  const pendingSig = Array.isArray(st.pending)
+    ? st.pending.map(p => String((p && (p.displayLabel || p.name || p.plateNumber || p.id)) || '')).join('|')
+    : '';
+  return JSON.stringify({
+    kind: kind,
+    mode: st.mode || 'add',
+    itemId: String(st.itemId || ''),
+    fields: fields,
+    pendingLen: Array.isArray(st.pending) ? st.pending.length : 0,
+    pendingSig: pendingSig,
+    photoSig: photoSig,
+    photoBase64: st.photoBase64 ? '1' : '',
+    clearPhoto: !!st.clearPhoto,
+    symptoms: String(st.symptoms || ''),
+    maintenanceContents: String(st.maintenanceContents || ''),
+    parts: String(st.parts || '')
+  });
+};
+
+window.hasMachineItemEditorUnsavedInput_ = () => {
+  const baseline = window._machineItemEditorBaseline;
+  if (baseline == null || baseline === '') return false;
+  try {
+    return window.captureMachineItemEditorSnapshot_() !== baseline;
+  } catch (e) {
+    return false;
+  }
+};
+
+window.closeMachineItemEditorModal = async (opts) => {
+  opts = (opts && typeof opts === 'object') ? opts : {};
+  const force = !!opts.force;
+  if (!force
+    && typeof window.hasMachineItemEditorUnsavedInput_ === 'function'
+    && window.hasMachineItemEditorUnsavedInput_()) {
+    const msg = '入力途中の内容があります。\n画面を移動しますか？';
+    const ok = (typeof customConfirm === 'function')
+      ? await customConfirm(msg)
+      : window.confirm(msg);
+    if (!ok) return false;
+  }
   const modal = document.getElementById('machineItemEditorModal');
   if (modal) modal.style.display = 'none';
+  window._machineItemEditorBaseline = null;
+  return true;
 };
 
 window.syncMachineEditorAddModeUi = () => {
@@ -31568,6 +32019,11 @@ window.openMachineItemEditorModal = (opts) => {
   window.syncMachineEditorAddModeUi();
   if (typeof window.syncMachineEditorMaintSectionUi_ === 'function') {
     window.syncMachineEditorMaintSectionUi_();
+  }
+  if (typeof window.captureMachineItemEditorSnapshot_ === 'function') {
+    window._machineItemEditorBaseline = window.captureMachineItemEditorSnapshot_();
+  } else {
+    window._machineItemEditorBaseline = null;
   }
   const modal = document.getElementById('machineItemEditorModal');
   if (modal) modal.style.display = 'flex';
@@ -31910,7 +32366,7 @@ window.saveMachineItemEditorModal = async () => {
         try { localStorage.removeItem('pMapAdminInitData'); } catch (eAdminCache) { }
       } catch (e) { }
       window.setMachineItemEditorLoading_(false);
-      window.closeMachineItemEditorModal();
+      window.closeMachineItemEditorModal({ force: true });
       window.applySavedMachineItemsToWorkForm_([result]);
       if (typeof customAlert === 'function') customAlert('✅ 更新しました');
       if (typeof st.afterSave === 'function') st.afterSave(result.rec, result.optionId || result.id);
@@ -31949,7 +32405,7 @@ window.saveMachineItemEditorModal = async () => {
       try { localStorage.removeItem('pMapAdminInitData'); } catch (eAdminCache) { }
     } catch (e) { }
     window.setMachineItemEditorLoading_(false);
-    window.closeMachineItemEditorModal();
+    window.closeMachineItemEditorModal({ force: true });
     window.applySavedMachineItemsToWorkForm_(results);
     if (typeof customAlert === 'function') customAlert('✅ ' + results.length + '件を登録しました');
     results.forEach(r => {
@@ -32016,7 +32472,7 @@ window.deleteMachineItemEditorModal = async () => {
     if (typeof window.setMachineItemEditorLoading_ === 'function') {
       window.setMachineItemEditorLoading_(false);
     }
-    window.closeMachineItemEditorModal();
+    window.closeMachineItemEditorModal({ force: true });
     if (window._fuelPickerEditCtx && typeof window.refreshFuelPickerAfterMasterChange_ === 'function') {
       const ctx = window._fuelPickerEditCtx;
       window._fuelPickerEditCtx = null;
@@ -33843,11 +34299,6 @@ window.validateWorkRecordStep_ = (step) => {
     return true;
   }
   if (step === 'work' || step === 'category' || step === 'crop') {
-    const cat = String(document.getElementById('rec_work_category')?.value || '').trim();
-    if (!cat) {
-      if (typeof customAlert === 'function') customAlert('カテゴリを選んでください。');
-      return false;
-    }
     const keys = (typeof window.getSelectedWorkCropFilterKeys === 'function')
       ? window.getSelectedWorkCropFilterKeys()
       : [];
@@ -33855,6 +34306,11 @@ window.validateWorkRecordStep_ = (step) => {
     const named = String(document.getElementById('rec_work_name')?.value || '').trim();
     if (!keys.length && !pending && !named) {
       if (typeof customAlert === 'function') customAlert('作物を1つ以上選んでください。');
+      return false;
+    }
+    const cat = String(document.getElementById('rec_work_category')?.value || '').trim();
+    if (!cat || cat === 'すべて') {
+      if (typeof customAlert === 'function') customAlert('カテゴリを選んでください。');
       return false;
     }
     if (!named) {
@@ -33949,6 +34405,9 @@ window.renderRecordForm = () => {
   if (typeof closePersonalSchedule === 'function') closePersonalSchedule();
   window.selectedWorkCrops = [];
   window.selectedWorkCropFilterKeys = [];
+  window._workRecordCropPickOpen = true;
+  window._workRecordCategoryPickOpen = false;
+  window._workRecordWorkPickOpen = false;
   window.recordExtraDetailWorks = [];
   window.recordConcurrentWorks = [];
   if (typeof window.clearRecordMetaWorkEntries_ === 'function') {
@@ -34308,8 +34767,6 @@ window.renderRecordForm = () => {
             </div>
           `;
 
-    const defaultWorkCat = 'すべて';
-
     html = `
                   <div id="work_record_step_header" style="margin-bottom:4px;"></div>
                   <div id="work_record_step_summary" style="display:none; margin-bottom:10px;"></div>
@@ -34329,28 +34786,46 @@ window.renderRecordForm = () => {
                   <div id="work_record_step_work" class="work-rec-step-panel" style="display:none;">
                   <div id="next_work_prediction_section" style="display:none; background:linear-gradient(135deg, #e8f5e9 0%, #e3f2fd 100%); border:1px solid #a5d6a7; border-radius:10px; padding:12px; margin-bottom:12px; box-shadow:0 2px 6px rgba(46,125,50,0.08);"></div>
                   <div class="rec-zone rec-zone-task-bundle" style="background:#fff; border:2px solid #FFCC80; border-radius:12px; padding:0; margin-bottom:0; overflow:hidden;">
-                  <div style="background:#FFF8E1; padding:10px 12px; font-size:13px; font-weight:bold; color:#E65100; border-bottom:1px solid #FFE082;">📁🌱🚜 カテゴリ・作物・作業名</div>
-                  <div class="rec-zone rec-zone-category" style="background:#E8EAF6; border:none; border-bottom:1px solid #C5CAE9; border-radius:0; padding:12px; margin-bottom:0;">
-                  <label class="form-label" style="margin-top:0; color:#3949AB;">📁 カテゴリ</label>
-                  <div id="work_category_admin_bar" style="display:none; flex-wrap:wrap; gap:6px; margin:0 0 8px;"></div>
-                  <input type="hidden" id="rec_work_category" value="${defaultWorkCat}">
-                  <div id="work_category_buttons_wrapper" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:0;"></div>
-                  <div id="meta_target_under_category" style="display:none; margin-top:10px; background:#F3E5F5; border:1px solid #CE93D8; border-radius:10px; padding:12px;"></div>
-                  </div>
+                  <div style="background:#FFF8E1; padding:10px 12px; font-size:13px; font-weight:bold; color:#E65100; border-bottom:1px solid #FFE082;">🌱📁🚜 作物 → カテゴリ → 作業名</div>
                   <div class="rec-zone rec-zone-crop" style="background:#E8F5E9; border:none; border-bottom:1px solid #C8E6C9; border-radius:0; padding:12px; margin-bottom:0;">
-                  <label class="form-label" style="margin-top:0; color:#2E7D32; display:flex; align-items:center; gap:4px;">🌱 作物 ${window.buildRecHelpBtn_('popover-crop-help',
+                  <div id="work_crop_collapsed" style="display:none;"></div>
+                  <div id="work_crop_pick_open">
+                  <label class="form-label" style="margin-top:0; color:#2E7D32; display:flex; align-items:center; gap:4px;">① 🌱 作物 <span style="color:#c62828; font-size:11px;">必須</span> ${window.buildRecHelpBtn_('popover-crop-help',
       '・複数選択できます（1つの作業に複数作物を登録可）<br>'
       + '・詳細作業は作物ごとに分かれます<br>'
-      + '・「共通」は作物に依存しない作業向けです',
+      + '・「共通」は作物に依存しない作業向けです<br>'
+      + '・作物を選ぶと、カテゴリ → 作業名の順で絞り込めます',
       { heading: '作物の選び方', bg: '#2E7D32', title: '作物のヘルプ' })}</label>
                   <div id="work_crop_admin_bar" style="display:none; flex-wrap:wrap; gap:6px; margin:0 0 8px;"></div>
                   <input type="hidden" id="rec_work_crop_filter" value="">
                   <div id="work_crop_buttons_wrapper" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:0;"></div>
+                  <div id="work_crop_close_row" style="display:none; justify-content:flex-end; margin-top:8px;">
+                    <button type="button" onclick="collapseWorkRecordCropPick_()" style="box-sizing:border-box; padding:8px 12px; border-radius:10px; font-size:12px; font-weight:bold; cursor:pointer; border:1px solid #A5D6A7; background:#fff; color:#2E7D32;">閉じる</button>
                   </div>
-                  <div id="work_name_gate_hint" style="display:none; background:#FAFAFA; border:none; border-bottom:1px dashed #BDBDBD; border-radius:0; padding:14px 12px; margin-bottom:0; color:#757575; font-size:13px; text-align:center; font-weight:bold;">作物を選ぶと、作業名が表示されます</div>
-                  <div id="work_name_section" style="display:block;">
+                  </div>
+                  </div>
+                  <div id="work_category_gate_hint" style="display:none; background:#EEF2FF; border:none; border-bottom:1px dashed #C5CAE9; border-radius:0; padding:14px 12px; margin-bottom:0; color:#5C6BC0; font-size:13px; text-align:center; font-weight:bold;">作物を選ぶと、カテゴリが表示されます</div>
+                  <div id="work_category_section" style="display:none;">
+                  <div class="rec-zone rec-zone-category" style="background:#E8EAF6; border:none; border-bottom:1px solid #C5CAE9; border-radius:0; padding:12px; margin-bottom:0;">
+                  <div id="work_category_collapsed" style="display:none;"></div>
+                  <div id="work_category_pick_open">
+                  <label class="form-label" style="margin-top:0; color:#3949AB;">② 📁 カテゴリ</label>
+                  <div id="work_category_admin_bar" style="display:none; flex-wrap:wrap; gap:6px; margin:0 0 8px;"></div>
+                  <input type="hidden" id="rec_work_category" value="">
+                  <div id="work_category_buttons_wrapper" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:0;"></div>
+                  <div id="meta_target_under_category" style="display:none; margin-top:10px; background:#F3E5F5; border:1px solid #CE93D8; border-radius:10px; padding:12px;"></div>
+                  <div id="work_category_close_row" style="display:none; justify-content:flex-end; margin-top:8px;">
+                    <button type="button" onclick="collapseWorkRecordCategoryPick_()" style="box-sizing:border-box; padding:8px 12px; border-radius:10px; font-size:12px; font-weight:bold; cursor:pointer; border:1px solid #9FA8DA; background:#fff; color:#3949AB;">閉じる</button>
+                  </div>
+                  </div>
+                  </div>
+                  </div>
+                  <div id="work_name_gate_hint" style="display:none; background:#FAFAFA; border:none; border-bottom:1px dashed #BDBDBD; border-radius:0; padding:14px 12px; margin-bottom:0; color:#757575; font-size:13px; text-align:center; font-weight:bold;">カテゴリを選ぶと、作業名が表示されます</div>
+                  <div id="work_name_section" style="display:none;">
                   <div class="rec-zone rec-zone-workname" style="background:#FFF3E0; border:none; border-radius:0; padding:12px; margin-bottom:0;">
-                  <label class="form-label" style="margin-top:0; color:#E65100;">🚜 作業名</label>
+                  <div id="work_name_collapsed" style="display:none;"></div>
+                  <div id="work_name_pick_open">
+                  <label class="form-label" style="margin-top:0; color:#E65100;">③ 🚜 作業名</label>
                   <div id="work_name_admin_bar" style="display:none; flex-wrap:wrap; gap:6px; margin:0 0 8px;"></div>
                   <input type="hidden" id="rec_work_name" value="">
                   <input type="search" id="rec_work_search_q" placeholder="作業名で検索（誤字も候補表示）…" oninput="if(typeof filterWorkRecordSearch_==='function')filterWorkRecordSearch_()" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #FFCC80; border-radius:8px; font-size:13px; margin-bottom:8px;">
@@ -34359,6 +34834,10 @@ window.renderRecordForm = () => {
                     ${allChipsHTML}
                   </div>
                   <div id="work_maybe_chips_container" style="display:none;"></div>
+                  <div id="work_name_close_row" style="display:none; justify-content:flex-end; margin-top:8px;">
+                    <button type="button" onclick="collapseWorkRecordWorkPick_()" style="box-sizing:border-box; padding:8px 12px; border-radius:10px; font-size:12px; font-weight:bold; cursor:pointer; border:1px solid #FFCC80; background:#fff; color:#E65100;">閉じる</button>
+                  </div>
+                  </div>
                   </div>
                   </div>
                   <div id="work_registered_work_section" style="display:none; padding:0 12px 12px; background:#fff;"></div>
@@ -34579,35 +35058,32 @@ window.renderRecordForm = () => {
     const pendingNext = (!isEdit && typeof window.getPendingNextWorkNameOnly_ === 'function')
       ? window.getPendingNextWorkNameOnly_()
       : null;
+    window._workRecordCropPickOpen = true;
+    window._workRecordCategoryPickOpen = false;
+    window._workRecordWorkPickOpen = false;
     if (!isEdit) {
-      const catInit = document.getElementById('rec_work_category')?.value || 'すべて';
-      if (typeof window.renderCategoryButtons === 'function') window.renderCategoryButtons(catInit);
-      const cat = document.getElementById('rec_work_category')?.value || catInit;
-      if (!pendingNext) {
-        const defaultCrop = (typeof window.getDefaultWorkCropKey === 'function')
-          ? window.getDefaultWorkCropKey(cat, p)
-          : '';
-        if (defaultCrop && typeof window.selectWorkCropFilter === 'function') {
-          window.selectWorkCropFilter(defaultCrop);
-        } else if (typeof window.renderCropFilterButtons === 'function') {
-          window.renderCropFilterButtons('');
-          if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions(cat, '');
-        }
-      } else if (typeof window.renderCropFilterButtons === 'function') {
+      // 作物→カテゴリ→作業名: 最初は作物だけ開く
+      if (typeof window.renderCropFilterButtons === 'function') {
         window.renderCropFilterButtons('');
-        if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions(cat, '');
       }
+      const catInput = document.getElementById('rec_work_category');
+      if (catInput) catInput.value = '';
+      if (typeof window.renderCategoryButtons === 'function') window.renderCategoryButtons('');
+      if (typeof window.renderWorkOptions === 'function') window.renderWorkOptions('すべて', '');
     } else {
-      const cat = document.getElementById('rec_work_category')?.value || 'すべて';
-      if (typeof window.renderCategoryButtons === 'function') window.renderCategoryButtons(cat);
       const cropFilterVal = document.getElementById('rec_work_crop_filter')?.value || '';
       const cropKeys = cropFilterVal ? cropFilterVal.split(',').map(s => s.trim()).filter(Boolean) : [];
       if (typeof window.renderCropFilterButtons === 'function') {
         window.renderCropFilterButtons(cropKeys);
       }
+      const cat = document.getElementById('rec_work_category')?.value || '';
+      if (typeof window.renderCategoryButtons === 'function') window.renderCategoryButtons(cat);
+      window._workRecordCropPickOpen = true;
+      window._workRecordCategoryPickOpen = true;
+      window._workRecordWorkPickOpen = true;
     }
     if (typeof window.renderCategoryAdminBar === 'function') {
-      window.renderCategoryAdminBar(document.getElementById('rec_work_category')?.value || 'すべて');
+      window.renderCategoryAdminBar(document.getElementById('rec_work_category')?.value || '');
     }
     if (typeof window.renderCropAdminBar === 'function') {
       window.renderCropAdminBar(document.getElementById('rec_work_crop_filter')?.value || '');
