@@ -12554,6 +12554,41 @@ window.confirmViewpointPick_ = () => {
     if (window._vpDraft.nameAuto && !nearFieldName) vpFillAddressName_(lat, lng);
 };
 
+/** 全体引き中の空き地タップから新規登録フォームを開く */
+window.beginViewpointRegisterAt_ = (lat, lng, zoom) => {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!isFinite(nLat) || !isFinite(nLng)) return;
+    if (window.ViewpointPicker && typeof window.ViewpointPicker.close === 'function') {
+        try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+    }
+    vpExitMapModes_();
+    const lat7 = Number(nLat.toFixed(7));
+    const lng7 = Number(nLng.toFixed(7));
+    const nearFieldName = vpFindNearestVisibleFieldName_(lat7, lng7);
+    const defaultZoom = isFinite(Number(zoom)) ? Number(zoom) : 16;
+    window._vpDraft = {
+        id: '',
+        location: vpUserLoc_() || '',
+        name: nearFieldName || '',
+        lat: lat7,
+        lng: lng7,
+        zoom: defaultZoom || 16,
+        nameAuto: true
+    };
+    if (typeof map !== 'undefined' && map && typeof map.setCenter === 'function') {
+        try {
+            map.setCenter({ lat: lat7, lng: lng7 });
+            map.setZoom(defaultZoom || 16);
+        } catch (e) { }
+    }
+    window.openViewpointFormModal_();
+    if (window._vpDraft && !window._vpDraft.locationManual && typeof window.vpEnsureAccountLocationLoaded_ === 'function') {
+        try { window.vpEnsureAccountLocationLoaded_(); } catch (e) { }
+    }
+    if (window._vpDraft.nameAuto && !nearFieldName) vpFillAddressName_(lat7, lng7);
+};
+
 function vpFillAddressName_(lat, lng) {
     const draft = window._vpDraft;
     if (!draft) return;
@@ -13018,29 +13053,25 @@ window.cycleNextViewpoint = function () {
         }
     }
 
-    if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle) {
+    if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle && !window._vpFetchTriedForCycle) {
         window._vpFetchingForCycle = true;
+        window._vpFetchTriedForCycle = true;
         callGAS('getViewpoints', {}, 1, { timeoutMs: 15000 }).then(res => {
             window._vpFetchingForCycle = false;
-            if (res && res.success && Array.isArray(res.viewpoints) && res.viewpoints.length) {
+            if (res && res.success && Array.isArray(res.viewpoints)) {
                 window.pdlViewpoints = res.viewpoints;
-                window.cycleNextViewpoint();
-            } else if (typeof customAlert === 'function') {
-                customAlert('視野地点がまだ登録されていません。\n「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
             }
+            window.cycleNextViewpoint();
         }).catch(() => {
             window._vpFetchingForCycle = false;
-            if (typeof customAlert === 'function') customAlert('視野地点の取得に失敗しました');
+            // 未取得でも空き地タップ登録は可能
+            window.cycleNextViewpoint();
         });
         return;
     }
+    window._vpFetchTriedForCycle = false;
 
-    if (!allVps || !allVps.length) {
-        if (typeof customAlert === 'function') {
-            customAlert('視野地点がまだ登録されていません。\n「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
-        }
-        return;
-    }
+    allVps = window.pdlViewpoints || allVps || [];
 
     let targetVps = [];
     if (trimmedUserLoc) {
@@ -13065,10 +13096,14 @@ window.cycleNextViewpoint = function () {
         targetVps = allVps;
     }
 
-    if (!targetVps.length) return;
-
     if (window.ViewpointPicker && typeof window.ViewpointPicker.open === 'function') {
         window.ViewpointPicker.open(map, targetVps, {
+            allowEmptyTap: true,
+            onEmptyTap: function (lat, lng) {
+                if (typeof window.beginViewpointRegisterAt_ === 'function') {
+                    window.beginViewpointRegisterAt_(lat, lng, 16);
+                }
+            },
             onSelect: function (picked, idx, validList) {
                 window._currentViewpointIndex = idx;
                 if (typeof window.showViewpointToast === 'function') {
@@ -13076,6 +13111,13 @@ window.cycleNextViewpoint = function () {
                 }
             }
         });
+        return;
+    }
+
+    if (!targetVps.length) {
+        if (typeof customAlert === 'function') {
+            customAlert('視野地点がまだ登録されていません。\n「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
+        }
         return;
     }
 

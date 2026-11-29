@@ -10562,6 +10562,260 @@ window.showViewpointToast = function (name, curIdx, totalCount, locName) {
   }, 2500);
 };
 
+function schedEscVpHtml_(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function schedCollectViewpointLocations_() {
+  const set = new Set();
+  const push = (v) => {
+    const s = String(v || '').trim();
+    if (s) set.add(s);
+  };
+  push(localStorage.getItem('passionMapUserLocation'));
+  (window.pdlViewpoints || []).forEach((v) => push(v && v.location));
+  try {
+    const cacheKeys = ['passionMapInitData', 'pMapAdminInitData'];
+    cacheKeys.forEach((key) => {
+      const c = JSON.parse(localStorage.getItem(key) || '{}');
+      const locs = c && c.pdl && c.pdl.locations;
+      if (Array.isArray(locs)) locs.forEach(push);
+      const details = c && c.pdl && c.pdl.locationDetails;
+      if (Array.isArray(details)) details.forEach((d) => push(d && (d.name || d.location)));
+    });
+  } catch (e) { }
+  if (typeof loadedPolygons === 'object' && loadedPolygons) {
+    Object.keys(loadedPolygons).forEach((id) => {
+      const p = loadedPolygons[id];
+      if (p) push(p.location);
+    });
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
+}
+
+function schedFindNearestFieldName_(lat, lng) {
+  try {
+    if (typeof loadedPolygons !== 'object' || !loadedPolygons) return '';
+    let best = '';
+    let bestDist = Infinity;
+    const cosLat = Math.cos((Number(lat) || 0) * Math.PI / 180);
+    Object.keys(loadedPolygons).forEach((id) => {
+      const p = loadedPolygons[id];
+      if (!p || p.isMarker || !p.name) return;
+      let cLat = null;
+      let cLng = null;
+      if (Array.isArray(p.coords) && p.coords.length) {
+        let sumLat = 0;
+        let sumLng = 0;
+        let n = 0;
+        p.coords.forEach((pt) => {
+          const la = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat);
+          const ln = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng);
+          if (!isFinite(la) || !isFinite(ln)) return;
+          sumLat += la;
+          sumLng += ln;
+          n += 1;
+        });
+        if (n > 0) {
+          cLat = sumLat / n;
+          cLng = sumLng / n;
+        }
+      } else if (p.lat != null && p.lng != null) {
+        cLat = Number(p.lat);
+        cLng = Number(p.lng);
+      }
+      if (!isFinite(cLat) || !isFinite(cLng)) return;
+      const d = (cLat - lat) * (cLat - lat) + ((cLng - lng) * cosLat) * ((cLng - lng) * cosLat);
+      if (d < bestDist) {
+        bestDist = d;
+        best = String(p.name);
+      }
+    });
+    if (!best || bestDist > 0.0004) return '';
+    return best.endsWith('周辺') ? best : (best + '周辺');
+  } catch (e) {
+    return '';
+  }
+}
+
+function schedFillViewpointAddressName_(lat, lng) {
+  const draft = window._schedVpDraft;
+  if (!draft) return;
+  const nameEl = document.getElementById('schedVpInputName');
+  if (nameEl) nameEl.placeholder = '📍 周辺の地点名を取得中...';
+  try {
+    new google.maps.Geocoder().geocode({ location: { lat: lat, lng: lng } }, (results, status) => {
+      const cur = window._schedVpDraft;
+      if (!cur || cur.lat !== lat || cur.lng !== lng) return;
+      const el = document.getElementById('schedVpInputName');
+      if (status === 'OK' && results && results.length) {
+        const r = results.find(x => !(x.types || []).includes('plus_code')) || results[0];
+        let addr = String(r.formatted_address || '')
+          .replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '').trim();
+        if (addr && !addr.endsWith('周辺')) addr += '周辺';
+        if (el && (!el.value || el.dataset.auto === '1')) {
+          el.value = addr;
+          el.dataset.auto = '1';
+          cur.name = addr;
+          cur.nameAuto = true;
+        }
+      }
+      if (el) el.placeholder = '地点名を入力';
+    });
+  } catch (e) {
+    if (nameEl) nameEl.placeholder = '地点名を入力';
+  }
+}
+
+window.closeScheduleViewpointRegisterModal_ = function () {
+  const modal = document.getElementById('schedViewpointRegisterModal');
+  if (modal) modal.style.display = 'none';
+  window._schedVpDraft = null;
+};
+
+window.openScheduleViewpointRegisterModal_ = function () {
+  const d = window._schedVpDraft;
+  if (!d) return;
+  let modal = document.getElementById('schedViewpointRegisterModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'schedViewpointRegisterModal';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:9998; justify-content:center; align-items:center;';
+    modal.innerHTML = `
+      <div style="background:#f5f7fa; width:94%; max-width:520px; max-height:90vh; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 8px 32px rgba(0,0,0,0.35);">
+        <div style="background:#fff; padding:12px 16px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+          <h3 style="margin:0; color:#5E35B1; font-size:17px;">🔭 視野地点の登録</h3>
+          <button type="button" onclick="window.closeScheduleViewpointRegisterModal_()"
+            style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる ×</button>
+        </div>
+        <div id="schedViewpointRegisterBody" style="flex:1; min-height:0; overflow-y:auto; padding:16px; box-sizing:border-box;"></div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+  const body = document.getElementById('schedViewpointRegisterBody');
+  if (!body) return;
+  const locs = schedCollectViewpointLocations_();
+  const userLoc = String(localStorage.getItem('passionMapUserLocation') || '').trim();
+  if (userLoc && !d.location) d.location = userLoc;
+  if (d.location && !locs.includes(d.location)) locs.unshift(d.location);
+  body.innerHTML = `
+    <div style="background:#fff; border-radius:10px; padding:16px; border:1px solid #e0e0e0; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
+      <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">所属拠点</label>
+      <select id="schedVpInputLocation"
+        style="width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:15px; box-sizing:border-box; margin-bottom:14px;">
+        <option value="">(拠点なし / 全社共通)</option>
+        ${locs.map((l) => `<option value="${schedEscVpHtml_(l)}" ${l === d.location ? 'selected' : ''}>${schedEscVpHtml_(l)}</option>`).join('')}
+      </select>
+      <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">地点名 <span style="color:red;">*</span></label>
+      <input type="text" id="schedVpInputName" value="${schedEscVpHtml_(d.name || '')}" data-auto="${d.nameAuto ? '1' : '0'}"
+        placeholder="地点名を入力" oninput="this.dataset.auto='0'"
+        style="width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:15px; box-sizing:border-box; margin-bottom:14px;">
+      <div style="font-size:12px; color:#666; margin-bottom:16px;">ズーム初期値: <b>${Number(d.zoom) || 16}</b>（登録後、ピンから拡大できます）</div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" onclick="window.closeScheduleViewpointRegisterModal_()"
+          style="flex:1; background:#f5f5f5; color:#555; border:1px solid #ccc; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:bold; cursor:pointer;">キャンセル</button>
+        <button type="button" id="btnSchedSaveVp" onclick="window.saveScheduleViewpointForm_()"
+          style="flex:2; background:#5E35B1; color:#fff; border:none; border-radius:8px; padding:10px 16px; font-size:15px; font-weight:bold; cursor:pointer;">＋ 登録する</button>
+      </div>
+    </div>`;
+  modal.style.display = 'flex';
+};
+
+window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom) {
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!isFinite(nLat) || !isFinite(nLng)) return;
+  if (window.ViewpointPicker && typeof window.ViewpointPicker.close === 'function') {
+    try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+  }
+  const lat7 = Number(nLat.toFixed(7));
+  const lng7 = Number(nLng.toFixed(7));
+  const nearName = schedFindNearestFieldName_(lat7, lng7);
+  const defaultZoom = isFinite(Number(zoom)) ? Number(zoom) : 16;
+  window._schedVpDraft = {
+    location: String(localStorage.getItem('passionMapUserLocation') || '').trim(),
+    name: nearName || '',
+    lat: lat7,
+    lng: lng7,
+    zoom: defaultZoom || 16,
+    nameAuto: true
+  };
+  if (typeof map !== 'undefined' && map && typeof map.setCenter === 'function') {
+    try {
+      map.setCenter({ lat: lat7, lng: lng7 });
+      map.setZoom(defaultZoom || 16);
+    } catch (e) { }
+  }
+  window.openScheduleViewpointRegisterModal_();
+  if (window._schedVpDraft.nameAuto && !nearName) schedFillViewpointAddressName_(lat7, lng7);
+};
+
+window.saveScheduleViewpointForm_ = async function () {
+  const d = window._schedVpDraft;
+  const btn = document.getElementById('btnSchedSaveVp');
+  if (!d) return;
+  const locEl = document.getElementById('schedVpInputLocation');
+  const nameEl = document.getElementById('schedVpInputName');
+  if (locEl) d.location = String(locEl.value || '').trim();
+  if (nameEl) {
+    d.name = String(nameEl.value || '').trim();
+    d.nameAuto = nameEl.dataset.auto === '1';
+  }
+  if (!d.name) {
+    if (typeof customAlert === 'function') customAlert('地点名を入力してください');
+    return;
+  }
+  if (typeof callGAS !== 'function') {
+    if (typeof customAlert === 'function') customAlert('保存機能が利用できません');
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+  const payload = {
+    id: '',
+    location: d.location || '',
+    name: d.name,
+    lat: Number(d.lat),
+    lng: Number(d.lng),
+    zoom: Number(d.zoom) || 16
+  };
+  const userName = (typeof currentUser !== 'undefined' && currentUser)
+    ? currentUser
+    : (localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || '');
+  try {
+    const res = await callGAS('saveViewpoint', { viewpoint: payload, userName: userName }, 2, { timeoutMs: 30000 });
+    if (res && res.success && res.viewpoint) {
+      const saved = res.viewpoint;
+      if (!Array.isArray(window.pdlViewpoints)) window.pdlViewpoints = [];
+      const idx = window.pdlViewpoints.findIndex(v => v && v.id === saved.id);
+      if (idx >= 0) window.pdlViewpoints[idx] = saved;
+      else window.pdlViewpoints.push(saved);
+      try { localStorage.setItem('passionMapViewpointsCache', JSON.stringify(window.pdlViewpoints)); } catch (e) { }
+      try {
+        const cache = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
+        if (!cache.pdl || typeof cache.pdl !== 'object') cache.pdl = {};
+        cache.pdl.viewpoints = window.pdlViewpoints;
+        localStorage.setItem('passionMapInitData', JSON.stringify(cache));
+      } catch (e) { }
+      window.closeScheduleViewpointRegisterModal_();
+      if (typeof customAlert === 'function') customAlert('視野地点「' + saved.name + '」を保存しました');
+      if (typeof window.showViewpointToast === 'function') {
+        window.showViewpointToast(saved.name, window.pdlViewpoints.length, window.pdlViewpoints.length, saved.location);
+      }
+    } else {
+      if (typeof customAlert === 'function') customAlert('保存に失敗しました: ' + ((res && res.message) || '応答エラー'));
+      if (btn) { btn.disabled = false; btn.textContent = '＋ 登録する'; }
+    }
+  } catch (err) {
+    if (typeof customAlert === 'function') customAlert('通信エラーが発生しました: ' + (err && err.message ? err.message : err));
+    if (btn) { btn.disabled = false; btn.textContent = '＋ 登録する'; }
+  }
+};
+
 window.cycleNextViewpoint = function () {
   if (typeof map === 'undefined' || !map || typeof map.setCenter !== 'function') {
     if (typeof customAlert === 'function') customAlert('地図が準備できていません');
@@ -10618,34 +10872,29 @@ window.cycleNextViewpoint = function () {
     }
   }
 
-  if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle) {
+  if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle && !window._vpFetchTriedForCycle) {
     window._vpFetchingForCycle = true;
+    window._vpFetchTriedForCycle = true;
     const btn = document.getElementById('btnToggleViewpoint');
     if (btn) btn.disabled = true;
     callGAS('getViewpoints', {}, 1, { timeoutMs: 15000 }).then(res => {
       window._vpFetchingForCycle = false;
       if (btn) btn.disabled = false;
-      if (res && res.success && Array.isArray(res.viewpoints) && res.viewpoints.length) {
+      if (res && res.success && Array.isArray(res.viewpoints)) {
         window.pdlViewpoints = res.viewpoints;
         try { localStorage.setItem('passionMapViewpointsCache', JSON.stringify(res.viewpoints)); } catch (e) { }
-        window.cycleNextViewpoint();
-      } else if (typeof customAlert === 'function') {
-        customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
       }
+      window.cycleNextViewpoint();
     }).catch(() => {
       window._vpFetchingForCycle = false;
       if (btn) btn.disabled = false;
-      if (typeof customAlert === 'function') customAlert('視野地点の取得に失敗しました');
+      window.cycleNextViewpoint();
     });
     return;
   }
+  window._vpFetchTriedForCycle = false;
 
-  if (!allVps || !allVps.length) {
-    if (typeof customAlert === 'function') {
-      customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
-    }
-    return;
-  }
+  allVps = window.pdlViewpoints || allVps || [];
 
   let targetVps = [];
   if (trimmedUserLoc) {
@@ -10667,20 +10916,17 @@ window.cycleNextViewpoint = function () {
   }
 
   if (!targetVps.length) {
-    if (trimmedUserLoc) {
-      if (typeof customAlert === 'function') {
-        customAlert(`所属拠点「${trimmedUserLoc}」の視野地点はまだ登録されていません。\n管理者画面（＋ ＞ 視野地点登録）で拠点を「${trimmedUserLoc}」にして地点を登録してください。`);
-      }
-      return;
-    } else {
-      targetVps = allVps;
-    }
+    targetVps = allVps;
   }
-
-  if (!targetVps.length) return;
 
   if (window.ViewpointPicker && typeof window.ViewpointPicker.open === 'function') {
     window.ViewpointPicker.open(map, targetVps, {
+      allowEmptyTap: true,
+      onEmptyTap: function (lat, lng) {
+        if (typeof window.beginScheduleViewpointRegisterAt_ === 'function') {
+          window.beginScheduleViewpointRegisterAt_(lat, lng, 16);
+        }
+      },
       onSelect: function (picked, idx, validList) {
         window._currentViewpointIndex = idx;
         if (typeof window.showViewpointToast === 'function') {
@@ -10688,6 +10934,13 @@ window.cycleNextViewpoint = function () {
         }
       }
     });
+    return;
+  }
+
+  if (!targetVps.length) {
+    if (typeof customAlert === 'function') {
+      customAlert('視野地点がまだ登録されていません。\n地図を表示できる状態で🔭を押し、空き地をタップして登録できます。');
+    }
     return;
   }
 

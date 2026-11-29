@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>情熱MAP [予定確認用] v1.53</title>
+  <title>情熱MAP [予定確認用] v1.54</title>
   <link rel="apple-touch-icon" href="icon_schedule.png">
   <link rel="icon" href="icon_schedule.png">
   <link rel="manifest" href="manifest_schedule.json">
@@ -15,8 +15,8 @@
   <script src="exit-guard.js?v=1786240000001"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000403"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000533">
-  <link rel="stylesheet" href="cad.css?v=1788600000538">
+  <link rel="stylesheet" href="schedule.css?v=1788600000540">
+  <link rel="stylesheet" href="cad.css?v=1788600000540">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000415">
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
@@ -42,7 +42,7 @@
     <div
       style="background: #222; padding: 30px; border-radius: 8px; width: 80%; max-width: 320px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
       <h2 style="color:#4CAF50; margin-top: 0;">情熱MAP (v1.51)</h2>
-      <h2 style="color:#4CAF50; margin-top: 0;">情熱MAP (v1.53)</h2>
+      <h2 style="color:#4CAF50; margin-top: 0;">情熱MAP (v1.54)</h2>
       <div id="loginError" style="color:red; margin-bottom:10px; font-size:14px;"></div>
 
       <input type="text" id="loginId" placeholder="スタッフID"
@@ -61,28 +61,24 @@
         style="display:none;">🌀 台風</button>
       <button id="btnWeather" class="sched-top-btn sched-top-btn-weather" onclick="openWeatherModal()"
         title="天気">☁️</button>
-      <button type="button" id="btnAttendanceTop" class="sched-top-btn" onclick="openAttendanceCalendar()" title="出勤暦"
-        style="color:#1565C0; background:#E3F2FD; border:1px solid #90CAF9; font-weight:bold;">
-        🗓️ 出勤暦
-      </button>
-      <button type="button" id="btnWorkAssignTop" class="sched-top-btn" onclick="openWorkAssignPlanner()" title="作業割振"
-        style="color:#6A1B9A; background:#F3E5F5; border:1px solid #CE93D8; font-weight:bold;">
-        🧑‍🌾 作業割振
-      </button>
-      <button type="button" id="btnReleaseNotes" class="sched-top-btn" onclick="openReleaseNotesModal_()" title="更新情報"
-        style="position:relative; color:#00695C; background:#E0F2F1; border:1px solid #26A69A; font-weight:bold;">
-        🆕 更新情報<span data-release-notes-badge
-          style="display:none; position:absolute; top:-6px; right:-6px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
-      </button>
-      <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新">🔄 更新</button>
+      <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新" aria-label="更新">🔄</button>
       <div class="sched-account-wrap">
         <button type="button" id="accountMenuBtn" class="sched-top-btn sched-top-btn-account" data-account-name-btn
           onclick="toggleAccountMenu(event)">
-          👤 <span data-account-name>マイページ</span> ▾
+          👤 <span data-account-name>マイページ</span> ▾<span data-release-notes-badge
+            class="sched-account-badge"
+            style="display:none;">0</span>
         </button>
         <div id="accountMenuDropdown" onclick="event.stopPropagation()">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             class="sched-account-item sched-account-item-me">👤 マイページ</button>
+          <button type="button" id="btnAttendanceTop" onclick="closeAccountMenu(); openAttendanceCalendar();"
+            class="sched-account-item sched-account-item-att">🗓️ 出勤暦</button>
+          <button type="button" id="btnWorkAssignTop" onclick="closeAccountMenu(); openWorkAssignPlanner();"
+            class="sched-account-item sched-account-item-assign">🧑‍🌾 作業割振</button>
+          <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();"
+            class="sched-account-item sched-account-item-notes">🆕 更新情報<span data-release-notes-badge
+              class="sched-menu-badge" style="display:none;">0</span></button>
           <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
             class="sched-account-item sched-account-item-admin" style="display:none;">🗺️ 管理者画面</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
@@ -770,7 +766,7 @@
       <span class="schedule-side-fab-pest-label">農薬</span>
     </button>
     <button id="btnToggleViewpoint" type="button" class="schedule-side-fab" onclick="cycleNextViewpoint()"
-      style="color: #6A1B9A; font-size: 24px; transition: all 0.3s ease;" title="視野切替（拠点地点）" aria-label="視野切替（拠点地点）">
+      style="color: #6A1B9A; font-size: 24px; transition: all 0.3s ease;" title="視野切替（ピン拡大 / 空き地タップで登録）" aria-label="視野切替（ピン拡大 / 空き地タップで登録）">
       🔭
     </button>
   </div>
@@ -1382,7 +1378,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000539';
+    const cacheBust = '1788600000540';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）

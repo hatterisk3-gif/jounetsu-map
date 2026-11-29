@@ -449,10 +449,13 @@
   max-height: 260px;
   overflow-y: auto;
   border-top: 1px solid #334155;
+  background: #f8fafc;
 }
 
 .cadp-table tr.is-selected td {
-  background: #1e3a2a;
+  background: #dcfce7;
+  color: #14532d;
+  font-weight: 700;
 }
 
 .cadp-badge-override {
@@ -464,6 +467,44 @@
   padding: 1px 5px;
   border-radius: 4px;
   margin-right: 3px;
+}
+
+.cadp-ridge-map-card {
+  margin-top: 10px;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 8px 8px 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.cadp-ridge-map-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 6px;
+}
+
+.cadp-ridge-map-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #1e293b;
+}
+
+.cadp-ridge-map-hint {
+  font-size: 10px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+#cadpRidgeMapCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: pointer;
+  border-radius: 6px;
+  background: #efe6dc;
 }
 
 .cadp-scope-toggle {
@@ -547,25 +588,50 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  color: #0f172a;
+  background: #f8fafc;
 }
 
 .cadp-table th,
 .cadp-table td {
   padding: 6px 10px;
-  border-bottom: 1px solid #293548;
+  border-bottom: 1px solid #e2e8f0;
   text-align: left;
+  color: #0f172a;
 }
 
 .cadp-table th {
-  background: #0f172a;
-  color: #94a3b8;
+  background: #e2e8f0;
+  color: #334155;
   position: sticky;
   top: 0;
+  z-index: 1;
+  font-weight: 700;
+}
+
+.cadp-table tbody tr:hover td {
+  background: #eef6ff;
 }
 
 .cadp-table tr.is-excluded td {
-  color: #64748b;
+  color: #94a3b8;
   text-decoration: line-through;
+}
+
+.cadp-crop-breakdown .cadp-table {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.cadp-crop-breakdown .cadp-table th,
+.cadp-crop-breakdown .cadp-table td {
+  color: #e2e8f0;
+  border-bottom-color: #334155;
+}
+
+.cadp-crop-breakdown .cadp-table th {
+  background: #0b1220;
+  color: #94a3b8;
 }
 
 .cadp-quick-bar {

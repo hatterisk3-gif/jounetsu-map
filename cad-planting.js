@@ -1148,7 +1148,7 @@
         ctx.restore();
     }
 
-    function drawTopViewDiagram(ctx, box, cfg, isExport, titleSuffix) {
+    function drawTopViewDiagram(ctx, box, cfg, isExport, titleSuffix, highlightOpts) {
         const { x, y, w, h } = box;
         const pitch = cfg.ridgePitchCm;
         const bedTop = cfg.bedTopWidthCm;
@@ -1157,6 +1157,8 @@
         const rowSpacing = cfg.rowSpacingCm;
         const plantSpacing = cfg.plantSpacingCm;
         const endMargin = cfg.endMarginCm;
+        const hl = highlightOpts || {};
+        const highlightOn = !!hl.enabled;
 
         // タイトル
         ctx.save();
@@ -1211,13 +1213,44 @@
         ctx.fillText('通路', ridge1X + bedPxW + furrowPxW * 0.5, oy + drawH * 0.5);
 
         // 2本の畝を描画
-        [ridge1X, ridge2X].forEach((rx) => {
+        [ridge1X, ridge2X].forEach((rx, ridgeIdx) => {
             // 畝本体（マルチ有無）
             ctx.fillStyle = cfg.mulchEnabled ? mulchMeta.fill : '#a1887f';
             ctx.fillRect(rx, oy, bedPxW, drawH);
             ctx.strokeStyle = cfg.mulchEnabled ? mulchMeta.stroke : '#6d4c41';
             ctx.lineWidth = 1.5;
             ctx.strokeRect(rx, oy, bedPxW, drawH);
+
+            // 選択中ハイライト（平面図サンプル畝）
+            if (highlightOn) {
+                ctx.save();
+                ctx.strokeStyle = '#FFEB3B';
+                ctx.lineWidth = 3.5;
+                ctx.shadowColor = 'rgba(255, 235, 59, 0.85)';
+                ctx.shadowBlur = 10;
+                ctx.strokeRect(rx - 2, oy - 2, bedPxW + 4, drawH + 4);
+                ctx.restore();
+                if (ridgeIdx === 0 && hl.label) {
+                    ctx.save();
+                    ctx.fillStyle = '#FFEB3B';
+                    ctx.strokeStyle = '#f57f17';
+                    ctx.lineWidth = 1;
+                    ctx.font = `bold ${isExport ? 13 : 11}px "Hiragino Sans", "Yu Gothic UI", sans-serif`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'bottom';
+                    const tag = String(hl.label);
+                    const tw = ctx.measureText(tag).width;
+                    const bx = rx + bedPxW * 0.5;
+                    const by = oy - 6;
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+                    ctx.fillRect(bx - tw * 0.5 - 6, by - 16, tw + 12, 18);
+                    ctx.strokeStyle = '#FFEB3B';
+                    ctx.strokeRect(bx - tw * 0.5 - 6, by - 16, tw + 12, 18);
+                    ctx.fillStyle = '#FFEB3B';
+                    ctx.fillText(tag, bx, by - 2);
+                    ctx.restore();
+                }
+            }
 
             // 畝肩（中心線ガイド）
             ctx.save();
@@ -1427,6 +1460,208 @@
         ctx.restore();
     }
 
+    function pointInPolyLocal_(pts, x, y) {
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            const xi = pts[i].x;
+            const yi = pts[i].y;
+            const xj = pts[j].x;
+            const yj = pts[j].y;
+            const intersect = ((yi > y) !== (yj > y)) &&
+                (x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-12) + xi);
+            if (intersect) inside = !inside;
+        }
+        return inside;
+    }
+
+    function buildRidgeOverviewItems_(stats) {
+        const rows = (stats && Array.isArray(stats.perRidge)) ? stats.perRidge : [];
+        let originLat = null;
+        let originLng = null;
+        rows.forEach((r) => {
+            if (originLat != null) return;
+            const rings = extractLatLngRingsFromPoly(r.poly);
+            if (rings.length && rings[0].length) {
+                originLat = rings[0][0].lat;
+                originLng = rings[0][0].lng;
+            }
+        });
+        if (originLat == null) return [];
+
+        const mPerDegLat = 111320;
+        const mPerDegLng = 111320 * Math.cos((originLat * Math.PI) / 180);
+        const items = [];
+        rows.forEach((r, idx) => {
+            const rings = extractLatLngRingsFromPoly(r.poly);
+            if (!rings.length || rings[0].length < 3) return;
+            const local = rings[0].map((pt) => ({
+                x: (pt.lng - originLng) * mPerDegLng,
+                y: (pt.lat - originLat) * mPerDegLat
+            }));
+            let cx = 0;
+            let cy = 0;
+            local.forEach((p) => { cx += p.x; cy += p.y; });
+            cx /= local.length;
+            cy /= local.length;
+            const fill = (typeof window.cadGetGroupColor === 'function')
+                ? window.cadGetGroupColor(r.poly && r.poly.uneGroup)
+                : '#8BC34A';
+            items.push({
+                idx: idx,
+                poly: r.poly,
+                label: r.label,
+                excluded: !!r.excluded,
+                selected: !!(r.poly && _plantingSelectedPolys.has(r.poly)),
+                local: local,
+                cx: cx,
+                cy: cy,
+                fill: fill || '#8BC34A'
+            });
+        });
+        return items;
+    }
+
+    window.cadDrawPlantingRidgeOverview = function cadDrawPlantingRidgeOverview(canvas, stats) {
+        if (!canvas) return;
+        const items = buildRidgeOverviewItems_(stats);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const logicalW = Math.max(280, canvas.clientWidth || 560);
+        const logicalH = items.length ? Math.max(160, Math.min(280, Math.round(logicalW * 0.42))) : 72;
+
+        canvas.width = Math.round(logicalW * dpr);
+        canvas.height = Math.round(logicalH * dpr);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        ctx.fillStyle = '#efe6dc';
+        ctx.fillRect(0, 0, logicalW, logicalH);
+
+        if (!items.length) {
+            ctx.fillStyle = '#64748b';
+            ctx.font = '12px "Hiragino Sans", "Yu Gothic UI", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('畝がまだないため配置図を表示できません', logicalW * 0.5, logicalH * 0.5);
+            ctx.restore();
+            canvas._cadpHitItems = [];
+            return;
+        }
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        items.forEach((it) => {
+            it.local.forEach((p) => {
+                if (p.x < minX) minX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y > maxY) maxY = p.y;
+            });
+        });
+        const pad = 18;
+        const spanX = Math.max(0.5, maxX - minX);
+        const spanY = Math.max(0.5, maxY - minY);
+        const scale = Math.min((logicalW - pad * 2) / spanX, (logicalH - pad * 2) / spanY);
+        const padX = (logicalW - spanX * scale) * 0.5;
+        const padY = (logicalH - spanY * scale) * 0.5;
+        // 画面上は北を上に（Y反転）
+        const toScreen = (p) => ({
+            x: padX + (p.x - minX) * scale,
+            y: padY + (maxY - p.y) * scale
+        });
+
+        const hitItems = [];
+        const drawOne = (it, asSelected) => {
+            const screenPts = it.local.map(toScreen);
+            ctx.beginPath();
+            screenPts.forEach((p, i) => {
+                if (i === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+            });
+            ctx.closePath();
+            ctx.fillStyle = it.excluded ? 'rgba(148, 163, 184, 0.55)' : it.fill;
+            ctx.globalAlpha = asSelected ? 0.92 : (it.excluded ? 0.45 : 0.72);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (asSelected) {
+                ctx.strokeStyle = '#FFEB3B';
+                ctx.lineWidth = 3.2;
+                ctx.shadowColor = 'rgba(255, 235, 59, 0.9)';
+                ctx.shadowBlur = 8;
+            } else {
+                ctx.strokeStyle = it.excluded ? '#94a3b8' : '#558B2F';
+                ctx.lineWidth = 1.4;
+                ctx.shadowBlur = 0;
+            }
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            const c = toScreen({ x: it.cx, y: it.cy });
+            ctx.font = `bold ${asSelected ? 12 : 10}px "Hiragino Sans", "Yu Gothic UI", sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+            ctx.strokeText(String(it.label), c.x, c.y);
+            ctx.fillStyle = asSelected ? '#FFEB3B' : '#ffffff';
+            ctx.fillText(String(it.label), c.x, c.y);
+
+            hitItems.push({
+                poly: it.poly,
+                idx: it.idx,
+                screenPts: screenPts
+            });
+        };
+
+        // 非選択を先に、選択を前面に
+        items.filter((it) => !it.selected).forEach((it) => drawOne(it, false));
+        items.filter((it) => it.selected).forEach((it) => drawOne(it, true));
+
+        const selCount = items.filter((it) => it.selected).length;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.fillRect(8, 8, 118, 22);
+        ctx.fillStyle = selCount > 0 ? '#FFEB3B' : '#e2e8f0';
+        ctx.font = 'bold 11px "Hiragino Sans", "Yu Gothic UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(selCount > 0 ? `選択中 ${selCount} 本` : '未選択', 16, 19);
+
+        ctx.restore();
+        canvas._cadpHitItems = hitItems;
+        canvas._cadpLogical = { w: logicalW, h: logicalH };
+    };
+
+    function bindRidgeOverviewCanvasOnce_(canvas) {
+        if (!canvas || canvas._cadpBound) return;
+        canvas._cadpBound = true;
+        canvas.addEventListener('click', (ev) => {
+            const items = canvas._cadpHitItems || [];
+            if (!items.length) return;
+            const rect = canvas.getBoundingClientRect();
+            const logical = canvas._cadpLogical || { w: rect.width, h: rect.height };
+            const x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * logical.w;
+            const y = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * logical.h;
+            let hit = null;
+            for (let i = items.length - 1; i >= 0; i--) {
+                if (pointInPolyLocal_(items[i].screenPts, x, y)) {
+                    hit = items[i];
+                    break;
+                }
+            }
+            if (!hit || !hit.poly) return;
+            if (_plantingSelectedPolys.has(hit.poly)) _plantingSelectedPolys.delete(hit.poly);
+            else _plantingSelectedPolys.add(hit.poly);
+            if (_plantingScope === 'selected') {
+                refreshSelectedDraftFromFirstPoly();
+                syncFormFromDraft();
+            }
+            renderModalPreviewAndStats();
+        });
+    }
+
     window.cadDrawPlantingDiagram = function cadDrawPlantingDiagram(canvas, rawCfg, stats, opts) {
         if (!canvas) return;
         const o = opts || {};
@@ -1473,7 +1708,7 @@
             ctx.strokeStyle = '#e2e8f0';
             ctx.lineWidth = 1.5;
             ctx.strokeRect(24, 102, logicalW - 48, 490);
-            drawTopViewDiagram(ctx, { x: 42, y: 116, w: logicalW - 84, h: 462 }, cfg, true, o.titleSuffix);
+            drawTopViewDiagram(ctx, { x: 42, y: 116, w: logicalW - 84, h: 462 }, cfg, true, o.titleSuffix, o.highlight);
 
             // 断面図（下段左）
             ctx.strokeRect(24, 610, 740, 424);
@@ -1553,7 +1788,7 @@
             }
         } else {
             const topH = Math.round(logicalH * 0.56);
-            drawTopViewDiagram(ctx, { x: 14, y: 12, w: logicalW - 28, h: topH - 16 }, cfg, false, o.titleSuffix);
+            drawTopViewDiagram(ctx, { x: 14, y: 12, w: logicalW - 28, h: topH - 16 }, cfg, false, o.titleSuffix, o.highlight);
 
             ctx.strokeStyle = '#e2e8f0';
             ctx.beginPath();
@@ -1719,6 +1954,13 @@
                 <div class="cadp-preview-col">
                     <div class="cadp-canvas-card">
                         <canvas id="cadpDiagramCanvas"></canvas>
+                    </div>
+                    <div class="cadp-ridge-map-card" id="cadpRidgeMapCard">
+                        <div class="cadp-ridge-map-head">
+                            <span class="cadp-ridge-map-title">🗺 畝配置図（選択中をハイライト）</span>
+                            <span class="cadp-ridge-map-hint" id="cadpRidgeMapHint">タップで選択切替</span>
+                        </div>
+                        <canvas id="cadpRidgeMapCanvas"></canvas>
                     </div>
                     <div id="cadpWarnBanner" class="cadp-warn-banner" style="display:none;"></div>
                     <div id="cadpStatsGrid" class="cadp-stats-grid"></div>
@@ -2308,14 +2550,61 @@
         }
 
         // プレビュー図（選択モードで選択ありなら先頭畝の有効設定で描画）
-        const firstSel = _plantingScope === 'selected' ? getFirstSelectedPoly(stats) : null;
-        const previewCfg = (_plantingScope === 'selected' && _plantingSelectedDraft && firstSel)
+        const firstSel = getFirstSelectedPoly(stats);
+        const useSelectedPreview = _plantingScope === 'selected' && _plantingSelectedDraft && firstSel;
+        const previewCfg = useSelectedPreview
             ? window.cadNormalizePlantingConfig(_plantingSelectedDraft)
             : globalCfg;
-        const titleSuffix = firstSel ? `畝 ${firstSel.label} の設定` : '';
+        const titleSuffix = useSelectedPreview ? `畝 ${firstSel.label} の設定` : '';
+        const selCount = _plantingSelectedPolys.size;
+        const highlight = selCount > 0
+            ? {
+                enabled: true,
+                label: firstSel
+                    ? (selCount === 1 ? `選択: ${firstSel.label}` : `選択: ${firstSel.label} 他${selCount - 1}`)
+                    : `選択 ${selCount}本`
+            }
+            : { enabled: false };
 
         const canvas = modal.querySelector('#cadpDiagramCanvas');
-        window.cadDrawPlantingDiagram(canvas, previewCfg, stats, { forExport: false, titleSuffix: titleSuffix });
+        window.cadDrawPlantingDiagram(canvas, previewCfg, stats, {
+            forExport: false,
+            titleSuffix: titleSuffix,
+            highlight: highlight
+        });
+
+        // 実畝CAD配置図（選択ハイライト）
+        let mapCard = modal.querySelector('#cadpRidgeMapCard');
+        if (!mapCard) {
+            const diagramCard = modal.querySelector('.cadp-canvas-card');
+            if (diagramCard && diagramCard.parentNode) {
+                mapCard = document.createElement('div');
+                mapCard.className = 'cadp-ridge-map-card';
+                mapCard.id = 'cadpRidgeMapCard';
+                mapCard.innerHTML = `
+                    <div class="cadp-ridge-map-head">
+                        <span class="cadp-ridge-map-title">🗺 畝配置図（選択中をハイライト）</span>
+                        <span class="cadp-ridge-map-hint" id="cadpRidgeMapHint">タップで選択切替</span>
+                    </div>
+                    <canvas id="cadpRidgeMapCanvas"></canvas>`;
+                diagramCard.insertAdjacentElement('afterend', mapCard);
+            }
+        }
+        const mapCanvas = modal.querySelector('#cadpRidgeMapCanvas');
+        const mapHint = modal.querySelector('#cadpRidgeMapHint');
+        if (mapCard && mapCanvas) {
+            const hasRidges = Array.isArray(stats.perRidge) && stats.perRidge.length > 0;
+            mapCard.style.display = hasRidges ? 'block' : 'none';
+            if (hasRidges) {
+                bindRidgeOverviewCanvasOnce_(mapCanvas);
+                window.cadDrawPlantingRidgeOverview(mapCanvas, stats);
+                if (mapHint) {
+                    mapHint.textContent = selCount > 0
+                        ? `選択中 ${selCount} 本（タップで切替）`
+                        : 'タップで選択切替';
+                }
+            }
+        }
 
         // 警告表示
         const warnEl = modal.querySelector('#cadpWarnBanner');
@@ -2430,6 +2719,16 @@
                         syncFormFromDraft();
                     }
                     renderModalPreviewAndStats();
+                });
+            });
+            tableWrap.querySelectorAll('tr[data-cadp-row-idx]').forEach((tr) => {
+                tr.style.cursor = 'pointer';
+                tr.addEventListener('click', (e) => {
+                    if (e.target && e.target.closest && e.target.closest('input')) return;
+                    const chk = tr.querySelector('.cadp-ridge-chk');
+                    if (!chk) return;
+                    chk.checked = !chk.checked;
+                    chk.dispatchEvent(new Event('change'));
                 });
             });
         }
