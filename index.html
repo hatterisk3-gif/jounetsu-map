@@ -2,14 +2,20 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>情熱MAP 総合案内所 v2.27</title>
-    
+    <meta name="theme-color" content="#1a1a1a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="情熱案内所">
+
     <link rel="apple-touch-icon" href="icon_index.png">
     <link rel="icon" href="icon_index.png">
     <link rel="manifest" href="manifest_portal.json">
-    
+
     <style>
+        html, body { background-color: #1a1a1a; }
         body { font-family: sans-serif; background-color: #1a1a1a; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
         .container { position: relative; text-align: center; background: #222; padding: 40px; padding-top: 52px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); width: 85%; max-width: 400px; overflow: visible; max-height: 90vh; }
         h1 { color: #4CAF50; margin-bottom: 12px; font-size: 24px; }
@@ -350,7 +356,7 @@
       const PORTAL_ORG_ID = 'default';
 
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js?v=portal', { scope: './' });
+        navigator.serviceWorker.register('/sw.js?v=portal2', { scope: '/' }).catch(function () { });
       }
 
       function toggleOtherLinks() {
