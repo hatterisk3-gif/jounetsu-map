@@ -1156,6 +1156,70 @@
     }
   };
 
+  function printHtmlDoc(docHtml) {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    let cleaned = false;
+    let fallbackTimer = null;
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      setTimeout(function () {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1500);
+    }
+
+    fallbackTimer = setTimeout(cleanup, 60000);
+
+    try {
+      const win = iframe.contentWindow;
+      const doc = win.document;
+      doc.open();
+      doc.write(docHtml);
+      doc.close();
+      win.onafterprint = cleanup;
+      setTimeout(function () {
+        try {
+          win.focus();
+          win.print();
+        } catch (err) {
+          cleanup();
+          const pop = window.open('', '_blank', 'width=1100,height=760');
+          if (pop) {
+            pop.document.open();
+            pop.document.write(docHtml);
+            pop.document.close();
+            setTimeout(function () {
+              try {
+                pop.focus();
+                pop.print();
+              } catch (e2) {}
+            }, 200);
+          } else {
+            alert('印刷ウィンドウを開けませんでした（ポップアップブロックを確認してください）');
+          }
+        }
+      }, 150);
+    } catch (err) {
+      cleanup();
+      alert('印刷の準備に失敗しました');
+    }
+  }
+
   window.shiftPrintView = function () {
     const plan = state.shiftPlanDraft;
     const eng = shiftEngine();
@@ -1192,14 +1256,9 @@
       return `<tr><td style="text-align:left;white-space:nowrap;">${esc(s.userName)}</td>${tds}<td>${st.workDays}</td><td>${st.offDays}</td></tr>`;
     }).join('');
 
-    const w = window.open('', '_blank', 'width=1100,height=760');
-    if (!w) {
-      alert('印刷ウィンドウを開けませんでした（ポップアップブロックを確認してください）');
-      return;
-    }
-    w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${state.year}年${state.month}月 シフト表</title>
+    const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${state.year}年${state.month}月 シフト表</title>
       <style>
-        body{font-family:sans-serif;padding:16px;}
+        body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;padding:16px;}
         h2{margin:0 0 10px;}
         table{border-collapse:collapse;width:100%;font-size:11px;}
         th,td{border:1px solid #888;padding:3px 4px;text-align:center;}
@@ -1208,9 +1267,8 @@
       </style></head><body>
       <h2>${state.year}年${state.month}月 シフト表${state.shiftDeptFilter ? '（' + esc(state.shiftDeptFilter) + '）' : ''}</h2>
       <table><thead><tr><th>スタッフ</th>${thDays}<th>出勤</th><th>休み</th></tr></thead><tbody>${rows}</tbody></table>
-      <script>window.onload=function(){window.print();};</script>
-      </body></html>`);
-    w.document.close();
+      </body></html>`;
+    printHtmlDoc(html);
   };
 
   window.shiftToggleRuleWeekday = function (kind, dayIdx) {

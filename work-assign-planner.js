@@ -231,8 +231,8 @@
           <div class="shift-toolbar-group">
             <button type="button" class="att-btn att-btn-ghost" onclick="waSaveDraft(false)" ${!plan ? 'disabled' : ''}>💾 下書き保存</button>
             <button type="button" class="att-btn shift-btn-publish" onclick="waSaveDraft(true)" ${!plan ? 'disabled' : ''}>✅ 確定・公開</button>
-            <button type="button" class="att-btn att-btn-ghost" onclick="waPrintAll()" ${!plan ? 'disabled' : ''}>🖨️ 印刷（全体）</button>
-            <button type="button" class="att-btn att-btn-ghost" onclick="waPrintPersonal()" ${!plan ? 'disabled' : ''}>🖨️ 個人別印刷</button>
+            <button type="button" class="att-btn att-btn-ghost" onclick="waPrintAll()">🖨️ 印刷（全体）</button>
+            <button type="button" class="att-btn att-btn-ghost" onclick="waPrintPersonal()">🖨️ 個人別印刷</button>
           </div>
         </div>`
       : `<div class="shift-toolbar">
@@ -297,45 +297,41 @@
       return;
     }
 
-    // 5. 時間帯カレンダー（タイムグリッド）
+    // 5. 時間帯カレンダー（縦＝メンバー、横＝1時間単位）
     var curUserId = myId();
     var slotsObj = (plan && plan.slots) || {};
-    var staffHeaderCols = onDuty.map(function (od) {
-      var m = od.member;
-      var hrs = od.hrs;
-      var isMe = m.userId === curUserId;
-      var hrsText = hrs.start + '〜' + hrs.end + (hrs.noBreak ? '(休なし)' : '');
-      var clickAttr = adminFlag ? ` onclick="waOpenStaffHoursEditor('${esc(m.userId)}')" style="cursor:pointer;" title="クリックしてこの日の勤務時間を変更"` : '';
-      return `<th class="${isMe ? 'wa-me-col' : ''}"${clickAttr}>
-        <div class="wa-th-name">${esc(m.userName)}${isMe ? ' (自分)' : ''}</div>
-        <div class="wa-th-meta">${esc(m.dept || '未設定')}</div>
-        <div class="wa-th-hours">${esc(hrsText)}${adminFlag ? ' ✎' : ''}</div>
-      </th>`;
-    }).join('');
+    var hoursList = analysis.hours || [];
+    var brStartH = Math.floor(((e && e.hmToMin(config.defaultBreakStart || '12:00')) || 720) / 60);
+    var brEndH = Math.ceil(((e && e.hmToMin(config.defaultBreakEnd || '13:00')) || 780) / 60);
 
     var staffHoursEditorHtml = (adminFlag && state.editingStaffUid) ? renderStaffHoursEditor(onDuty, config) : '';
 
-    var hourRows = (analysis.hours || []).map(function (hr) {
+    var hourHeadersHtml = hoursList.map(function (hr) {
       var h = hr.h;
-      var hk = pad2(h);
-      var brStartH = Math.floor(((e && e.hmToMin(config.defaultBreakStart || '12:00')) || 720) / 60);
-      var brEndH = Math.ceil(((e && e.hmToMin(config.defaultBreakEnd || '13:00')) || 780) / 60);
+      var brCls = hr.isBreakWindow ? ' wa-hour-break' : '';
+      return `<th class="wa-hour-th${brCls}"><div>${pad2(h)}:00</div><div class="wa-hour-sub">〜${pad2(h + 1)}:00</div></th>`;
+    }).join('');
 
-      var tds = onDuty.map(function (od) {
-        var m = od.member;
-        var uid = m.userId;
-        var hrs = od.hrs;
-        var isMe = uid === curUserId;
-        var meCls = isMe ? ' wa-me-col' : '';
+    var memberRowsHtml = onDuty.map(function (od) {
+      var m = od.member;
+      var uid = m.userId;
+      var hrs = od.hrs;
+      var isMe = uid === curUserId;
+      var hrsText = hrs.start + '〜' + hrs.end + (hrs.noBreak ? '(休なし)' : '');
+      var clickAttr = adminFlag ? ` onclick="waOpenStaffHoursEditor('${esc(uid)}')" style="cursor:pointer;" title="クリックしてこの日の勤務時間を変更"` : '';
+      var startH = Math.floor(((e && e.hmToMin(hrs.start)) || 480) / 60);
+      var endH = Math.ceil(((e && e.hmToMin(hrs.end)) || 1020) / 60);
+
+      var tds = hoursList.map(function (hr) {
+        var h = hr.h;
+        var hk = pad2(h);
         var inSlots = hrs.slots.indexOf(h) >= 0;
 
         if (!inSlots) {
-          var startH = Math.floor(((e && e.hmToMin(hrs.start)) || 480) / 60);
-          var endH = Math.ceil(((e && e.hmToMin(hrs.end)) || 1020) / 60);
           if (!hrs.noBreak && h >= startH && h < endH && h >= brStartH && h < brEndH) {
-            return `<td class="wa-cell-break${meCls}">🍱 昼休憩</td>`;
+            return '<td class="wa-cell-break">🍱 昼休憩</td>';
           }
-          return `<td class="wa-cell-off${meCls}">—</td>`;
+          return '<td class="wa-cell-off">—</td>';
         }
 
         var cell = slotsObj[uid] && slotsObj[uid][hk];
@@ -343,9 +339,9 @@
         var selCls = isSel ? ' selected' : '';
         if (!cell) {
           if (adminFlag) {
-            return `<td class="${meCls}"><button type="button" class="wa-cell-empty${selCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">＋ 空き</button></td>`;
+            return `<td><button type="button" class="wa-cell-empty${selCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">＋ 空き</button></td>`;
           }
-          return `<td class="wa-cell-empty-ro${meCls}">空き</td>`;
+          return '<td class="wa-cell-empty-ro">空き</td>';
         }
 
         var lockIcon = cell.locked ? ' 🔒' : '';
@@ -357,18 +353,25 @@
           ${detailPreview}
         `;
         if (adminFlag) {
-          return `<td class="${meCls}"><button type="button" class="wa-slot${cell.locked ? ' locked' : ''}${selCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">${cardHtml}</button></td>`;
+          return `<td><button type="button" class="wa-slot${cell.locked ? ' locked' : ''}${selCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">${cardHtml}</button></td>`;
         }
-        return `<td class="${meCls}"><div class="wa-slot readonly${cell.locked ? ' locked' : ''}">${cardHtml}</div></td>`;
+        return `<td><div class="wa-slot readonly${cell.locked ? ' locked' : ''}">${cardHtml}</div></td>`;
       }).join('');
 
-      var countText = hr.isBreakWindow ? '休憩' : (hr.available + (hr.minStaff > 0 ? '/' + hr.minStaff : '人'));
-      var countCls = hr.isShort ? 'wa-short' : '';
-      return `<tr>
-        <th class="wa-time-col">${pad2(h)}:00〜${pad2(h + 1)}:00</th>
+      return `<tr class="${isMe ? 'wa-me-row' : ''}">
+        <th class="wa-staff-col"${clickAttr}>
+          <div class="wa-th-name">${esc(m.userName)}${isMe ? ' (自分)' : ''}</div>
+          <div class="wa-th-meta">${esc(m.dept || '未設定')}</div>
+          <div class="wa-th-hours">${esc(hrsText)}${adminFlag ? ' ✎' : ''}</div>
+        </th>
         ${tds}
-        <td class="wa-count-col ${countCls}">${esc(countText)}</td>
       </tr>`;
+    }).join('');
+
+    var countFooterHtml = hoursList.map(function (hr) {
+      var countText = hr.isBreakWindow ? '休憩' : (hr.available + (hr.minStaff > 0 ? '/' + hr.minStaff : '人'));
+      var countCls = hr.isShort ? ' wa-short' : '';
+      return `<td class="wa-count-cell${countCls}">${esc(countText)}</td>`;
     }).join('');
 
     var gridHtml = `
@@ -376,14 +379,19 @@
         <table class="wa-grid">
           <thead>
             <tr>
-              <th class="wa-time-col">時間帯</th>
-              ${staffHeaderCols || '<th>出勤メンバーなし</th>'}
-              <th class="wa-count-col">人数</th>
+              <th class="wa-staff-col">メンバー</th>
+              ${hourHeadersHtml}
             </tr>
           </thead>
           <tbody>
-            ${hourRows || '<tr><td colspan="3" style="padding:16px;color:#64748b;">表示できる時間帯がありません</td></tr>'}
+            ${memberRowsHtml || '<tr><td colspan="' + (hoursList.length + 1) + '" style="padding:16px;color:#64748b;">出勤メンバーがいません</td></tr>'}
           </tbody>
+          <tfoot>
+            <tr>
+              <th class="wa-staff-col">出勤人数</th>
+              ${countFooterHtml}
+            </tr>
+          </tfoot>
         </table>
       </div>
     `;
@@ -784,11 +792,75 @@
     }
   };
 
+  function printHtmlDoc(docHtml) {
+    var iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    var cleaned = false;
+    var fallbackTimer = null;
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      setTimeout(function () {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1500);
+    }
+
+    fallbackTimer = setTimeout(cleanup, 60000);
+
+    try {
+      var win = iframe.contentWindow;
+      var doc = win.document;
+      doc.open();
+      doc.write(docHtml);
+      doc.close();
+      win.onafterprint = cleanup;
+      setTimeout(function () {
+        try {
+          win.focus();
+          win.print();
+        } catch (err) {
+          cleanup();
+          var pop = window.open('', '_blank', 'width=1180,height=780');
+          if (pop) {
+            pop.document.open();
+            pop.document.write(docHtml);
+            pop.document.close();
+            setTimeout(function () {
+              try {
+                pop.focus();
+                pop.print();
+              } catch (e2) {}
+            }, 200);
+          } else {
+            alert('印刷ウィンドウを開けませんでした（ポップアップブロックを確認してください）');
+          }
+        }
+      }, 150);
+    } catch (err) {
+      cleanup();
+      alert('印刷の準備に失敗しました');
+    }
+  }
+
   window.waPrintAll = function () {
-    var plan = state.planDraft;
+    var plan = state.planDraft || { slots: {}, staffHours: {} };
     var data = state.data || {};
     var e = eng();
-    if (!plan || !e) return;
+    if (!e) return;
     var ctx = buildCtx(data);
     var staff = Array.isArray(data.staff) ? data.staff : [];
     var config = data.config || {};
@@ -801,52 +873,57 @@
         onDuty.push({ member: m, hrs: e.resolveStaffHours(m, config, plan.staffHours && plan.staffHours[m.userId]) });
       }
     });
+    if (!onDuty.length) { alert('出勤予定のメンバーがいません'); return; }
 
-    var thStaff = onDuty.map(function (od) {
-      return '<th>' + esc(od.member.userName) + '<br><small>' + esc(od.hrs.start + '〜' + od.hrs.end) + '</small></th>';
+    var hoursList = analysis.hours || [];
+    var brS = Math.floor((e.hmToMin(config.defaultBreakStart || '12:00') || 720) / 60);
+    var brE = Math.ceil((e.hmToMin(config.defaultBreakEnd || '13:00') || 780) / 60);
+
+    var thHours = hoursList.map(function (hr) {
+      return '<th>' + pad2(hr.h) + ':00<br><small>〜' + pad2(hr.h + 1) + ':00</small></th>';
     }).join('');
 
-    var rowsHtml = (analysis.hours || []).map(function (hr) {
-      var h = hr.h;
-      var hk = pad2(h);
-      var tds = onDuty.map(function (od) {
-        var uid = od.member.userId;
+    var rowsHtml = onDuty.map(function (od) {
+      var uid = od.member.userId;
+      var sH = Math.floor((e.hmToMin(od.hrs.start) || 480) / 60);
+      var eH = Math.ceil((e.hmToMin(od.hrs.end) || 1020) / 60);
+      var tds = hoursList.map(function (hr) {
+        var h = hr.h;
+        var hk = pad2(h);
         if (od.hrs.slots.indexOf(h) < 0) {
-          var sH = Math.floor((e.hmToMin(od.hrs.start) || 480) / 60);
-          var eH = Math.ceil((e.hmToMin(od.hrs.end) || 1020) / 60);
-          var brS = Math.floor((e.hmToMin(config.defaultBreakStart || '12:00') || 720) / 60);
-          var brE = Math.ceil((e.hmToMin(config.defaultBreakEnd || '13:00') || 780) / 60);
-          if (!od.hrs.noBreak && h >= sH && h < eH && h >= brS && h < brE) return '<td style="background:#f5f5f5;color:#777;">休憩</td>';
-          return '<td style="background:#eee;color:#aaa;">—</td>';
+          if (!od.hrs.noBreak && h >= sH && h < eH && h >= brS && h < brE) return '<td style="background:#f5f5f5;color:#777;text-align:center;">休憩</td>';
+          return '<td style="background:#eee;color:#aaa;text-align:center;">—</td>';
         }
         var c = plan.slots && plan.slots[uid] && plan.slots[uid][hk];
-        if (!c) return '<td style="color:#999;">空き</td>';
+        if (!c) return '<td style="color:#999;text-align:center;">空き</td>';
         var sub = [c.field, c.crop].filter(Boolean).join(' / ');
         return '<td style="text-align:left;vertical-align:top;"><div><b>' + esc(c.title) + '</b></div>' +
-          (sub ? '<div style="font-size:10px;color:#555;">' + esc(sub) + '</div>' : '') +
-          (c.detail ? '<div style="font-size:10px;white-space:pre-wrap;margin-top:2px;">' + esc(c.detail) + '</div>' : '') + '</td>';
+          (sub ? '<div style="font-size:9px;color:#555;">' + esc(sub) + '</div>' : '') +
+          (c.detail ? '<div style="font-size:9px;white-space:pre-wrap;margin-top:2px;">' + esc(c.detail) + '</div>' : '') + '</td>';
       }).join('');
+      return '<tr><th style="text-align:left;vertical-align:top;">' + esc(od.member.userName) + '<br><small style="font-weight:normal;color:#555;">' + esc(od.hrs.start + '〜' + od.hrs.end) + '</small></th>' + tds + '</tr>';
+    }).join('');
+
+    var footerCounts = hoursList.map(function (hr) {
       var cnt = hr.isBreakWindow ? '休憩' : (hr.available + (hr.minStaff > 0 ? '/' + hr.minStaff : ''));
-      return '<tr><th>' + pad2(h) + ':00〜' + pad2(h + 1) + ':00</th>' + tds + '<td style="text-align:center;' + (hr.isShort ? 'background:#ffebee;color:#c62828;font-weight:bold;' : '') + '">' + esc(cnt) + '</td></tr>';
+      return '<td style="text-align:center;font-weight:bold;' + (hr.isShort ? 'background:#ffebee;color:#c62828;' : '') + '">' + esc(cnt) + '</td>';
     }).join('');
 
     var alertsList = (analysis.alerts || []).map(function (a) { return '<li>' + esc(a.text) + '</li>'; }).join('');
-    var w = window.open('', '_blank', 'width=1180,height=780');
-    if (!w) { alert('印刷ウィンドウを開けませんでした'); return; }
-    w.document.write('<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>' + esc(state.date) + ' 作業予定表</title>' +
-      '<style>body{font-family:sans-serif;padding:14px;}h2{margin:0 0 8px;}table{border-collapse:collapse;width:100%;font-size:11px;}th,td{border:1px solid #888;padding:4px 6px;}th{background:#f3e5f5;}@media print{@page{size:landscape;margin:8mm;}}</style>' +
+    var html = '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>' + esc(state.date) + ' 作業予定表</title>' +
+      '<style>body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;padding:14px;}h2{margin:0 0 8px;}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:10px;}th,td{border:1px solid #888;padding:4px;word-break:break-word;}th{background:#f3e5f5;}th.mcol{width:110px;}@media print{@page{size:landscape;margin:8mm;}}</style>' +
       '</head><body><h2>' + esc(state.date) + '（' + esc(weekdayJa(state.date)) + '）作業予定表</h2>' +
-      '<table><thead><tr><th>時間</th>' + thStaff + '<th>人数</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+      '<table><thead><tr><th class="mcol">メンバー</th>' + thHours + '</tr></thead><tbody>' + rowsHtml + '</tbody><tfoot><tr><th class="mcol">出勤人数</th>' + footerCounts + '</tr></tfoot></table>' +
       (alertsList ? '<div style="margin-top:10px;font-size:12px;"><b>アラート・未割当</b><ul>' + alertsList + '</ul></div>' : '') +
-      '<script>window.onload=function(){window.print();};</script></body></html>');
-    w.document.close();
+      '</body></html>';
+    printHtmlDoc(html);
   };
 
   window.waPrintPersonal = function () {
-    var plan = state.planDraft;
+    var plan = state.planDraft || { slots: {}, staffHours: {} };
     var data = state.data || {};
     var e = eng();
-    if (!plan || !e) return;
+    if (!e) return;
     var ctx = buildCtx(data);
     var staff = Array.isArray(data.staff) ? data.staff : [];
     var config = data.config || {};
@@ -870,11 +947,9 @@
     });
 
     if (!pages.length) { alert('出勤予定のメンバーがいません'); return; }
-    var w = window.open('', '_blank', 'width=900,height=760');
-    if (!w) { alert('印刷ウィンドウを開けませんでした'); return; }
-    w.document.write('<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>' + esc(state.date) + ' 個人別作業予定</title>' +
-      '<style>body{font-family:sans-serif;padding:16px;}h2{margin:0 0 6px;}table{border-collapse:collapse;width:100%;font-size:13px;}th,td{border:1px solid #666;padding:8px;text-align:left;vertical-align:top;}th{background:#f3e5f5;}.p-page{page-break-after:always;}.p-page:last-child{page-break-after:auto;}</style>' +
-      '</head><body>' + pages.join('') + '<script>window.onload=function(){window.print();};</script></body></html>');
-    w.document.close();
+    var html = '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>' + esc(state.date) + ' 個人別作業予定</title>' +
+      '<style>body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;padding:16px;}h2{margin:0 0 6px;}table{border-collapse:collapse;width:100%;font-size:13px;}th,td{border:1px solid #666;padding:8px;text-align:left;vertical-align:top;}th{background:#f3e5f5;}.p-page{page-break-after:always;}.p-page:last-child{page-break-after:auto;}</style>' +
+      '</head><body>' + pages.join('') + '</body></html>';
+    printHtmlDoc(html);
   };
 })();
