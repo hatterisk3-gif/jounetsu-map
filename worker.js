@@ -45346,28 +45346,103 @@ window.hasBulkWorkMemoUnsavedInput_ = () => {
   return false;
 };
 
-window.redoBulkWorkMemoFromReview_ = async () => {
-  if (typeof window.hasBulkWorkMemoUnsavedInput_ === 'function' && window.hasBulkWorkMemoUnsavedInput_()) {
-    const msg = '今の入力を取り消して画面を移動しますか？\n（※残したい場合は先に「💾 一時保存」を押してください）';
-    const ok = (typeof customConfirm === 'function')
-      ? await customConfirm(msg)
-      : window.confirm(msg);
-    if (!ok) return;
+window.confirmBulkWorkMemoLeave_ = (opts) => new Promise((resolve) => {
+  opts = opts || {};
+  const existing = document.getElementById('bulkWorkMemoLeaveConfirmModal');
+  if (existing) existing.remove();
+  const modal = document.createElement('div');
+  modal.id = 'bulkWorkMemoLeaveConfirmModal';
+  modal.style.cssText = 'display:flex; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:2000000; flex-direction:column; justify-content:center; align-items:center; padding:16px; box-sizing:border-box;';
+  const box = document.createElement('div');
+  box.style.cssText = 'background:#fff; color:#333; padding:20px; border-radius:10px; width:100%; max-width:320px; text-align:center; box-shadow:0 4px 15px rgba(0,0,0,0.3); box-sizing:border-box;';
+  const msgEl = document.createElement('div');
+  msgEl.style.cssText = 'margin-bottom:18px; font-size:15px; font-weight:bold; line-height:1.5; white-space:pre-line;';
+  msgEl.textContent = opts.message || '入力途中の内容があります。\n画面を移動しますか？';
+
+  let finished = false;
+  const onKeyDown = (ev) => {
+    if (ev && ev.key === 'Escape') {
+      ev.preventDefault();
+      finish('cancel');
+    }
+  };
+  const finish = (result) => {
+    if (finished) return;
+    finished = true;
+    document.removeEventListener('keydown', onKeyDown);
+    modal.remove();
+    resolve(result);
+  };
+
+  modal.onclick = (ev) => {
+    if (ev && ev.target === modal) finish('cancel');
+  };
+  document.addEventListener('keydown', onKeyDown);
+
+  const btnWrap = document.createElement('div');
+  btnWrap.style.cssText = 'display:flex; flex-direction:column; gap:8px;';
+  [
+    {
+      text: '💾 一時保存して離れる',
+      result: 'save',
+      css: 'width:100%; background:#00BCD4; color:#fff; padding:12px; border-radius:6px; border:none; font-size:14px; font-weight:bold; cursor:pointer;'
+    },
+    {
+      text: '保存せずに離れる',
+      result: 'discard',
+      css: 'width:100%; background:#d32f2f; color:#fff; padding:12px; border-radius:6px; border:none; font-size:14px; font-weight:bold; cursor:pointer;'
+    },
+    {
+      text: 'キャンセル',
+      result: 'cancel',
+      css: 'width:100%; background:#eee; color:#333; padding:11px; border-radius:6px; border:none; font-size:14px; font-weight:bold; cursor:pointer;'
+    }
+  ].forEach((def) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = def.text;
+    btn.style.cssText = def.css;
+    btn.onclick = () => finish(def.result);
+    btnWrap.appendChild(btn);
+  });
+
+  box.appendChild(msgEl);
+  box.appendChild(btnWrap);
+  modal.appendChild(box);
+  document.body.appendChild(modal);
+});
+
+window.confirmBulkWorkMemoUnsavedLeave_ = async () => {
+  if (typeof window.hasBulkWorkMemoUnsavedInput_ !== 'function' || !window.hasBulkWorkMemoUnsavedInput_()) {
+    return true;
   }
+  const hasDrafts = Array.isArray(window._bulkWorkMemoDrafts) && window._bulkWorkMemoDrafts.length > 0;
+  if (hasDrafts && typeof window.confirmBulkWorkMemoLeave_ === 'function') {
+    const choice = await window.confirmBulkWorkMemoLeave_();
+    if (choice === 'cancel') return false;
+    if (choice === 'save') {
+      const saved = (typeof window.saveBulkWorkMemoTemp_ === 'function')
+        ? window.saveBulkWorkMemoTemp_({ silent: true })
+        : false;
+      if (!saved) return false;
+    }
+    return true;
+  }
+  const msg = '今の入力を取り消して画面を移動しますか？';
+  return (typeof customConfirm === 'function')
+    ? await customConfirm(msg)
+    : window.confirm(msg);
+};
+
+window.redoBulkWorkMemoFromReview_ = async () => {
+  if (!(await window.confirmBulkWorkMemoUnsavedLeave_())) return;
   window.openBulkWorkMemoModal_({ skipConfirm: true });
 };
 
 window.closeBulkWorkMemoModal_ = async (opts) => {
   opts = opts || {};
   if (!opts.force && typeof window.hasBulkWorkMemoUnsavedInput_ === 'function' && window.hasBulkWorkMemoUnsavedInput_()) {
-    const hasDrafts = Array.isArray(window._bulkWorkMemoDrafts) && window._bulkWorkMemoDrafts.length > 0;
-    const msg = hasDrafts
-      ? '今の入力を取り消して画面を移動しますか？\n（※残したい場合は先に「💾 一時保存」を押してください）'
-      : '今の入力を取り消して画面を移動しますか？';
-    const ok = (typeof customConfirm === 'function')
-      ? await customConfirm(msg)
-      : window.confirm(msg);
-    if (!ok) return;
+    if (!(await window.confirmBulkWorkMemoUnsavedLeave_())) return;
     window._bulkWorkMemoDrafts = [];
     window._bulkWorkMemoSourceText = '';
   }
@@ -53539,14 +53614,15 @@ window.showBulkWorkMemoTempSavedDialog_ = (count, savedAtLabel) => {
   document.body.appendChild(modal);
 };
 
-window.saveBulkWorkMemoTemp_ = () => {
+window.saveBulkWorkMemoTemp_ = (opts) => {
+  opts = opts || {};
   if (typeof window.syncBulkWorkMemoDraftsFromDom_ === 'function') {
     window.syncBulkWorkMemoDraftsFromDom_();
   }
   const drafts = window._bulkWorkMemoDrafts || [];
   if (!drafts.length) {
-    if (typeof customAlert === 'function') customAlert('一時保存する内容がありません。');
-    return;
+    if (!opts.silent && typeof customAlert === 'function') customAlert('一時保存する内容がありません。');
+    return false;
   }
   const now = new Date();
   const savedAtLabel = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -53564,13 +53640,20 @@ window.saveBulkWorkMemoTemp_ = () => {
     if (typeof customAlert === 'function') {
       customAlert('一時保存に失敗しました。端末の保存容量がいっぱいの可能性があります。');
     }
-    return;
+    return false;
+  }
+  if (opts.silent) {
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast(`✅ 一時保存しました（${drafts.length}件）`, 'ok');
+    }
+    return true;
   }
   if (typeof window.showBulkWorkMemoTempSavedDialog_ === 'function') {
     window.showBulkWorkMemoTempSavedDialog_(drafts.length, savedAtLabel);
   } else if (typeof window.showRecordSyncToast === 'function') {
     window.showRecordSyncToast(`✅ 一時保存しました（${drafts.length}件）`, 'ok');
   }
+  return true;
 };
 
 window.restoreBulkWorkMemoTemp_ = () => {

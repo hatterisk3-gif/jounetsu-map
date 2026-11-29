@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>プライバシーポリシー | 情熱MAP</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8f5;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #4b5563;
+      --accent: #2e7d32;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.75;
+    }
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px 24px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      color: var(--accent);
+      border-bottom: 2px solid #c8e6c9;
+      padding-bottom: 10px;
+    }
+    .meta {
+      margin: 0 0 22px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 24px 0 8px;
+      font-size: 17px;
+      color: #1b5e20;
+    }
+    p, li {
+      font-size: 14.5px;
+      color: var(--text);
+    }
+    ul {
+      margin: 8px 0 12px;
+      padding-left: 20px;
+    }
+    li + li { margin-top: 6px; }
+    .notice {
+      background: #f1f8e9;
+      border: 1px solid #c5e1a5;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin: 10px 0 14px;
+      font-size: 14px;
+    }
+    .footer-nav {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .back-btn {
+      display: inline-block;
+      padding: 9px 16px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      font-weight: bold;
+      font-size: 13.5px;
+    }
+    .back-btn:hover { opacity: 0.92; }
+    a { color: #1565c0; }
+    code {
+      background: #f3f4f6;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>情熱MAP プライバシーポリシー</h1>
+    <p class="meta">制定日：2026年11月29日 ／ 最終改定日：2026年11月29日</p>
+
+    <p>
+      本プライバシーポリシーは、農業現場管理システム「情熱MAP」（以下「本サービス」、URL：<a href="https://jounetsu-map.pages.dev/">https://jounetsu-map.pages.dev/</a>）におけるユーザー情報の取り扱いについて定めるものです。
+    </p>
+
+    <h2>1. 対象サービス</h2>
+    <p>
+      本サービスは、圃場管理、作業記録、スケジュール管理、資材・農機具管理などの農業業務を支援するウェブアプリケーションです。
+    </p>
+
+    <h2>2. 取得する情報と利用目的</h2>
+    <ul>
+      <li><strong>アカウント情報：</strong>ユーザー名、メールアドレス、所属組織、認証情報（Google ログイン／LINE ログイン利用時は氏名・メールアドレス・プロフィール識別子等の基本プロフィール情報）を、本人確認・アクセス制御・アカウント連携のために取得します。</li>
+      <li><strong>業務データ：</strong>圃場・地図情報、作業記録、栽培計画、農機具・車両・資材の情報、アップロードされた写真、位置情報（地図・現地記録機能利用時）を、農園内の業務管理および共有のために取得します。</li>
+    </ul>
+
+    <h2>3. Google フォト連携（Google Photos Picker API）の取り扱い</h2>
+    <div class="notice">
+      本サービスの「Googleフォトから選択」機能では、Google Photos Picker API（スコープ：<code>https://www.googleapis.com/auth/photospicker.mediaitems.readonly</code>）を使用します。
+    </div>
+    <ul>
+      <li>本サービスは、ユーザーが Google フォトの公式選択画面で<strong>明示的に選択した写真のみ</strong>を取り込み、圃場・農機具・資材・作業記録等の添付写真として保存します。</li>
+      <li>ユーザーの Google フォトライブラリ全体へのアクセス、選択していない写真の閲覧・保存、広告配信への利用、第三者への販売・提供は一切行いません。</li>
+      <li>認証により一時取得した Google アクセストークンは、写真取り込み処理のためにのみ使用し、本サービスのサーバーおよびデータベースには保存しません。</li>
+      <li>Google API から受け取った情報の利用および他アプリへの転送は、制限付き使用（Limited Use）要件を含む <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a> に準拠します。</li>
+    </ul>
+
+    <h2>4. データの保管・セキュリティ</h2>
+    <p>
+      本サービスで登録されたデータおよび写真ファイルは、Supabase（認証・データベース）および Cloudflare R2（画像・ファイル保管）上に安全に保管され、アクセス制御により原則として同一の所属組織メンバーのみが閲覧・利用できます。
+    </p>
+
+    <h2>5. 第三者提供</h2>
+    <p>
+      法令に基づく場合、または本サービスの提供に必要なクラウド基盤（Supabase、Cloudflare 等）への業務委託を除き、取得した個人情報を本人の同意なく第三者へ提供することはありません。
+    </p>
+
+    <h2>6. データの削除・お問い合わせ</h2>
+    <p>
+      登録データ・アカウント情報の確認、訂正、削除のご要望や本ポリシーに関するお問い合わせは、以下の連絡先までご連絡ください。
+    </p>
+    <p>
+      お問い合わせ先：<a href="mailto:hatterisk3@gmail.com">hatterisk3@gmail.com</a>
+    </p>
+
+    <div class="footer-nav">
+      <span>情熱MAP（https://jounetsu-map.pages.dev/）</span>
+      <a class="back-btn" href="index.html">情熱MAP トップへ戻る</a>
+    </div>
+  </main>
+</body>
+</html>
