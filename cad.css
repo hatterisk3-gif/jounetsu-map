@@ -285,3 +285,347 @@
   font-weight: 600;
   font-size: 10px;
 }
+
+/* 栽植間隔イメージモーダル (#cadPlantingModal) */
+#cadPlantingModal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1000004;
+  flex-direction: column;
+  background: #0f172a;
+  color: #f8fafc;
+  font-family: inherit;
+}
+
+.cadp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: max(10px, env(safe-area-inset-top, 0px)) 14px 10px;
+  background: #1e293b;
+  border-bottom: 3px solid #2e7d32;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.cadp-title-wrap {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cadp-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.cadp-field-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.cadp-header-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.cadp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+@media (min-width: 860px) {
+  .cadp-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .cadp-preview-col {
+    flex: 1.15;
+    position: sticky;
+    top: 0;
+    min-width: 0;
+  }
+  .cadp-form-col {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.cadp-canvas-card {
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+#cadpDiagramCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cadp-warn-banner {
+  margin-top: 8px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cadp-stats-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+
+.cadp-kpi {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.cadp-kpi-accent {
+  background: #132a1c;
+  border-color: #2e7d32;
+}
+
+.cadp-kpi-label {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 2px;
+}
+
+.cadp-kpi-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.cadp-kpi-accent .cadp-kpi-val {
+  color: #86efac;
+}
+
+.cadp-kpi-sub {
+  font-size: 10px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.cadp-details {
+  margin-top: 10px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.cadp-details summary {
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.cadp-table-wrap {
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid #334155;
+}
+
+.cadp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.cadp-table th,
+.cadp-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #293548;
+  text-align: left;
+}
+
+.cadp-table th {
+  background: #0f172a;
+  color: #94a3b8;
+  position: sticky;
+  top: 0;
+}
+
+.cadp-table tr.is-excluded td {
+  color: #64748b;
+  text-decoration: line-through;
+}
+
+.cadp-quick-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.cadp-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cadp-section {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.cadp-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #93c5fd;
+  margin-bottom: 8px;
+}
+
+.cadp-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cadp-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cadp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cadp-field > span {
+  font-size: 11px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.cadp-field input[type="text"],
+.cadp-field input[type="number"],
+.cadp-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid #475569;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 13px;
+}
+
+.cadp-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cadp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #475569;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cadp-chip-sm {
+  padding: 4px 7px;
+  font-size: 11px;
+}
+
+.cadp-chip.is-active {
+  background: #2e7d32;
+  border-color: #66bb6a;
+  color: #ffffff;
+}
+
+.cadp-chip-preset {
+  background: #172554;
+  border-color: #1d4ed8;
+  color: #bfdbfe;
+  font-size: 11px;
+}
+
+.cadp-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid #94a3b8;
+}
+
+.cadp-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.cadp-footer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #1e293b;
+  border-top: 1px solid #334155;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.cadp-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-weight: 700;
+  font-size: 12px;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.cadp-btn-lg {
+  flex: 1;
+  min-width: 170px;
+  padding: 11px 14px;
+  font-size: 13px;
+}
+
+.cadp-btn-green { background: #2e7d32; }
+.cadp-btn-blue { background: #1565c0; }
+.cadp-btn-teal { background: #00796b; }
+.cadp-btn-amber { background: #b45309; align-self: flex-start; }
+.cadp-btn-red { background: #dc2626; }

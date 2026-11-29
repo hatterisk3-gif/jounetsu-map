@@ -2578,6 +2578,21 @@
           name: p.drawingName || r.work_name || '',
           fp: p.fp || ''
         };
+        if (p.data) {
+          try {
+            var parsedData = typeof p.data === 'string' ? JSON.parse(p.data) : p.data;
+            if (parsedData && typeof parsedData === 'object' && parsedData.plantingConfig) {
+              var pc = parsedData.plantingConfig;
+              var ps = parsedData.plantingSummary || {};
+              item.plantingBrief = {
+                rows: Number(pc.rows) || 1,
+                pattern: pc.pattern === 'parallel' ? 'parallel' : 'staggered',
+                plantSpacingCm: Number(pc.plantSpacingCm) || 0,
+                totalPlants: Number(ps.totalPlants) || 0
+              };
+            }
+          } catch (ePB) {}
+        }
         if (!summaryOnly) item.data = p.data || '';
         return item;
       });
@@ -9316,7 +9331,20 @@
         var ts = plan._recordedAt ? Date.parse(plan._recordedAt) : 0;
         if (!best || ts >= bestTime) {
           bestTime = ts;
-          best = { rSpace: rSpace, crop: plan.crop || '', variety: plan.variety || '', planId: plan.id || '', year: String(plan.year || ''), updatedAt: plan.timestamp || plan._recordedAt || '' };
+          var pSpace = parseFloat(plan.pSpace);
+          var rowsNum = parseInt(plan.rows, 10);
+          var holesNum = parseInt(plan.holes, 10);
+          best = {
+            rSpace: rSpace,
+            pSpace: pSpace > 0 ? pSpace : null,
+            rows: rowsNum > 0 ? rowsNum : null,
+            holes: holesNum > 0 ? holesNum : null,
+            crop: plan.crop || '',
+            variety: plan.variety || '',
+            planId: plan.id || '',
+            year: String(plan.year || ''),
+            updatedAt: plan.timestamp || plan._recordedAt || ''
+          };
         }
       });
       return best;

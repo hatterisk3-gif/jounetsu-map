@@ -772,7 +772,7 @@ window.updateCadSvgOverlay = (opts) => {
     if (window.cadSvgNeedsRebuild || !svg.querySelector('#cadSvgPaths') || svg._lastPolysLength !== currentPolysLength) {
         svg._lastPolysLength = currentPolysLength;
         let html = '<defs><filter id="hover-shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000" flood-opacity="0.5"/></filter></defs>' +
-            '<g id="cadSvgGrid"></g><g id="cadSvgCellFills" style="pointer-events:none;"></g><g id="cadSvgCellHover" style="pointer-events:none;"></g><g id="cadSvgPaths"></g><g id="cadSvgMakuraEdges" style="pointer-events:none;"></g><g id="cadSvgTexts"></g><g id="cadSvgHandles"></g><g id="cadSvgDrawOverlay" style="pointer-events:none;"></g><g id="cadSvgPins"></g><g id="front-bar" style="filter: url(#hover-shadow);"></g>';
+            '<g id="cadSvgGrid"></g><g id="cadSvgCellFills" style="pointer-events:none;"></g><g id="cadSvgCellHover" style="pointer-events:none;"></g><g id="cadSvgPaths"></g><g id="cadSvgPlantingDots" style="pointer-events:none;"></g><g id="cadSvgMakuraEdges" style="pointer-events:none;"></g><g id="cadSvgTexts"></g><g id="cadSvgHandles"></g><g id="cadSvgDrawOverlay" style="pointer-events:none;"></g><g id="cadSvgPins"></g><g id="front-bar" style="filter: url(#hover-shadow);"></g>';
         svg.innerHTML = html;
         let gridGroup = svg.querySelector('#cadSvgGrid');
         let pathsGroup = svg.querySelector('#cadSvgPaths');
@@ -1227,6 +1227,9 @@ window.updateCadSvgOverlay = (opts) => {
     }
 
     if (typeof window.cadPaintNakamichiTempLine === 'function') window.cadPaintNakamichiTempLine();
+    if (typeof window.cadRender2DPlantingOverlay === 'function') {
+        window.cadRender2DPlantingOverlay(svg, { light: light });
+    }
 
     const updateHandlesPosition = (poly) => {
         if (poly && poly._svgHandlesNodes) {
@@ -1606,7 +1609,8 @@ window.saveCadStateToHistory = () => {
         frontBaseline: window.cadFrontBaseline ? JSON.parse(JSON.stringify(window.cadFrontBaseline)) : null,
         frontEdgeIndexes: Array.isArray(window.cadFrontEdgeIndexes) ? window.cadFrontEdgeIndexes.slice() : [],
         ridgeGapRatio: window.cadRidgeGapRatio,
-        pinNumFontSize: window.cadPinNumFontSize || 24
+        pinNumFontSize: window.cadPinNumFontSize || 24,
+        plantingConfig: window.cadPlantingConfig ? JSON.parse(JSON.stringify(window.cadPlantingConfig)) : null
     };
 
     const stateStr = JSON.stringify(state);
@@ -1714,6 +1718,10 @@ window.loadCadStateFromHistory = (index) => {
 
     if (typeof window.cadPruneSelectedRidges_ === 'function') window.cadPruneSelectedRidges_();
     if (typeof window.cadRefreshRidgeSelectionUi_ === 'function') window.cadRefreshRidgeSelectionUi_();
+
+    window.cadPlantingConfig = state.plantingConfig ? JSON.parse(JSON.stringify(state.plantingConfig)) : null;
+    if (typeof window.cadInvalidatePlantingCache === 'function') window.cadInvalidatePlantingCache();
+    if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
 
     window.reassignLabels();
     window.cadAlignMapHeading();
@@ -2619,6 +2627,9 @@ window.openCADMode = async (id, opts) => {
         window.cadDrawingName = '';
         window.cadDrawingCrops = [];
     }
+    window.cadPlantingConfig = null;
+    window.cadLinkedCultivationPlan = null;
+    if (typeof window.cadInvalidatePlantingCache === 'function') window.cadInvalidatePlantingCache();
     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
     document.getElementById('cadTargetName').innerText = blank ? (p.name + " (新規)") : (p.name + " (最新の図面を読込中...)");
     document.getElementById('cadOverlay').style.display = 'flex';
@@ -2730,6 +2741,12 @@ window.openCADMode = async (id, opts) => {
             }
 
             // 栽培計画の畝間があれば基準畝幅に自動連動
+            if (planRes.status === 'fulfilled' && planRes.value) {
+                window.cadLinkedCultivationPlan = planRes.value;
+                if (typeof window.cadSyncPlantingFromPlan === 'function') {
+                    window.cadSyncPlantingFromPlan(planRes.value, { force: false });
+                }
+            }
             if (planRes.status === 'fulfilled' && planRes.value && planRes.value.rSpace) {
                 const planParams = planRes.value;
                 window.cadWidthLinkedFromPlan = true;
@@ -2752,6 +2769,7 @@ window.openCADMode = async (id, opts) => {
             document.getElementById('cadTargetName').innerText = p.name;
         }
         if (typeof window.cadSyncSaveButtons_ === 'function') window.cadSyncSaveButtons_();
+        if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
 
         // 起動直後の状態を履歴0番目として保存
         setTimeout(() => {
@@ -2867,6 +2885,12 @@ window.renderCadSavedData = (savedDataStr) => {
             if (window.getCadWidthCm()) cadGenerateLines();
         }
         window.reassignLabels();
+        if (saved.plantingConfig && typeof window.cadSetPlantingConfig === 'function') {
+            window.cadSetPlantingConfig(saved.plantingConfig, { silent: true });
+        } else {
+            window.cadPlantingConfig = saved.plantingConfig || null;
+        }
+        if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
         switchCadTab(2);
         return true;
     } catch (e) {
@@ -2962,6 +2986,9 @@ window.closeCADMode = (opts) => {
     if (typeof window.cadClearRidgeSelection === 'function') window.cadClearRidgeSelection();
     if (typeof window.cadClearMakuraEdgePick === 'function') window.cadClearMakuraEdgePick();
     if (typeof window.cadStopGpsPinPlace === 'function') window.cadStopGpsPinPlace({ silent: true });
+    if (typeof window.closeCadPlantingModal === 'function') window.closeCadPlantingModal();
+    window.cadPlantingConfig = null;
+    window.cadLinkedCultivationPlan = null;
     if (overlay) overlay.style.display = 'none';
     window.cadClearLines(true);
     if (window.cadTargetPolygon) window.cadTargetPolygon.setMap(null);
@@ -10010,6 +10037,7 @@ window.cadGenerateLines = () => {
 
         window.cadSvgNeedsRebuild = true;
         if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay();
+        if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
 
         if (successCount === 0) alert("⚠️ 畝が生成できませんでした。畝数の設定などを確認してください。");
         else { const mode1El = document.getElementById('cadMode1'); if (mode1El && mode1El.style.display === 'block') switchCadTab(2); }
@@ -11913,6 +11941,10 @@ window.saveUneSim = async (opts) => {
     const angleEl = document.getElementById('cadAngle'); const widthEl = document.getElementById('cadWidth'); const countEl = document.getElementById('cadUneCount');
     const marginSideEl = document.getElementById('cadMarginSide'); const marginEndEl = document.getElementById('cadMarginEnd');
 
+    const plantingPayload = typeof window.cadGetPlantingSavePayload === 'function'
+        ? window.cadGetPlantingSavePayload()
+        : { plantingConfig: window.cadPlantingConfig || null, plantingSummary: null };
+
     const simDataStr = JSON.stringify({
         angle: angleEl && angleEl.value ? angleEl.value : 0,
         width: widthEl && widthEl.value ? widthEl.value : 150,
@@ -11928,7 +11960,9 @@ window.saveUneSim = async (opts) => {
         frontEdgeIndexes: Array.isArray(window.cadFrontEdgeIndexes) ? window.cadFrontEdgeIndexes.slice() : [],
         pinNumFontSize: window.cadPinNumFontSize || 24,
         drawingName: window.cadDrawingName || '',
-        drawingCrops: window.cadDrawingCrops || []
+        drawingCrops: window.cadDrawingCrops || [],
+        plantingConfig: plantingPayload.plantingConfig,
+        plantingSummary: plantingPayload.plantingSummary
     });
 
     const historyDrawingName = window.cadDrawingName
@@ -12254,12 +12288,18 @@ window.cadRenderRegistryList_ = (id, history, opts) => {
         : (current ? window.cadJsonFingerprint_(current) : '');
     listEl.innerHTML = '';
     const summarize = (dataStr, item) => {
-        if (item && item.ridges != null) return '畝 ' + item.ridges + '・ピン ' + (item.pins || 0);
+        const plantBit = (item && item.plantingBrief && item.plantingBrief.totalPlants > 0)
+            ? '・🌱 ' + Number(item.plantingBrief.totalPlants).toLocaleString() + '株'
+            : '';
+        if (item && item.ridges != null) return '畝 ' + item.ridges + '・ピン ' + (item.pins || 0) + plantBit;
         try {
             const o = JSON.parse(dataStr);
             const ridges = (o.unePolygons || []).length + (o.customShapes || []).length;
             const pins = (o.pins || []).length;
-            return '畝 ' + ridges + '・ピン ' + pins;
+            const sumPlants = o.plantingSummary && o.plantingSummary.totalPlants > 0
+                ? '・🌱 ' + Number(o.plantingSummary.totalPlants).toLocaleString() + '株'
+                : plantBit;
+            return '畝 ' + ridges + '・ピン ' + pins + sumPlants;
         } catch (e) {
             return '';
         }

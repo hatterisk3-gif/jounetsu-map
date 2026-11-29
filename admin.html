@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="admin.css?v=1788600000507">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000415">
-  <link rel="stylesheet" href="cad.css?v=1788600000507">
+  <link rel="stylesheet" href="cad.css?v=1788600000537">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
   <script src="swipe-back.js?v=1788600000531" defer></script>
 </head>
@@ -140,6 +140,9 @@
       <div style="font-weight:bold; font-size:16px;">🚜 農業CAD <span id="cadTargetName"
           style="font-size:12px; color:#aaa; margin-left:10px;"></span></div>
       <div style="display:flex; gap:8px; align-items:center;">
+        <button type="button" onclick="openCadPlantingModal()"
+          style="background:#2E7D32; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🌱
+          栽植</button>
         <button type="button" onclick="openCad3DPreview()"
           style="background:#1565C0; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🧊
           3D</button>
@@ -583,6 +586,13 @@
           oninput="document.getElementById('cad3dHeightScaleVal').textContent=this.value; refreshCad3DPreview();">
       </div>
       <div class="cad3d-row">
+        <label style="display:inline-flex; align-items:center; gap:5px; color:#c8e6c9; font-size:12px; font-weight:bold; cursor:pointer;">
+          <input type="checkbox" id="cad3dShowPlanting" checked onchange="if(typeof onCad3DPlantingToggle==='function') onCad3DPlantingToggle(this.checked);">
+          🌱 苗・マルチ表示
+        </label>
+        <button type="button" onclick="openCadPlantingModal({ from3D: true })"
+          style="background:#2E7D32; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">🌱
+          栽植設定</button>
         <button type="button" onclick="resetCad3DCamera()"
           style="background:#455A64; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">視点リセット</button>
         <span style="font-size:11px; color:#90A4AE;">ドラッグで回転 / ピンチ・ホイールでズーム</span>
@@ -1002,7 +1012,7 @@
 
   <script src="api-client.js?v=1788600000534" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000532" defer></script>
+  <script src="supabase-bridge.js?v=1788600000537" defer></script>
   <script src="location-pin.js?v=1788600000503" defer></script>
   <script src="map-filter.js?v=1788600000503" defer></script>
   <script src="admin.js?v=1788600000521" defer></script>
@@ -1010,9 +1020,10 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000406" defer></script>
-  <script src="release-notes.js?v=1788600000536" defer></script>
+  <script src="release-notes.js?v=1788600000537" defer></script>
   <script src="tracking.js?v=1788600000528" defer></script>
-  <script src="cad.js?v=1788600000507" defer></script>
+  <script src="cad.js?v=1788600000537" defer></script>
+  <script src="cad-planting.js?v=1788600000537" defer></script>
   <script type="importmap">
   {
     "imports": {
@@ -1021,7 +1032,7 @@
     }
   }
   </script>
-  <script type="module" src="cad3d.js?v=1788600000297"></script>
+  <script type="module" src="cad3d.js?v=1788600000537"></script>
   <script>
     // モジュール読込前の保険
     if (typeof window.openCad3DPreview !== 'function') {
