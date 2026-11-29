@@ -23,6 +23,7 @@ body {
   color: white;
   min-height: 48px;
   box-sizing: border-box;
+  overflow: visible;
 }
 
 .sched-top-brand {
@@ -43,6 +44,16 @@ body {
   flex: 1;
   min-width: 0;
   flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding: 4px 0;
+}
+
+.control-panel-buttons::-webkit-scrollbar {
+  display: none;
 }
 
 .sched-top-btn {
@@ -60,7 +71,8 @@ body {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  position: relative;
 }
 
 .sched-top-btn-weather {
@@ -69,6 +81,24 @@ body {
   color: #e65100;
   border: none;
   padding: 2px 8px;
+}
+
+.sched-top-btn-att {
+  color: #1565c0;
+  background: #e3f2fd;
+  border: 1px solid #90caf9;
+}
+
+.sched-top-btn-assign {
+  color: #6a1b9a;
+  background: #f3e5f5;
+  border: 1px solid #ce93d8;
+}
+
+.sched-top-btn-notes {
+  color: #00695c;
+  background: #e0f2f1;
+  border: 1px solid #26a69a;
 }
 
 .sched-top-btn.btn-reload {
@@ -82,9 +112,9 @@ body {
 }
 
 .sched-top-btn-account {
-  position: relative;
   max-width: 180px;
-  overflow: visible;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: #3a2744;
   color: #f3e5f5;
   border: 1px solid #8e24aa;
@@ -102,15 +132,7 @@ body {
   border: 1px solid #e57373;
 }
 
-.sched-account-wrap {
-  position: relative;
-  display: inline-flex;
-  margin-left: auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.sched-account-badge {
+.sched-top-badge {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -127,21 +149,11 @@ body {
   text-align: center;
 }
 
-.sched-menu-badge {
-  display: inline-block;
-  margin-left: 6px;
-  background: #d32f2f;
-  color: #fff;
-  font-size: 10px;
-  min-width: 16px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 8px;
-  padding: 0 4px;
-  font-weight: bold;
-  box-sizing: border-box;
-  vertical-align: middle;
-  text-align: center;
+.sched-account-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 #accountMenuDropdown {
@@ -150,7 +162,7 @@ body {
   left: auto;
   right: 0;
   top: calc(100% + 8px);
-  min-width: 200px;
+  min-width: 180px;
   background: #fff;
   border: 1px solid #e0e0e0;
   border-radius: 12px;
@@ -168,10 +180,6 @@ body {
   cursor: pointer;
   margin-bottom: 6px;
   text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 4px;
 }
 
 .sched-account-item:last-child {
@@ -182,24 +190,6 @@ body {
   background: #f3e5f5;
   color: #6a1b9a;
   border: 1px solid #ce93d8;
-}
-
-.sched-account-item-att {
-  background: #e3f2fd;
-  color: #1565c0;
-  border: 1px solid #90caf9;
-}
-
-.sched-account-item-assign {
-  background: #f3e5f5;
-  color: #6a1b9a;
-  border: 1px solid #ce93d8;
-}
-
-.sched-account-item-notes {
-  background: #e0f2f1;
-  color: #00695c;
-  border: 1px solid #26a69a;
 }
 
 .sched-account-item-admin {
@@ -1001,8 +991,8 @@ th {
 @media screen and (max-width: 768px) {
   .control-panel {
     flex-wrap: nowrap;
-    gap: 6px;
-    padding: 5px 8px;
+    gap: 0;
+    padding: 5px 0;
     padding-top: calc(5px + env(safe-area-inset-top, 0px));
     min-height: 44px;
     overflow: visible;
@@ -1020,9 +1010,16 @@ th {
     max-width: 100%;
     min-width: 0;
     flex-wrap: nowrap;
-    overflow: visible;
-    padding-bottom: 0;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 4px 8px;
     gap: 6px;
+  }
+
+  .control-panel-buttons::-webkit-scrollbar {
+    display: none;
   }
 
   .sched-top-btn {
@@ -1031,7 +1028,7 @@ th {
     font-size: 12px;
     border-radius: 8px;
     gap: 2px;
-    flex-shrink: 0;
+    flex: 0 0 auto;
   }
 
   .sched-top-btn-weather {
@@ -1048,22 +1045,16 @@ th {
   }
 
   .sched-account-wrap {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
-    max-width: min(58vw, 200px);
-    margin-left: auto;
     display: inline-flex;
-    justify-content: flex-end;
   }
 
   .sched-top-btn-account {
     width: auto;
-    max-width: 100%;
+    max-width: 140px;
     min-width: 0;
-    flex: 0 1 auto;
     padding: 0 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   #accountMenuDropdown {
