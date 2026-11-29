@@ -446,9 +446,101 @@
 }
 
 .cadp-table-wrap {
-  max-height: 220px;
+  max-height: 260px;
   overflow-y: auto;
   border-top: 1px solid #334155;
+}
+
+.cadp-table tr.is-selected td {
+  background: #1e3a2a;
+}
+
+.cadp-badge-override {
+  display: inline-block;
+  background: #b45309;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-right: 3px;
+}
+
+.cadp-scope-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  background: #0f172a;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  margin-bottom: 10px;
+}
+
+.cadp-scope-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cadp-scope-btn.is-active {
+  background: #2e7d32;
+  border-color: #66bb6a;
+  color: #ffffff;
+}
+
+.cadp-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.cadp-measure-box {
+  background: #172554;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #dbeafe;
+  line-height: 1.45;
+}
+
+.cadp-crop-breakdown {
+  margin-top: 10px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.cadp-crop-breakdown-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #93c5fd;
+  margin-bottom: 6px;
+}
+
+.cadp-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #172033;
+  border-top: 1px solid #334155;
+}
+
+.cadp-common-note {
+  font-size: 10px;
+  color: #94a3b8;
+  font-weight: normal;
 }
 
 .cadp-table {

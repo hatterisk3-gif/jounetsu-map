@@ -100,7 +100,14 @@ function collectRidgeData() {
         const color = typeof window.cadGetGroupColor === 'function'
             ? window.cadGetGroupColor(p.uneGroup)
             : '#8BC34A';
-        list.push({ coords, title, lengthStr, color, uneGroup: p.uneGroup || '' });
+        list.push({
+            coords,
+            title,
+            lengthStr,
+            color,
+            uneGroup: p.uneGroup || '',
+            override: p.plantingOverride ? JSON.parse(JSON.stringify(p.plantingOverride)) : null
+        });
     });
     return list;
 }
@@ -205,6 +212,8 @@ function buildSceneContent() {
     };
     const allPlantCoords3D = [];
     let totalCalculatedPlants = 0;
+    let overridden3DCount = 0;
+    let maxLeafR = 0;
 
     ridgeGroup = new THREE.Group();
 
@@ -244,30 +253,45 @@ function buildSceneContent() {
         const geo = makeShapeGeometry(pts, visualH);
         if (!geo) return;
 
+        const hasOverride = !!(r.override && Object.keys(r.override).length > 0);
+        if (hasOverride) overridden3DCount++;
+
+        const effCfg = (showPlanting && typeof window.cadGetEffectivePlantingConfigForPoly === 'function')
+            ? window.cadGetEffectivePlantingConfigForPoly({ uneGroup: r.uneGroup, plantingOverride: r.override }, plantingCfg)
+            : plantingCfg;
+
         const isExcludedGroup = !!(
-            plantingCfg &&
-            plantingCfg.excludeNonPlantingGroups &&
-            (r.uneGroup === '空け' || r.uneGroup === '端')
+            effCfg && (
+                effCfg._skip ||
+                (effCfg.excludeNonPlantingGroups && (r.uneGroup === '空け' || r.uneGroup === '端'))
+            )
         );
-        const useMulch = !!(showPlanting && plantingCfg.mulchEnabled && !isExcludedGroup);
-        const mulchStyle = useMulch ? (mulchMap[plantingCfg.mulchColor] || mulchMap.black) : null;
+        const useMulch = !!(showPlanting && effCfg && effCfg.mulchEnabled && !isExcludedGroup);
+        const mulchStyle = useMulch ? (mulchMap[effCfg.mulchColor] || mulchMap.black) : null;
         const mat = new THREE.MeshStandardMaterial({
             color: mulchStyle ? new THREE.Color(mulchStyle.threeHex) : hexToThreeColor(r.color),
             roughness: mulchStyle ? mulchStyle.threeRoughness : 0.75,
-            metalness: useMulch && plantingCfg.mulchColor === 'silver' ? 0.25 : 0.05
+            metalness: useMulch && effCfg.mulchColor === 'silver' ? 0.25 : 0.05
         });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         ridgeGroup.add(mesh);
 
-        if (showPlanting && !isExcludedGroup) {
+        if (showPlanting && effCfg && !isExcludedGroup) {
             const pts2d = pts.map((p) => ({ x: p.x, y: p.z }));
-            const res = window.cadComputeRidgePlantPointsLocal(pts2d, plantingCfg);
+            const res = window.cadComputeRidgePlantPointsLocal(pts2d, effCfg);
             totalCalculatedPlants += res.totalCount;
+            const effLeafR = Math.max(0.04, Math.min(0.28, (effCfg.canopyDiameterCm / 200) * 0.45));
+            if (effLeafR > maxLeafR) maxLeafR = effLeafR;
             res.points.forEach((pt) => {
                 // ExtrudeGeometry + rotateX(-PI/2) により、ShapeのY(=p.z)は3D空間の -Z になる
-                allPlantCoords3D.push({ x: pt.x, z: -pt.y });
+                allPlantCoords3D.push({
+                    x: pt.x,
+                    z: -pt.y,
+                    leafR: effLeafR,
+                    mulch: !!effCfg.mulchEnabled
+                });
             });
         }
 
@@ -327,18 +351,20 @@ function buildSceneContent() {
 
         const bevelT = Math.min(0.04, visualH * 0.15);
         const topY = Math.max(0.02, visualH) + bevelT;
-        const leafR = Math.max(0.04, Math.min(0.28, (plantingCfg.canopyDiameterCm / 200) * 0.45));
-        const holeR = Math.max(0.03, Math.min(0.09, leafR * 0.55));
+        const baseLeafR = maxLeafR > 0 ? maxLeafR : Math.max(0.04, Math.min(0.28, (plantingCfg.canopyDiameterCm / 200) * 0.45));
+        const baseHoleR = Math.max(0.03, Math.min(0.09, baseLeafR * 0.55));
         const dummy = new THREE.Object3D();
 
-        if (plantingCfg.mulchEnabled) {
-            const holeGeo = new THREE.CylinderGeometry(holeR, holeR, 0.012, 8);
+        const mulchPts = displayPts.filter((pt) => pt.mulch);
+        if (mulchPts.length > 0) {
+            const holeGeo = new THREE.CylinderGeometry(baseHoleR, baseHoleR, 0.012, 8);
             const holeMat = new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.95, metalness: 0.0 });
-            const holeInst = new THREE.InstancedMesh(holeGeo, holeMat, displayPts.length);
-            displayPts.forEach((pt, idx) => {
+            const holeInst = new THREE.InstancedMesh(holeGeo, holeMat, mulchPts.length);
+            mulchPts.forEach((pt, idx) => {
+                const s = baseLeafR > 0 ? (pt.leafR / baseLeafR) : 1;
                 dummy.position.set(pt.x, topY + 0.004, pt.z);
                 dummy.rotation.set(0, 0, 0);
-                dummy.scale.set(1, 1, 1);
+                dummy.scale.set(s, 1, s);
                 dummy.updateMatrix();
                 holeInst.setMatrixAt(idx, dummy.matrix);
             });
@@ -346,26 +372,27 @@ function buildSceneContent() {
             ridgeGroup.add(holeInst);
         }
 
-        const outerGeo = new THREE.DodecahedronGeometry(leafR, 0);
+        const outerGeo = new THREE.DodecahedronGeometry(baseLeafR, 0);
         const outerMat = new THREE.MeshStandardMaterial({ color: 0x43a047, roughness: 0.78, metalness: 0.02 });
         const outerInst = new THREE.InstancedMesh(outerGeo, outerMat, displayPts.length);
         outerInst.castShadow = true;
 
-        const coreGeo = new THREE.DodecahedronGeometry(leafR * 0.52, 0);
+        const coreGeo = new THREE.DodecahedronGeometry(baseLeafR * 0.52, 0);
         const coreMat = new THREE.MeshStandardMaterial({ color: 0x8bc34a, roughness: 0.72, metalness: 0.02 });
         const coreInst = new THREE.InstancedMesh(coreGeo, coreMat, displayPts.length);
 
         displayPts.forEach((pt, idx) => {
             const rotY = ((idx * 137.5) % 360) * (Math.PI / 180);
-            dummy.position.set(pt.x, topY + leafR * 0.34, pt.z);
+            const s = baseLeafR > 0 ? (pt.leafR / baseLeafR) : 1;
+            dummy.position.set(pt.x, topY + pt.leafR * 0.34, pt.z);
             dummy.rotation.set(0, rotY, 0);
-            dummy.scale.set(1, 0.42, 1);
+            dummy.scale.set(s, 0.42 * s, s);
             dummy.updateMatrix();
             outerInst.setMatrixAt(idx, dummy.matrix);
 
-            dummy.position.set(pt.x, topY + leafR * 0.56, pt.z);
+            dummy.position.set(pt.x, topY + pt.leafR * 0.56, pt.z);
             dummy.rotation.set(0, rotY + 0.6, 0);
-            dummy.scale.set(1, 0.62, 1);
+            dummy.scale.set(s, 0.62 * s, s);
             dummy.updateMatrix();
             coreInst.setMatrixAt(idx, dummy.matrix);
         });
@@ -396,9 +423,9 @@ function buildSceneContent() {
         if (!ridges.length) {
             hint.textContent = '畝がありません。2Dで生成してから開いてください';
         } else if (showPlanting && totalCalculatedPlants > 0) {
-            const patLabel = plantingCfg.pattern === 'staggered' ? '千鳥' : '並列';
+            const overrideNote = overridden3DCount > 0 ? `（個別設定 ${overridden3DCount}本）` : '';
             const sampleNote = sampledPlantPreview ? ' ※一部間引き表示' : '';
-            hint.textContent = `畝 ${ridges.length}本 / ${totalCalculatedPlants.toLocaleString()}株（${plantingCfg.rows}条${patLabel}・株間${plantingCfg.plantSpacingCm}cm）${sampleNote}`;
+            hint.textContent = `畝 ${ridges.length}本 / 合計 ${totalCalculatedPlants.toLocaleString()}株${overrideNote}${sampleNote}`;
         } else {
             hint.textContent = `畝 ${ridges.length} 本（高さは見やすく×${heightScale}表示）`;
         }

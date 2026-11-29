@@ -68,10 +68,18 @@
 
     window.CAD_PLANTING_MULCH_COLORS = MULCH_COLOR_META;
     window.CAD_PLANTING_PRESETS = PLANTING_PRESETS;
+    window.CAD_PLANTING_RIDGE_KEYS = [
+        'crop', 'variety', 'rows', 'rowSpacingCm', 'plantSpacingCm',
+        'endMarginCm', 'pattern', 'canopyDiameterCm',
+        'mulchEnabled', 'mulchColor', 'trayHoles', 'skip'
+    ];
 
     let _plantingDotsCache = new WeakMap();
     let _plantingModalDraft = null;
     let _plantingModalLastStats = null;
+    let _plantingScope = 'all'; // 'all' | 'selected'
+    let _plantingSelectedPolys = new Set();
+    let _plantingSelectedDraft = null;
 
     function clampNum(v, min, max, fallback) {
         const n = Number(v);
@@ -159,14 +167,153 @@
         };
     };
 
+    function clampRowSpacingToBed(rows, rowSpacingCm, bedTopWidthCm) {
+        if (rows < 2) return rowSpacingCm;
+        const maxSpan = Math.max(8, bedTopWidthCm - 10);
+        if ((rows - 1) * rowSpacingCm > maxSpan) {
+            return Math.max(8, Math.floor(maxSpan / (rows - 1)));
+        }
+        return rowSpacingCm;
+    }
+
+    function calcMedian(arr) {
+        if (!Array.isArray(arr) || !arr.length) return null;
+        const sorted = arr.slice().sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+    }
+
+    /**
+     * CAD図面上の実ポリゴンから畝間・畝幅・長さを実測する
+     */
+    window.cadMeasureRidgeGeometry = function cadMeasureRidgeGeometry() {
+        const une = Array.isArray(window.cadUnePolygons) ? window.cadUnePolygons : [];
+        const custom = Array.isArray(window.cadCustomShapes) ? window.cadCustomShapes : [];
+        const all = [...une, ...custom].filter(Boolean);
+        const cadWidthSettingCm = getCadWidthFallbackCm();
+        const perPolyWidthCm = new Map();
+
+        if (!all.length) {
+            return {
+                ridgeCount: 0,
+                measuredRidgeCount: 0,
+                pitchCm: null,
+                widthCm: null,
+                avgLengthM: 0,
+                totalLengthM: 0,
+                cadWidthSettingCm: cadWidthSettingCm,
+                perPolyWidthCm: perPolyWidthCm
+            };
+        }
+
+        // 全畝共通のローカル座標原点を取得
+        let originLat = null;
+        let originLng = null;
+        const polyRings = [];
+        all.forEach((poly) => {
+            const rings = extractLatLngRingsFromPoly(poly);
+            polyRings.push({ poly: poly, rings: rings });
+            if (originLat === null && rings.length && rings[0].length) {
+                originLat = rings[0][0].lat;
+                originLng = rings[0][0].lng;
+            }
+        });
+
+        if (originLat === null || originLng === null) {
+            return {
+                ridgeCount: all.length,
+                measuredRidgeCount: 0,
+                pitchCm: null,
+                widthCm: null,
+                avgLengthM: 0,
+                totalLengthM: 0,
+                cadWidthSettingCm: cadWidthSettingCm,
+                perPolyWidthCm: perPolyWidthCm
+            };
+        }
+
+        const mPerDegLat = 111320;
+        const mPerDegLng = 111320 * Math.cos((originLat * Math.PI) / 180);
+        const fallbackRad = getFallbackAngleRadFromCad();
+
+        const widthsM = [];
+        let totalLengthM = 0;
+        let validCount = 0;
+        const nonMakura = [];
+
+        polyRings.forEach(({ poly, rings }) => {
+            if (!rings.length || rings[0].length < 3) return;
+            const localOuter = rings[0].map((pt) => ({
+                x: (pt.lng - originLng) * mPerDegLng,
+                y: (pt.lat - originLat) * mPerDegLat
+            }));
+            const m = window.cadExtractPolyLocalMetrics(localOuter, fallbackRad);
+            let cx = 0;
+            let cy = 0;
+            localOuter.forEach((p) => { cx += p.x; cy += p.y; });
+            cx /= localOuter.length;
+            cy /= localOuter.length;
+
+            validCount++;
+            totalLengthM += m.lengthM;
+            if (m.widthM > 0.1 && m.widthM < 10) {
+                widthsM.push(m.widthM);
+                perPolyWidthCm.set(poly, Math.round(m.widthM * 1000) / 10);
+            }
+            if (String(poly.uneGroup || '') !== '枕') {
+                nonMakura.push({ ux: m.ux, uy: m.uy, cx: cx, cy: cy });
+            }
+        });
+
+        let pitchM = null;
+        if (nonMakura.length >= 2) {
+            const refUx = nonMakura[0].ux;
+            const refUy = nonMakura[0].uy;
+            const vx = -refUy;
+            const vy = refUx;
+            const projs = nonMakura.map((it) => it.cx * vx + it.cy * vy).sort((a, b) => a - b);
+            const diffs = [];
+            for (let i = 1; i < projs.length; i++) {
+                const d = projs[i] - projs[i - 1];
+                if (d > 0.25 && d < 6.0) diffs.push(d);
+            }
+            pitchM = calcMedian(diffs);
+        }
+
+        const widthMedM = calcMedian(widthsM);
+        const round1 = (v) => Math.round(v * 10) / 10;
+        return {
+            ridgeCount: all.length,
+            measuredRidgeCount: nonMakura.length,
+            pitchCm: pitchM != null ? round1(pitchM * 100) : null,
+            widthCm: widthMedM != null ? round1(widthMedM * 100) : null,
+            avgLengthM: validCount > 0 ? round1(totalLengthM / validCount) : 0,
+            totalLengthM: round1(totalLengthM),
+            cadWidthSettingCm: cadWidthSettingCm,
+            perPolyWidthCm: perPolyWidthCm
+        };
+    };
+
     function buildInitialConfigFromContext() {
         const seed = {};
+        const geo = window.cadMeasureRidgeGeometry();
         const cadWidth = getCadWidthFallbackCm();
-        if (cadWidth > 0) seed.ridgePitchCm = cadWidth;
-
         const plan = window.cadLinkedCultivationPlan;
+
+        if (geo.pitchCm && geo.pitchCm > 0) {
+            seed.ridgePitchCm = geo.pitchCm;
+        } else if (plan && Number(plan.rSpace) > 0) {
+            seed.ridgePitchCm = Number(plan.rSpace);
+        } else if (cadWidth > 0) {
+            seed.ridgePitchCm = cadWidth;
+        }
+
+        if (geo.widthCm && geo.widthCm > 0) {
+            const maxTop = Math.max(20, (seed.ridgePitchCm || 150) - 10);
+            seed.bedTopWidthCm = Math.min(maxTop, Math.max(20, geo.widthCm));
+        }
+
         if (plan && typeof plan === 'object') {
-            if (Number(plan.rSpace) > 0) seed.ridgePitchCm = Number(plan.rSpace);
             if (Number(plan.pSpace) > 0) seed.plantSpacingCm = Number(plan.pSpace);
             if (parseInt(plan.rows, 10) > 0) seed.rows = parseInt(plan.rows, 10);
             if (parseInt(plan.holes, 10) > 0) seed.trayHoles = parseInt(plan.holes, 10);
@@ -176,7 +323,12 @@
         if (!seed.crop && Array.isArray(window.cadDrawingCrops) && window.cadDrawingCrops.length) {
             seed.crop = String(window.cadDrawingCrops[0] || '').trim();
         }
-        return window.cadNormalizePlantingConfig(seed);
+        const normalized = window.cadNormalizePlantingConfig(seed);
+        if (normalized.rows >= 2) {
+            const estRow = Math.max(15, Math.round((normalized.bedTopWidthCm * 0.55) / (normalized.rows - 1) / 5) * 5);
+            normalized.rowSpacingCm = clampRowSpacingToBed(normalized.rows, estRow, normalized.bedTopWidthCm);
+        }
+        return normalized;
     }
 
     window.cadInvalidatePlantingCache = function cadInvalidatePlantingCache() {
@@ -233,18 +385,30 @@
             }
             return window.cadPlantingConfig;
         }
+        const geo = window.cadMeasureRidgeGeometry();
         const base = window.cadPlantingConfig
             ? Object.assign({}, window.cadPlantingConfig)
             : buildInitialConfigFromContext();
 
-        if (Number(planParams.rSpace) > 0) base.ridgePitchCm = Number(planParams.rSpace);
+        if (geo.pitchCm && geo.pitchCm > 0) {
+            base.ridgePitchCm = geo.pitchCm;
+        } else if (Number(planParams.rSpace) > 0) {
+            base.ridgePitchCm = Number(planParams.rSpace);
+        }
+        if (geo.widthCm && geo.widthCm > 0) {
+            base.bedTopWidthCm = Math.min(Math.max(20, base.ridgePitchCm - 10), Math.max(20, geo.widthCm));
+        }
+
         if (Number(planParams.pSpace) > 0) base.plantSpacingCm = Number(planParams.pSpace);
         if (parseInt(planParams.rows, 10) > 0) {
             base.rows = parseInt(planParams.rows, 10);
-            const estBedTop = Math.min(base.ridgePitchCm - 10, Math.max(20, Math.round((base.ridgePitchCm * 0.6) / 5) * 5));
-            base.bedTopWidthCm = o.force ? estBedTop : (base.bedTopWidthCm || estBedTop);
+            if (!geo.widthCm) {
+                const estBedTop = Math.min(base.ridgePitchCm - 10, Math.max(20, Math.round((base.ridgePitchCm * 0.6) / 5) * 5));
+                base.bedTopWidthCm = o.force ? estBedTop : (base.bedTopWidthCm || estBedTop);
+            }
             if (base.rows >= 2) {
-                base.rowSpacingCm = Math.max(15, Math.round((base.bedTopWidthCm * 0.55) / Math.max(1, base.rows - 1) / 5) * 5);
+                const rawRowSp = Math.max(15, Math.round((base.bedTopWidthCm * 0.55) / Math.max(1, base.rows - 1) / 5) * 5);
+                base.rowSpacingCm = clampRowSpacingToBed(base.rows, rawRowSp, base.bedTopWidthCm);
             }
         }
         if (parseInt(planParams.holes, 10) > 0) base.trayHoles = parseInt(planParams.holes, 10);
@@ -252,7 +416,6 @@
         if (planParams.variety) base.variety = String(planParams.variety).trim();
 
         const normalized = window.cadNormalizePlantingConfig(base);
-        // 計画から自動取得しただけではまだ未保存の「設定済み」と混同しないよう、force時のみ即反映、またはplan連動設定として保持
         if (o.force) {
             return window.cadSetPlantingConfig(normalized, { silent: !!o.silent, recordHistory: !!o.recordHistory });
         }
@@ -260,6 +423,64 @@
             try { window.cadRenderPlantingSaveTabBadge(); } catch (e) {}
         }
         return normalized;
+    };
+
+    // =========================================================================
+    // 畝ごとの個別設定（poly.plantingOverride）
+    // =========================================================================
+
+    window.cadGetRidgePlantingOverride = function cadGetRidgePlantingOverride(poly) {
+        if (!poly || !poly.plantingOverride || typeof poly.plantingOverride !== 'object') return null;
+        return poly.plantingOverride;
+    };
+
+    window.cadSetRidgePlantingOverride = function cadSetRidgePlantingOverride(poly, partialOrNull, opts) {
+        if (!poly) return null;
+        if (!partialOrNull || typeof partialOrNull !== 'object') {
+            delete poly.plantingOverride;
+            window.cadInvalidatePlantingCache();
+            return null;
+        }
+        const o = opts || {};
+        const globalCfg = window.cadNormalizePlantingConfig(o.globalCfg || window.cadGetPlantingConfig({ createIfMissing: true }));
+        const candidateInput = Object.assign({}, globalCfg);
+        window.CAD_PLANTING_RIDGE_KEYS.forEach((k) => {
+            if (Object.prototype.hasOwnProperty.call(partialOrNull, k) && partialOrNull[k] !== undefined) {
+                candidateInput[k] = partialOrNull[k];
+            }
+        });
+        const normCandidate = window.cadNormalizePlantingConfig(candidateInput);
+        const out = {};
+        window.CAD_PLANTING_RIDGE_KEYS.forEach((k) => {
+            if (k === 'skip') {
+                if (partialOrNull.skip) out.skip = true;
+                return;
+            }
+            if (normCandidate[k] !== globalCfg[k]) {
+                out[k] = normCandidate[k];
+            }
+        });
+
+        if (Object.keys(out).length === 0) {
+            delete poly.plantingOverride;
+            window.cadInvalidatePlantingCache();
+            return null;
+        }
+        poly.plantingOverride = out;
+        window.cadInvalidatePlantingCache();
+        return out;
+    };
+
+    window.cadGetEffectivePlantingConfigForPoly = function cadGetEffectivePlantingConfigForPoly(poly, globalCfg) {
+        const base = window.cadNormalizePlantingConfig(globalCfg || window.cadGetPlantingConfig({ createIfMissing: true }));
+        const ov = window.cadGetRidgePlantingOverride(poly);
+        if (!ov) {
+            base._skip = false;
+            return base;
+        }
+        const merged = window.cadNormalizePlantingConfig(Object.assign({}, base, ov));
+        merged._skip = !!ov.skip;
+        return merged;
     };
 
     // =========================================================================
@@ -564,10 +785,23 @@
             : String(base);
     }
 
-    function isExcludedGroup(poly, cfg) {
-        if (!cfg || !cfg.excludeNonPlantingGroups || !poly) return false;
-        const g = String(poly.uneGroup || '');
-        return g === '空け' || g === '端';
+    function isRidgeExcluded(poly, effCfg) {
+        if (!poly) return true;
+        const ov = window.cadGetRidgePlantingOverride(poly);
+        if ((effCfg && effCfg._skip) || (ov && ov.skip)) return true;
+        if (effCfg && effCfg.excludeNonPlantingGroups) {
+            const g = String(poly.uneGroup || '');
+            if (g === '空け' || g === '端') return true;
+        }
+        return false;
+    }
+
+    function formatEffSummary(effCfg, skip, overridden) {
+        if (skip) return '植えない';
+        if (!overridden) return '共通';
+        const pat = effCfg.pattern === 'staggered' ? '千鳥' : '並列';
+        const cropPrefix = effCfg.crop ? `${effCfg.crop} ` : '';
+        return `個別：${cropPrefix}${effCfg.rows}条${pat} ${effCfg.plantSpacingCm}cm`;
     }
 
     window.cadComputeAllRidgesPlantingStats = function cadComputeAllRidgesPlantingStats(rawCfg) {
@@ -578,37 +812,117 @@
 
         let ridgeCount = 0;
         let excludedRidgeCount = 0;
+        let overriddenRidgeCount = 0;
+        let rowOverflowRidges = 0;
         let totalLengthM = 0;
+        let mulchLengthRaw = 0;
         let totalPlants = 0;
         const perRidge = [];
+        const byCropMap = new Map();
 
         all.forEach((poly, idx) => {
             if (!poly) return;
-            const excluded = isExcludedGroup(poly, cfg);
-            const res = computeLatLngPlantPointsForPoly(poly, cfg);
+            const ov = window.cadGetRidgePlantingOverride(poly);
+            const overridden = !!(ov && Object.keys(ov).length > 0);
+            if (overridden) overriddenRidgeCount++;
+
+            const effCfg = window.cadGetEffectivePlantingConfigForPoly(poly, cfg);
+            const skip = !!effCfg._skip;
+            const excluded = isRidgeExcluded(poly, effCfg);
+            const res = computeLatLngPlantPointsForPoly(poly, effCfg);
             const label = getRidgeDisplayLabel(poly, idx + 1);
             const group = String(poly.uneGroup || '');
             const lenRounded = Math.round(res.lengthM * 10) / 10;
+            const widthCm = Math.round(res.widthM * 1000) / 10;
+            const summary = formatEffSummary(effCfg, skip, overridden);
 
             if (excluded) {
                 excludedRidgeCount++;
-                perRidge.push({ label: label, group: group, lengthM: lenRounded, plants: 0, excluded: true });
+                perRidge.push({
+                    poly: poly,
+                    label: label,
+                    group: group,
+                    lengthM: lenRounded,
+                    widthCm: widthCm,
+                    plants: 0,
+                    excluded: true,
+                    skip: skip,
+                    overridden: overridden,
+                    summary: skip ? '植えない' : '除外（' + (group || '対象外') + '）',
+                    crop: effCfg.crop,
+                    rowOverflow: false
+                });
                 return;
             }
+
+            const rowOverflow = effCfg.rows >= 2 && ((effCfg.rows - 1) * (effCfg.rowSpacingCm / 100) > (res.widthM - 0.02));
+            if (rowOverflow) rowOverflowRidges++;
 
             ridgeCount++;
             totalLengthM += res.lengthM;
             totalPlants += res.totalCount;
-            perRidge.push({ label: label, group: group, lengthM: lenRounded, plants: res.totalCount, excluded: false });
+            if (effCfg.mulchEnabled) {
+                mulchLengthRaw += res.lengthM + 1.0;
+            }
+
+            const cropKey = `${effCfg.crop}\t${effCfg.variety}\t${effCfg.trayHoles}`;
+            let grp = byCropMap.get(cropKey);
+            if (!grp) {
+                grp = {
+                    crop: effCfg.crop || '作物未指定',
+                    variety: effCfg.variety || '',
+                    trayHoles: effCfg.trayHoles,
+                    ridges: 0,
+                    lengthM: 0,
+                    plants: 0
+                };
+                byCropMap.set(cropKey, grp);
+            }
+            grp.ridges++;
+            grp.lengthM += res.lengthM;
+            grp.plants += res.totalCount;
+
+            perRidge.push({
+                poly: poly,
+                label: label,
+                group: group,
+                lengthM: lenRounded,
+                widthCm: widthCm,
+                plants: res.totalCount,
+                excluded: false,
+                skip: false,
+                overridden: overridden,
+                summary: summary,
+                crop: effCfg.crop,
+                rowOverflow: rowOverflow
+            });
+        });
+
+        let totalPlantsWithSpare = 0;
+        let traysNeeded = 0;
+        const byCrop = [];
+        byCropMap.forEach((grp) => {
+            const pWithSpare = Math.ceil(grp.plants * (1 + cfg.spareRatePct / 100));
+            const trays = grp.trayHoles > 0 ? Math.ceil(pWithSpare / grp.trayHoles) : 0;
+            totalPlantsWithSpare += pWithSpare;
+            traysNeeded += trays;
+            byCrop.push({
+                crop: grp.crop,
+                variety: grp.variety,
+                ridges: grp.ridges,
+                lengthM: Math.round(grp.lengthM * 10) / 10,
+                plants: grp.plants,
+                plantsWithSpare: pWithSpare,
+                trayHoles: grp.trayHoles,
+                trays: trays
+            });
         });
 
         const totalLengthRounded = Math.round(totalLengthM * 10) / 10;
-        const totalPlantsWithSpare = Math.ceil(totalPlants * (1 + cfg.spareRatePct / 100));
-        const traysNeeded = cfg.trayHoles > 0 ? Math.ceil(totalPlantsWithSpare / cfg.trayHoles) : 0;
-        const mulchLengthM = cfg.mulchEnabled && ridgeCount > 0
-            ? Math.round((totalLengthRounded + ridgeCount * 1.0) * 10) / 10
+        const mulchLengthM = mulchLengthRaw > 0
+            ? Math.round(mulchLengthRaw * 10) / 10
             : 0;
-        const mulchRollsNeeded = (cfg.mulchEnabled && cfg.mulchRollLengthM > 0 && mulchLengthM > 0)
+        const mulchRollsNeeded = (cfg.mulchRollLengthM > 0 && mulchLengthM > 0)
             ? Math.ceil(mulchLengthM / cfg.mulchRollLengthM)
             : 0;
         const plantsPer10a = (cfg.ridgePitchCm > 0 && cfg.plantSpacingCm > 0)
@@ -618,6 +932,8 @@
         return {
             ridgeCount: ridgeCount,
             excludedRidgeCount: excludedRidgeCount,
+            overriddenRidgeCount: overriddenRidgeCount,
+            rowOverflowRidges: rowOverflowRidges,
             totalLengthM: totalLengthRounded,
             totalPlants: totalPlants,
             totalPlantsWithSpare: totalPlantsWithSpare,
@@ -625,6 +941,7 @@
             mulchLengthM: mulchLengthM,
             mulchRollsNeeded: mulchRollsNeeded,
             plantsPer10a: plantsPer10a,
+            byCrop: byCrop,
             perRidge: perRidge
         };
     };
@@ -640,13 +957,16 @@
             plantingSummary: {
                 ridgeCount: stats.ridgeCount,
                 excludedRidgeCount: stats.excludedRidgeCount,
+                overriddenRidgeCount: stats.overriddenRidgeCount,
+                rowOverflowRidges: stats.rowOverflowRidges,
                 totalLengthM: stats.totalLengthM,
                 totalPlants: stats.totalPlants,
                 totalPlantsWithSpare: stats.totalPlantsWithSpare,
                 traysNeeded: stats.traysNeeded,
                 mulchLengthM: stats.mulchLengthM,
                 mulchRollsNeeded: stats.mulchRollsNeeded,
-                plantsPer10a: stats.plantsPer10a
+                plantsPer10a: stats.plantsPer10a,
+                byCrop: stats.byCrop
             }
         };
     };
@@ -720,17 +1040,19 @@
             return;
         }
 
-        const cfgHash = buildConfigHash(cfg);
         const visibleScreenPts = [];
 
         for (let idx = 0; idx < allPolys.length; idx++) {
             const poly = allPolys[idx];
-            if (!poly || isExcludedGroup(poly, cfg)) continue;
+            if (!poly) continue;
+            const ov = window.cadGetRidgePlantingOverride(poly);
+            const effCfg = window.cadGetEffectivePlantingConfigForPoly(poly, cfg);
+            if (isRidgeExcluded(poly, effCfg)) continue;
 
-            const fp = getPolyCoordsFingerprint(poly) + '#' + cfgHash;
+            const fp = getPolyCoordsFingerprint(poly) + '#' + buildConfigHash(effCfg) + '#' + (ov ? JSON.stringify(ov) : '');
             let cached = _plantingDotsCache.get(poly);
             if (!cached || cached.fp !== fp) {
-                const computed = computeLatLngPlantPointsForPoly(poly, cfg);
+                const computed = computeLatLngPlantPointsForPoly(poly, effCfg);
                 cached = { fp: fp, latLngs: computed.latLngs };
                 _plantingDotsCache.set(poly, cached);
             }
@@ -826,7 +1148,7 @@
         ctx.restore();
     }
 
-    function drawTopViewDiagram(ctx, box, cfg, isExport) {
+    function drawTopViewDiagram(ctx, box, cfg, isExport, titleSuffix) {
         const { x, y, w, h } = box;
         const pitch = cfg.ridgePitchCm;
         const bedTop = cfg.bedTopWidthCm;
@@ -842,7 +1164,8 @@
         ctx.font = `bold ${isExport ? 17 : 13}px "Hiragino Sans", "Yu Gothic UI", sans-serif`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText('① 平面図（上から見た配置）', x, y);
+        const titleText = titleSuffix ? `① 平面図（${titleSuffix}）` : '① 平面図（上から見た配置）';
+        ctx.fillText(titleText, x, y);
 
         const mulchMeta = MULCH_COLOR_META[cfg.mulchColor] || MULCH_COLOR_META.black;
         const patternLabel = cfg.pattern === 'staggered' ? '千鳥植え' : '並列植え';
@@ -1150,7 +1473,7 @@
             ctx.strokeStyle = '#e2e8f0';
             ctx.lineWidth = 1.5;
             ctx.strokeRect(24, 102, logicalW - 48, 490);
-            drawTopViewDiagram(ctx, { x: 42, y: 116, w: logicalW - 84, h: 462 }, cfg, true);
+            drawTopViewDiagram(ctx, { x: 42, y: 116, w: logicalW - 84, h: 462 }, cfg, true, o.titleSuffix);
 
             // 断面図（下段左）
             ctx.strokeRect(24, 610, 740, 424);
@@ -1169,46 +1492,68 @@
             ctx.font = 'bold 18px "Hiragino Sans", "Yu Gothic UI", sans-serif';
             ctx.fillText('③ 株数・資材試算サマリー', sx + 20, sy + 20);
 
+            const hasMultiCrop = Array.isArray(st.byCrop) && st.byCrop.length >= 2;
             const rowsData = [
                 ['対象畝数 / 総延長', `${st.ridgeCount} 本 / ${st.totalLengthM} m`],
                 ['合計植付株数', `${st.totalPlants.toLocaleString()} 株`],
                 [`予備込必要苗 (+${cfg.spareRatePct}%)`, `${st.totalPlantsWithSpare.toLocaleString()} 株`],
-                [`育苗トレイ (${cfg.trayHoles}穴)`, `${st.traysNeeded.toLocaleString()} 枚`],
-                ['マルチ必要長', cfg.mulchEnabled ? `${st.mulchLengthM} m (${st.mulchRollsNeeded}巻)` : 'マルチなし'],
-                ['10aあたり栽植密度', `${st.plantsPer10a.toLocaleString()} 株/10a`]
+                [`育苗トレイ合計`, `${st.traysNeeded.toLocaleString()} 枚`],
+                ['マルチ必要長', st.mulchLengthM > 0 ? `${st.mulchLengthM} m (${st.mulchRollsNeeded}巻)` : 'マルチなし'],
+                ['共通設定の10a密度', `${st.plantsPer10a.toLocaleString()} 株/10a`]
             ];
-            let ry = sy + 64;
+            let ry = sy + 56;
+            const rowStep = hasMultiCrop ? 30 : 40;
             rowsData.forEach(([k, v]) => {
                 ctx.fillStyle = '#475569';
-                ctx.font = '14px sans-serif';
+                ctx.font = `${hasMultiCrop ? 13 : 14}px sans-serif`;
                 ctx.textAlign = 'left';
                 ctx.fillText(k, sx + 20, ry);
                 ctx.fillStyle = '#0f172a';
-                ctx.font = 'bold 16px sans-serif';
+                ctx.font = `bold ${hasMultiCrop ? 14 : 16}px sans-serif`;
                 ctx.textAlign = 'right';
                 ctx.fillText(v, sx + sw - 20, ry);
                 ctx.strokeStyle = '#e2e8f0';
                 ctx.beginPath();
-                ctx.moveTo(sx + 20, ry + 26);
-                ctx.lineTo(sx + sw - 20, ry + 26);
+                ctx.moveTo(sx + 20, ry + rowStep - 12);
+                ctx.lineTo(sx + sw - 20, ry + rowStep - 12);
                 ctx.stroke();
-                ry += 42;
+                ry += rowStep;
             });
 
-            if (cfg.memo) {
-                ctx.fillStyle = '#334155';
-                ctx.font = 'bold 13px sans-serif';
+            if (hasMultiCrop) {
+                ctx.fillStyle = '#1e3a8a';
+                ctx.font = 'bold 12px sans-serif';
                 ctx.textAlign = 'left';
-                ctx.fillText('📝 定植メモ:', sx + 20, ry + 10);
-                ctx.font = '13px sans-serif';
-                const memoLines = cfg.memo.slice(0, 120).match(/.{1,30}/g) || [];
-                memoLines.slice(0, 3).forEach((line, li) => {
-                    ctx.fillText(line, sx + 20, ry + 32 + li * 20);
+                ctx.fillText('作物別内訳:', sx + 20, ry + 6);
+                ry += 22;
+                st.byCrop.slice(0, 4).forEach((c) => {
+                    const name = [c.crop, c.variety].filter(Boolean).join('/');
+                    ctx.fillStyle = '#334155';
+                    ctx.font = '12px sans-serif';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(`${name.slice(0, 14)} (${c.ridges}本)`, sx + 20, ry);
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`${c.plants.toLocaleString()}株 / ${c.trays}枚(${c.trayHoles}穴)`, sx + sw - 20, ry);
+                    ry += 20;
+                });
+            }
+
+            if (cfg.memo && ry < sy + sh - 36) {
+                ctx.fillStyle = '#334155';
+                ctx.font = 'bold 12px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText('📝 定植メモ:', sx + 20, ry + 8);
+                ctx.font = '12px sans-serif';
+                const memoLines = cfg.memo.slice(0, 90).match(/.{1,30}/g) || [];
+                memoLines.slice(0, 2).forEach((line, li) => {
+                    if (ry + 28 + li * 18 < sy + sh - 8) {
+                        ctx.fillText(line, sx + 20, ry + 28 + li * 18);
+                    }
                 });
             }
         } else {
             const topH = Math.round(logicalH * 0.56);
-            drawTopViewDiagram(ctx, { x: 14, y: 12, w: logicalW - 28, h: topH - 16 }, cfg, false);
+            drawTopViewDiagram(ctx, { x: 14, y: 12, w: logicalW - 28, h: topH - 16 }, cfg, false, o.titleSuffix);
 
             ctx.strokeStyle = '#e2e8f0';
             ctx.beginPath();
@@ -1301,6 +1646,7 @@
         const stats = window.cadComputeAllRidgesPlantingStats(cfg);
         const patternLabel = cfg.pattern === 'staggered' ? '千鳥' : '並列';
         const cropBit = [cfg.crop, cfg.variety].filter(Boolean).join(' / ');
+        const overrideBit = stats.overriddenRidgeCount > 0 ? ` / 個別設定 ${stats.overriddenRidgeCount}本` : '';
         box.innerHTML = `
             <div style="background:#132a1c; border:1px solid #2e7d32; border-radius:8px; padding:10px; margin-bottom:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
@@ -1310,8 +1656,8 @@
                     <button type="button" onclick="openCadPlantingModal()" style="background:#2e7d32; color:#fff; border:none; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:11px; cursor:pointer;">編集・試算</button>
                 </div>
                 <div style="font-size:11px; color:#e2e8f0; line-height:1.5;">
-                    ${cfg.rows}条${patternLabel} / 株間 ${cfg.plantSpacingCm}cm / 畝間 ${cfg.ridgePitchCm}cm ・
-                    <strong>${stats.totalPlants.toLocaleString()}株</strong>（予備込 ${stats.totalPlantsWithSpare.toLocaleString()}株 / トレイ ${stats.traysNeeded}枚${cfg.mulchEnabled ? ` / マルチ ${stats.mulchLengthM}m` : ''}）
+                    ${cfg.rows}条${patternLabel} / 株間 ${cfg.plantSpacingCm}cm / 畝間 ${cfg.ridgePitchCm}cm${overrideBit} ・
+                    <strong>${stats.totalPlants.toLocaleString()}株</strong>（予備込 ${stats.totalPlantsWithSpare.toLocaleString()}株 / トレイ ${stats.traysNeeded}枚${stats.mulchLengthM > 0 ? ` / マルチ ${stats.mulchLengthM}m` : ''}）
                 </div>
             </div>`;
     };
@@ -1319,6 +1665,36 @@
     // =========================================================================
     // モーダルUI（openCadPlantingModal / closeCadPlantingModal）
     // =========================================================================
+
+    function getActiveEditDraft() {
+        if (_plantingScope === 'selected') {
+            return _plantingSelectedDraft;
+        }
+        return _plantingModalDraft;
+    }
+
+    function getFirstSelectedPoly(stats) {
+        if (!_plantingSelectedPolys.size) return null;
+        if (stats && Array.isArray(stats.perRidge)) {
+            const hit = stats.perRidge.find((r) => r.poly && _plantingSelectedPolys.has(r.poly));
+            if (hit) return hit;
+        }
+        const first = _plantingSelectedPolys.values().next().value;
+        return first ? { poly: first, label: getRidgeDisplayLabel(first, 1) } : null;
+    }
+
+    function refreshSelectedDraftFromFirstPoly() {
+        const baseGlobal = window.cadNormalizePlantingConfig(_plantingModalDraft || window.cadGetPlantingConfig({ createIfMissing: true }));
+        const allPolys = [...(window.cadUnePolygons || []), ...(window.cadCustomShapes || [])];
+        const firstPoly = allPolys.find((p) => p && _plantingSelectedPolys.has(p));
+        if (!firstPoly) {
+            _plantingSelectedDraft = null;
+            return;
+        }
+        const eff = window.cadGetEffectivePlantingConfigForPoly(firstPoly, baseGlobal);
+        _plantingSelectedDraft = Object.assign({}, eff);
+        _plantingSelectedDraft.skip = !!eff._skip;
+    }
 
     function ensureCadPlantingModal_() {
         let modal = document.getElementById('cadPlantingModal');
@@ -1346,104 +1722,165 @@
                     </div>
                     <div id="cadpWarnBanner" class="cadp-warn-banner" style="display:none;"></div>
                     <div id="cadpStatsGrid" class="cadp-stats-grid"></div>
-                    <details class="cadp-details">
-                        <summary>📋 畝ごとの株数内訳を見る</summary>
+                    <div id="cadpCropBreakdown" class="cadp-crop-breakdown" style="display:none;"></div>
+                    <details class="cadp-details" open>
+                        <summary>📋 畝リスト・株数内訳（チェックで個別設定対象を選択）</summary>
+                        <div class="cadp-list-actions">
+                            <button type="button" id="cadpSelectAllBtn" class="cadp-chip cadp-chip-sm">全選択</button>
+                            <button type="button" id="cadpSelectNoneBtn" class="cadp-chip cadp-chip-sm">選択解除</button>
+                            <button type="button" id="cadpSelectCadBtn" class="cadp-chip cadp-chip-sm">🎯 CADで選択中の畝を選ぶ</button>
+                        </div>
                         <div id="cadpPerRidgeTableWrap" class="cadp-table-wrap"></div>
                     </details>
                 </div>
                 <div class="cadp-form-col">
-                    <div class="cadp-quick-bar">
-                        <button type="button" id="cadpLoadPlanBtn" class="cadp-btn cadp-btn-amber">📋 栽培計画から読込</button>
-                        <div id="cadpPresetChips" class="cadp-preset-chips"></div>
+                    <div class="cadp-scope-toggle">
+                        <button type="button" class="cadp-scope-btn is-active" data-cadp-scope="all">🌐 全畝（共通設定）</button>
+                        <button type="button" class="cadp-scope-btn" data-cadp-scope="selected">🎯 選んだ畝だけ（個別設定）</button>
                     </div>
 
-                    <div class="cadp-section">
-                        <div class="cadp-section-title">作物・品種</div>
-                        <div class="cadp-row-2">
-                            <label class="cadp-field"><span>作物名</span><input type="text" id="cadpCrop" placeholder="例: レタス"></label>
-                            <label class="cadp-field"><span>品種名</span><input type="text" id="cadpVariety" placeholder="例: シスコ"></label>
-                        </div>
-                    </div>
+                    <div id="cadpScopeSelectedNotice" class="cadp-warn-banner" style="display:none; margin-top:0; margin-bottom:10px;"></div>
 
-                    <div class="cadp-section">
-                        <div class="cadp-section-title">畝の寸法</div>
-                        <div class="cadp-row-3">
-                            <label class="cadp-field"><span>畝間 (cm)</span><input type="number" id="cadpRidgePitch" min="40" max="400" step="1"></label>
-                            <label class="cadp-field"><span>畝天面幅 (cm)</span><input type="number" id="cadpBedTop" min="20" max="380" step="1"></label>
-                            <label class="cadp-field"><span>畝高さ (cm)</span><input type="number" id="cadpRidgeHeight" min="5" max="50" step="1"></label>
+                    <div id="cadpFormBodyWrap">
+                        <div class="cadp-quick-bar">
+                            <button type="button" id="cadpLoadPlanBtn" class="cadp-btn cadp-btn-amber">📋 栽培計画から読込</button>
+                            <div id="cadpPresetChips" class="cadp-preset-chips"></div>
                         </div>
-                    </div>
 
-                    <div class="cadp-section">
-                        <div class="cadp-section-title">栽植パターン</div>
-                        <div class="cadp-field" style="margin-bottom:8px;">
-                            <span>条数</span>
-                            <div id="cadpRowsBtns" class="cadp-chip-row"></div>
-                        </div>
-                        <div class="cadp-field" style="margin-bottom:8px;">
-                            <span>植え方</span>
-                            <div class="cadp-chip-row">
-                                <button type="button" class="cadp-chip" data-cadp-pattern="staggered">千鳥植え</button>
-                                <button type="button" class="cadp-chip" data-cadp-pattern="parallel">並列植え</button>
+                        <div class="cadp-section">
+                            <div class="cadp-section-title">作物・品種</div>
+                            <div class="cadp-row-2">
+                                <label class="cadp-field"><span>作物名</span><input type="text" id="cadpCrop" placeholder="例: レタス"></label>
+                                <label class="cadp-field"><span>品種名</span><input type="text" id="cadpVariety" placeholder="例: シスコ"></label>
                             </div>
-                        </div>
-                        <div class="cadp-row-2">
-                            <label class="cadp-field" id="cadpRowSpacingWrap"><span>条間 (cm)</span><input type="number" id="cadpRowSpacing" min="8" max="250" step="1"></label>
-                            <label class="cadp-field"><span>株間 (cm)</span><input type="number" id="cadpPlantSpacing" min="5" max="200" step="1"></label>
-                        </div>
-                        <div class="cadp-row-2" style="margin-top:8px;">
-                            <label class="cadp-field"><span>端の植付余白 (cm)</span><input type="number" id="cadpEndMargin" min="0" max="200" step="1"></label>
-                            <label class="cadp-field"><span>生育時葉張り (cm)</span><input type="number" id="cadpCanopy" min="5" max="150" step="1"></label>
-                        </div>
-                    </div>
-
-                    <div class="cadp-section">
-                        <div class="cadp-section-title">マルチ・育苗試算</div>
-                        <label class="cadp-check" style="margin-bottom:8px;">
-                            <input type="checkbox" id="cadpMulchEnabled"> <span>マルチを使用する</span>
-                        </label>
-                        <div id="cadpMulchFields">
-                            <div class="cadp-field" style="margin-bottom:8px;">
-                                <span>マルチ色</span>
-                                <div id="cadpMulchColorBtns" class="cadp-chip-row"></div>
-                            </div>
-                            <div class="cadp-row-2" style="margin-bottom:8px;">
-                                <label class="cadp-field"><span>マルチ幅 (cm)</span><input type="number" id="cadpMulchWidth" min="50" max="300" step="5"></label>
-                                <label class="cadp-field"><span>1巻長さ (m)</span><input type="number" id="cadpMulchRollLen" min="20" max="500" step="10"></label>
-                            </div>
-                        </div>
-                        <div class="cadp-row-2">
-                            <label class="cadp-field">
-                                <span>育苗トレイ穴数</span>
-                                <div class="cadp-chip-row" id="cadpTrayBtns" style="margin-bottom:4px;"></div>
-                                <input type="number" id="cadpTrayHoles" min="1" max="512" step="1">
+                            <label id="cadpRidgeSkipWrap" class="cadp-check" style="display:none; margin-top:8px; color:#fca5a5;">
+                                <input type="checkbox" id="cadpRidgeSkip"> <span>植えない（この畝は試算・表示から除外）</span>
                             </label>
-                            <label class="cadp-field"><span>予備苗率 (%)</span><input type="number" id="cadpSparePct" min="0" max="50" step="1"></label>
                         </div>
-                        <label class="cadp-check" style="margin-top:8px;">
-                            <input type="checkbox" id="cadpExcludeNonPlanting"> <span>「空け」「端」グループの畝は試算・配置から除外する</span>
-                        </label>
-                    </div>
 
-                    <div class="cadp-section">
-                        <div class="cadp-section-title">マップ・3D表示と定植メモ</div>
-                        <div class="cadp-row-2" style="margin-bottom:8px;">
-                            <label class="cadp-check"><input type="checkbox" id="cadpShowIn2D"> <span>2D CAD上に植穴を表示</span></label>
-                            <label class="cadp-check"><input type="checkbox" id="cadpShowIn3D"> <span>3Dプレビューに苗・マルチ表示</span></label>
+                        <div id="cadpMeasureBox" class="cadp-measure-box"></div>
+
+                        <div class="cadp-section">
+                            <div class="cadp-section-title">畝の寸法 <span id="cadpDimCommonNote" class="cadp-common-note" style="display:none;">（全畝共通）</span></div>
+                            <div class="cadp-row-3">
+                                <label class="cadp-field"><span>畝間 (cm)</span><input type="number" id="cadpRidgePitch" min="40" max="400" step="1"></label>
+                                <label class="cadp-field"><span>畝天面幅 (cm)</span><input type="number" id="cadpBedTop" min="20" max="380" step="1"></label>
+                                <label class="cadp-field"><span>畝高さ (cm)</span><input type="number" id="cadpRidgeHeight" min="5" max="50" step="1"></label>
+                            </div>
                         </div>
-                        <label class="cadp-field">
-                            <span>定植メモ（PNGシートにも印刷されます）</span>
-                            <textarea id="cadpMemo" rows="2" placeholder="例: 生育優先のため黒マルチ＋灌水チューブ2本"></textarea>
-                        </label>
+
+                        <div class="cadp-section">
+                            <div class="cadp-section-title">栽植パターン</div>
+                            <div class="cadp-field" style="margin-bottom:8px;">
+                                <span>条数</span>
+                                <div id="cadpRowsBtns" class="cadp-chip-row"></div>
+                            </div>
+                            <div class="cadp-field" style="margin-bottom:8px;">
+                                <span>植え方</span>
+                                <div class="cadp-chip-row">
+                                    <button type="button" class="cadp-chip" data-cadp-pattern="staggered">千鳥植え</button>
+                                    <button type="button" class="cadp-chip" data-cadp-pattern="parallel">並列植え</button>
+                                </div>
+                            </div>
+                            <div class="cadp-row-2">
+                                <label class="cadp-field" id="cadpRowSpacingWrap"><span>条間 (cm)</span><input type="number" id="cadpRowSpacing" min="8" max="250" step="1"></label>
+                                <label class="cadp-field"><span>株間 (cm)</span><input type="number" id="cadpPlantSpacing" min="5" max="200" step="1"></label>
+                            </div>
+                            <div class="cadp-row-2" style="margin-top:8px;">
+                                <label class="cadp-field"><span>端の植付余白 (cm)</span><input type="number" id="cadpEndMargin" min="0" max="200" step="1"></label>
+                                <label class="cadp-field"><span>生育時葉張り (cm)</span><input type="number" id="cadpCanopy" min="5" max="150" step="1"></label>
+                            </div>
+                        </div>
+
+                        <div class="cadp-section">
+                            <div class="cadp-section-title">マルチ・育苗試算</div>
+                            <label class="cadp-check" style="margin-bottom:8px;">
+                                <input type="checkbox" id="cadpMulchEnabled"> <span>マルチを使用する</span>
+                            </label>
+                            <div id="cadpMulchFields">
+                                <div class="cadp-field" style="margin-bottom:8px;">
+                                    <span>マルチ色</span>
+                                    <div id="cadpMulchColorBtns" class="cadp-chip-row"></div>
+                                </div>
+                                <div class="cadp-row-2" style="margin-bottom:8px;">
+                                    <label class="cadp-field"><span>マルチ幅 (cm) <span class="cadp-common-note cadp-sel-note" style="display:none;">(共通)</span></span><input type="number" id="cadpMulchWidth" min="50" max="300" step="5"></label>
+                                    <label class="cadp-field"><span>1巻長さ (m) <span class="cadp-common-note cadp-sel-note" style="display:none;">(共通)</span></span><input type="number" id="cadpMulchRollLen" min="20" max="500" step="10"></label>
+                                </div>
+                            </div>
+                            <div class="cadp-row-2">
+                                <label class="cadp-field">
+                                    <span>育苗トレイ穴数</span>
+                                    <div class="cadp-chip-row" id="cadpTrayBtns" style="margin-bottom:4px;"></div>
+                                    <input type="number" id="cadpTrayHoles" min="1" max="512" step="1">
+                                </label>
+                                <label class="cadp-field"><span>予備苗率 (%) <span class="cadp-common-note cadp-sel-note" style="display:none;">(共通)</span></span><input type="number" id="cadpSparePct" min="0" max="50" step="1"></label>
+                            </div>
+                            <label class="cadp-check" style="margin-top:8px;">
+                                <input type="checkbox" id="cadpExcludeNonPlanting"> <span>「空け」「端」グループの畝は試算・配置から除外する <span class="cadp-common-note cadp-sel-note" style="display:none;">(共通)</span></span>
+                            </label>
+                        </div>
+
+                        <div class="cadp-section">
+                            <div class="cadp-section-title">マップ・3D表示と定植メモ <span class="cadp-common-note cadp-sel-note" style="display:none;">（全畝共通）</span></div>
+                            <div class="cadp-row-2" style="margin-bottom:8px;">
+                                <label class="cadp-check"><input type="checkbox" id="cadpShowIn2D"> <span>2D CAD上に植穴を表示</span></label>
+                                <label class="cadp-check"><input type="checkbox" id="cadpShowIn3D"> <span>3Dプレビューに苗・マルチ表示</span></label>
+                            </div>
+                            <label class="cadp-field">
+                                <span>定植メモ（PNGシートにも印刷されます）</span>
+                                <textarea id="cadpMemo" rows="2" placeholder="例: 生育優先のため黒マルチ＋灌水チューブ2本"></textarea>
+                            </label>
+                        </div>
                     </div>
                 </div>
             </div>
             <div class="cadp-footer">
-                <button type="button" id="cadpApplyBtn" class="cadp-btn cadp-btn-green cadp-btn-lg">✅ CADに適用（図面保存時にDBへ保存）</button>
+                <div id="cadpFooterNote" style="width:100%; font-size:11px; color:#cbd5e1; display:none;"></div>
+                <button type="button" id="cadpResetSelectedBtn" class="cadp-btn cadp-btn-amber cadp-btn-lg" style="display:none;">↩ 選んだ畝を共通設定に戻す</button>
+                <button type="button" id="cadpApplyBtn" class="cadp-btn cadp-btn-green cadp-btn-lg">✅ 共通設定をCADに適用（図面保存時にDBへ保存）</button>
                 <button type="button" id="cadpApply3DBtn" class="cadp-btn cadp-btn-blue cadp-btn-lg">🧊 適用して3Dプレビューを見る</button>
             </div>
         `;
         document.body.appendChild(modal);
+
+        // スコープ切替
+        modal.querySelectorAll('[data-cadp-scope]').forEach((btn) => {
+            btn.onclick = () => {
+                const nextScope = btn.dataset.cadpScope === 'selected' ? 'selected' : 'all';
+                if (nextScope === _plantingScope) return;
+                _plantingScope = nextScope;
+                if (_plantingScope === 'selected') {
+                    refreshSelectedDraftFromFirstPoly();
+                }
+                syncFormFromDraft();
+                renderModalPreviewAndStats();
+            };
+        });
+
+        // 畝リスト選択操作
+        modal.querySelector('#cadpSelectAllBtn').onclick = () => {
+            const all = [...(window.cadUnePolygons || []), ...(window.cadCustomShapes || [])].filter(Boolean);
+            _plantingSelectedPolys = new Set(all);
+            if (_plantingScope === 'selected') refreshSelectedDraftFromFirstPoly();
+            syncFormFromDraft();
+            renderModalPreviewAndStats();
+        };
+        modal.querySelector('#cadpSelectNoneBtn').onclick = () => {
+            _plantingSelectedPolys.clear();
+            if (_plantingScope === 'selected') _plantingSelectedDraft = null;
+            syncFormFromDraft();
+            renderModalPreviewAndStats();
+        };
+        modal.querySelector('#cadpSelectCadBtn').onclick = () => {
+            const ids = Array.isArray(window.cadSelectedRidgeIds) ? window.cadSelectedRidgeIds : [];
+            const idSet = new Set(ids.map((x) => String(x)));
+            const all = [...(window.cadUnePolygons || []), ...(window.cadCustomShapes || [])].filter(Boolean);
+            _plantingSelectedPolys = new Set(all.filter((p) => p.uneIndex && idSet.has(String(p.uneIndex))));
+            if (_plantingSelectedPolys.size > 0) _plantingScope = 'selected';
+            refreshSelectedDraftFromFirstPoly();
+            syncFormFromDraft();
+            renderModalPreviewAndStats();
+        };
 
         // 条数ボタン
         const rowsWrap = modal.querySelector('#cadpRowsBtns');
@@ -1454,9 +1891,11 @@
             b.dataset.cadpRows = String(n);
             b.textContent = `${n}条`;
             b.onclick = () => {
-                _plantingModalDraft.rows = n;
-                if (n >= 2 && _plantingModalDraft.rowSpacingCm * (n - 1) > _plantingModalDraft.bedTopWidthCm) {
-                    _plantingModalDraft.rowSpacingCm = Math.max(12, Math.floor((_plantingModalDraft.bedTopWidthCm * 0.75) / (n - 1)));
+                const d = getActiveEditDraft();
+                if (!d) return;
+                d.rows = n;
+                if (n >= 2 && d.rowSpacingCm * (n - 1) > d.bedTopWidthCm) {
+                    d.rowSpacingCm = Math.max(12, Math.floor((d.bedTopWidthCm * 0.75) / (n - 1)));
                 }
                 syncFormFromDraft();
                 renderModalPreviewAndStats();
@@ -1467,7 +1906,9 @@
         // 植え方ボタン
         modal.querySelectorAll('[data-cadp-pattern]').forEach(btn => {
             btn.onclick = () => {
-                _plantingModalDraft.pattern = btn.dataset.cadpPattern;
+                const d = getActiveEditDraft();
+                if (!d) return;
+                d.pattern = btn.dataset.cadpPattern;
                 syncFormFromDraft();
                 renderModalPreviewAndStats();
             };
@@ -1483,7 +1924,9 @@
             b.dataset.cadpMulchColor = key;
             b.innerHTML = `<span class="cadp-swatch" style="background:${meta.fill};"></span>${meta.label}`;
             b.onclick = () => {
-                _plantingModalDraft.mulchColor = key;
+                const d = getActiveEditDraft();
+                if (!d) return;
+                d.mulchColor = key;
                 syncFormFromDraft();
                 renderModalPreviewAndStats();
             };
@@ -1499,7 +1942,9 @@
             b.dataset.cadpTray = String(h);
             b.textContent = `${h}穴`;
             b.onclick = () => {
-                _plantingModalDraft.trayHoles = h;
+                const d = getActiveEditDraft();
+                if (!d) return;
+                d.trayHoles = h;
                 syncFormFromDraft();
                 renderModalPreviewAndStats();
             };
@@ -1514,7 +1959,16 @@
             b.className = 'cadp-chip cadp-chip-preset';
             b.textContent = pr.label;
             b.onclick = () => {
-                _plantingModalDraft = window.cadNormalizePlantingConfig(Object.assign({}, _plantingModalDraft, pr.cfg));
+                if (_plantingScope === 'selected') {
+                    if (!_plantingSelectedDraft) return;
+                    const patch = {};
+                    window.CAD_PLANTING_RIDGE_KEYS.forEach((k) => {
+                        if (Object.prototype.hasOwnProperty.call(pr.cfg, k)) patch[k] = pr.cfg[k];
+                    });
+                    _plantingSelectedDraft = Object.assign({}, _plantingSelectedDraft, patch);
+                } else {
+                    _plantingModalDraft = window.cadNormalizePlantingConfig(Object.assign({}, _plantingModalDraft, pr.cfg));
+                }
                 syncFormFromDraft();
                 renderModalPreviewAndStats();
             };
@@ -1527,14 +1981,15 @@
             if (!el) return;
             const ev = (el.type === 'checkbox') ? 'change' : 'input';
             el.addEventListener(ev, () => {
-                if (!_plantingModalDraft) return;
+                const d = getActiveEditDraft();
+                if (!d) return;
                 if (isBool) {
-                    _plantingModalDraft[key] = !!el.checked;
+                    d[key] = !!el.checked;
                 } else if (isFloat) {
                     const num = parseFloat(el.value);
-                    if (Number.isFinite(num)) _plantingModalDraft[key] = num;
+                    if (Number.isFinite(num)) d[key] = num;
                 } else {
-                    _plantingModalDraft[key] = el.value;
+                    d[key] = el.value;
                 }
                 if (id === 'cadpMulchEnabled') {
                     modal.querySelector('#cadpMulchFields').style.display = el.checked ? 'block' : 'none';
@@ -1545,6 +2000,7 @@
 
         bindInput('cadpCrop', 'crop', false, false);
         bindInput('cadpVariety', 'variety', false, false);
+        bindInput('cadpRidgeSkip', 'skip', true, false);
         bindInput('cadpRidgePitch', 'ridgePitchCm', false, true);
         bindInput('cadpBedTop', 'bedTopWidthCm', false, true);
         bindInput('cadpRidgeHeight', 'ridgeHeightCm', false, true);
@@ -1564,8 +2020,34 @@
 
         modal.querySelector('#cadpLoadPlanBtn').onclick = () => {
             if (!window.cadLinkedCultivationPlan) return;
-            const synced = window.cadSyncPlantingFromPlan(window.cadLinkedCultivationPlan, { force: true, silent: true });
-            _plantingModalDraft = window.cadNormalizePlantingConfig(synced);
+            const synced = window.cadSyncPlantingFromPlan(window.cadLinkedCultivationPlan, { force: false, silent: true });
+            const plan = window.cadLinkedCultivationPlan;
+            if (_plantingScope === 'selected') {
+                if (!_plantingSelectedDraft) return;
+                if (plan.crop) _plantingSelectedDraft.crop = String(plan.crop).trim();
+                if (plan.variety) _plantingSelectedDraft.variety = String(plan.variety).trim();
+                if (Number(plan.pSpace) > 0) _plantingSelectedDraft.plantSpacingCm = Number(plan.pSpace);
+                if (parseInt(plan.rows, 10) > 0) {
+                    _plantingSelectedDraft.rows = parseInt(plan.rows, 10);
+                    _plantingSelectedDraft.rowSpacingCm = clampRowSpacingToBed(_plantingSelectedDraft.rows, _plantingSelectedDraft.rowSpacingCm, _plantingSelectedDraft.bedTopWidthCm);
+                }
+                if (parseInt(plan.holes, 10) > 0) _plantingSelectedDraft.trayHoles = parseInt(plan.holes, 10);
+            } else {
+                const geo = window.cadMeasureRidgeGeometry();
+                const next = Object.assign({}, _plantingModalDraft);
+                if (geo.pitchCm && geo.pitchCm > 0) next.ridgePitchCm = geo.pitchCm;
+                if (geo.widthCm && geo.widthCm > 0) next.bedTopWidthCm = Math.min(Math.max(20, next.ridgePitchCm - 10), Math.max(20, geo.widthCm));
+                if (plan.crop) next.crop = String(plan.crop).trim();
+                if (plan.variety) next.variety = String(plan.variety).trim();
+                if (Number(plan.pSpace) > 0) next.plantSpacingCm = Number(plan.pSpace);
+                if (parseInt(plan.rows, 10) > 0) {
+                    next.rows = parseInt(plan.rows, 10);
+                    const estRow = Math.max(15, Math.round((next.bedTopWidthCm * 0.55) / Math.max(1, next.rows - 1) / 5) * 5);
+                    next.rowSpacingCm = clampRowSpacingToBed(next.rows, estRow, next.bedTopWidthCm);
+                }
+                if (parseInt(plan.holes, 10) > 0) next.trayHoles = parseInt(plan.holes, 10);
+                _plantingModalDraft = window.cadNormalizePlantingConfig(next || synced);
+            }
             syncFormFromDraft();
             renderModalPreviewAndStats();
         };
@@ -1573,19 +2055,78 @@
         modal.querySelector('#cadpDownloadPngBtn').onclick = () => window.cadDownloadPlantingPng();
         modal.querySelector('#cadpCloseBtn').onclick = () => window.closeCadPlantingModal();
 
-        const applyDraftToCad = () => {
+        const applyCommonDraftToCad = () => {
             const normalized = window.cadNormalizePlantingConfig(_plantingModalDraft);
             window.cadSetPlantingConfig(normalized, { recordHistory: true });
             return normalized;
         };
 
+        const applySelectedDraftToCad = () => {
+            if (!_plantingSelectedPolys.size || !_plantingSelectedDraft) return false;
+            const globalNorm = window.cadNormalizePlantingConfig(_plantingModalDraft);
+            if (!window.cadPlantingConfig) {
+                window.cadSetPlantingConfig(globalNorm, { silent: true, recordHistory: false });
+            }
+            const patch = {};
+            window.CAD_PLANTING_RIDGE_KEYS.forEach((k) => {
+                patch[k] = _plantingSelectedDraft[k];
+            });
+            _plantingSelectedPolys.forEach((poly) => {
+                window.cadSetRidgePlantingOverride(poly, patch, { globalCfg: globalNorm });
+            });
+            if (typeof window.updateCadSvgOverlay === 'function') {
+                try { window.updateCadSvgOverlay({ light: false }); } catch (e) {}
+            }
+            if (typeof window.cadRenderPlantingSaveTabBadge === 'function') {
+                try { window.cadRenderPlantingSaveTabBadge(); } catch (e) {}
+            }
+            const overlay3d = document.getElementById('cad3dOverlay');
+            if (overlay3d && overlay3d.style.display !== 'none' && typeof window.refreshCad3DPreview === 'function') {
+                try { window.refreshCad3DPreview(); } catch (e) {}
+            }
+            if (typeof window.saveCadStateToHistory === 'function') {
+                try { window.saveCadStateToHistory(); } catch (e) {}
+            }
+            return true;
+        };
+
         modal.querySelector('#cadpApplyBtn').onclick = () => {
-            applyDraftToCad();
-            window.closeCadPlantingModal();
+            if (_plantingScope === 'selected') {
+                if (!applySelectedDraftToCad()) return;
+                refreshSelectedDraftFromFirstPoly();
+                syncFormFromDraft();
+                renderModalPreviewAndStats();
+            } else {
+                applyCommonDraftToCad();
+                window.closeCadPlantingModal();
+            }
+        };
+
+        modal.querySelector('#cadpResetSelectedBtn').onclick = () => {
+            if (!_plantingSelectedPolys.size) return;
+            _plantingSelectedPolys.forEach((poly) => {
+                window.cadSetRidgePlantingOverride(poly, null);
+            });
+            refreshSelectedDraftFromFirstPoly();
+            if (typeof window.updateCadSvgOverlay === 'function') {
+                try { window.updateCadSvgOverlay({ light: false }); } catch (e) {}
+            }
+            if (typeof window.cadRenderPlantingSaveTabBadge === 'function') {
+                try { window.cadRenderPlantingSaveTabBadge(); } catch (e) {}
+            }
+            if (typeof window.saveCadStateToHistory === 'function') {
+                try { window.saveCadStateToHistory(); } catch (e) {}
+            }
+            syncFormFromDraft();
+            renderModalPreviewAndStats();
         };
 
         const open3DHandler = () => {
-            applyDraftToCad();
+            if (_plantingScope === 'selected' && _plantingSelectedPolys.size > 0 && _plantingSelectedDraft) {
+                applySelectedDraftToCad();
+            } else {
+                applyCommonDraftToCad();
+            }
             window.closeCadPlantingModal();
             if (typeof window.openCad3DPreview === 'function') {
                 window.openCad3DPreview();
@@ -1607,8 +2148,61 @@
     function syncFormFromDraft() {
         const modal = document.getElementById('cadPlantingModal');
         if (!modal || !_plantingModalDraft) return;
-        const d = window.cadNormalizePlantingConfig(_plantingModalDraft);
-        _plantingModalDraft = d;
+        _plantingModalDraft = window.cadNormalizePlantingConfig(_plantingModalDraft);
+
+        const isSelectedMode = _plantingScope === 'selected';
+        modal.querySelectorAll('[data-cadp-scope]').forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.cadpScope === _plantingScope);
+        });
+
+        const selectedCount = _plantingSelectedPolys.size;
+        const noticeEl = modal.querySelector('#cadpScopeSelectedNotice');
+        const formWrap = modal.querySelector('#cadpFormBodyWrap');
+        const skipWrap = modal.querySelector('#cadpRidgeSkipWrap');
+        const resetBtn = modal.querySelector('#cadpResetSelectedBtn');
+        const applyBtn = modal.querySelector('#cadpApplyBtn');
+        const dimCommonNote = modal.querySelector('#cadpDimCommonNote');
+        const selNotes = modal.querySelectorAll('.cadp-sel-note');
+
+        if (isSelectedMode) {
+            if (selectedCount === 0) {
+                noticeEl.style.display = 'block';
+                noticeEl.innerHTML = '🎯 下の畝リストで、個別に設定したい畝にチェックを入れてください（または「CADで選択中の畝を選ぶ」）。';
+                formWrap.classList.add('cadp-disabled');
+            } else {
+                noticeEl.style.display = 'block';
+                noticeEl.innerHTML = `🎯 <strong>${selectedCount}本</strong>の畝を個別に設定中（作物・条数・株間・マルチ・除外などを変更できます）`;
+                formWrap.classList.remove('cadp-disabled');
+            }
+            skipWrap.style.display = 'flex';
+            resetBtn.style.display = selectedCount > 0 ? 'inline-block' : 'none';
+            applyBtn.textContent = `✅ 選んだ ${selectedCount}本に個別設定を適用`;
+            applyBtn.disabled = selectedCount === 0;
+            applyBtn.style.opacity = selectedCount === 0 ? '0.5' : '1';
+            if (dimCommonNote) dimCommonNote.style.display = 'inline';
+            selNotes.forEach((el) => { el.style.display = 'inline'; });
+        } else {
+            noticeEl.style.display = 'none';
+            formWrap.classList.remove('cadp-disabled');
+            skipWrap.style.display = 'none';
+            resetBtn.style.display = 'none';
+            applyBtn.textContent = '✅ 共通設定をCADに適用（図面保存時にDBへ保存）';
+            applyBtn.disabled = false;
+            applyBtn.style.opacity = '1';
+            if (dimCommonNote) dimCommonNote.style.display = 'none';
+            selNotes.forEach((el) => { el.style.display = 'none'; });
+        }
+
+        const rawDraft = isSelectedMode
+            ? (_plantingSelectedDraft || _plantingModalDraft)
+            : _plantingModalDraft;
+        const d = window.cadNormalizePlantingConfig(rawDraft);
+        if (isSelectedMode && _plantingSelectedDraft) {
+            d.skip = !!_plantingSelectedDraft.skip;
+            _plantingSelectedDraft = d;
+        } else if (!isSelectedMode) {
+            _plantingModalDraft = d;
+        }
 
         const setVal = (id, v) => {
             const el = modal.querySelector('#' + id);
@@ -1634,6 +2228,14 @@
         modal.querySelector('#cadpExcludeNonPlanting').checked = !!d.excludeNonPlantingGroups;
         modal.querySelector('#cadpShowIn2D').checked = !!d.showIn2D;
         modal.querySelector('#cadpShowIn3D').checked = !!d.showIn3D;
+        const skipEl = modal.querySelector('#cadpRidgeSkip');
+        if (skipEl) skipEl.checked = !!d.skip;
+
+        // 個別設定モードでは共通専用フィールドをdisabled化
+        ['cadpRidgePitch', 'cadpBedTop', 'cadpRidgeHeight', 'cadpMulchWidth', 'cadpMulchRollLen', 'cadpSparePct', 'cadpExcludeNonPlanting', 'cadpShowIn2D', 'cadpShowIn3D', 'cadpMemo'].forEach((id) => {
+            const el = modal.querySelector('#' + id);
+            if (el) el.disabled = isSelectedMode;
+        });
 
         const rowSpWrap = modal.querySelector('#cadpRowSpacingWrap');
         if (rowSpWrap) rowSpWrap.style.opacity = d.rows >= 2 ? '1' : '0.45';
@@ -1665,12 +2267,55 @@
     function renderModalPreviewAndStats() {
         const modal = document.getElementById('cadPlantingModal');
         if (!modal || !_plantingModalDraft) return;
-        const cfg = window.cadNormalizePlantingConfig(_plantingModalDraft);
-        const stats = window.cadComputeAllRidgesPlantingStats(cfg);
+        const globalCfg = window.cadNormalizePlantingConfig(_plantingModalDraft);
+        const stats = window.cadComputeAllRidgesPlantingStats(globalCfg);
         _plantingModalLastStats = stats;
 
+        const geo = window.cadMeasureRidgeGeometry();
+
+        // 実測パネル描画
+        const measureBox = modal.querySelector('#cadpMeasureBox');
+        if (measureBox) {
+            if (geo.ridgeCount > 0 && (geo.pitchCm || geo.widthCm)) {
+                const pitchTxt = geo.pitchCm ? `${geo.pitchCm}cm` : '—';
+                const widthTxt = geo.widthCm ? `${geo.widthCm}cm` : '—';
+                const settingTxt = geo.cadWidthSettingCm ? `（基準畝幅設定 ${geo.cadWidthSettingCm}cm）` : '';
+                measureBox.innerHTML = `
+                    <div>📐 <strong>CAD図面の実測</strong>：畝 ${geo.ridgeCount}本（枕除く ${geo.measuredRidgeCount}本） / 畝間 <strong>${pitchTxt}</strong> / 畝幅 <strong>${widthTxt}</strong> / 平均長 ${geo.avgLengthM}m ${escapeHtml(settingTxt)}</div>
+                    <button type="button" id="cadpApplyMeasureBtn" class="cadp-chip" style="align-self:flex-start; background:#1d4ed8; border-color:#60a5fa; color:#fff;">📐 実測値を畝間・畝天面幅に反映</button>
+                `;
+                const mBtn = measureBox.querySelector('#cadpApplyMeasureBtn');
+                if (mBtn) {
+                    mBtn.onclick = () => {
+                        if (geo.pitchCm && geo.pitchCm > 0) _plantingModalDraft.ridgePitchCm = geo.pitchCm;
+                        if (geo.widthCm && geo.widthCm > 0) {
+                            _plantingModalDraft.bedTopWidthCm = Math.min(Math.max(20, _plantingModalDraft.ridgePitchCm - 10), Math.max(20, geo.widthCm));
+                        }
+                        if (_plantingModalDraft.rows >= 2) {
+                            _plantingModalDraft.rowSpacingCm = clampRowSpacingToBed(_plantingModalDraft.rows, _plantingModalDraft.rowSpacingCm, _plantingModalDraft.bedTopWidthCm);
+                        }
+                        if (_plantingScope === 'selected' && _plantingSelectedDraft) {
+                            _plantingSelectedDraft.ridgePitchCm = _plantingModalDraft.ridgePitchCm;
+                            _plantingSelectedDraft.bedTopWidthCm = _plantingModalDraft.bedTopWidthCm;
+                        }
+                        syncFormFromDraft();
+                        renderModalPreviewAndStats();
+                    };
+                }
+            } else {
+                measureBox.innerHTML = '<div>📐 畝を生成すると実測値が出ます</div>';
+            }
+        }
+
+        // プレビュー図（選択モードで選択ありなら先頭畝の有効設定で描画）
+        const firstSel = _plantingScope === 'selected' ? getFirstSelectedPoly(stats) : null;
+        const previewCfg = (_plantingScope === 'selected' && _plantingSelectedDraft && firstSel)
+            ? window.cadNormalizePlantingConfig(_plantingSelectedDraft)
+            : globalCfg;
+        const titleSuffix = firstSel ? `畝 ${firstSel.label} の設定` : '';
+
         const canvas = modal.querySelector('#cadpDiagramCanvas');
-        window.cadDrawPlantingDiagram(canvas, cfg, stats, { forExport: false });
+        window.cadDrawPlantingDiagram(canvas, previewCfg, stats, { forExport: false, titleSuffix: titleSuffix });
 
         // 警告表示
         const warnEl = modal.querySelector('#cadpWarnBanner');
@@ -1679,8 +2324,18 @@
         if (totalRidgeRaw === 0) {
             warnings.push('CADに畝がまだ生成されていません。先に「① 生成」で畝を作ると正確な株数・資材が自動計算されます（寸法図プレビューは確認できます）。');
         }
-        if (cfg.rows >= 2 && (cfg.rows - 1) * cfg.rowSpacingCm > cfg.bedTopWidthCm) {
-            warnings.push(`条幅（${(cfg.rows - 1) * cfg.rowSpacingCm}cm）が畝天面幅（${cfg.bedTopWidthCm}cm）を超えています。`);
+        if (geo.pitchCm && Math.abs(globalCfg.ridgePitchCm - geo.pitchCm) >= 5) {
+            warnings.push(`設定の畝間 ${globalCfg.ridgePitchCm}cm と図面の実測 ${geo.pitchCm}cm が違います（📐ボタンで反映できます）。`);
+        }
+        const plan = window.cadLinkedCultivationPlan;
+        if (plan && Number(plan.rSpace) > 0 && geo.pitchCm && Math.abs(Number(plan.rSpace) - geo.pitchCm) >= 5) {
+            warnings.push(`栽培計画の畝間 ${plan.rSpace}cm と図面の実測 ${geo.pitchCm}cm が違います。`);
+        }
+        if (previewCfg.rows >= 2 && (previewCfg.rows - 1) * previewCfg.rowSpacingCm > previewCfg.bedTopWidthCm) {
+            warnings.push(`条幅（${(previewCfg.rows - 1) * previewCfg.rowSpacingCm}cm）が畝天面幅（${previewCfg.bedTopWidthCm}cm）を超えています。`);
+        }
+        if (stats.rowOverflowRidges > 0) {
+            warnings.push(`${stats.rowOverflowRidges}本の畝で条が畝幅からはみ出し、一部の株が数えられていません（条間か条数を見直してください）。`);
         }
         if (warnings.length) {
             warnEl.style.display = 'block';
@@ -1694,28 +2349,89 @@
         const gridEl = modal.querySelector('#cadpStatsGrid');
         gridEl.innerHTML = `
             <div class="cadp-kpi"><div class="cadp-kpi-label">対象畝数 / 総延長</div><div class="cadp-kpi-val">${stats.ridgeCount}本 / ${stats.totalLengthM}m</div>${stats.excludedRidgeCount ? `<div class="cadp-kpi-sub">除外 ${stats.excludedRidgeCount}本</div>` : ''}</div>
-            <div class="cadp-kpi cadp-kpi-accent"><div class="cadp-kpi-label">合計植付株数</div><div class="cadp-kpi-val">${stats.totalPlants.toLocaleString()} 株</div><div class="cadp-kpi-sub">10a換算 ${stats.plantsPer10a.toLocaleString()}株</div></div>
-            <div class="cadp-kpi"><div class="cadp-kpi-label">予備込 必要苗 (+${cfg.spareRatePct}%)</div><div class="cadp-kpi-val">${stats.totalPlantsWithSpare.toLocaleString()} 株</div></div>
-            <div class="cadp-kpi"><div class="cadp-kpi-label">育苗トレイ (${cfg.trayHoles}穴)</div><div class="cadp-kpi-val">${stats.traysNeeded.toLocaleString()} 枚</div></div>
-            <div class="cadp-kpi"><div class="cadp-kpi-label">マルチ必要量</div><div class="cadp-kpi-val">${cfg.mulchEnabled ? `${stats.mulchLengthM} m` : 'なし'}</div>${cfg.mulchEnabled ? `<div class="cadp-kpi-sub">${cfg.mulchRollLengthM}m巻 × ${stats.mulchRollsNeeded}巻</div>` : ''}</div>
+            <div class="cadp-kpi cadp-kpi-accent"><div class="cadp-kpi-label">合計植付株数</div><div class="cadp-kpi-val">${stats.totalPlants.toLocaleString()} 株</div><div class="cadp-kpi-sub">共通設定の10a密度 ${stats.plantsPer10a.toLocaleString()}株</div></div>
+            <div class="cadp-kpi"><div class="cadp-kpi-label">予備込 必要苗 (+${globalCfg.spareRatePct}%)</div><div class="cadp-kpi-val">${stats.totalPlantsWithSpare.toLocaleString()} 株</div></div>
+            <div class="cadp-kpi"><div class="cadp-kpi-label">育苗トレイ合計</div><div class="cadp-kpi-val">${stats.traysNeeded.toLocaleString()} 枚</div><div class="cadp-kpi-sub">${stats.byCrop.length >= 2 ? '作物別合算' : `${globalCfg.trayHoles}穴`}</div></div>
+            <div class="cadp-kpi"><div class="cadp-kpi-label">マルチ必要量</div><div class="cadp-kpi-val">${stats.mulchLengthM > 0 ? `${stats.mulchLengthM} m` : 'なし'}</div>${stats.mulchLengthM > 0 ? `<div class="cadp-kpi-sub">${globalCfg.mulchRollLengthM}m巻 × ${stats.mulchRollsNeeded}巻</div>` : ''}</div>
         `;
 
-        // 畝ごとの内訳テーブル
+        // 作物別内訳（2件以上のとき表示）
+        const cropBox = modal.querySelector('#cadpCropBreakdown');
+        if (cropBox) {
+            if (stats.byCrop.length >= 2) {
+                cropBox.style.display = 'block';
+                const cRows = stats.byCrop.map((c) => `
+                    <tr>
+                        <td>${escapeHtml([c.crop, c.variety].filter(Boolean).join(' / '))}</td>
+                        <td>${c.ridges}本</td>
+                        <td>${c.plants.toLocaleString()}株</td>
+                        <td>${c.plantsWithSpare.toLocaleString()}株</td>
+                        <td>${c.trays}枚 (${c.trayHoles}穴)</td>
+                    </tr>`).join('');
+                cropBox.innerHTML = `
+                    <div class="cadp-crop-breakdown-title">🌾 作物別の試算内訳</div>
+                    <table class="cadp-table">
+                        <thead><tr><th>作物/品種</th><th>畝数</th><th>株数</th><th>予備込</th><th>トレイ</th></tr></thead>
+                        <tbody>${cRows}</tbody>
+                    </table>`;
+            } else {
+                cropBox.style.display = 'none';
+                cropBox.innerHTML = '';
+            }
+        }
+
+        // フッター注記（全畝モード時）
+        const footerNote = modal.querySelector('#cadpFooterNote');
+        if (footerNote) {
+            if (_plantingScope === 'all' && stats.overriddenRidgeCount > 0) {
+                footerNote.style.display = 'block';
+                footerNote.textContent = `※ 個別設定の畝 ${stats.overriddenRidgeCount}本は、共通設定を適用しても個別の値が優先されます。`;
+            } else {
+                footerNote.style.display = 'none';
+            }
+        }
+
+        // 畝リスト（チェックボックス付き）
         const tableWrap = modal.querySelector('#cadpPerRidgeTableWrap');
         if (!stats.perRidge.length) {
             tableWrap.innerHTML = '<div style="padding:8px; color:#94a3b8; font-size:12px;">畝データがありません</div>';
         } else {
-            const rowsHtml = stats.perRidge.map(r => `
-                <tr class="${r.excluded ? 'is-excluded' : ''}">
-                    <td>${escapeHtml(r.label)}</td>
-                    <td>${r.lengthM}m</td>
-                    <td>${r.excluded ? '除外' : r.plants.toLocaleString() + '株'}</td>
-                </tr>`).join('');
+            const rowsHtml = stats.perRidge.map((r, idx) => {
+                const checked = r.poly && _plantingSelectedPolys.has(r.poly) ? 'checked' : '';
+                const selCls = checked ? 'is-selected' : '';
+                const exCls = r.excluded ? 'is-excluded' : '';
+                const badge = r.overridden ? '<span class="cadp-badge-override">個別</span>' : '';
+                const warnIcon = r.rowOverflow ? ' <span title="条が畝幅からはみ出しています">⚠️</span>' : '';
+                return `
+                    <tr class="${selCls} ${exCls}" data-cadp-row-idx="${idx}">
+                        <td style="width:28px; text-align:center;"><input type="checkbox" class="cadp-ridge-chk" data-cadp-chk-idx="${idx}" ${checked}></td>
+                        <td>${escapeHtml(r.label)}${warnIcon}</td>
+                        <td>${r.lengthM}m</td>
+                        <td>${r.widthCm}cm</td>
+                        <td>${badge}${escapeHtml(r.summary)}</td>
+                        <td>${r.excluded ? (r.skip ? '植えない' : '除外') : r.plants.toLocaleString() + '株'}</td>
+                    </tr>`;
+            }).join('');
             tableWrap.innerHTML = `
                 <table class="cadp-table">
-                    <thead><tr><th>畝</th><th>長さ</th><th>株数</th></tr></thead>
+                    <thead><tr><th></th><th>畝</th><th>長さ</th><th>幅</th><th>設定</th><th>株数</th></tr></thead>
                     <tbody>${rowsHtml}</tbody>
                 </table>`;
+
+            tableWrap.querySelectorAll('.cadp-ridge-chk').forEach((chk) => {
+                chk.addEventListener('change', () => {
+                    const idx = parseInt(chk.dataset.cadpChkIdx, 10);
+                    const rec = stats.perRidge[idx];
+                    if (!rec || !rec.poly) return;
+                    if (chk.checked) _plantingSelectedPolys.add(rec.poly);
+                    else _plantingSelectedPolys.delete(rec.poly);
+                    if (_plantingScope === 'selected') {
+                        refreshSelectedDraftFromFirstPoly();
+                        syncFormFromDraft();
+                    }
+                    renderModalPreviewAndStats();
+                });
+            });
         }
     }
 
@@ -1729,10 +2445,22 @@
         const existing = window.cadGetPlantingConfig({ createIfMissing: true });
         _plantingModalDraft = window.cadNormalizePlantingConfig(existing);
 
-        // CADの基準畝幅が手動変更されていれば優先同期（未設定作成時）
-        if (!window.cadPlantingConfig) {
-            const cw = getCadWidthFallbackCm();
-            if (cw > 0) _plantingModalDraft.ridgePitchCm = cw;
+        // CADで選択中の畝があれば個別モードで初期選択
+        _plantingSelectedPolys.clear();
+        const cadSelIds = Array.isArray(window.cadSelectedRidgeIds) ? window.cadSelectedRidgeIds : [];
+        if (cadSelIds.length > 0) {
+            const idSet = new Set(cadSelIds.map((x) => String(x)));
+            const all = [...(window.cadUnePolygons || []), ...(window.cadCustomShapes || [])].filter(Boolean);
+            all.forEach((p) => {
+                if (p.uneIndex && idSet.has(String(p.uneIndex))) _plantingSelectedPolys.add(p);
+            });
+        }
+        if (_plantingSelectedPolys.size > 0) {
+            _plantingScope = 'selected';
+            refreshSelectedDraftFromFirstPoly();
+        } else {
+            _plantingScope = 'all';
+            _plantingSelectedDraft = null;
         }
 
         const fieldLabel = document.getElementById('cadpFieldLabel');

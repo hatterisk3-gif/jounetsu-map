@@ -1592,8 +1592,8 @@ window.saveCadStateToHistory = () => {
     if (window.isHistoryNavigating || !window.cadTargetId) return;
 
     let pins = window.cadPins.map(mk => ({ type: mk.cadPinType, lat: mk.getPosition().lat(), lng: mk.getPosition().lng() }));
-    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '' }));
-    let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '' }));
+    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
+    let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
 
     const state = {
         angle: document.getElementById('cadAngle').value,
@@ -1698,6 +1698,7 @@ window.loadCadStateFromHistory = (index) => {
             gPoly.uneIndex = shape.uneIndex || ('custom_' + idx);
             gPoly.uneGroup = uGroup;
             if (shape.customLabel) gPoly.customLabel = shape.customLabel;
+            if (shape.plantingOverride && typeof shape.plantingOverride === 'object') gPoly.plantingOverride = JSON.parse(JSON.stringify(shape.plantingOverride));
             window.bindShapeHistoryEvents(gPoly);
             window.cadCustomShapes.push(gPoly);
         });
@@ -1711,6 +1712,7 @@ window.loadCadStateFromHistory = (index) => {
             gPoly.uneIndex = shape.uneIndex || ('une_' + (idx + 1));
             gPoly.uneGroup = uGroup;
             if (shape.customLabel) gPoly.customLabel = shape.customLabel;
+            if (shape.plantingOverride && typeof shape.plantingOverride === 'object') gPoly.plantingOverride = JSON.parse(JSON.stringify(shape.plantingOverride));
             window.bindShapeHistoryEvents(gPoly);
             window.cadUnePolygons.push(gPoly);
         });
@@ -2862,6 +2864,9 @@ window.renderCadSavedData = (savedDataStr) => {
                 let gPoly = window.cadCreateRidgePolygon(cPath, { fillColor: window.cadGetGroupColor ? window.cadGetGroupColor(uGroup) : '#8BC34A' });
                 gPoly.uneIndex = 'custom_' + idx;
                 gPoly.uneGroup = uGroup;
+                if (!Array.isArray(item) && item && item.plantingOverride && typeof item.plantingOverride === 'object') {
+                    gPoly.plantingOverride = JSON.parse(JSON.stringify(item.plantingOverride));
+                }
                 window.bindShapeHistoryEvents(gPoly);
                 window.cadCustomShapes.push(gPoly);
             });
@@ -2878,6 +2883,9 @@ window.renderCadSavedData = (savedDataStr) => {
                 let gPoly = window.cadCreateRidgePolygon(uPath, { fillColor: window.cadGetGroupColor ? window.cadGetGroupColor(uGroup) : '#8BC34A' });
                 gPoly.uneIndex = 'une_' + idx;
                 gPoly.uneGroup = uGroup;
+                if (!Array.isArray(item) && item && item.plantingOverride && typeof item.plantingOverride === 'object') {
+                    gPoly.plantingOverride = JSON.parse(JSON.stringify(item.plantingOverride));
+                }
                 window.bindShapeHistoryEvents(gPoly);
                 window.cadUnePolygons.push(gPoly);
             });
@@ -11935,8 +11943,8 @@ window.saveUneSim = async (opts) => {
     window.cadDrawingCrops = Array.isArray(meta.crops) ? meta.crops : [];
 
     let pins = window.cadPins.map(mk => ({ type: mk.cadPinType, lat: mk.getPosition().lat(), lng: mk.getPosition().lng() }));
-    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '' }));
-    let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '' }));
+    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
+    let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
 
     const angleEl = document.getElementById('cadAngle'); const widthEl = document.getElementById('cadWidth'); const countEl = document.getElementById('cadUneCount');
     const marginSideEl = document.getElementById('cadMarginSide'); const marginEndEl = document.getElementById('cadMarginEnd');
