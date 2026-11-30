@@ -6042,6 +6042,9 @@ function readCostMasterList_() {
 }
 
 function manageCostMaster_(manageAction, value, userName) {
+  if (manageAction === 'list' || manageAction === 'get') {
+    return readCostMasterList_();
+  }
   const uname = String(userName || '').trim();
   if (uname !== 'system' && !checkAdminRole(uname)) {
     throw new Error('原価マスタの変更は管理者のみ可能です');

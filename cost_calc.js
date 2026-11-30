@@ -418,6 +418,315 @@
   window.closeCropCostCalcModal = function () {
     const m = document.getElementById('cropCostCalcModal');
     if (m) m.style.display = 'none';
+    if (typeof window.resetCostPurchaseForm === 'function') window.resetCostPurchaseForm();
+  };
+
+  const COST_PURCHASE_CATS_ = ['種', '資材', '機械', '燃料', '労務', '農薬', '肥料', 'その他'];
+  const COST_PURCHASE_UNITS_ = ['円/袋', '円/kg', '円/本', '円/個', '円/L', '円/箱', '円'];
+
+  function purchaseState_() {
+    const st = window._costPurchaseState || (window._costPurchaseState = {
+      items: [],
+      editingId: '',
+      editing: null,
+      saving: false,
+      loaded: false
+    });
+    return st;
+  }
+
+  function costPurchaseIsAdmin_() {
+    try {
+      if (typeof window.isWorkerAdmin === 'function') return !!window.isWorkerAdmin();
+    } catch (e) { /* ignore */ }
+    try {
+      return (localStorage.getItem('passionMapUserRole') || '') === '管理者';
+    } catch (e2) {
+      return false;
+    }
+  }
+
+  function paintCostCalcTab_(btn, active) {
+    if (!btn) return;
+    btn.style.background = active ? '#e65100' : '#fff';
+    btn.style.color = active ? '#fff' : '#e65100';
+    btn.style.borderColor = active ? '#e65100' : '#ffcc80';
+  }
+
+  function formatPurchasePrice_(it) {
+    const v = Number(it && it.unitPrice);
+    if (!Number.isFinite(v)) return '-';
+    const num = v.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
+    const unit = String((it && it.priceUnit) || '円').trim() || '円';
+    if (unit.indexOf('円') === 0) return num + unit;
+    return num + '円 / ' + unit;
+  }
+
+  function setPurchaseStatus_(text, isError) {
+    const el = document.getElementById('costPurchaseFormStatus');
+    if (!el) return;
+    el.style.color = isError ? '#c62828' : '#2e7d32';
+    el.textContent = text || '';
+  }
+
+  window.highlightCostPurchaseUnit = function () {
+    const current = String((document.getElementById('costPurchaseUnit') || {}).value || '').trim();
+    document.querySelectorAll('[data-cost-unit]').forEach(btn => {
+      const on = btn.getAttribute('data-cost-unit') === current;
+      btn.style.background = on ? '#e65100' : '#fff';
+      btn.style.color = on ? '#fff' : '#e65100';
+      btn.style.borderColor = on ? '#e65100' : '#ffcc80';
+    });
+  };
+
+  window.setCostPurchaseUnit = function (unit) {
+    const el = document.getElementById('costPurchaseUnit');
+    if (el) el.value = unit;
+    window.highlightCostPurchaseUnit();
+  };
+
+  function ensurePurchaseUnitChips_() {
+    const host = document.getElementById('costPurchaseUnitChips');
+    if (!host || host.childElementCount) return;
+    host.innerHTML = COST_PURCHASE_UNITS_.map(unit =>
+      '<button type="button" data-cost-unit="' + esc(unit) + '" onclick="setCostPurchaseUnit(\'' + esc(unit) + '\')" ' +
+      'style="border:1px solid #ffcc80; background:#fff; color:#e65100; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:bold; cursor:pointer;">' +
+      esc(unit) + '</button>'
+    ).join('');
+    window.highlightCostPurchaseUnit();
+  }
+
+  function applyPurchaseAdminUi_() {
+    const admin = costPurchaseIsAdmin_();
+    const editor = document.getElementById('costPurchaseEditor');
+    const note = document.getElementById('costPurchaseReadonlyNote');
+    if (editor) editor.style.display = admin ? 'block' : 'none';
+    if (note) note.style.display = admin ? 'none' : 'block';
+  }
+
+  window.resetCostPurchaseForm = function () {
+    const st = purchaseState_();
+    st.editingId = '';
+    st.editing = null;
+    setVal_('costPurchaseName', '');
+    setVal_('costPurchaseSpec', '');
+    setVal_('costPurchasePrice', '');
+    setVal_('costPurchaseUnit', '円/袋');
+    setVal_('costPurchaseNote', '');
+    const cat = document.getElementById('costPurchaseCategory');
+    if (cat) cat.value = '資材';
+    const title = document.getElementById('costPurchaseFormTitle');
+    if (title) title.textContent = '仕入単価を登録';
+    const saveBtn = document.getElementById('costPurchaseSaveBtn');
+    if (saveBtn) saveBtn.textContent = '仕入単価を登録';
+    const cancelBtn = document.getElementById('costPurchaseCancelBtn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    setPurchaseStatus_('');
+    window.highlightCostPurchaseUnit();
+  };
+
+  window.renderCostPurchaseList = function () {
+    const host = document.getElementById('costPurchaseList');
+    if (!host) return;
+    const st = purchaseState_();
+    const q = String((document.getElementById('costPurchaseFilter') || {}).value || '').trim().toLowerCase();
+    const admin = costPurchaseIsAdmin_();
+    const items = (st.items || []).filter(it => {
+      if (!q) return true;
+      return [it.name, it.category, it.spec, it.note, it.priceUnit].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    if (!st.loaded) {
+      host.innerHTML = '読み込み中...';
+      return;
+    }
+    if (!items.length) {
+      host.innerHTML = '<div style="padding:10px; color:#888;">' +
+        (q ? '一致する品目がありません' : 'まだ仕入単価が登録されていません') + '</div>';
+      return;
+    }
+    host.innerHTML = items.map(it => {
+      const id = encodeURIComponent(it.id || '');
+      const priceLabel = formatPurchasePrice_(it);
+      const meta = [it.category, it.spec, it.note].filter(Boolean).map(esc).join(' ／ ');
+      const buttons = admin
+        ? '<div style="display:flex; gap:6px; flex-shrink:0;">' +
+          '<button type="button" onclick="editCostPurchaseItem(\'' + id + '\')" style="background:#fff; color:#e65100; border:1px solid #ffcc80; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">編集</button>' +
+          '<button type="button" onclick="deleteCostPurchaseItem(\'' + id + '\')" style="background:#fff; color:#c62828; border:1px solid #ef9a9a; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">削除</button>' +
+          '</div>'
+        : '';
+      return '<div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start; padding:10px; margin-bottom:8px; border:1px solid #eee; border-radius:8px; background:#fff;">' +
+        '<div style="min-width:0;">' +
+          '<div style="font-weight:bold; color:#333; word-break:break-word;">' + esc(it.name || '') + '</div>' +
+          '<div style="margin-top:2px; color:#e65100; font-weight:bold;">' + esc(priceLabel) + '</div>' +
+          (meta ? '<div style="margin-top:2px; font-size:12px; color:#777; word-break:break-word;">' + meta + '</div>' : '') +
+        '</div>' + buttons + '</div>';
+    }).join('');
+  };
+
+  window.editCostPurchaseItem = function (encodedId) {
+    if (!costPurchaseIsAdmin_()) return;
+    const id = decodeURIComponent(encodedId || '');
+    const st = purchaseState_();
+    const hit = (st.items || []).find(it => String(it.id) === id);
+    if (!hit) return;
+    st.editingId = id;
+    st.editing = hit;
+    setVal_('costPurchaseName', hit.name || '');
+    setVal_('costPurchaseSpec', hit.spec || '');
+    setVal_('costPurchasePrice', hit.unitPrice != null ? hit.unitPrice : '');
+    setVal_('costPurchaseUnit', hit.priceUnit || '円');
+    setVal_('costPurchaseNote', hit.note || '');
+    const cat = document.getElementById('costPurchaseCategory');
+    if (cat) cat.value = COST_PURCHASE_CATS_.indexOf(hit.category) >= 0 ? hit.category : 'その他';
+    const title = document.getElementById('costPurchaseFormTitle');
+    if (title) title.textContent = '仕入単価を編集';
+    const saveBtn = document.getElementById('costPurchaseSaveBtn');
+    if (saveBtn) saveBtn.textContent = '仕入単価を更新';
+    const cancelBtn = document.getElementById('costPurchaseCancelBtn');
+    if (cancelBtn) cancelBtn.style.display = 'block';
+    setPurchaseStatus_('');
+    window.highlightCostPurchaseUnit();
+    const editor = document.getElementById('costPurchaseEditor');
+    if (editor && editor.scrollIntoView) editor.scrollIntoView({ block: 'nearest' });
+  };
+
+  function rememberCostItems_(list) {
+    const items = (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+      const ca = COST_PURCHASE_CATS_.indexOf(a && a.category);
+      const cb = COST_PURCHASE_CATS_.indexOf(b && b.category);
+      const c = (ca < 0 ? 99 : ca) - (cb < 0 ? 99 : cb);
+      if (c) return c;
+      return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'ja');
+    });
+    purchaseState_().items = items;
+    purchaseState_().loaded = true;
+    try {
+      if (typeof pdlCostItems !== 'undefined') pdlCostItems = items;
+      window.pdlCostItems = items;
+    } catch (e) { /* ignore */ }
+  }
+
+  window.loadCostPurchaseItems = async function () {
+    applyPurchaseAdminUi_();
+    ensurePurchaseUnitChips_();
+    const host = document.getElementById('costPurchaseList');
+    if (typeof callGAS !== 'function') {
+      if (host) host.innerHTML = '<div style="color:#c62828;">通信機能が利用できません</div>';
+      return;
+    }
+    if (host && !purchaseState_().loaded) host.textContent = '読み込み中...';
+    try {
+      const list = await callGAS('manageMaster', {
+        masterType: 'costItem',
+        manageAction: 'list',
+        value: {},
+        userName: currentUserName_()
+      });
+      rememberCostItems_(Array.isArray(list) ? list : []);
+      window.renderCostPurchaseList();
+    } catch (e) {
+      purchaseState_().loaded = false;
+      if (host) host.innerHTML = '<div style="color:#c62828;">' + esc((e && e.message) || '読み込みに失敗しました') + '</div>';
+    }
+  };
+
+  window.saveCostPurchaseItem = async function () {
+    if (!costPurchaseIsAdmin_()) {
+      setPurchaseStatus_('仕入単価の登録は管理者のみできます', true);
+      return;
+    }
+    if (purchaseState_().saving) return;
+    const name = String((document.getElementById('costPurchaseName') || {}).value || '').trim();
+    const priceRaw = (document.getElementById('costPurchasePrice') || {}).value;
+    const price = priceRaw === '' || priceRaw == null ? null : Number(priceRaw);
+    if (!name) {
+      setPurchaseStatus_('品目名を入力してください', true);
+      return;
+    }
+    if (price == null || isNaN(price) || price < 0) {
+      setPurchaseStatus_('単価を0以上の数値で入力してください', true);
+      return;
+    }
+    if (typeof callGAS !== 'function') {
+      setPurchaseStatus_('通信機能が利用できません', true);
+      return;
+    }
+    const st = purchaseState_();
+    const prev = st.editing || {};
+    const payload = {
+      name: name,
+      category: (document.getElementById('costPurchaseCategory') || {}).value || '資材',
+      spec: String((document.getElementById('costPurchaseSpec') || {}).value || '').trim(),
+      unitPrice: price,
+      priceUnit: String((document.getElementById('costPurchaseUnit') || {}).value || '').trim() || '円',
+      base: prev.base || 'fixed',
+      defaultQty: prev.defaultQty != null ? prev.defaultQty : '',
+      note: String((document.getElementById('costPurchaseNote') || {}).value || '').trim()
+    };
+    const editing = !!st.editingId;
+    const saveBtn = document.getElementById('costPurchaseSaveBtn');
+    st.saving = true;
+    if (saveBtn) saveBtn.disabled = true;
+    setPurchaseStatus_(editing ? '更新中...' : '登録中...');
+    try {
+      const list = await callGAS('manageMaster', {
+        masterType: 'costItem',
+        manageAction: editing ? 'edit' : 'add',
+        value: editing ? { id: st.editingId, newData: payload } : payload,
+        userName: currentUserName_()
+      });
+      if (Array.isArray(list)) rememberCostItems_(list);
+      else await window.loadCostPurchaseItems();
+      window.resetCostPurchaseForm();
+      window.renderCostPurchaseList();
+      setPurchaseStatus_(editing ? '仕入単価を更新しました' : '仕入単価を登録しました');
+    } catch (e) {
+      setPurchaseStatus_((e && e.message) || '保存に失敗しました', true);
+    } finally {
+      st.saving = false;
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  };
+
+  window.deleteCostPurchaseItem = async function (encodedId) {
+    if (!costPurchaseIsAdmin_()) return;
+    const id = decodeURIComponent(encodedId || '');
+    const st = purchaseState_();
+    const hit = (st.items || []).find(it => String(it.id) === id);
+    if (!hit) return;
+    if (!confirm('「' + (hit.name || '') + '」の仕入単価を削除しますか？')) return;
+    if (typeof callGAS !== 'function') return;
+    setPurchaseStatus_('削除中...');
+    try {
+      const list = await callGAS('manageMaster', {
+        masterType: 'costItem',
+        manageAction: 'delete',
+        value: { id: id },
+        userName: currentUserName_()
+      });
+      if (Array.isArray(list)) rememberCostItems_(list);
+      else await window.loadCostPurchaseItems();
+      if (st.editingId === id) window.resetCostPurchaseForm();
+      window.renderCostPurchaseList();
+      setPurchaseStatus_('仕入単価を削除しました');
+    } catch (e) {
+      setPurchaseStatus_((e && e.message) || '削除に失敗しました', true);
+    }
+  };
+
+  window.switchCostCalcTab = function (tab) {
+    const showPurchase = tab === 'purchase';
+    const design = document.getElementById('costCalcDesignPane');
+    const purchase = document.getElementById('costCalcPurchasePane');
+    if (design) design.style.display = showPurchase ? 'none' : 'block';
+    if (purchase) purchase.style.display = showPurchase ? 'block' : 'none';
+    paintCostCalcTab_(document.getElementById('costCalcTabDesign'), !showPurchase);
+    paintCostCalcTab_(document.getElementById('costCalcTabPurchase'), showPurchase);
+    if (showPurchase) {
+      ensurePurchaseUnitChips_();
+      applyPurchaseAdminUi_();
+      window.loadCostPurchaseItems();
+    }
   };
 
   window.onCostCalcDesignInput = function () {
@@ -501,6 +810,7 @@
     const result = document.getElementById('costCalcResult');
     if (result) result.innerHTML = '';
     modal.style.display = 'flex';
+    window.switchCostCalcTab('design');
     window._costCalcState = { manualScale: false, plan: null, densityFallback: 0 };
     const loading = result && window.AppLoading
       ? AppLoading.inline(result, {
