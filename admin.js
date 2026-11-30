@@ -87,6 +87,86 @@ window.getCropIconEmoji_ = (cropName) => {
     return window.guessCropIconFromName_(n);
 };
 
+/** 条数・株間(cm)・畝間(cm) → 10aあたり栽植本数（栽培計画 calcCp と同式） */
+window.calcCropDensityPer10a_ = (rows, pSpaceCm, rSpaceCm) => {
+    const r = Number(rows) || 0;
+    const p = Number(pSpaceCm) || 0;
+    const ridge = Number(rSpaceCm) || 0;
+    if (r <= 0 || p <= 0 || ridge <= 0) return 0;
+    const areaPerPlant = (ridge / 100 / r) * (p / 100);
+    if (!(areaPerPlant > 0)) return 0;
+    return Math.floor(1000 / areaPerPlant);
+};
+
+window.readCropPlantingFields_ = (prefix) => {
+    const p = String(prefix || 'edit');
+    const densEl = document.getElementById(p + '_crop_density');
+    const rows = Number(document.getElementById(p + '_crop_rows')?.value || 0) || 0;
+    const pSpace = Number(document.getElementById(p + '_crop_pspace')?.value || 0) || 0;
+    const rSpace = Number(document.getElementById(p + '_crop_rspace')?.value || 0) || 0;
+    const calc = window.calcCropDensityPer10a_(rows, pSpace, rSpace);
+    const fallback = Number(densEl?.getAttribute('data-fallback') || densEl?.value || 0) || 0;
+    const density = calc > 0 ? calc : fallback;
+    return { rows, pSpace, rSpace, density, calc };
+};
+
+window.refreshCropPlantingDensityUi_ = (prefix) => {
+    const p = String(prefix || 'edit');
+    const { density, calc } = window.readCropPlantingFields_(p);
+    const densEl = document.getElementById(p + '_crop_density');
+    if (densEl) densEl.value = String(density || 0);
+    const label = document.getElementById(p + '_crop_density_label');
+    if (label) {
+        if (calc > 0) {
+            label.textContent = density.toLocaleString('ja-JP') + ' 本/10a';
+        } else if (density > 0) {
+            label.textContent = density.toLocaleString('ja-JP') + ' 本/10a（手入力の既存値）';
+        } else {
+            label.textContent = '条数・株間・畝間を入力すると算出されます';
+        }
+    }
+};
+
+window.buildCropPlantingFieldsHtml_ = (prefix, vals) => {
+    const p = String(prefix || 'edit');
+    const v = vals || {};
+    const rows = v.rows != null && v.rows !== '' ? Number(v.rows) || '' : '';
+    const pSpace = v.pSpace != null && v.pSpace !== '' ? Number(v.pSpace) || '' : '';
+    const rSpace = v.rSpace != null && v.rSpace !== '' ? Number(v.rSpace) || '' : '';
+    const calc = window.calcCropDensityPer10a_(rows || 0, pSpace || 0, rSpace || 0);
+    const fallback = Number(v.density) || 0;
+    const density = calc > 0 ? calc : fallback;
+    const densLabel = calc > 0
+        ? (density.toLocaleString('ja-JP') + ' 本/10a')
+        : (density > 0
+            ? (density.toLocaleString('ja-JP') + ' 本/10a（手入力の既存値）')
+            : '条数・株間・畝間を入力すると算出されます');
+    return `
+            <div style="font-size:12px; font-weight:bold; color:#555; margin-top:4px;">栽植設計（10aあたり）</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:4px;">
+                <div>
+                    <label class="form-label" style="margin:0 0 4px;">条数</label>
+                    <input type="number" id="${p}_crop_rows" class="form-input" style="margin:0; padding:8px;" min="1" step="1" value="${rows}"
+                        oninput="refreshCropPlantingDensityUi_('${p}')" placeholder="例: 2">
+                </div>
+                <div>
+                    <label class="form-label" style="margin:0 0 4px;">株間 (cm)</label>
+                    <input type="number" id="${p}_crop_pspace" class="form-input" style="margin:0; padding:8px;" min="1" step="any" value="${pSpace}"
+                        oninput="refreshCropPlantingDensityUi_('${p}')" placeholder="例: 35">
+                </div>
+                <div>
+                    <label class="form-label" style="margin:0 0 4px;">畝間 (cm)</label>
+                    <input type="number" id="${p}_crop_rspace" class="form-input" style="margin:0; padding:8px;" min="1" step="any" value="${rSpace}"
+                        oninput="refreshCropPlantingDensityUi_('${p}')" placeholder="例: 150">
+                </div>
+            </div>
+            <input type="hidden" id="${p}_crop_density" value="${density || 0}" data-fallback="${fallback || 0}">
+            <div style="background:#e8f5e9; border:1px solid #a5d6a7; border-radius:6px; padding:8px 10px; margin-top:8px; font-size:13px; color:#1b5e20;">
+                栽植本数: <b id="${p}_crop_density_label">${densLabel}</b>
+            </div>
+            <div style="font-size:11px; color:#777; margin-top:4px;">本/10a = 1000 ÷ ((畝間m ÷ 条数) × 株間m)。作業・原価の本数換算に使います。</div>`;
+};
+
 window.cropIconBtnStyle_ = (opts) => {
     const o = opts || {};
     const size = o.size || 42;
@@ -4669,7 +4749,7 @@ let currentActiveMasterType = null;
 window.getMasterTypeInfo = (type) => {
     // pdl* は script スコープの let（window には載らない）。農機のみ window.pdlMachines を使う。
     const listMap = {
-        crop: { title: '🌱 作物マスタ', desc: '作物名・タグ略称・標準栽植密度の設定', list: pdlCrops || [] },
+        crop: { title: '🌱 作物マスタ', desc: '作物名・タグ略称・栽植設計（条数・株間・畝間→本/10a）の設定', list: pdlCrops || [] },
         location: { title: '🏢 拠点マスタ', desc: '拠点名・都道府県・産地データの設定', list: (pdlLocationDetails && pdlLocationDetails.length) ? pdlLocationDetails : (pdlLocations || []) },
         member: {
             title: '👥 メンバーマスタ',
@@ -4861,12 +4941,15 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 <label style="font-size:12px; font-weight:bold; color:#555;">タグ略称</label>
                 <input type="text" id="add_crop_tag_abbreviation" class="form-input" maxlength="10" style="margin-bottom:0; padding:8px;" placeholder="例: キャ">
                 <div style="font-size:11px; color:#777;">栽培タグに使用します（例: 徳阿-キャ本1）。空欄時は作物名を使用します。</div>
-                <input type="hidden" id="add_crop_density" value="0">
+                ${typeof window.buildCropPlantingFieldsHtml_ === 'function' ? window.buildCropPlantingFieldsHtml_('add', {}) : '<input type="hidden" id="add_crop_density" value="0">'}
                 <button onclick="execMaster('crop', 'add')" style="background:#4CAF50; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; margin-top:5px; cursor:pointer;">追加する</button>
             </div>`;
             setTimeout(() => {
                 if (typeof window.refreshCropIconSuggestions_ === 'function') {
                     window.refreshCropIconSuggestions_('add_crop_icon', document.getElementById('add_crop_name')?.value || '');
+                }
+                if (typeof window.refreshCropPlantingDensityUi_ === 'function') {
+                    window.refreshCropPlantingDensityUi_('add');
                 }
             }, 0);
         } else if (type === 'cropCultSetting') {
@@ -5350,7 +5433,14 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 const icon = (typeof window.getCropIconEmoji_ === 'function')
                     ? window.getCropIconEmoji_(v.name)
                     : (String(v.icon || '').trim() || '🌱');
-                subInfo = `<span style="margin-right:4px;">${icon}</span><span style="color:#666;">(${v.density || 0}本/10a)</span>${tagLabel}`;
+                const plantBits = [];
+                if (Number(v.rows) > 0) plantBits.push(Number(v.rows) + '条');
+                if (Number(v.pSpace) > 0) plantBits.push('株間' + Number(v.pSpace) + 'cm');
+                if (Number(v.rSpace) > 0) plantBits.push('畝間' + Number(v.rSpace) + 'cm');
+                const plantLabel = plantBits.length
+                    ? `<span style="font-size:11px; color:#2e7d32; margin-left:6px;">${plantBits.join('・')}</span>`
+                    : '';
+                subInfo = `<span style="margin-right:4px;">${icon}</span><span style="color:#666;">(${v.density || 0}本/10a)</span>${plantLabel}${tagLabel}`;
             }
             if (type === 'cropCultSetting') subInfo = `<span style="font-size:11px; color:#1565c0; margin-left:6px;">穴数: ${v.sowingHoles != null && v.sowingHoles !== '' ? v.sowingHoles : '-'}</span>`;
             if (type === 'nurseryLocation') {
@@ -5770,7 +5860,6 @@ window.openEditContentUnitMaster = (encodedName) => {
 window.openEditCropMaster = (encoded) => {
     const v = JSON.parse(decodeURIComponent(encoded || '%7B%7D'));
     const name = String(v.name || '').replace(/"/g, '&quot;');
-    const density = v.density != null ? v.density : 0;
     const safeTagAbbreviation = String(v.tagAbbreviation || '').replace(/"/g, '&quot;');
     const curIcon = String(v.icon || '').trim()
         || ((typeof window.getCropIconEmoji_ === 'function') ? window.getCropIconEmoji_(v.name) : '🌱')
@@ -5778,6 +5867,14 @@ window.openEditCropMaster = (encoded) => {
     const iconPicker = (typeof window.buildCropIconPickerHtml_ === 'function')
         ? window.buildCropIconPickerHtml_('edit_crop_icon', curIcon)
         : `<input type="hidden" id="edit_crop_icon" value="${String(curIcon).replace(/"/g, '&quot;')}">`;
+    const plantingHtml = (typeof window.buildCropPlantingFieldsHtml_ === 'function')
+        ? window.buildCropPlantingFieldsHtml_('edit', {
+            rows: v.rows,
+            pSpace: v.pSpace,
+            rSpace: v.rSpace,
+            density: v.density
+        })
+        : `<label class="form-label">標準栽植密度（本/10a）</label><input type="number" id="edit_crop_density" class="form-input" value="${v.density != null ? v.density : 0}">`;
     const editHtml = `
         <div style="background:#fff; padding:15px; border-radius:8px; border:1px solid #ddd; margin-bottom:15px;">
             <h4 style="margin-top:0; color:#2e7d32; font-size:15px; border-bottom:2px solid #4CAF50; padding-bottom:5px;">✏️ 作物マスタの編集</h4>
@@ -5789,8 +5886,7 @@ window.openEditCropMaster = (encoded) => {
             <label class="form-label">タグ略称</label>
             <input type="text" id="edit_crop_tag_abbreviation" class="form-input" maxlength="10" value="${safeTagAbbreviation}" placeholder="例: キャ">
             <div style="font-size:11px; color:#777; margin-top:-8px; margin-bottom:10px;">栽培タグに使用します（例: 徳阿-キャ本1）。空欄時は作物名を使用します。本作→本／試作→試 が続きます。</div>
-            <label class="form-label">標準栽植密度（本/10a）</label>
-            <input type="number" id="edit_crop_density" class="form-input" value="${density}">
+            ${plantingHtml}
             <div style="font-size:11px; color:#666; margin-top:6px;">※名前を変更すると、作業マスタ側の同じ作物名もまとめて更新されます。</div>
             <div style="display:flex; gap:10px; margin-top:15px;">
                 <button onclick="execMaster('crop', 'edit')" style="flex:1; background:#FF9800; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; cursor:pointer;">更新する</button>
@@ -5804,6 +5900,9 @@ window.openEditCropMaster = (encoded) => {
         if (iconEl) iconEl.setAttribute('data-manual', '1');
         if (typeof window.refreshCropIconSuggestions_ === 'function') {
             window.refreshCropIconSuggestions_('edit_crop_icon', document.getElementById('edit_crop_name')?.value || '');
+        }
+        if (typeof window.refreshCropPlantingDensityUi_ === 'function') {
+            window.refreshCropPlantingDensityUi_('edit');
         }
     }, 0);
 };
@@ -8798,7 +8897,22 @@ window.execMaster = async (type, act, val) => {
 
     let value = val;
     if (act === 'add') {
-        if (type === 'crop') { const name = document.getElementById('add_crop_name').value.trim(); if (!name) { customAlert("作物名を入力してください"); return; } value = { name: name, density: parseInt(document.getElementById('add_crop_density').value || 0), tagAbbreviation: (document.getElementById('add_crop_tag_abbreviation')?.value || '').trim(), icon: (document.getElementById('add_crop_icon')?.value || '🌱').trim() || '🌱' }; }
+        if (type === 'crop') {
+            const name = document.getElementById('add_crop_name').value.trim();
+            if (!name) { customAlert("作物名を入力してください"); return; }
+            const planting = (typeof window.readCropPlantingFields_ === 'function')
+                ? window.readCropPlantingFields_('add')
+                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('add_crop_density')?.value || 0, 10) || 0 };
+            value = {
+                name: name,
+                density: planting.density || 0,
+                rows: planting.rows || 0,
+                pSpace: planting.pSpace || 0,
+                rSpace: planting.rSpace || 0,
+                tagAbbreviation: (document.getElementById('add_crop_tag_abbreviation')?.value || '').trim(),
+                icon: (document.getElementById('add_crop_icon')?.value || '🌱').trim() || '🌱'
+            };
+        }
         else if (type === 'cropCultSetting') {
             const cropName = (document.getElementById('add_ccs_crop')?.value || '').trim();
             if (!cropName) { customAlert('作物名を選択してください'); return; }
@@ -9044,11 +9158,17 @@ window.execMaster = async (type, act, val) => {
                 customAlert(`作物名「${newName}」は既に登録されています`);
                 return;
             }
+            const planting = (typeof window.readCropPlantingFields_ === 'function')
+                ? window.readCropPlantingFields_('edit')
+                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('edit_crop_density')?.value || 0, 10) || 0 };
             value = {
                 originalName: originalName,
                 newData: {
                     name: newName,
-                    density: parseInt(document.getElementById('edit_crop_density').value || 0, 10) || 0,
+                    density: planting.density || 0,
+                    rows: planting.rows || 0,
+                    pSpace: planting.pSpace || 0,
+                    rSpace: planting.rSpace || 0,
                     tagAbbreviation: (document.getElementById('edit_crop_tag_abbreviation')?.value || '').trim(),
                     icon: (document.getElementById('edit_crop_icon')?.value || '🌱').trim() || '🌱'
                 }

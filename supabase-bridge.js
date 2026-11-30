@@ -3069,7 +3069,10 @@
           density: d.density != null ? d.density : '',
           color: d.color || '',
           tagAbbreviation: d.tagAbbreviation || '',
-          icon: d.icon || ''
+          icon: d.icon || '',
+          rows: d.rows != null && d.rows !== '' ? Number(d.rows) || 0 : 0,
+          pSpace: d.pSpace != null && d.pSpace !== '' ? Number(d.pSpace) || 0 : 0,
+          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0
         };
       });
       var conditions = [];
@@ -14562,7 +14565,16 @@
       );
       return rows.map(function (r) {
         var d = r.data || {};
-        return { name: r.name, density: d.density != null ? d.density : '', color: d.color || '', tagAbbreviation: d.tagAbbreviation || '', icon: d.icon || '' };
+        return {
+          name: r.name,
+          density: d.density != null ? d.density : '',
+          color: d.color || '',
+          tagAbbreviation: d.tagAbbreviation || '',
+          icon: d.icon || '',
+          rows: d.rows != null && d.rows !== '' ? Number(d.rows) || 0 : 0,
+          pSpace: d.pSpace != null && d.pSpace !== '' ? Number(d.pSpace) || 0 : 0,
+          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0
+        };
       });
     }
 
@@ -14888,6 +14900,9 @@
           if (!cName) throw new Error('作物名を入力してください');
           if (curCrops.some(function (c) { return String(c.name || '').trim() === cName; })) throw new Error('作物名「' + cName + '」は既に登録されています');
           var cDen = Number((value && value.density) || 0) || 0;
+          var cRows = Number((value && value.rows) || 0) || 0;
+          var cPSpace = Number((value && value.pSpace) || 0) || 0;
+          var cRSpace = Number((value && value.rSpace) || 0) || 0;
           var cAbbr = String((value && value.tagAbbreviation) || '').trim();
           var cIcon = String((value && value.icon) || '').trim();
           await assertTagAbbrUniqueP5_(orgId, cAbbr || cName, {});
@@ -14896,7 +14911,15 @@
             body: JSON.stringify({
               org_id: orgId, master_type: 'crop', legacy_id: cName, name: cName,
               sort_order: curCrops.length + 1, is_active: true, updated_by: userName,
-              data: { density: cDen, color: String((value && value.color) || ''), tagAbbreviation: cAbbr, icon: cIcon }
+              data: {
+                density: cDen,
+                color: String((value && value.color) || ''),
+                tagAbbreviation: cAbbr,
+                icon: cIcon,
+                rows: cRows,
+                pSpace: cPSpace,
+                rSpace: cRSpace
+              }
             })
           });
           await writeLogP5_(orgId, userName, 'マスタ追加', cName, '対象: 作物マスタ');
@@ -14910,10 +14933,21 @@
           var hitC = curCrops.find(function (c) { return String(c.name || '').trim() === origC; });
           var exD = (hitC && hitC.data) || {};
           var wDen = (ndC.density != null && ndC.density !== '') ? (Number(ndC.density) || 0) : (Number(exD.density) || 0);
+          var wRows = Object.prototype.hasOwnProperty.call(ndC, 'rows') ? (Number(ndC.rows) || 0) : (Number(exD.rows) || 0);
+          var wPSpace = Object.prototype.hasOwnProperty.call(ndC, 'pSpace') ? (Number(ndC.pSpace) || 0) : (Number(exD.pSpace) || 0);
+          var wRSpace = Object.prototype.hasOwnProperty.call(ndC, 'rSpace') ? (Number(ndC.rSpace) || 0) : (Number(exD.rSpace) || 0);
           var wAbbr = Object.prototype.hasOwnProperty.call(ndC, 'tagAbbreviation') ? String(ndC.tagAbbreviation || '').trim() : String(exD.tagAbbreviation || '').trim();
           var wIcon = Object.prototype.hasOwnProperty.call(ndC, 'icon') ? String(ndC.icon || '').trim() : String(exD.icon || '').trim();
           await assertTagAbbrUniqueP5_(orgId, wAbbr || newC, { excludeCropName: origC });
-          var newDataObj = { density: wDen, color: String(exD.color || ''), tagAbbreviation: wAbbr, icon: wIcon };
+          var newDataObj = {
+            density: wDen,
+            color: String(exD.color || ''),
+            tagAbbreviation: wAbbr,
+            icon: wIcon,
+            rows: wRows,
+            pSpace: wPSpace,
+            rSpace: wRSpace
+          };
           if (hitC) {
             await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(hitC.id), {
               method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -15211,10 +15245,18 @@
       var name = String(c.name || '').trim();
       if (!name) throw new Error('作物名を入力してください');
       var density = Number(c.density || 0) || 0;
+      var rows = Number(c.rows || 0) || 0;
+      var pSpace = Number(c.pSpace || 0) || 0;
+      var rSpace = Number(c.rSpace || 0) || 0;
       var tagAbbreviation = String(c.tagAbbreviation || '').trim();
       var icon = String(c.icon || '').trim();
-      await handleManageMasterP5_({ masterType: 'crop', manageAction: 'add', value: { name: name, density: density, tagAbbreviation: tagAbbreviation, icon: icon }, userName: 'system' });
-      return { name: name, density: density, tagAbbreviation: tagAbbreviation, icon: icon };
+      await handleManageMasterP5_({
+        masterType: 'crop',
+        manageAction: 'add',
+        value: { name: name, density: density, rows: rows, pSpace: pSpace, rSpace: rSpace, tagAbbreviation: tagAbbreviation, icon: icon },
+        userName: 'system'
+      });
+      return { name: name, density: density, rows: rows, pSpace: pSpace, rSpace: rSpace, tagAbbreviation: tagAbbreviation, icon: icon };
     });
 
     registerAction('deleteCrop', async function (params) {
