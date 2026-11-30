@@ -3072,7 +3072,9 @@
           icon: d.icon || '',
           rows: d.rows != null && d.rows !== '' ? Number(d.rows) || 0 : 0,
           pSpace: d.pSpace != null && d.pSpace !== '' ? Number(d.pSpace) || 0 : 0,
-          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0
+          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0,
+          yieldPerPlant: d.yieldPerPlant != null && d.yieldPerPlant !== '' ? Number(d.yieldPerPlant) || 0 : '',
+          itemsPerPack: d.itemsPerPack != null && d.itemsPerPack !== '' ? Number(d.itemsPerPack) || 0 : ''
         };
       });
       var conditions = [];
@@ -7751,6 +7753,42 @@
             })
           });
           await writeLogP4_(orgId, userName, 'マスタ追加', ccCrop, '対象: 作物栽培設定マスタ');
+        } else if (manageAction === 'edit') {
+          var ccEdit = (value && typeof value === 'object') ? value : {};
+          var ccOrig = String(ccEdit.originalName || ccEdit.cropName || ccEdit.name || '').trim();
+          var ccNew = String(ccEdit.cropName || ccEdit.name || ccOrig).trim();
+          if (!ccOrig) throw new Error('変更前の作物名がありません');
+          if (!ccNew) throw new Error('作物名を入力してください');
+          var ccHit = curCC.find(function (x) { return String(x.name || '').trim() === ccOrig; });
+          var ccSh = Object.prototype.hasOwnProperty.call(ccEdit, 'sowingHoles')
+            ? ((ccEdit.sowingHoles === '' || ccEdit.sowingHoles == null) ? '' : ccEdit.sowingHoles)
+            : ((ccHit && ccHit.data && ccHit.data.sowingHoles != null) ? ccHit.data.sowingHoles : '');
+          var ccNote = Object.prototype.hasOwnProperty.call(ccEdit, 'note')
+            ? String(ccEdit.note || '').trim()
+            : String((ccHit && ccHit.data && ccHit.data.note) || '').trim();
+          if (ccHit) {
+            await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(ccHit.id), {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+              body: JSON.stringify({
+                legacy_id: 'crop_cult_' + ccNew,
+                name: ccNew,
+                data: { cropName: ccNew, sowingHoles: ccSh, plugHoles: ccSh, note: ccNote },
+                updated_by: userName
+              })
+            });
+          } else {
+            await restFetch('rest/v1/org_masters', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+              body: JSON.stringify({
+                org_id: orgId, master_type: 'crop_cultivation_setting', legacy_id: 'crop_cult_' + ccNew,
+                name: ccNew, sort_order: curCC.length + 1, is_active: true, updated_by: userName,
+                data: { cropName: ccNew, sowingHoles: ccSh, plugHoles: ccSh, note: ccNote }
+              })
+            });
+          }
+          await writeLogP4_(orgId, userName, 'マスタ編集', ccNew, '対象: 作物栽培設定マスタ');
         } else if (manageAction === 'delete') {
           var ccDel = String((value && (value.cropName || value.id || value.name)) || value || '').trim();
           var ccHits = curCC.filter(function (x) { return String(x.name || '').trim() === ccDel || String(x.legacy_id || '') === ccDel; });
@@ -14573,7 +14611,9 @@
           icon: d.icon || '',
           rows: d.rows != null && d.rows !== '' ? Number(d.rows) || 0 : 0,
           pSpace: d.pSpace != null && d.pSpace !== '' ? Number(d.pSpace) || 0 : 0,
-          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0
+          rSpace: d.rSpace != null && d.rSpace !== '' ? Number(d.rSpace) || 0 : 0,
+          yieldPerPlant: d.yieldPerPlant != null && d.yieldPerPlant !== '' ? Number(d.yieldPerPlant) || 0 : '',
+          itemsPerPack: d.itemsPerPack != null && d.itemsPerPack !== '' ? Number(d.itemsPerPack) || 0 : ''
         };
       });
     }
@@ -14903,6 +14943,8 @@
           var cRows = Number((value && value.rows) || 0) || 0;
           var cPSpace = Number((value && value.pSpace) || 0) || 0;
           var cRSpace = Number((value && value.rSpace) || 0) || 0;
+          var cYpp = (value && value.yieldPerPlant !== '' && value.yieldPerPlant != null) ? (Number(value.yieldPerPlant) || 0) : '';
+          var cIpp = (value && value.itemsPerPack !== '' && value.itemsPerPack != null) ? (Number(value.itemsPerPack) || 0) : '';
           var cAbbr = String((value && value.tagAbbreviation) || '').trim();
           var cIcon = String((value && value.icon) || '').trim();
           await assertTagAbbrUniqueP5_(orgId, cAbbr || cName, {});
@@ -14918,7 +14960,9 @@
                 icon: cIcon,
                 rows: cRows,
                 pSpace: cPSpace,
-                rSpace: cRSpace
+                rSpace: cRSpace,
+                yieldPerPlant: cYpp,
+                itemsPerPack: cIpp
               }
             })
           });
@@ -14936,6 +14980,12 @@
           var wRows = Object.prototype.hasOwnProperty.call(ndC, 'rows') ? (Number(ndC.rows) || 0) : (Number(exD.rows) || 0);
           var wPSpace = Object.prototype.hasOwnProperty.call(ndC, 'pSpace') ? (Number(ndC.pSpace) || 0) : (Number(exD.pSpace) || 0);
           var wRSpace = Object.prototype.hasOwnProperty.call(ndC, 'rSpace') ? (Number(ndC.rSpace) || 0) : (Number(exD.rSpace) || 0);
+          var wYpp = Object.prototype.hasOwnProperty.call(ndC, 'yieldPerPlant')
+            ? ((ndC.yieldPerPlant === '' || ndC.yieldPerPlant == null) ? '' : (Number(ndC.yieldPerPlant) || 0))
+            : (exD.yieldPerPlant != null ? exD.yieldPerPlant : '');
+          var wIpp = Object.prototype.hasOwnProperty.call(ndC, 'itemsPerPack')
+            ? ((ndC.itemsPerPack === '' || ndC.itemsPerPack == null) ? '' : (Number(ndC.itemsPerPack) || 0))
+            : (exD.itemsPerPack != null ? exD.itemsPerPack : '');
           var wAbbr = Object.prototype.hasOwnProperty.call(ndC, 'tagAbbreviation') ? String(ndC.tagAbbreviation || '').trim() : String(exD.tagAbbreviation || '').trim();
           var wIcon = Object.prototype.hasOwnProperty.call(ndC, 'icon') ? String(ndC.icon || '').trim() : String(exD.icon || '').trim();
           await assertTagAbbrUniqueP5_(orgId, wAbbr || newC, { excludeCropName: origC });
@@ -14946,7 +14996,9 @@
             icon: wIcon,
             rows: wRows,
             pSpace: wPSpace,
-            rSpace: wRSpace
+            rSpace: wRSpace,
+            yieldPerPlant: wYpp,
+            itemsPerPack: wIpp
           };
           if (hitC) {
             await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(hitC.id), {

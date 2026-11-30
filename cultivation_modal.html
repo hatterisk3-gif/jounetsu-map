@@ -3233,52 +3233,129 @@
   </div>
 </div>
 
-<!-- 原価計算 -->
+<!-- 原価計算（作物設計ハブ） -->
 <div id="cropCostCalcModal"
   style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.75); z-index:10020; justify-content:center; align-items:center;">
   <div
-    style="background:#fff; width:96%; max-width:720px; max-height:92vh; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 8px 28px rgba(0,0,0,0.35);">
+    style="background:#fff; width:96%; max-width:780px; max-height:92vh; border-radius:10px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 8px 28px rgba(0,0,0,0.35);">
     <div
       style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:#e65100; color:#fff;">
-      <h3 style="margin:0; font-size:17px;">💰 作物別 原価計算</h3>
+      <h3 style="margin:0; font-size:17px;">💰 作物別 原価設計・計算</h3>
       <button type="button" onclick="closeCropCostCalcModal()"
         style="background:rgba(255,255,255,0.2); border:none; color:#fff; font-size:20px; width:36px; height:36px; border-radius:6px; cursor:pointer;">×</button>
     </div>
     <div style="padding:14px 16px; overflow:auto; flex:1;">
       <div
         style="font-size:12px; color:#666; background:#fff3e0; border:1px solid #ffcc80; border-radius:6px; padding:8px; margin-bottom:12px; line-height:1.4;">
-        管理画面の「原価マスタ」と「品目別原価設定」に登録した内容から、面積・トレー数などで概算原価を出します。
+        作物の栽植・育苗・収量・出荷単価をここで設計し、10a基準で原価を試算します。設計値は作物マスタ等に保存され、他計画の参照元になります。
       </div>
-      <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:12px;">
+      <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:12px;">
         <div>
           <label style="font-size:12px; font-weight:bold; color:#555;">作物 *</label>
-          <select id="costCalcCrop"
+          <select id="costCalcCrop" onchange="onCostCalcCropChange()"
             style="width:100%; margin:4px 0 0; padding:10px; font-size:15px; box-sizing:border-box;"></select>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div>
-            <label style="font-size:12px; font-weight:bold; color:#555;">面積 (a)</label>
-            <input type="number" id="costCalcAreaA" min="0" step="any" placeholder="例: 10"
-              style="width:100%; margin:4px 0 0; padding:10px; font-size:15px; box-sizing:border-box;">
+
+        <div style="border:1px solid #c8e6c9; border-radius:8px; padding:10px; background:#f9fdf9;">
+          <div style="font-size:13px; font-weight:bold; color:#2e7d32; margin-bottom:8px;">🌱 栽植設計</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">条数</label>
+              <input type="number" id="costCalcRows" min="1" step="1" placeholder="例: 2"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">株間 (cm)</label>
+              <input type="number" id="costCalcPSpace" min="1" step="any" placeholder="例: 35"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">畝間 (cm)</label>
+              <input type="number" id="costCalcRSpace" min="1" step="any" placeholder="例: 150"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
           </div>
-          <div>
-            <label style="font-size:12px; font-weight:bold; color:#555;">トレー数</label>
-            <input type="number" id="costCalcTrays" min="0" step="any" placeholder="例: 50"
-              style="width:100%; margin:4px 0 0; padding:10px; font-size:15px; box-sizing:border-box;">
-          </div>
-          <div>
-            <label style="font-size:12px; font-weight:bold; color:#555;">本数</label>
-            <input type="number" id="costCalcPlants" min="0" step="any" placeholder="例: 2500"
-              style="width:100%; margin:4px 0 0; padding:10px; font-size:15px; box-sizing:border-box;">
-          </div>
-          <div>
-            <label style="font-size:12px; font-weight:bold; color:#555;">出荷単位数</label>
-            <input type="number" id="costCalcYield" min="0" step="any" placeholder="例: 100"
-              style="width:100%; margin:4px 0 0; padding:10px; font-size:15px; box-sizing:border-box;">
+          <div id="costCalcDensityLabel"
+            style="margin-top:8px; background:#e8f5e9; border:1px solid #a5d6a7; border-radius:6px; padding:8px 10px; font-size:13px; color:#1b5e20;">
+            栽植本数: —</div>
+        </div>
+
+        <div style="border:1px solid #ffe0b2; border-radius:8px; padding:10px; background:#fffaf3;">
+          <div style="font-size:13px; font-weight:bold; color:#e65100; margin-bottom:8px;">🪴 育苗・収量・単価</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">播種穴数</label>
+              <input type="number" id="costCalcHoles" min="1" step="1" placeholder="例: 128"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">出荷単価（円/単位）</label>
+              <input type="number" id="costCalcSellPrice" min="0" step="any" placeholder="例: 300"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">1苗あたり収量</label>
+              <input type="number" id="costCalcYieldPerPlant" min="0" step="any" placeholder="例: 1"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">1Pあたり入り数</label>
+              <input type="number" id="costCalcItemsPerPack" min="1" step="any" placeholder="例: 1"
+                oninput="onCostCalcDesignInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
           </div>
         </div>
-        <button type="button" onclick="runCropCostCalc()"
-          style="background:#e65100; color:#fff; border:none; border-radius:6px; padding:12px; font-weight:bold; font-size:15px; cursor:pointer;">計算する</button>
+
+        <div style="border:1px solid #bbdefb; border-radius:8px; padding:10px; background:#f5faff;">
+          <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:8px;">
+            <div style="font-size:13px; font-weight:bold; color:#1565c0;">📐 試算条件</div>
+            <div style="font-size:11px; color:#666;">面積変更で本数・トレー・出荷を再計算（手修正可）</div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">面積 (a)</label>
+              <input type="number" id="costCalcAreaA" min="0" step="any" placeholder="例: 10" value="10"
+                oninput="onCostCalcAreaInput()"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">本数</label>
+              <input type="number" id="costCalcPlants" min="0" step="any" placeholder="自動"
+                oninput="onCostCalcScaleManual('plants')"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">トレー数</label>
+              <input type="number" id="costCalcTrays" min="0" step="any" placeholder="自動"
+                oninput="onCostCalcScaleManual('trays')"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:bold; color:#555;">出荷単位数</label>
+              <input type="number" id="costCalcYield" min="0" step="any" placeholder="自動"
+                oninput="onCostCalcScaleManual('yield')"
+                style="width:100%; margin:4px 0 0; padding:8px; font-size:14px; box-sizing:border-box;">
+            </div>
+          </div>
+        </div>
+
+        <div id="costCalcProfileBox"
+          style="border:1px solid #eee; border-radius:8px; padding:10px; background:#fafafa; font-size:12px; color:#555;">
+          作物を選択すると原価プロファイル要約を表示します
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" onclick="saveCostCalcDesign()"
+            style="flex:1; min-width:140px; background:#2e7d32; color:#fff; border:none; border-radius:6px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">設計を保存</button>
+          <button type="button" onclick="runCropCostCalc()"
+            style="flex:1.2; min-width:160px; background:#e65100; color:#fff; border:none; border-radius:6px; padding:12px; font-weight:bold; font-size:15px; cursor:pointer;">計算する</button>
+        </div>
       </div>
       <div id="costCalcStatus" style="font-size:12px; color:#888; margin-bottom:8px;"></div>
       <div id="costCalcResult"></div>

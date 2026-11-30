@@ -104,10 +104,14 @@ window.readCropPlantingFields_ = (prefix) => {
     const rows = Number(document.getElementById(p + '_crop_rows')?.value || 0) || 0;
     const pSpace = Number(document.getElementById(p + '_crop_pspace')?.value || 0) || 0;
     const rSpace = Number(document.getElementById(p + '_crop_rspace')?.value || 0) || 0;
+    const yppRaw = document.getElementById(p + '_crop_yield_per_plant')?.value;
+    const ippRaw = document.getElementById(p + '_crop_items_per_pack')?.value;
+    const yieldPerPlant = (yppRaw === '' || yppRaw == null) ? '' : (Number(yppRaw) || 0);
+    const itemsPerPack = (ippRaw === '' || ippRaw == null) ? '' : (Number(ippRaw) || 0);
     const calc = window.calcCropDensityPer10a_(rows, pSpace, rSpace);
     const fallback = Number(densEl?.getAttribute('data-fallback') || densEl?.value || 0) || 0;
     const density = calc > 0 ? calc : fallback;
-    return { rows, pSpace, rSpace, density, calc };
+    return { rows, pSpace, rSpace, density, calc, yieldPerPlant, itemsPerPack };
 };
 
 window.refreshCropPlantingDensityUi_ = (prefix) => {
@@ -164,7 +168,19 @@ window.buildCropPlantingFieldsHtml_ = (prefix, vals) => {
             <div style="background:#e8f5e9; border:1px solid #a5d6a7; border-radius:6px; padding:8px 10px; margin-top:8px; font-size:13px; color:#1b5e20;">
                 栽植本数: <b id="${p}_crop_density_label">${densLabel}</b>
             </div>
-            <div style="font-size:11px; color:#777; margin-top:4px;">本/10a = 1000 ÷ ((畝間m ÷ 条数) × 株間m)。作業・原価の本数換算に使います。</div>`;
+            <div style="font-size:11px; color:#777; margin-top:4px;">本/10a = 1000 ÷ ((畝間m ÷ 条数) × 株間m)。作業・原価の本数換算に使います。</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
+                <div>
+                    <label class="form-label" style="margin:0 0 4px;">1苗あたり収量</label>
+                    <input type="number" id="${p}_crop_yield_per_plant" class="form-input" style="margin:0; padding:8px;" min="0" step="any"
+                        value="${v.yieldPerPlant != null && v.yieldPerPlant !== '' ? Number(v.yieldPerPlant) || '' : ''}" placeholder="例: 1">
+                </div>
+                <div>
+                    <label class="form-label" style="margin:0 0 4px;">1Pあたり入り数</label>
+                    <input type="number" id="${p}_crop_items_per_pack" class="form-input" style="margin:0; padding:8px;" min="0" step="any"
+                        value="${v.itemsPerPack != null && v.itemsPerPack !== '' ? Number(v.itemsPerPack) || '' : ''}" placeholder="例: 1">
+                </div>
+            </div>`;
 };
 
 window.cropIconBtnStyle_ = (opts) => {
@@ -5872,7 +5888,9 @@ window.openEditCropMaster = (encoded) => {
             rows: v.rows,
             pSpace: v.pSpace,
             rSpace: v.rSpace,
-            density: v.density
+            density: v.density,
+            yieldPerPlant: v.yieldPerPlant,
+            itemsPerPack: v.itemsPerPack
         })
         : `<label class="form-label">標準栽植密度（本/10a）</label><input type="number" id="edit_crop_density" class="form-input" value="${v.density != null ? v.density : 0}">`;
     const editHtml = `
@@ -8902,13 +8920,15 @@ window.execMaster = async (type, act, val) => {
             if (!name) { customAlert("作物名を入力してください"); return; }
             const planting = (typeof window.readCropPlantingFields_ === 'function')
                 ? window.readCropPlantingFields_('add')
-                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('add_crop_density')?.value || 0, 10) || 0 };
+                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('add_crop_density')?.value || 0, 10) || 0, yieldPerPlant: '', itemsPerPack: '' };
             value = {
                 name: name,
                 density: planting.density || 0,
                 rows: planting.rows || 0,
                 pSpace: planting.pSpace || 0,
                 rSpace: planting.rSpace || 0,
+                yieldPerPlant: planting.yieldPerPlant,
+                itemsPerPack: planting.itemsPerPack,
                 tagAbbreviation: (document.getElementById('add_crop_tag_abbreviation')?.value || '').trim(),
                 icon: (document.getElementById('add_crop_icon')?.value || '🌱').trim() || '🌱'
             };
@@ -9160,7 +9180,7 @@ window.execMaster = async (type, act, val) => {
             }
             const planting = (typeof window.readCropPlantingFields_ === 'function')
                 ? window.readCropPlantingFields_('edit')
-                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('edit_crop_density')?.value || 0, 10) || 0 };
+                : { rows: 0, pSpace: 0, rSpace: 0, density: parseInt(document.getElementById('edit_crop_density')?.value || 0, 10) || 0, yieldPerPlant: '', itemsPerPack: '' };
             value = {
                 originalName: originalName,
                 newData: {
@@ -9169,6 +9189,8 @@ window.execMaster = async (type, act, val) => {
                     rows: planting.rows || 0,
                     pSpace: planting.pSpace || 0,
                     rSpace: planting.rSpace || 0,
+                    yieldPerPlant: planting.yieldPerPlant,
+                    itemsPerPack: planting.itemsPerPack,
                     tagAbbreviation: (document.getElementById('edit_crop_tag_abbreviation')?.value || '').trim(),
                     icon: (document.getElementById('edit_crop_icon')?.value || '🌱').trim() || '🌱'
                 }

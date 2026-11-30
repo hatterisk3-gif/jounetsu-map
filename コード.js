@@ -2868,6 +2868,8 @@ function manageMasterData(masterType, manageAction, value, userName) {
       const rows = Number((value && value.rows) || 0) || 0;
       const pSpace = Number((value && value.pSpace) || 0) || 0;
       const rSpace = Number((value && value.rSpace) || 0) || 0;
+      const yieldPerPlant = (value && value.yieldPerPlant !== '' && value.yieldPerPlant != null) ? (Number(value.yieldPerPlant) || 0) : '';
+      const itemsPerPack = (value && value.itemsPerPack !== '' && value.itemsPerPack != null) ? (Number(value.itemsPerPack) || 0) : '';
       const tagAbbreviation = String((value && value.tagAbbreviation) || '').trim();
       const icon = String((value && value.icon) || '').trim();
       const existing = sheet.getDataRange().getValues();
@@ -2877,7 +2879,7 @@ function manageMasterData(masterType, manageAction, value, userName) {
         }
       }
       assertTagAbbreviationUnique_(tagAbbreviation || cropName, {});
-      sheet.appendRow([cropName, density, '', tagAbbreviation, icon, rows || '', pSpace || '', rSpace || '']);
+      sheet.appendRow([cropName, density, '', tagAbbreviation, icon, rows || '', pSpace || '', rSpace || '', yieldPerPlant, itemsPerPack]);
       syncCropNameInSeikuMaster_('', cropName, density); // 新規を生育記録マスタにも反映
     } else if (masterType === 'tool') {
       const newId = "TOOL-" + Utilities.getUuid().substring(0, 6);
@@ -3215,9 +3217,13 @@ function manageMasterData(masterType, manageAction, value, userName) {
       const hasRows = Object.prototype.hasOwnProperty.call(newData, 'rows');
       const hasPSpace = Object.prototype.hasOwnProperty.call(newData, 'pSpace');
       const hasRSpace = Object.prototype.hasOwnProperty.call(newData, 'rSpace');
+      const hasYpp = Object.prototype.hasOwnProperty.call(newData, 'yieldPerPlant');
+      const hasIpp = Object.prototype.hasOwnProperty.call(newData, 'itemsPerPack');
       const newRows = hasRows ? (Number(newData.rows) || 0) : null;
       const newPSpace = hasPSpace ? (Number(newData.pSpace) || 0) : null;
       const newRSpace = hasRSpace ? (Number(newData.rSpace) || 0) : null;
+      const newYpp = hasYpp ? ((newData.yieldPerPlant === '' || newData.yieldPerPlant == null) ? '' : (Number(newData.yieldPerPlant) || 0)) : null;
+      const newIpp = hasIpp ? ((newData.itemsPerPack === '' || newData.itemsPerPack == null) ? '' : (Number(newData.itemsPerPack) || 0)) : null;
       const hasTagAbbr = Object.prototype.hasOwnProperty.call(newData, 'tagAbbreviation');
       const newTagAbbreviation = hasTagAbbr ? String(newData.tagAbbreviation || '').trim() : null;
       const hasIcon = Object.prototype.hasOwnProperty.call(newData, 'icon');
@@ -3236,6 +3242,8 @@ function manageMasterData(masterType, manageAction, value, userName) {
       let rowsToWrite = 0;
       let pSpaceToWrite = 0;
       let rSpaceToWrite = 0;
+      let yppToWrite = '';
+      let ippToWrite = '';
       let tagAbbrToWrite = '';
       let colorToKeep = '';
       let iconToWrite = '';
@@ -3252,6 +3260,8 @@ function manageMasterData(masterType, manageAction, value, userName) {
           rowsToWrite = (newRows != null) ? newRows : (Number(data[i][5]) || 0);
           pSpaceToWrite = (newPSpace != null) ? newPSpace : (Number(data[i][6]) || 0);
           rSpaceToWrite = (newRSpace != null) ? newRSpace : (Number(data[i][7]) || 0);
+          yppToWrite = (newYpp != null) ? newYpp : (data[i][8] !== '' && data[i][8] != null ? (Number(data[i][8]) || 0) : '');
+          ippToWrite = (newIpp != null) ? newIpp : (data[i][9] !== '' && data[i][9] != null ? (Number(data[i][9]) || 0) : '');
           assertTagAbbreviationUnique_(tagAbbrToWrite || newName, { excludeCropName: originalName });
           sheet.getRange(i + 1, 1).setValue(newName);
           sheet.getRange(i + 1, 2).setValue(densityToWrite);
@@ -3261,6 +3271,8 @@ function manageMasterData(masterType, manageAction, value, userName) {
           sheet.getRange(i + 1, 6).setValue(rowsToWrite || '');
           sheet.getRange(i + 1, 7).setValue(pSpaceToWrite || '');
           sheet.getRange(i + 1, 8).setValue(rSpaceToWrite || '');
+          sheet.getRange(i + 1, 9).setValue(yppToWrite);
+          sheet.getRange(i + 1, 10).setValue(ippToWrite);
           found = true;
           break;
         }
@@ -3273,14 +3285,44 @@ function manageMasterData(masterType, manageAction, value, userName) {
         rowsToWrite = (newRows != null) ? newRows : 0;
         pSpaceToWrite = (newPSpace != null) ? newPSpace : 0;
         rSpaceToWrite = (newRSpace != null) ? newRSpace : 0;
+        yppToWrite = (newYpp != null) ? newYpp : '';
+        ippToWrite = (newIpp != null) ? newIpp : '';
         assertTagAbbreviationUnique_(tagAbbrToWrite || newName, { excludeCropName: originalName });
-        sheet.appendRow([newName, densityToWrite, '', tagAbbrToWrite, iconToWrite, rowsToWrite || '', pSpaceToWrite || '', rSpaceToWrite || '']);
+        sheet.appendRow([newName, densityToWrite, '', tagAbbrToWrite, iconToWrite, rowsToWrite || '', pSpaceToWrite || '', rSpaceToWrite || '', yppToWrite, ippToWrite]);
       }
       syncCropNameInSeikuMaster_(originalName, newName, densityToWrite);
       if (newName !== originalName) {
         renameWorkMasterCrop_(originalName, newName);
       }
       writeLog(userName, "マスタ編集", newName, `対象: ${sheetName} (元: ${originalName})`);
+    } else if (masterType === 'cropCultSetting') {
+      const originalName = String((value && (value.originalName || value.cropName || value.name)) || '').trim();
+      const cropName = String((value && (value.cropName || value.name)) || originalName).trim();
+      if (!originalName) throw new Error('変更前の作物名がありません');
+      if (!cropName) throw new Error('作物名を入力してください');
+      const hasHoles = value && Object.prototype.hasOwnProperty.call(value, 'sowingHoles');
+      const hasNote = value && Object.prototype.hasOwnProperty.call(value, 'note');
+      let found = false;
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][0] || '').trim() !== originalName) continue;
+        const holesToWrite = hasHoles
+          ? ((value.sowingHoles === '' || value.sowingHoles == null) ? '' : value.sowingHoles)
+          : data[i][1];
+        const noteToWrite = hasNote ? String(value.note || '').trim() : String(data[i][2] || '').trim();
+        sheet.getRange(i + 1, 1).setValue(cropName);
+        sheet.getRange(i + 1, 2).setValue(holesToWrite);
+        sheet.getRange(i + 1, 3).setValue(noteToWrite);
+        found = true;
+        break;
+      }
+      if (!found) {
+        const holesToWrite = hasHoles
+          ? ((value.sowingHoles === '' || value.sowingHoles == null) ? '' : value.sowingHoles)
+          : '';
+        const noteToWrite = hasNote ? String(value.note || '').trim() : '';
+        sheet.appendRow([cropName, holesToWrite, noteToWrite]);
+      }
+      writeLog(userName, "マスタ編集", cropName, `対象: ${sheetName}`);
     } else if (masterType === 'container') {
       const originalName = String(value.originalName || '').trim();
       const originalCrop = String(value.originalCrop || '').trim();
@@ -4586,11 +4628,11 @@ function deleteCropFromMaster(cropName) {
   return name;
 }
 
-/** 作物マスタ（作物名・栽植密度・色・タグ略称・アイコン・条数・株間・畝間） */
+/** 作物マスタ（作物名・栽植密度・色・タグ略称・アイコン・条数・株間・畝間・1苗収量・1P入数） */
 function ensureCropMasterSheet_() {
   const ss = TENANT_SS;
   let sheet = ss.getSheetByName('作物マスタ');
-  const headers = ['作物名', '栽植密度', '色', 'タグ略称', 'アイコン', '条数', '株間', '畝間'];
+  const headers = ['作物名', '栽植密度', '色', 'タグ略称', 'アイコン', '条数', '株間', '畝間', '1苗収量', '1P入数'];
   if (!sheet) {
     sheet = ss.insertSheet('作物マスタ');
     sheet.appendRow(headers);
@@ -4689,6 +4731,8 @@ function readMergedCropMasterList_() {
       const rows = (sheetName === '作物マスタ') ? (Number(data[i][5]) || 0) : 0;
       const pSpace = (sheetName === '作物マスタ') ? (Number(data[i][6]) || 0) : 0;
       const rSpace = (sheetName === '作物マスタ') ? (Number(data[i][7]) || 0) : 0;
+      const yieldPerPlant = (sheetName === '作物マスタ' && data[i][8] !== '' && data[i][8] != null) ? (Number(data[i][8]) || 0) : '';
+      const itemsPerPack = (sheetName === '作物マスタ' && data[i][9] !== '' && data[i][9] != null) ? (Number(data[i][9]) || 0) : '';
       if (!map[n]) {
         map[n] = {
           name: n,
@@ -4698,7 +4742,9 @@ function readMergedCropMasterList_() {
           icon: icon || '',
           rows: rows,
           pSpace: pSpace,
-          rSpace: rSpace
+          rSpace: rSpace,
+          yieldPerPlant: yieldPerPlant,
+          itemsPerPack: itemsPerPack
         };
       } else {
         if (!map[n].density && density) map[n].density = density;
@@ -4709,6 +4755,8 @@ function readMergedCropMasterList_() {
         if (!map[n].rows && rows) map[n].rows = rows;
         if (!map[n].pSpace && pSpace) map[n].pSpace = pSpace;
         if (!map[n].rSpace && rSpace) map[n].rSpace = rSpace;
+        if (!map[n].yieldPerPlant && yieldPerPlant !== '') map[n].yieldPerPlant = yieldPerPlant;
+        if (!map[n].itemsPerPack && itemsPerPack !== '') map[n].itemsPerPack = itemsPerPack;
       }
     }
   }
@@ -11388,7 +11436,7 @@ function getOrCreateCropColor(cropName) {
     sheet.getRange(targetRow, 3).setValue(newColor); // C列に保存
   } else {
     ensureCropMasterSheet_();
-    sheet.appendRow([cropName, 0, newColor, '', '', '', '', '']); // なければ新規追加
+    sheet.appendRow([cropName, 0, newColor, '', '', '', '', '', '', '']); // なければ新規追加
   }
   return newColor;
 }
