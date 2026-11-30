@@ -1696,6 +1696,18 @@
     return slot && slot.name ? String(slot.name) : '未設定';
   }
 
+  function weatherMapInstance_() {
+    try {
+      if (typeof map !== 'undefined' && map && typeof map.getDiv === 'function' && typeof map.getCenter === 'function') {
+        return map;
+      }
+    } catch (e) { }
+    if (global.map && typeof global.map.getDiv === 'function' && typeof global.map.getCenter === 'function') {
+      return global.map;
+    }
+    return null;
+  }
+
   function resolveWeatherPlacePos_(placeId) {
     if (placeId === 'r1' || placeId === 'r2') {
       const slot = ensureWeatherPlaceSeed_().slots[placeId];
@@ -1703,8 +1715,9 @@
       return { lat: slot.lat, lng: slot.lng, name: slot.name };
     }
     try {
-      if (global.map && typeof global.map.getCenter === 'function') {
-        const c = global.map.getCenter();
+      const mapObj = weatherMapInstance_();
+      if (mapObj) {
+        const c = mapObj.getCenter();
         return { lat: c.lat(), lng: c.lng(), name: '現在地' };
       }
     } catch (e) { }
@@ -3028,36 +3041,98 @@
     bindWeatherPlacePickerList_(mount, items);
   }
 
+  function bindWeatherPickerAction_(root, action, fn) {
+    const btn = root && root.querySelector ? root.querySelector('[data-weather-place-action="' + action + '"]') : null;
+    if (!btn) return;
+    let touched = false;
+    let startX = 0;
+    let startY = 0;
+    let moved = false;
+    btn.addEventListener('pointerdown', function (ev) {
+      if (!ev || ev.pointerType === 'mouse') return;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      moved = false;
+    });
+    btn.addEventListener('pointermove', function (ev) {
+      if (!ev || ev.pointerType === 'mouse') return;
+      if (Math.abs(ev.clientX - startX) > 12 || Math.abs(ev.clientY - startY) > 12) moved = true;
+    });
+    btn.addEventListener('pointerup', function (ev) {
+      if (!ev || ev.pointerType === 'mouse' || moved) return;
+      touched = true;
+      if (ev.cancelable) ev.preventDefault();
+      ev.stopPropagation();
+      fn();
+    });
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (touched) {
+        touched = false;
+        return;
+      }
+      fn();
+    });
+  }
+
+  function armWeatherPlaceSearchInput_(input) {
+    if (!input) return;
+    let allowFocus = false;
+    input.readOnly = true;
+    function arm() {
+      allowFocus = true;
+      input.readOnly = false;
+    }
+    input.addEventListener('pointerdown', arm);
+    input.addEventListener('mousedown', arm);
+    input.addEventListener('touchstart', arm, { passive: true });
+    input.addEventListener('focus', function () {
+      if (allowFocus) return;
+      try { input.blur(); } catch (e) { }
+    });
+    input.addEventListener('pointerup', function () {
+      if (!allowFocus || document.activeElement === input) return;
+      try { input.focus(); } catch (e) { }
+    });
+  }
+
   function openWeatherPlacePicker(slot) {
     weatherPlacePickerSlot_ = slot === 'r2' ? 'r2' : 'r1';
     closeWeatherPlacePicker();
     const title = weatherPlaceTitle_(weatherPlacePickerSlot_);
+    const narrow = !!(window.matchMedia && window.matchMedia('(max-width: 720px)').matches);
     const wrap = document.createElement('div');
     wrap.id = 'weatherPlacePickerModal';
-    wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:10050; display:flex; align-items:center; justify-content:center;';
-    wrap.innerHTML = `<div style="background:#fff; color:#333; width:88%; max-width:400px; max-height:80vh; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,0.28); display:flex; flex-direction:column; overflow:hidden;">
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid #eee;">
+    wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:10060; display:flex; justify-content:center; align-items:' + (narrow ? 'flex-end' : 'center') + ';';
+    const panelStyle = narrow
+      ? 'background:#fff; color:#333; width:100%; max-width:520px; max-height:min(88dvh, 100%); border-radius:16px 16px 0 0; box-shadow:0 8px 24px rgba(0,0,0,0.28); display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box;'
+      : 'background:#fff; color:#333; width:88%; max-width:400px; max-height:80vh; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,0.28); display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box;';
+    wrap.innerHTML = `<div style="${panelStyle}">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid #eee; flex:0 0 auto;">
         <div style="font-weight:bold; color:#1565c0;">${title}の場所</div>
-        <span role="button" onclick="window.closeWeatherPlacePicker && window.closeWeatherPlacePicker()" style="cursor:pointer; font-size:22px; line-height:1; color:#999;">×</span>
+        <span role="button" onclick="window.closeWeatherPlacePicker && window.closeWeatherPlacePicker()" style="cursor:pointer; font-size:22px; line-height:1; color:#999; min-width:44px; min-height:44px; display:inline-flex; align-items:center; justify-content:center;">×</span>
       </div>
-      <div style="padding:12px 14px; overflow-y:auto;">
-        <input id="weatherPlaceSearchInput" type="text" placeholder="市区町村名で検索（例: 徳島市）" oninput="window.onWeatherPlaceSearchInput && window.onWeatherPlaceSearchInput(this.value)" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #ccc; border-radius:8px; font-size:14px; margin-bottom:8px;">
+      <div style="padding:12px 14px calc(12px + env(safe-area-inset-bottom)); overflow-y:auto; -webkit-overflow-scrolling:touch; flex:1 1 auto; min-height:0;">
+        <button type="button" data-weather-place-action="map" style="width:100%; min-height:48px; background:#1565c0; color:#fff; border:none; border-radius:8px; padding:12px; font-size:16px; font-weight:bold; cursor:pointer; touch-action:manipulation;">🗺️ 地図から選ぶ</button>
+        <button type="button" data-weather-place-action="center" style="width:100%; min-height:48px; margin-top:8px; background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:8px; padding:12px; font-size:16px; font-weight:bold; cursor:pointer; touch-action:manipulation;">📍 今の地図の中心を使う</button>
+        <input id="weatherPlaceSearchInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="市区町村名で検索（例: 徳島市）" oninput="window.onWeatherPlaceSearchInput && window.onWeatherPlaceSearchInput(this.value)" style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:16px; margin:12px 0 8px;">
         <div id="weatherPlaceSearchList"></div>
         <div style="font-size:12px; font-weight:bold; color:#455a64; margin:8px 0 6px;">登録済みの視野地点</div>
         <div id="weatherPlaceViewpointList"></div>
-        <button type="button" onclick="window.pickWeatherPlaceFromMap && window.pickWeatherPlaceFromMap()" style="width:100%; margin-top:4px; background:#1565c0; color:#fff; border:none; border-radius:8px; padding:10px; font-weight:bold; cursor:pointer;">🗺️ 地図から選ぶ</button>
-        <button type="button" onclick="window.useMapCenterForWeatherPlace && window.useMapCenterForWeatherPlace()" style="width:100%; margin-top:8px; background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:8px; padding:10px; font-weight:bold; cursor:pointer;">📍 今の地図の中心を使う</button>
-        <button type="button" onclick="window.clearWeatherPlaceSlot && window.clearWeatherPlaceSlot()" style="width:100%; margin-top:8px; background:#fff; color:#c62828; border:1px solid #ffcdd2; border-radius:8px; padding:8px; font-weight:bold; cursor:pointer;">この地域を解除</button>
-        <div style="font-size:10px; color:#90a4ae; margin-top:8px; line-height:1.4;">選んだ場所はこの端末に保存されます。</div>
+        <button type="button" data-weather-place-action="clear" style="width:100%; min-height:44px; margin-top:8px; background:#fff; color:#c62828; border:1px solid #ffcdd2; border-radius:8px; padding:10px; font-size:15px; font-weight:bold; cursor:pointer; touch-action:manipulation;">この地域を解除</button>
+        <div style="font-size:10px; color:#90a4ae; margin-top:8px; line-height:1.4;">選んだ場所はこの端末に保存されます。検索欄はタップしてから入力できます。</div>
       </div>
     </div>`;
     wrap.addEventListener('click', function (ev) {
       if (ev.target === wrap) closeWeatherPlacePicker();
     });
     document.body.appendChild(wrap);
+    bindWeatherPickerAction_(wrap, 'map', pickWeatherPlaceFromMap);
+    bindWeatherPickerAction_(wrap, 'center', useMapCenterForWeatherPlace);
+    bindWeatherPickerAction_(wrap, 'clear', clearWeatherPlaceSlot);
     fillWeatherPlacePickerViewpoints_();
-    const input = document.getElementById('weatherPlaceSearchInput');
-    if (input) input.focus();
+    armWeatherPlaceSearchInput_(document.getElementById('weatherPlaceSearchInput'));
   }
 
   function onWeatherPlaceSearchInput(value) {
@@ -3109,7 +3184,7 @@
   let weatherMapPick_ = null;
 
   function weatherMapReady_() {
-    return !!(global.map && typeof global.map.getDiv === 'function' && global.google && global.google.maps);
+    return !!(weatherMapInstance_() && global.google && global.google.maps);
   }
 
   function hideWeatherModalForMapPick_() {
@@ -3131,8 +3206,15 @@
   function endWeatherPlaceMapPick_() {
     const pick = weatherMapPick_;
     weatherMapPick_ = null;
-    if (pick && pick.domHandler && global.map && typeof global.map.getDiv === 'function') {
-      try { global.map.getDiv().removeEventListener('click', pick.domHandler, true); } catch (e) { }
+    if (pick && pick.mapDiv) {
+      try { pick.mapDiv.removeEventListener('click', onWeatherMapDomClick_, true); } catch (e) { }
+      try { pick.mapDiv.removeEventListener('pointerdown', onWeatherMapPointerDown_, true); } catch (e) { }
+      try { pick.mapDiv.removeEventListener('pointerup', onWeatherMapPointerUp_, true); } catch (e) { }
+      try { pick.mapDiv.removeEventListener('touchstart', onWeatherMapTouchStart_, true); } catch (e) { }
+      try { pick.mapDiv.removeEventListener('touchend', onWeatherMapTouchEnd_, true); } catch (e) { }
+    }
+    if (pick && pick.apiClick && global.google && global.google.maps && global.google.maps.event) {
+      try { global.google.maps.event.removeListener(pick.apiClick); } catch (e) { }
     }
     if (pick && pick.marker) {
       try { pick.marker.setMap(null); } catch (e) { }
@@ -3202,7 +3284,7 @@
   }
 
   function latLngFromContainerPixel_(x, y) {
-    const map = global.map;
+    const map = weatherMapInstance_();
     if (!map) return null;
     try {
       if (global.google && global.google.maps && map.getProjection) {
@@ -3255,12 +3337,14 @@
       : '<div style="font-size:14px; font-weight:bold; margin-bottom:4px;">' + title + 'の場所を地図でタップ</div>'
         + '<div style="font-size:12px; color:#b0bec5; margin-bottom:10px; line-height:1.4;">天気を見たい地点をタップするとピンが立ちます。確認してから設定できます。</div>';
     const confirmBtn = hasPoint
-      ? `<button type="button" onclick="window.confirmWeatherPlaceMapPick && window.confirmWeatherPlaceMapPick()" style="flex:1; background:#1976d2; color:#fff; border:none; border-radius:8px; padding:10px 12px; font-weight:bold; cursor:pointer;">設定する</button>`
+      ? `<button type="button" data-weather-place-action="confirm" style="flex:1; min-height:44px; background:#1976d2; color:#fff; border:none; border-radius:8px; padding:10px 12px; font-weight:bold; cursor:pointer; touch-action:manipulation;">設定する</button>`
       : '';
     bar.innerHTML = nameLine + `<div style="display:flex; gap:8px;">
       ${confirmBtn}
-      <button type="button" onclick="window.cancelWeatherPlaceMapPick && window.cancelWeatherPlaceMapPick()" style="flex:0 0 auto; background:#455a64; color:#fff; border:none; border-radius:8px; padding:10px 12px; font-weight:bold; cursor:pointer;">キャンセル</button>
+      <button type="button" data-weather-place-action="cancel" style="flex:0 0 auto; min-height:44px; background:#455a64; color:#fff; border:none; border-radius:8px; padding:10px 12px; font-weight:bold; cursor:pointer; touch-action:manipulation;">キャンセル</button>
     </div>`;
+    bindWeatherPickerAction_(bar, 'confirm', confirmWeatherPlaceMapPick);
+    bindWeatherPickerAction_(bar, 'cancel', cancelWeatherPlaceMapPick);
   }
 
   function rememberWeatherMapPickName_(seq, name) {
@@ -3293,56 +3377,144 @@
 
   function setWeatherMapPickPoint_(lat, lng) {
     const pick = weatherMapPick_;
-    if (!pick || !isFinite(lat) || !isFinite(lng)) return;
+    const mapObj = weatherMapInstance_();
+    if (!pick || !mapObj || !isFinite(lat) || !isFinite(lng)) return;
     pick.lat = lat;
     pick.lng = lng;
     pick.name = '';
     try {
       if (!pick.marker) {
         pick.marker = new global.google.maps.Marker({
-          map: global.map,
+          map: mapObj,
           position: { lat: lat, lng: lng },
           zIndex: 10000,
           clickable: false
         });
       } else {
         pick.marker.setPosition({ lat: lat, lng: lng });
-        pick.marker.setMap(global.map);
+        pick.marker.setMap(mapObj);
       }
     } catch (e) { }
     renderWeatherPickBar_();
     resolveWeatherMapPickName_(lat, lng);
   }
 
+  function isWeatherMapChromeTarget_(target) {
+    return !!(target && target.closest && target.closest('#weatherPlacePickBar, .gmnoprint, .gm-bundled-control, .gm-control-active, .gm-style-cc, a, button, input, select, textarea'));
+  }
+
+  function weatherMapPointFromClient_(clientX, clientY) {
+    const mapObj = weatherMapInstance_();
+    const div = mapObj && typeof mapObj.getDiv === 'function' ? mapObj.getDiv() : null;
+    if (!div || !isFinite(clientX) || !isFinite(clientY)) return null;
+    const rect = div.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) return null;
+    return latLngFromContainerPixel_(x, y);
+  }
+
+  function acceptWeatherMapTap_(lat, lng) {
+    const pick = weatherMapPick_;
+    if (!pick || !isFinite(lat) || !isFinite(lng)) return;
+    const now = Date.now();
+    if (pick.lastTap && (now - pick.lastTap.at) < 500) {
+      const dLat = lat - pick.lastTap.lat;
+      const dLng = lng - pick.lastTap.lng;
+      if ((dLat * dLat) + (dLng * dLng) < 0.00000016) return;
+    }
+    pick.lastTap = { at: now, lat: lat, lng: lng };
+    setWeatherMapPickPoint_(lat, lng);
+  }
+
   function onWeatherMapDomClick_(ev) {
     const pick = weatherMapPick_;
-    if (!pick || !ev) return;
-    const target = ev.target;
-    if (target && target.closest && target.closest('#weatherPlacePickBar, .gmnoprint, .gm-bundled-control, .gm-control-active, a, button, input, select, textarea')) return;
-    const div = global.map && global.map.getDiv ? global.map.getDiv() : null;
-    if (!div) return;
-    const rect = div.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
-    const y = ev.clientY - rect.top;
-    if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
-    const pos = latLngFromContainerPixel_(x, y);
+    if (!pick || !ev || isWeatherMapChromeTarget_(ev.target)) return;
+    const pos = weatherMapPointFromClient_(ev.clientX, ev.clientY);
     if (!pos) return;
     if (ev.preventDefault) ev.preventDefault();
     if (ev.stopPropagation) ev.stopPropagation();
     if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-    setWeatherMapPickPoint_(pos.lat, pos.lng);
+    acceptWeatherMapTap_(pos.lat, pos.lng);
+  }
+
+  function onWeatherMapPointerDown_(ev) {
+    const pick = weatherMapPick_;
+    if (!pick || !ev || ev.pointerType === 'mouse') return;
+    if (pick.press) {
+      pick.press.multi = true;
+      return;
+    }
+    if (isWeatherMapChromeTarget_(ev.target)) return;
+    pick.press = { x: ev.clientX, y: ev.clientY, t: Date.now(), id: ev.pointerId, multi: false };
+  }
+
+  function onWeatherMapPointerUp_(ev) {
+    const pick = weatherMapPick_;
+    if (!pick || !pick.press || !ev || ev.pointerType === 'mouse') return;
+    if (ev.pointerId != null && pick.press.id != null && ev.pointerId !== pick.press.id) return;
+    const start = pick.press;
+    pick.press = null;
+    if (start.multi || isWeatherMapChromeTarget_(ev.target)) return;
+    const dx = ev.clientX - start.x;
+    const dy = ev.clientY - start.y;
+    if ((dx * dx) + (dy * dy) > 144) return;
+    if (Date.now() - start.t > 700) return;
+    const pos = weatherMapPointFromClient_(ev.clientX, ev.clientY);
+    if (!pos) return;
+    if (ev.cancelable && ev.preventDefault) ev.preventDefault();
+    if (ev.stopPropagation) ev.stopPropagation();
+    acceptWeatherMapTap_(pos.lat, pos.lng);
+  }
+
+  function onWeatherMapTouchStart_(ev) {
+    const pick = weatherMapPick_;
+    if (!pick || !ev || !ev.touches || ev.touches.length !== 1) {
+      if (pick && pick.press) pick.press.multi = true;
+      return;
+    }
+    if (isWeatherMapChromeTarget_(ev.target)) return;
+    const t = ev.touches[0];
+    pick.press = { x: t.clientX, y: t.clientY, t: Date.now(), multi: false };
+  }
+
+  function onWeatherMapTouchEnd_(ev) {
+    const pick = weatherMapPick_;
+    if (!pick || !pick.press || !ev) return;
+    const start = pick.press;
+    pick.press = null;
+    const t = ev.changedTouches && ev.changedTouches[0];
+    if (start.multi || !t || isWeatherMapChromeTarget_(ev.target)) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if ((dx * dx) + (dy * dy) > 144) return;
+    if (Date.now() - start.t > 700) return;
+    const pos = weatherMapPointFromClient_(t.clientX, t.clientY);
+    if (!pos) return;
+    if (ev.cancelable && ev.preventDefault) ev.preventDefault();
+    if (ev.stopPropagation) ev.stopPropagation();
+    acceptWeatherMapTap_(pos.lat, pos.lng);
   }
 
   function startWeatherPlaceMapPick(slot, opts) {
     opts = opts || {};
     slot = slot === 'r2' ? 'r2' : 'r1';
     weatherPlacePickerSlot_ = slot;
-    if (!weatherMapReady_()) {
+    const mapObj = weatherMapInstance_();
+    if (!mapObj || !global.google || !global.google.maps) {
       openWeatherPlacePicker(slot);
       return;
     }
     endWeatherPlaceMapPick_();
     closeWeatherPlacePicker();
+    const mapDiv = mapObj.getDiv();
+    let apiClick = null;
+    try {
+      apiClick = global.google.maps.event.addListener(mapObj, 'click', function (e) {
+        if (!e || !e.latLng) return;
+        acceptWeatherMapTap_(e.latLng.lat(), e.latLng.lng());
+      });
+    } catch (e) { }
     weatherMapPick_ = {
       slot: slot,
       lat: null,
@@ -3350,12 +3522,24 @@
       name: '',
       seq: 0,
       marker: null,
-      domHandler: onWeatherMapDomClick_,
+      mapDiv: mapDiv,
+      apiClick: apiClick,
+      press: null,
+      lastTap: null,
       fromPicker: !!opts.fromPicker
     };
+    try { mapDiv.addEventListener('click', onWeatherMapDomClick_, true); } catch (e) { }
+    try {
+      if (typeof window.PointerEvent === 'function') {
+        mapDiv.addEventListener('pointerdown', onWeatherMapPointerDown_, true);
+        mapDiv.addEventListener('pointerup', onWeatherMapPointerUp_, true);
+      } else {
+        mapDiv.addEventListener('touchstart', onWeatherMapTouchStart_, true);
+        mapDiv.addEventListener('touchend', onWeatherMapTouchEnd_, true);
+      }
+    } catch (e) { }
     hideWeatherModalForMapPick_();
     renderWeatherPickBar_();
-    try { global.map.getDiv().addEventListener('click', onWeatherMapDomClick_, true); } catch (e) { }
   }
 
   function pickWeatherPlaceFromMap() {
