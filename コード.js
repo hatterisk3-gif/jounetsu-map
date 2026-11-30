@@ -6135,9 +6135,51 @@ function normalizeCropCostPlanPayload_(cropName, entries, userName, extra) {
     cropName: name,
     entries: normalized,
     sellPricePerPack: (sellPricePerPack === '' || isNaN(sellPricePerPack)) ? '' : sellPricePerPack,
+    workLines: normalizeCostWorkLines_(extra && extra.workLines),
     updatedBy: String(userName || '').trim(),
     updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss')
   };
+}
+
+function normalizeCostWorkLines_(raw) {
+  const out = [];
+  (Array.isArray(raw) ? raw : []).forEach(line => {
+    if (!line) return;
+    const workName = String(line.workName || line.name || '').trim();
+    if (!workName) return;
+    const materials = [];
+    (Array.isArray(line.materials) ? line.materials : []).forEach(m => {
+      if (!m) return;
+      const n = String(m.name || '').trim();
+      if (!n && !(Number(m.unitPrice) > 0)) return;
+      materials.push({ name: n, qty: Number(m.qty) || 0, unitPrice: Number(m.unitPrice) || 0 });
+    });
+    const machines = [];
+    (Array.isArray(line.machines) ? line.machines : []).forEach(m => {
+      if (!m) return;
+      const n = String(m.name || '').trim();
+      if (!n && !(Number(m.purchase) > 0)) return;
+      machines.push({
+        name: n,
+        purchase: Number(m.purchase) || 0,
+        years: Number(m.years) || 0,
+        annualHours: Number(m.annualHours) || 0,
+        useHours: Number(m.useHours) || 0
+      });
+    });
+    out.push({
+      id: String(line.id || ('CWL-' + Utilities.getUuid().substring(0, 8))),
+      category: String(line.category || '').trim(),
+      workName: workName,
+      people: Number(line.people) || 0,
+      hours: Number(line.hours) || 0,
+      times: Number(line.times) || 0,
+      wage: Number(line.wage) || 0,
+      materials: materials,
+      machines: machines
+    });
+  });
+  return out;
 }
 
 function listCropCostPlansBrief_() {
@@ -6185,7 +6227,8 @@ function getCropCostPlan(params) {
       try {
         const parsed = JSON.parse(String(values[i][1] || '{}'));
         plan = normalizeCropCostPlanPayload_(cropName, parsed.entries || [], values[i][2], {
-          sellPricePerPack: parsed.sellPricePerPack
+          sellPricePerPack: parsed.sellPricePerPack,
+          workLines: parsed.workLines || []
         });
         plan.updatedAt = String(values[i][3] || '').trim();
       } catch (e) {
@@ -6202,18 +6245,27 @@ function saveCropCostPlan(params) {
   if (uname !== 'system' && !checkAdminRole(uname)) {
     throw new Error('品目別原価設定の変更は管理者のみ可能です');
   }
+  let existingWork = [];
+  try {
+    const prev = getCropCostPlan({ cropName: String((params && params.cropName) || '').trim() });
+    existingWork = (prev && prev.plan && prev.plan.workLines) || [];
+  } catch (e) { existingWork = []; }
   const plan = normalizeCropCostPlanPayload_(
     params && params.cropName,
     params && params.entries,
     uname,
-    { sellPricePerPack: params && params.sellPricePerPack }
+    {
+      sellPricePerPack: params && params.sellPricePerPack,
+      workLines: (params && params.workLines != null) ? params.workLines : existingWork
+    }
   );
   const sheet = ensureCropCostPlanSheet_();
   const last = sheet.getLastRow();
   const json = JSON.stringify({
     cropName: plan.cropName,
     entries: plan.entries,
-    sellPricePerPack: plan.sellPricePerPack
+    sellPricePerPack: plan.sellPricePerPack,
+    workLines: plan.workLines || []
   });
   let foundRow = -1;
   if (last >= 2) {
@@ -6226,12 +6278,12 @@ function saveCropCostPlan(params) {
     }
   }
   if (foundRow > 0) {
-    if (!plan.entries.length && (plan.sellPricePerPack === '' || plan.sellPricePerPack == null)) {
+    if (!plan.entries.length && (plan.sellPricePerPack === '' || plan.sellPricePerPack == null) && !(plan.workLines && plan.workLines.length)) {
       sheet.deleteRow(foundRow);
     } else {
       sheet.getRange(foundRow, 1, 1, 4).setValues([[plan.cropName, json, plan.updatedBy, plan.updatedAt]]);
     }
-  } else if (plan.entries.length || (plan.sellPricePerPack !== '' && plan.sellPricePerPack != null)) {
+  } else if (plan.entries.length || (plan.sellPricePerPack !== '' && plan.sellPricePerPack != null) || (plan.workLines && plan.workLines.length)) {
     sheet.appendRow([plan.cropName, json, plan.updatedBy, plan.updatedAt]);
   }
   SpreadsheetApp.flush();

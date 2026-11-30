@@ -8021,8 +8021,54 @@
       return {
         cropName: name, entries: normalized,
         sellPricePerPack: (sp === '' || isNaN(sp)) ? '' : sp,
+        workLines: normalizeCostWorkLines_(extra && extra.workLines),
         updatedBy: String(userName || '').trim(), updatedAt: jstDateTimeDash_()
       };
+    }
+
+    function normalizeCostWorkLines_(raw) {
+      var out = [];
+      (Array.isArray(raw) ? raw : []).forEach(function (line) {
+        if (!line) return;
+        var workName = String(line.workName || line.name || '').trim();
+        if (!workName) return;
+        var materials = [];
+        (Array.isArray(line.materials) ? line.materials : []).forEach(function (m) {
+          if (!m) return;
+          var n = String(m.name || '').trim();
+          if (!n && !(Number(m.unitPrice) > 0)) return;
+          materials.push({
+            name: n,
+            qty: Number(m.qty) || 0,
+            unitPrice: Number(m.unitPrice) || 0
+          });
+        });
+        var machines = [];
+        (Array.isArray(line.machines) ? line.machines : []).forEach(function (m) {
+          if (!m) return;
+          var n = String(m.name || '').trim();
+          if (!n && !(Number(m.purchase) > 0)) return;
+          machines.push({
+            name: n,
+            purchase: Number(m.purchase) || 0,
+            years: Number(m.years) || 0,
+            annualHours: Number(m.annualHours) || 0,
+            useHours: Number(m.useHours) || 0
+          });
+        });
+        out.push({
+          id: String(line.id || ('CWL-' + genUuid_().slice(0, 8))),
+          category: String(line.category || '').trim(),
+          workName: workName,
+          people: Number(line.people) || 0,
+          hours: Number(line.hours) || 0,
+          times: Number(line.times) || 0,
+          wage: Number(line.wage) || 0,
+          materials: materials,
+          machines: machines
+        });
+      });
+      return out;
     }
 
     async function listCostPlansBrief_(orgId) {
@@ -8052,7 +8098,10 @@
       }
       var r = rows[0];
       var s = (r.settings && typeof r.settings === 'object') ? r.settings : {};
-      var plan = normalizeCostPlanPayload_(cropName, s.entries || [], r.updated_by || '', { sellPricePerPack: s.sellPricePerPack });
+      var plan = normalizeCostPlanPayload_(cropName, s.entries || [], r.updated_by || '', {
+        sellPricePerPack: s.sellPricePerPack,
+        workLines: s.workLines || []
+      });
       plan.updatedAt = r.updated_at || plan.updatedAt;
       return plan;
     }
@@ -8074,8 +8123,14 @@
       var uname = String(params.userName || '').trim();
       var orgId = await resolveCurrentOrgId_();
       if (!(await isAdminRoleP4_(orgId, uname))) throw new Error('品目別原価設定の変更は管理者のみ可能です');
-      var plan = normalizeCostPlanPayload_(params.cropName, params.entries, uname, { sellPricePerPack: params.sellPricePerPack });
-      if (!plan.entries.length && (plan.sellPricePerPack === '' || plan.sellPricePerPack == null)) {
+      var existingPlan = await getCostPlanOne_(orgId, String(params.cropName || '').trim());
+      var workLinesIn = (params.workLines != null) ? params.workLines : ((existingPlan && existingPlan.workLines) || []);
+      var plan = normalizeCostPlanPayload_(params.cropName, params.entries, uname, {
+        sellPricePerPack: params.sellPricePerPack,
+        workLines: workLinesIn
+      });
+      var hasWork = plan.workLines && plan.workLines.length;
+      if (!plan.entries.length && (plan.sellPricePerPack === '' || plan.sellPricePerPack == null) && !hasWork) {
         await restFetch(
           'rest/v1/crop_plans?org_id=eq.' + encodeURIComponent(orgId) +
           '&plan_kind=eq.cost&crop_name=eq.' + encodeURIComponent(plan.cropName),
@@ -8087,7 +8142,12 @@
           headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
           body: JSON.stringify({
             org_id: orgId, plan_kind: 'cost', crop_name: plan.cropName,
-            settings: { cropName: plan.cropName, entries: plan.entries, sellPricePerPack: plan.sellPricePerPack },
+            settings: {
+              cropName: plan.cropName,
+              entries: plan.entries,
+              sellPricePerPack: plan.sellPricePerPack,
+              workLines: plan.workLines || []
+            },
             updated_by: uname
           })
         });

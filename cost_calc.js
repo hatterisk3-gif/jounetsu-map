@@ -152,8 +152,268 @@
       '<div style="margin-top:4px;">出荷単価: ' +
       ((sell !== '' && sell != null) ? (Number(sell).toLocaleString('ja-JP') + ' 円') : '<span style="color:#e65100;">未設定</span>') +
       '</div>' +
-      '<div style="font-size:11px; color:#888; margin-top:6px;">費目の追加・用量変更は管理画面の品目別原価設定で行います。</div>';
+      '<div style="font-size:11px; color:#888; margin-top:6px;">費目の追加・用量変更は管理画面の品目別原価設定で行います。下の作業項目は人数・時間・資材・機械から計算します。</div>';
   }
+
+  const WORK_CATS_ = ['耕起', '播種', '定植', '管理', '防除', '施肥', '収穫', '出荷', 'その他'];
+
+  function workState_() {
+    const st = window._costCalcState || (window._costCalcState = {});
+    if (!Array.isArray(st.workLines)) st.workLines = [];
+    return st;
+  }
+
+  function blankWorkDraft_() {
+    return {
+      id: '',
+      category: '管理',
+      workName: '',
+      people: 1,
+      hours: '',
+      times: 1,
+      wage: '',
+      materials: [{ name: '', qty: '', unitPrice: '' }],
+      machines: [{ name: '', purchase: '', years: '', annualHours: '', useHours: '' }]
+    };
+  }
+
+  function areaScale_() {
+    const areaA = Number((document.getElementById('costCalcAreaA') || {}).value || 0) || 0;
+    return areaA > 0 ? (areaA / 10) : 1;
+  }
+
+  function priceWorkLine_(line, scale) {
+    const times = Number(line.times) || 0;
+    const labor = (Number(line.people) || 0) * (Number(line.hours) || 0) * (Number(line.wage) || 0) * times * scale;
+    let material = 0;
+    (line.materials || []).forEach(m => {
+      material += (Number(m.qty) || 0) * (Number(m.unitPrice) || 0) * times * scale;
+    });
+    let machine = 0;
+    (line.machines || []).forEach(m => {
+      const denom = (Number(m.years) || 0) * (Number(m.annualHours) || 0);
+      const perHour = denom > 0 ? ((Number(m.purchase) || 0) / denom) : 0;
+      machine += perHour * (Number(m.useHours) || 0) * times * scale;
+    });
+    return {
+      labor: Math.round(labor),
+      material: Math.round(material),
+      machine: Math.round(machine),
+      total: Math.round(labor + material + machine)
+    };
+  }
+
+  function readWorkForm_() {
+    const st = workState_();
+    const base = st.workDraft || blankWorkDraft_();
+    const materials = [];
+    let i = 0;
+    while (document.getElementById('costWorkMatName_' + i)) {
+      materials.push({
+        name: (document.getElementById('costWorkMatName_' + i).value || '').trim(),
+        qty: document.getElementById('costWorkMatQty_' + i).value,
+        unitPrice: document.getElementById('costWorkMatPrice_' + i).value
+      });
+      i += 1;
+    }
+    const machines = [];
+    let j = 0;
+    while (document.getElementById('costWorkMacName_' + j)) {
+      machines.push({
+        name: (document.getElementById('costWorkMacName_' + j).value || '').trim(),
+        purchase: document.getElementById('costWorkMacBuy_' + j).value,
+        years: document.getElementById('costWorkMacYears_' + j).value,
+        annualHours: document.getElementById('costWorkMacAnnual_' + j).value,
+        useHours: document.getElementById('costWorkMacUse_' + j).value
+      });
+      j += 1;
+    }
+    return {
+      id: base.id || '',
+      category: ((document.getElementById('costWorkCat') || {}).value || '').trim(),
+      workName: ((document.getElementById('costWorkName') || {}).value || '').trim(),
+      people: (document.getElementById('costWorkPeople') || {}).value,
+      hours: (document.getElementById('costWorkHours') || {}).value,
+      times: (document.getElementById('costWorkTimes') || {}).value,
+      wage: (document.getElementById('costWorkWage') || {}).value,
+      materials: materials.length ? materials : [{ name: '', qty: '', unitPrice: '' }],
+      machines: machines.length ? machines : [{ name: '', purchase: '', years: '', annualHours: '', useHours: '' }]
+    };
+  }
+
+  function cleanWorkLine_(draft) {
+    const materials = (draft.materials || []).map(m => ({
+      name: String(m.name || '').trim(),
+      qty: Number(m.qty) || 0,
+      unitPrice: Number(m.unitPrice) || 0
+    })).filter(m => m.name || m.unitPrice);
+    const machines = (draft.machines || []).map(m => ({
+      name: String(m.name || '').trim(),
+      purchase: Number(m.purchase) || 0,
+      years: Number(m.years) || 0,
+      annualHours: Number(m.annualHours) || 0,
+      useHours: Number(m.useHours) || 0
+    })).filter(m => m.name || m.purchase);
+    return {
+      id: draft.id || ('CWL-' + Date.now().toString(36)),
+      category: String(draft.category || '').trim(),
+      workName: String(draft.workName || '').trim(),
+      people: Number(draft.people) || 0,
+      hours: Number(draft.hours) || 0,
+      times: Number(draft.times) || 0,
+      wage: Number(draft.wage) || 0,
+      materials: materials,
+      machines: machines
+    };
+  }
+
+  function inp_(id, val, placeholder, extra) {
+    return '<input ' + (extra || '') + ' id="' + id + '" value="' + esc(val == null ? '' : val) + '" placeholder="' + esc(placeholder || '') + '" style="width:100%; margin:2px 0 0; padding:7px; font-size:13px; box-sizing:border-box;">';
+  }
+
+  function renderCostWorkBox_() {
+    const box = document.getElementById('costCalcWorkBox');
+    if (!box) return;
+    const st = workState_();
+    const crop = (document.getElementById('costCalcCrop') || {}).value || '';
+    const scale = areaScale_();
+    const areaA = Number((document.getElementById('costCalcAreaA') || {}).value || 0) || 10;
+    let sum = 0;
+    let html = '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">' +
+      '<div style="font-size:13px; font-weight:bold; color:#5d4037;">🛠️ 作業項目（10aあたりの回数）</div>' +
+      (crop ? '<button type="button" onclick="costWorkToggleForm()" style="background:#6d4c41; color:#fff; border:none; border-radius:4px; padding:6px 10px; font-weight:bold; font-size:12px; cursor:pointer;">' +
+        (st.workFormOpen ? '閉じる' : '作業を追加') + '</button>' : '') +
+      '</div>';
+    if (!crop) {
+      html += '<div style="font-size:12px; color:#888;">作物を選ぶと作業項目を追加できます</div>';
+      box.innerHTML = html;
+      return;
+    }
+    html += '<div style="font-size:11px; color:#777; margin-bottom:8px; line-height:1.45;">労務＝人数×時間×時給×回数、資材＝数量×単価×回数、機械＝取得価額÷(耐用年数×年間使用時間)×使用時間×回数。回数は10aあたりです。面積が10a以外のときは × 面積/10。</div>';
+    if (!st.workLines.length) {
+      html += '<div style="font-size:12px; color:#888; margin-bottom:8px;">まだ作業項目がありません</div>';
+    } else {
+      st.workLines.forEach(line => {
+        const c = priceWorkLine_(line, scale);
+        sum += c.total;
+        html += '<div style="border:1px solid #efebe9; border-radius:6px; padding:8px; margin-bottom:6px; background:#fff;">' +
+          '<div style="display:flex; justify-content:space-between; gap:8px;">' +
+          '<div><b>' + esc(line.workName) + '</b>' +
+          (line.category ? ' <span style="font-size:11px; background:#efebe9; color:#5d4037; border-radius:8px; padding:1px 6px;">' + esc(line.category) + '</span>' : '') +
+          '<div style="font-size:11px; color:#666; margin-top:3px;">' +
+          esc(line.people || 0) + '人 × ' + esc(line.hours || 0) + '時間 × ' + esc(line.times || 0) + '回' +
+          (line.wage ? ' ／ 時給' + esc(line.wage) + '円' : '') +
+          ' ／ 労務' + yen(c.labor) + ' 資材' + yen(c.material) + ' 機械' + yen(c.machine) +
+          '</div></div>' +
+          '<div style="text-align:right; white-space:nowrap;">' +
+          '<div style="font-weight:bold; color:#e65100;">' + yen(c.total) + '</div>' +
+          '<button type="button" onclick="costWorkEdit(\'' + esc(line.id) + '\')" style="margin-top:4px; background:#fff; border:1px solid #bcaaa4; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer;">編集</button> ' +
+          '<button type="button" onclick="costWorkRemove(\'' + esc(line.id) + '\')" style="margin-top:4px; background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer;">削除</button>' +
+          '</div></div></div>';
+      });
+      html += '<div style="text-align:right; font-size:13px; font-weight:bold; color:#5d4037; margin:4px 0 8px;">作業原価 合計 ' + yen(sum) +
+        ' <span style="font-weight:normal; color:#888;">（' + esc(areaA) + 'a）</span></div>';
+    }
+    if (st.workFormOpen) {
+      const d = st.workDraft || blankWorkDraft_();
+      html += '<div style="border:1px dashed #bcaaa4; border-radius:8px; padding:10px; background:#fff;">';
+      html += '<div style="display:grid; grid-template-columns:1fr 1.4fr; gap:8px;">';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">作業カテゴリ</label><select id="costWorkCat" style="width:100%; margin:2px 0 0; padding:7px; font-size:13px;">' +
+        WORK_CATS_.map(c => '<option' + (c === d.category ? ' selected' : '') + '>' + esc(c) + '</option>').join('') +
+        '</select></div>';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">作業内容 *</label>' + inp_('costWorkName', d.workName, '例: 定植') + '</div>';
+      html += '</div>';
+      html += '<div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:8px;">';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">人数</label>' + inp_('costWorkPeople', d.people, '1', 'type="number" min="0" step="1"') + '</div>';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">時間/回</label>' + inp_('costWorkHours', d.hours, '例: 2', 'type="number" min="0" step="any"') + '</div>';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">回数/10a</label>' + inp_('costWorkTimes', d.times, '1', 'type="number" min="0" step="any"') + '</div>';
+      html += '<div><label style="font-size:11px; font-weight:bold; color:#555;">時給（円）</label>' + inp_('costWorkWage', d.wage, '例: 1200', 'type="number" min="0" step="any"') + '</div>';
+      html += '</div>';
+      html += '<div style="font-size:12px; font-weight:bold; color:#6d4c41; margin:10px 0 4px;">使う資材</div>';
+      (d.materials || []).forEach((m, idx) => {
+        html += '<div style="display:grid; grid-template-columns:1.4fr 0.7fr 0.8fr; gap:6px; margin-bottom:4px;">' +
+          inp_('costWorkMatName_' + idx, m.name, '資材名') +
+          inp_('costWorkMatQty_' + idx, m.qty, '数量/回', 'type="number" min="0" step="any"') +
+          inp_('costWorkMatPrice_' + idx, m.unitPrice, '単価', 'type="number" min="0" step="any"') +
+          '</div>';
+      });
+      html += '<button type="button" onclick="costWorkAddMaterial()" style="background:#fff; border:1px solid #bcaaa4; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer;">＋資材</button>';
+      html += '<div style="font-size:12px; font-weight:bold; color:#6d4c41; margin:10px 0 4px;">使う機械（定額法・時間あたり）</div>';
+      (d.machines || []).forEach((m, idx) => {
+        html += '<div style="display:grid; grid-template-columns:1.2fr repeat(4, 0.8fr); gap:6px; margin-bottom:4px;">' +
+          inp_('costWorkMacName_' + idx, m.name, '機械名') +
+          inp_('costWorkMacBuy_' + idx, m.purchase, '取得価額', 'type="number" min="0" step="any"') +
+          inp_('costWorkMacYears_' + idx, m.years, '耐用年数', 'type="number" min="0" step="any"') +
+          inp_('costWorkMacAnnual_' + idx, m.annualHours, '年間時間', 'type="number" min="0" step="any"') +
+          inp_('costWorkMacUse_' + idx, m.useHours, '使用時間/回', 'type="number" min="0" step="any"') +
+          '</div>';
+      });
+      html += '<button type="button" onclick="costWorkAddMachine()" style="background:#fff; border:1px solid #bcaaa4; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer;">＋機械</button>';
+      html += '<div style="display:flex; gap:8px; margin-top:10px;">' +
+        '<button type="button" onclick="costWorkCommit()" style="flex:1; background:#5d4037; color:#fff; border:none; border-radius:4px; padding:8px; font-weight:bold; cursor:pointer;">' +
+        (d.id ? 'この作業を更新' : '作業リストへ追加') + '</button>' +
+        '<button type="button" onclick="costWorkToggleForm(true)" style="background:#eee; border:none; border-radius:4px; padding:8px 12px; cursor:pointer;">キャンセル</button>' +
+        '</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  window.costWorkToggleForm = function (forceClose) {
+    const st = workState_();
+    if (st.workFormOpen && !forceClose) {
+      st.workDraft = readWorkForm_();
+    }
+    st.workFormOpen = forceClose ? false : !st.workFormOpen;
+    if (st.workFormOpen && !st.workDraft) st.workDraft = blankWorkDraft_();
+    if (forceClose) st.workDraft = null;
+    renderCostWorkBox_();
+  };
+
+  window.costWorkAddMaterial = function () {
+    const st = workState_();
+    st.workDraft = readWorkForm_();
+    st.workDraft.materials.push({ name: '', qty: '', unitPrice: '' });
+    renderCostWorkBox_();
+  };
+
+  window.costWorkAddMachine = function () {
+    const st = workState_();
+    st.workDraft = readWorkForm_();
+    st.workDraft.machines.push({ name: '', purchase: '', years: '', annualHours: '', useHours: '' });
+    renderCostWorkBox_();
+  };
+
+  window.costWorkCommit = function () {
+    const st = workState_();
+    const line = cleanWorkLine_(readWorkForm_());
+    if (!line.workName) {
+      alert('作業内容を入力してください');
+      return;
+    }
+    const idx = st.workLines.findIndex(x => x.id === line.id);
+    if (idx >= 0) st.workLines[idx] = line;
+    else st.workLines.push(line);
+    st.workFormOpen = false;
+    st.workDraft = null;
+    renderCostWorkBox_();
+  };
+
+  window.costWorkEdit = function (id) {
+    const st = workState_();
+    const hit = st.workLines.find(x => x.id === id);
+    if (!hit) return;
+    st.workDraft = JSON.parse(JSON.stringify(hit));
+    if (!st.workDraft.materials.length) st.workDraft.materials.push({ name: '', qty: '', unitPrice: '' });
+    if (!st.workDraft.machines.length) st.workDraft.machines.push({ name: '', purchase: '', years: '', annualHours: '', useHours: '' });
+    st.workFormOpen = true;
+    renderCostWorkBox_();
+  };
+
+  window.costWorkRemove = function (id) {
+    const st = workState_();
+    st.workLines = st.workLines.filter(x => x.id !== id);
+    renderCostWorkBox_();
+  };
 
   window.closeCropCostCalcModal = function () {
     const m = document.getElementById('cropCostCalcModal');
@@ -171,6 +431,8 @@
     const st = window._costCalcState || (window._costCalcState = {});
     st.manualScale = false;
     applyAutoScale_(true);
+    if (st.workFormOpen && document.getElementById('costWorkName')) st.workDraft = readWorkForm_();
+    renderCostWorkBox_();
   };
 
   window.onCostCalcScaleManual = function () {
@@ -192,6 +454,9 @@
       setVal_('costCalcAreaA', 10);
       refreshDensityLabel_();
       renderProfileBox_(null);
+      st.workLines = [];
+      st.workFormOpen = false;
+      renderCostWorkBox_();
       return;
     }
     if (status) status.textContent = '設計値を読み込み中...';
@@ -214,10 +479,14 @@
       }
     } catch (e) { /* ignore */ }
     st.plan = plan;
+    st.workLines = Array.isArray(plan.workLines) ? plan.workLines : [];
+    st.workFormOpen = false;
+    st.workDraft = null;
     setVal_('costCalcSellPrice', (plan.sellPricePerPack === '' || plan.sellPricePerPack == null) ? '' : plan.sellPricePerPack);
     refreshDensityLabel_();
     applyAutoScale_(true);
     renderProfileBox_(plan);
+    renderCostWorkBox_();
     if (status) status.textContent = '';
   };
 
@@ -290,6 +559,7 @@
     setVal_('costCalcAreaA', 10);
     refreshDensityLabel_();
     renderProfileBox_(null);
+    renderCostWorkBox_();
     if (status) {
       status.textContent = crops.length
         ? '作物を選び、設計値を整えてから保存・計算してください（面積の既定は10a）'
@@ -383,15 +653,19 @@
       }
 
       const prev = (window._costCalcState && window._costCalcState.plan) || { entries: [] };
+      const workLines = (window._costCalcState && window._costCalcState.workLines) || [];
       const planRes = await callGAS('saveCropCostPlan', {
         cropName: crop,
         entries: prev.entries || [],
         sellPricePerPack: sellPricePerPack,
+        workLines: workLines,
         userName: userName
       });
       if (planRes && planRes.plan) {
         window._costCalcState.plan = planRes.plan;
+        if (Array.isArray(planRes.plan.workLines)) window._costCalcState.workLines = planRes.plan.workLines;
         renderProfileBox_(planRes.plan);
+        renderCostWorkBox_();
       }
       window._costCalcState.densityFallback = density || 0;
       if (status) status.textContent = '設計を保存しました';
@@ -457,27 +731,61 @@
     }
     const lines = res.lines || [];
     const area = Number(areaA != null ? areaA : ((res.inputs && res.inputs.areaA) || 0)) || 0;
-    const costPer10a = (area > 0 && res.totalCost != null)
-      ? Math.round(res.totalCost * (10 / area))
-      : (res.costPerA != null ? Math.round(res.costPerA * 10) : null);
+    const scale = area > 0 ? (area / 10) : 1;
+    const workLines = (window._costCalcState && window._costCalcState.workLines) || [];
+    let workTotal = 0;
+    const workPriced = workLines.map(line => {
+      const priced = priceWorkLine_(line, scale);
+      workTotal += priced.total;
+      return { line: line, priced: priced };
+    });
+    const itemCost = Number(res.totalCost) || 0;
+    const grand = itemCost + workTotal;
+    const costPer10a = area > 0 ? Math.round(grand * (10 / area)) : (area === 0 ? grand : null);
     let html = '<div style="background:#fff8e1; border:1px solid #ffe082; border-radius:8px; padding:12px; margin-bottom:12px;">' +
       '<div style="font-size:13px; color:#555; margin-bottom:4px;">' + esc(res.cropName) + ' の概算原価</div>' +
-      '<div style="font-size:26px; font-weight:bold; color:#e65100;">' + yen(res.totalCost) + '</div>' +
+      '<div style="font-size:26px; font-weight:bold; color:#e65100;">' + yen(grand) + '</div>' +
       '<div style="font-size:12px; color:#666; margin-top:6px; display:flex; flex-wrap:wrap; gap:10px;">';
     if (costPer10a != null) html += '<span style="font-weight:bold; color:#bf360c;">10aあたり ' + yen(costPer10a) + '</span>';
-    if (res.costPerA != null) html += '<span>aあたり ' + yen(res.costPerA) + '</span>';
-    if (res.costPerPack != null) html += '<span>出荷単位あたり ' + yen(res.costPerPack) + '</span>';
-    html += '<span>明細 ' + (res.entryCount || 0) + ' 件</span></div>';
+    html += '<span>費目 ' + yen(itemCost) + '</span>';
+    html += '<span>作業 ' + yen(workTotal) + '</span>';
+    if (res.costPerPack != null && grand > 0 && Number((res.inputs && res.inputs.yield) || 0) > 0) {
+      html += '<span>出荷単位あたり ' + yen(Math.round(grand / Number(res.inputs.yield))) + '</span>';
+    } else if (res.costPerPack != null) {
+      html += '<span>出荷単位あたり ' + yen(res.costPerPack) + '</span>';
+    }
+    html += '<span>費目明細 ' + (res.entryCount || 0) + ' 件 / 作業 ' + workLines.length + ' 件</span></div>';
     if (res.totalRevenue != null) {
       html += '<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #ffcc80; font-size:13px; display:flex; flex-wrap:wrap; gap:12px;">' +
         '<span>売上予測 <b style="color:#2e7d32;">' + yen(res.totalRevenue) + '</b></span>' +
-        (res.profit != null ? '<span>利益 <b style="color:' + (res.profit >= 0 ? '#1565c0' : '#c62828') + ';">' + yen(res.profit) + '</b></span>' : '') +
+        (res.totalRevenue != null ? (function () {
+          const profit = res.totalRevenue - grand;
+          return '<span>利益 <b style="color:' + (profit >= 0 ? '#1565c0' : '#c62828') + ';">' + yen(profit) + '</b></span>';
+        })() : '') +
         '</div>';
     }
     html += '</div>';
 
+    if (workPriced.length) {
+      html += '<div style="margin-bottom:12px;"><div style="font-weight:bold; color:#5d4037; font-size:13px; margin-bottom:4px; border-bottom:1px solid #d7ccc8; padding-bottom:2px;">作業項目 <span style="font-weight:normal; color:#888;">小計 ' + yen(workTotal) + '</span></div>';
+      workPriced.forEach(row => {
+        const line = row.line;
+        const p = row.priced;
+        html += '<div style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f0f0f0; font-size:13px;">' +
+          '<div style="flex:1; min-width:0;"><div style="font-weight:bold; color:#333;">' + esc(line.workName) +
+          (line.category ? ' <span style="font-weight:normal; color:#888; font-size:11px;">' + esc(line.category) + '</span>' : '') +
+          '</div><div style="font-size:11px; color:#666; margin-top:2px;">労務 ' + yen(p.labor) + ' ／ 資材 ' + yen(p.material) + ' ／ 機械 ' + yen(p.machine) + '</div></div>' +
+          '<div style="font-weight:bold; color:#e65100; white-space:nowrap;">' + yen(p.total) + '</div></div>';
+      });
+      html += '</div>';
+    }
+
+    if (!lines.length && !workPriced.length) {
+      html += '<div style="color:#888; font-size:13px; padding:8px;">費目も作業項目もまだありません。作業を追加するか、管理画面で品目別原価を設定してください。</div>';
+      result.innerHTML = html;
+      return;
+    }
     if (!lines.length) {
-      html += '<div style="color:#888; font-size:13px; padding:8px;">この作物の品目別原価設定がありません。管理画面で設定してください。</div>';
       result.innerHTML = html;
       return;
     }
