@@ -4365,6 +4365,7 @@ window.openMainMenu = (id) => {
 
 // --- 在庫管理の画面表示（アコーディオン版！） ---
 window.openInventoryUI = (signId, options) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openInventoryUI, [signId, options])) return;
   const p = loadedPolygons[signId];
   if (!p) {
     if (typeof customAlert === 'function') customAlert('保管場所が地図にありません。');
@@ -4692,6 +4693,7 @@ function setupSearch() {
 }
 
 function focusAndOpen(id) {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(focusAndOpen, [id])) return;
   closeRightPanel();
   const p = loadedPolygons[id];
   if (!p) return;
@@ -4724,6 +4726,7 @@ window.focusAndOpenByName = (name) => {
 };
 
 window.actionManagePhotos = (id, filterType) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.actionManagePhotos, [id, filterType])) return;
   currentFilterType = filterType || 'growth';
   if (!id || id === 'null' || id === 'undefined' || !loadedPolygons[id]) {
     activePolyId = null;
@@ -4734,7 +4737,10 @@ window.actionManagePhotos = (id, filterType) => {
   activePolyId = id;
   renderHistoryList();
 };
-window.directOpenForm = (id, type) => { activePolyId = id; currentEditRecordId = null; currentRecordType = type; renderRecordForm(); document.getElementById('rightPanel').classList.add('open'); };
+window.directOpenForm = (id, type) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.directOpenForm, [id, type])) return;
+  activePolyId = id; currentEditRecordId = null; currentRecordType = type; renderRecordForm(); document.getElementById('rightPanel').classList.add('open');
+};
 
 // ══════════════════════════════════════════════════════════════
 // 📷 圃場写真一覧・写真＆メモ登録機能（高速リサイズ・タグ・カードUI）
@@ -5006,6 +5012,7 @@ window.refreshPolygonPhotos = async (id) => {
 };
 
 window.openFieldPhotosList = (id) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openFieldPhotosList, [id])) return;
   if (!id || !loadedPolygons[id]) {
     customAlert("圃場が見つかりません。");
     return;
@@ -7657,7 +7664,7 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       </div>
 
       <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
-        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン描画・丸囲み・矢印・文字入れ・回転・切り抜き</b>ができます
+        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます
       </div>
 
       <!-- プレビュー表示 -->
@@ -7695,6 +7702,7 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
 
   window.renderFieldPhotoTagSelector();
   window.renderFieldPhotoPreviews();
+  if (typeof captureFieldPhotoFormBaseline_ === 'function') captureFieldPhotoFormBaseline_();
 
   const footerEl = document.getElementById('rightPanelFooter');
   if (footerEl) {
@@ -7709,7 +7717,7 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
         <button id="submitFieldPhotoAiBtn" type="button" onclick="submitFieldPhotoRecord('${jsPolyId}', { launchAiInstruction: true })" style="background:linear-gradient(135deg, #5E35B1 0%, #3949AB 100%); color:white; flex:1.35; min-width:165px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:13.5px; box-shadow:0 3px 6px rgba(94,53,177,0.3);">
           🤖 保存してAI分析・作業指示
         </button>
-        <button type="button" onclick="renderFieldPhotosTable('${jsPolyId}')" style="background:#eee; color:#333; padding:13px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:13.5px;">
+        <button type="button" onclick="leaveFieldPhotoForm_('${jsPolyId}')" style="background:#eee; color:#333; padding:13px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:13.5px;">
           戻る
         </button>
       </div>
@@ -7797,10 +7805,147 @@ window.removeFieldPhotoPreview = (idx) => {
   renderFieldPhotoPreviews();
 };
 
+function readFieldPhotoFormSnapshot_() {
+  const tagEl = document.getElementById('field_photo_title_input');
+  const memoEl = document.getElementById('field_photo_memo_input');
+  const dateEl = document.getElementById('field_photo_date_input');
+  const timeEl = document.getElementById('field_photo_time_input');
+  const customEl = document.getElementById('field_photo_custom_tag_input');
+  const tags = Array.isArray(window.fieldPhotoSelectedTags) ? window.fieldPhotoSelectedTags.slice().sort().join('\u0001') : '';
+  const kept = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.join('\u0001') : '';
+  const pending = Array.isArray(window.fieldPhotoPendingFiles)
+    ? window.fieldPhotoPendingFiles.map(it => (it && (it.previewUrl || it.filename || '')) || '').join('\u0001')
+    : '';
+  return {
+    title: tagEl ? String(tagEl.value || '') : '',
+    memo: memoEl ? String(memoEl.value || '') : '',
+    date: dateEl ? String(dateEl.value || '') : '',
+    time: timeEl ? String(timeEl.value || '') : '',
+    tagInput: customEl ? String(customEl.value || '') : '',
+    tags: tags,
+    kept: kept,
+    pending: pending
+  };
+}
+
+function captureFieldPhotoFormBaseline_() {
+  window._fieldPhotoLeaveGranted = false;
+  window.fieldPhotoFormBaseline = readFieldPhotoFormSnapshot_();
+}
+
+function isFieldPhotoFormDirty_() {
+  if (!document.getElementById('field_photo_memo_input')) return false;
+  const base = window.fieldPhotoFormBaseline;
+  if (!base) return false;
+  const cur = readFieldPhotoFormSnapshot_();
+  return cur.title !== base.title || cur.memo !== base.memo || cur.date !== base.date
+    || cur.time !== base.time || cur.tagInput !== base.tagInput || cur.tags !== base.tags
+    || cur.kept !== base.kept || cur.pending !== base.pending;
+}
+
+function hasUnsavedFieldPhotoEdits_() {
+  if (window._fieldPhotoLeaveGranted) return false;
+  if (document.getElementById('fieldPhotoEditorModal') && window.fieldPhotoEditorDirty) return true;
+  return isFieldPhotoFormDirty_();
+}
+
+let fieldPhotoFormLeavePromptOpen_ = false;
+async function confirmDiscardFieldPhotoFormForNavigation_() {
+  if (!isFieldPhotoFormDirty_()) return true;
+  if (fieldPhotoFormLeavePromptOpen_) return false;
+  fieldPhotoFormLeavePromptOpen_ = true;
+  try {
+    const ok = typeof customConfirm === 'function'
+      ? await customConfirm('写真の内容に変更があります。\n破棄して移動しますか？')
+      : window.confirm('写真の内容に変更があります。\n破棄して移動しますか？');
+    if (ok) {
+      window._fieldPhotoLeaveGranted = true;
+      setTimeout(() => { window._fieldPhotoLeaveGranted = false; }, 1200);
+    }
+    return !!ok;
+  } finally {
+    fieldPhotoFormLeavePromptOpen_ = false;
+  }
+}
+
+function leaveFieldPhotoForm_(polyId) {
+  const run = () => { if (typeof window.renderFieldPhotosTable === 'function') window.renderFieldPhotosTable(polyId); };
+  if (blockFieldPhotoFormLeave_(run, [])) return;
+  run();
+}
+
+function blockFieldPhotoFormLeave_(fn, args) {
+  if (window._skipFieldPhotoLeaveConfirm) return false;
+  if (window._fieldPhotoNavLock) return true;
+  const editorOpen = !!(document.getElementById('fieldPhotoEditorModal') && typeof window.confirmCloseFieldPhotoEditor_ === 'function');
+  const formDirty = isFieldPhotoFormDirty_();
+  if (!editorOpen && !formDirty) return false;
+
+  const proceed = () => {
+    window._skipFieldPhotoLeaveConfirm = true;
+    try { fn.apply(window, args || []); }
+    finally {
+      window._skipFieldPhotoLeaveConfirm = false;
+      window._fieldPhotoNavLock = false;
+    }
+  };
+  const afterEditor = () => {
+    if (isFieldPhotoFormDirty_()) {
+      confirmDiscardFieldPhotoFormForNavigation_().then(ok => {
+        if (ok) proceed();
+        else window._fieldPhotoNavLock = false;
+      });
+      return;
+    }
+    proceed();
+  };
+
+  window._fieldPhotoNavLock = true;
+  if (editorOpen) {
+    window.confirmCloseFieldPhotoEditor_().then(closed => {
+      if (closed) afterEditor();
+      else window._fieldPhotoNavLock = false;
+    });
+    return true;
+  }
+  afterEditor();
+  return true;
+}
+
+function confirmPageLeaveAsync() {
+  if (document.getElementById('fieldPhotoEditorModal') && typeof window.confirmCloseFieldPhotoEditor_ === 'function') {
+    return Promise.resolve(window.confirmCloseFieldPhotoEditor_()).then(() => false);
+  }
+  if (isFieldPhotoFormDirty_()) return confirmDiscardFieldPhotoFormForNavigation_();
+  return true;
+}
+
+window.confirmPageLeaveAsync = confirmPageLeaveAsync;
+window.hasUnsavedFieldPhotoEdits_ = hasUnsavedFieldPhotoEdits_;
+window.blockFieldPhotoFormLeave_ = blockFieldPhotoFormLeave_;
+window.leaveFieldPhotoForm_ = leaveFieldPhotoForm_;
+window.confirmDiscardFieldPhotoFormForNavigation_ = confirmDiscardFieldPhotoFormForNavigation_;
+window.captureFieldPhotoFormBaseline_ = captureFieldPhotoFormBaseline_;
+
+(function wrapFieldPhotoExitGuard_() {
+  const prev = window.shouldConfirmAppExit;
+  window.shouldConfirmAppExit = function () {
+    try {
+      if (typeof hasUnsavedFieldPhotoEdits_ === 'function' && hasUnsavedFieldPhotoEdits_()) return true;
+    } catch (e) { }
+    return typeof prev === 'function' ? prev() : false;
+  };
+})();
+
 // ══════════════════════════════════════════════════════════════
-// 🎨 写真画像の編集モーダル（ペン描画・丸囲み・矢印・文字入れ・回転・切り抜き）
+// 🎨 写真画像の編集モーダル（ペン・丸枠・矢印・直線・文字・回転・切り抜き）
+// 文字はタップした場所に入力し、あとからドラッグで移動できる
 // ══════════════════════════════════════════════════════════════
 window.openFieldPhotoImageEditor = async (sourceType, idx) => {
+  if (document.getElementById('fieldPhotoEditorModal') && typeof window.confirmCloseFieldPhotoEditor_ === 'function') {
+    try { await window.confirmCloseFieldPhotoEditor_({ force: true }); } catch (e) { }
+  }
+
   let srcUrl = '';
   let origUrl = '';
   let filename = 'edited_photo_' + Date.now() + '.jpg';
@@ -7826,57 +7971,48 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     return;
   }
 
-  let modal = document.getElementById('fieldPhotoEditorModal');
-  if (modal) modal.remove();
-
-  modal = document.createElement('div');
+  const modal = document.createElement('div');
   modal.id = 'fieldPhotoEditorModal';
   modal.style.cssText = 'position:fixed; inset:0; z-index:100005; background:rgba(15,20,25,0.96); display:flex; flex-direction:column; user-select:none; -webkit-user-select:none;';
-
   modal.innerHTML = `
-    <!-- Top Header -->
     <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:#1b242c; color:#fff; border-bottom:1px solid #2e3b46; flex-shrink:0;">
       <div style="font-weight:bold; font-size:14px; display:flex; align-items:center; gap:6px;">
         <span>🎨 写真の編集・書き込み</span>
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
-        <button type="button" id="fpeUndoBtn" style="background:#37474F; color:#fff; border:1px solid #546E7A; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">↩️ 戻す</button>
-        <button type="button" id="fpeResetBtn" style="background:#455A64; color:#fff; border:1px solid #607D8B; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 元に戻す</button>
+        <button type="button" id="fpeUndoBtn" style="background:#37474F; color:#fff; border:1px solid #546E7A; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">↩️ 一つ戻す</button>
+        <button type="button" id="fpeResetBtn" style="background:#455A64; color:#fff; border:1px solid #607D8B; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 最初に戻す</button>
         <button type="button" id="fpeCloseBtn" style="background:transparent; color:#cfd8dc; border:none; font-size:20px; padding:2px 8px; cursor:pointer; font-weight:bold;">✕</button>
       </div>
     </div>
 
-    <!-- Canvas Viewport -->
     <div id="fpeViewport" style="flex:1; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:8px; touch-action:none;">
       <div id="fpeLoadingMsg" style="color:#fff; font-size:14px; font-weight:bold;">⏳ 写真を読み込み中...</div>
-      <canvas id="fpeCanvas" style="display:none; max-width:100%; max-height:100%; object-fit:contain; border-radius:4px; box-shadow:0 4px 16px rgba(0,0,0,0.5); touch-action:none;"></canvas>
+      <canvas id="fpeCanvas" style="display:none; max-width:100%; max-height:100%; border-radius:4px; box-shadow:0 4px 16px rgba(0,0,0,0.5); touch-action:none;"></canvas>
+      <canvas id="fpeTextLayer" style="display:none; position:absolute; touch-action:none; pointer-events:none;"></canvas>
     </div>
 
-    <!-- Crop Action Banner (visible only in crop mode) -->
     <div id="fpeCropBar" style="display:none; background:#263238; padding:8px 12px; border-top:1px solid #37474F; justify-content:center; align-items:center; gap:10px; flex-shrink:0;">
       <span style="color:#B0BEC5; font-size:12px;">写真の上をドラッグして範囲を選択</span>
       <button type="button" id="fpeApplyCropBtn" style="background:#FF9800; color:#fff; border:none; border-radius:6px; padding:6px 14px; font-size:12px; font-weight:bold; cursor:pointer;">✂️ 選択範囲で切り抜く</button>
     </div>
 
-    <!-- Text Action Banner (visible only in text mode) -->
     <div id="fpeTextBar" style="display:none; background:#263238; padding:8px 12px; border-top:1px solid #37474F; align-items:center; gap:8px; flex-shrink:0;">
-      <input type="text" id="fpeTextInput" placeholder="ここに入れる文字を入力してから、写真の上をタップ..." style="flex:1; padding:8px 10px; border-radius:6px; border:1px solid #607D8B; background:#fff; color:#222; font-size:13px;">
+      <span style="color:#B0BEC5; font-size:12px; line-height:1.45;">タップした場所に文字を入力。✥か、確定後の文字をドラッグして移動。文字をもう一度タップすると修正できます。</span>
     </div>
 
-    <!-- Tool Controls -->
     <div style="background:#1b242c; border-top:1px solid #2e3b46; padding:10px 12px; display:flex; flex-direction:column; gap:8px; flex-shrink:0;">
-      <!-- Mode selector -->
       <div style="display:flex; gap:6px; overflow-x:auto; padding-bottom:2px;">
         <button type="button" class="fpe-tool-btn" data-tool="pen" style="flex:1; min-width:58px; background:#2E7D32; color:#fff; border:1px solid #66BB6A; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🖊️ ペン</button>
         <button type="button" class="fpe-tool-btn" data-tool="circle" style="flex:1; min-width:58px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">⭕ 丸枠</button>
         <button type="button" class="fpe-tool-btn" data-tool="arrow" style="flex:1; min-width:58px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">↗️ 矢印</button>
+        <button type="button" class="fpe-tool-btn" data-tool="line" style="flex:1; min-width:58px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">━ 直線</button>
         <button type="button" class="fpe-tool-btn" data-tool="text" style="flex:1; min-width:58px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🔤 文字</button>
         <button type="button" class="fpe-tool-btn" data-tool="crop" style="flex:1; min-width:64px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">✂️ 切抜</button>
         <button type="button" id="fpeRotateLeftBtn" style="min-width:48px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 8px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;" title="左に90°回転">↺ 左90°</button>
         <button type="button" id="fpeRotateRightBtn" style="min-width:48px; background:#263238; color:#cfd8dc; border:1px solid #455A64; border-radius:8px; padding:7px 8px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;" title="右に90°回転">↻ 右90°</button>
       </div>
 
-      <!-- Color & Stroke Width -->
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
         <div style="display:flex; gap:8px; align-items:center;">
           <button type="button" class="fpe-color-btn" data-color="#FF1744" style="width:26px; height:26px; border-radius:50%; background:#FF1744; border:3px solid #fff; cursor:pointer; box-shadow:0 0 4px rgba(0,0,0,0.5);"></button>
@@ -7893,7 +8029,6 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         </div>
       </div>
 
-      <!-- Footer Save / Cancel -->
       <div style="display:flex; gap:10px; margin-top:2px;">
         <button type="button" id="fpeSaveBtn" style="flex:1; background:linear-gradient(135deg, #2E7D32 0%, #43A047 100%); color:#fff; border:none; border-radius:8px; padding:12px; font-size:15px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(46,125,50,0.4);">
           ✅ 編集を反映する
@@ -7903,53 +8038,242 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         </button>
       </div>
     </div>
+    <div id="fpeInlineWrap" style="display:none; position:fixed; z-index:100010; align-items:center; gap:4px; touch-action:none;">
+      <button type="button" id="fpeInlineDrag" aria-label="文字を移動" style="width:32px; height:32px; border-radius:8px; border:1px solid #90CAF9; background:#E3F2FD; color:#1565C0; font-size:16px; font-weight:bold; cursor:grab; flex-shrink:0; touch-action:none;">✥</button>
+      <input type="text" id="fpeInlineText" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="文字を入力" style="min-width:96px; padding:2px 8px; border-radius:6px; border:2px solid #FF1744; background:rgba(255,255,255,0.96); color:#FF1744; font-weight:bold; font-size:16px; font-family:sans-serif; line-height:1.2; outline:none; user-select:text; -webkit-user-select:text; box-shadow:0 2px 8px rgba(0,0,0,0.35);">
+    </div>
   `;
-
   document.body.appendChild(modal);
 
   const canvas = document.getElementById('fpeCanvas');
+  const textLayer = document.getElementById('fpeTextLayer');
   const ctx = canvas.getContext('2d');
+  const textCtx = textLayer.getContext('2d');
+  const viewport = document.getElementById('fpeViewport');
   const loadingMsg = document.getElementById('fpeLoadingMsg');
   const cropBar = document.getElementById('fpeCropBar');
   const textBar = document.getElementById('fpeTextBar');
-  const textInput = document.getElementById('fpeTextInput');
+  const inlineWrap = document.getElementById('fpeInlineWrap');
+  const inlineInput = document.getElementById('fpeInlineText');
+  const inlineDragBtn = document.getElementById('fpeInlineDrag');
 
   let currentTool = 'pen';
   let currentColor = '#FF1744';
   let currentSize = 8;
-  let historyStack = []; // Array of ImageData snapshots
+  let historyStack = [];
   let originalImageObj = null;
   let isDrawing = false;
   let startPt = null;
-  let currentBaseImageData = null; // ImageData before active drag shape
+  let currentBaseImageData = null;
   let pendingCropRect = null;
-
-  let onPointerMoveRef = null;
-  let onPointerUpRef = null;
+  let textItems = [];
+  let nextTextId = 1;
+  let inlineEdit = null;
+  let textDrag = null;
+  let drawMoved = false;
+  let strokeDirty = false;
+  let baselineIntact = true;
+  let closed = false;
+  let leavePromptOpen = false;
+  let suppressInlineBlurUntil = 0;
+  let ignoreMouseUntil = 0;
+  const session = {};
+  window._fpeSession = session;
 
   const cleanupAndClose = () => {
-    if (onPointerMoveRef) window.removeEventListener('mousemove', onPointerMoveRef);
-    if (onPointerUpRef) window.removeEventListener('mouseup', onPointerUpRef);
+    if (closed) return;
+    closed = true;
+    window.fieldPhotoEditorDirty = false;
+    window.confirmCloseFieldPhotoEditor_ = null;
+    if (window._fpeSession === session) window._fpeSession = null;
+    window.removeEventListener('mousemove', onPointerMove);
+    window.removeEventListener('mouseup', onPointerUp);
+    window.removeEventListener('resize', layoutTextLayer);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', ensureInlineVisible);
+      window.visualViewport.removeEventListener('scroll', positionInlineWrap);
+    }
+    if (resizeObserver) {
+      try { resizeObserver.disconnect(); } catch (e) { }
+    }
     if (origUrl && origUrl !== srcUrl && origUrl.indexOf('blob:') === 0) {
       try { URL.revokeObjectURL(origUrl); } catch (e) { }
     }
     if (sourceType === 'legacyPending' && srcUrl && srcUrl.indexOf('blob:') === 0) {
       try { URL.revokeObjectURL(srcUrl); } catch (e) { }
     }
-    modal.remove();
+    if (modal.isConnected) modal.remove();
   };
 
-  document.getElementById('fpeCloseBtn').onclick = cleanupAndClose;
-  document.getElementById('fpeCancelBtn').onclick = cleanupAndClose;
+  window.confirmCloseFieldPhotoEditor_ = async (opts) => {
+    if (opts && opts.force) {
+      cleanupAndClose();
+      return true;
+    }
+    if (closed) return true;
+    if (leavePromptOpen) return false;
+    const pendingTyped = inlineEdit && inlineInput && inlineInput.value.trim();
+    if (pendingTyped) commitInlineText();
+    else dismissInlineText(false);
+    syncEditorDirtyFlag();
+    if (window.fieldPhotoEditorDirty) {
+      leavePromptOpen = true;
+      let ok = false;
+      try {
+        ok = typeof customConfirm === 'function'
+          ? await customConfirm('編集内容はまだ反映されていません。\n破棄して移動しますか？')
+          : window.confirm('編集内容はまだ反映されていません。\n破棄して移動しますか？');
+      } finally {
+        leavePromptOpen = false;
+      }
+      if (!ok || closed) return false;
+    }
+    cleanupAndClose();
+    return true;
+  };
 
-  const pushHistory = () => {
+  document.getElementById('fpeCloseBtn').onclick = () => { window.confirmCloseFieldPhotoEditor_(); };
+  document.getElementById('fpeCancelBtn').onclick = () => { window.confirmCloseFieldPhotoEditor_(); };
+
+  function cloneTexts(list) {
+    return (list || []).filter(t => t && t.text && !t._hidden).map(t => ({
+      id: t.id,
+      text: t.text,
+      x: t.x,
+      y: t.y,
+      angle: t.angle || 0,
+      color: t.color,
+      fontSize: t.fontSize,
+      strokeColor: t.strokeColor
+    }));
+  }
+
+  function noteTextIds() {
+    textItems.forEach(t => {
+      const n = Number(t && t.id) || 0;
+      if (n >= nextTextId) nextTextId = n + 1;
+    });
+  }
+
+  function computeFontSize() {
+    return Math.max(20, Math.round(currentSize * 3.8 * ((canvas.width || 600) / 600)));
+  }
+
+  function strokeFor(color) {
+    return color === '#212121' ? '#FFFFFF' : 'rgba(0,0,0,0.8)';
+  }
+
+  function syncEditorDirtyFlag() {
+    const pending = !!(inlineEdit && inlineInput && inlineWrap && inlineWrap.style.display !== 'none' && String(inlineInput.value || '').trim());
+    window.fieldPhotoEditorDirty = !!(pending || strokeDirty || !baselineIntact || historyStack.length > 1);
+  }
+
+  function pushHistory() {
     try {
-      if (historyStack.length >= 15) historyStack.shift();
-      historyStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      if (!canvas.width || !canvas.height) return;
+      if (historyStack.length >= 15) {
+        historyStack.shift();
+        baselineIntact = false;
+      }
+      historyStack.push({
+        image: ctx.getImageData(0, 0, canvas.width, canvas.height),
+        texts: cloneTexts(textItems)
+      });
     } catch (e) { }
-  };
+    syncEditorDirtyFlag();
+  }
 
-  const initCanvasFromImage = (img) => {
+  function drawTextItem(context, item) {
+    if (!context || !item || !item.text) return;
+    context.save();
+    context.translate(item.x, item.y);
+    context.rotate(item.angle || 0);
+    context.font = 'bold ' + item.fontSize + 'px sans-serif';
+    context.textBaseline = 'middle';
+    context.textAlign = 'left';
+    context.lineJoin = 'round';
+    context.miterLimit = 2;
+    context.lineWidth = Math.max(4, Math.round(item.fontSize / 6));
+    context.strokeStyle = item.strokeColor || 'rgba(0,0,0,0.8)';
+    context.fillStyle = item.color || '#FF1744';
+    context.strokeText(item.text, 0, 0);
+    context.fillText(item.text, 0, 0);
+    context.restore();
+  }
+
+  function textLocalMetrics(item) {
+    textCtx.save();
+    textCtx.font = 'bold ' + (item.fontSize || 20) + 'px sans-serif';
+    const w = textCtx.measureText(item.text || '').width;
+    textCtx.restore();
+    return { w: w, h: (item.fontSize || 20) * 1.25 };
+  }
+
+  function drawTextLayer(activeId) {
+    if (!textLayer.width || !textLayer.height) return;
+    textCtx.clearRect(0, 0, textLayer.width, textLayer.height);
+    textItems.forEach(item => {
+      if (!item || item._hidden) return;
+      drawTextItem(textCtx, item);
+      if (activeId && item.id === activeId) {
+        const m = textLocalMetrics(item);
+        textCtx.save();
+        textCtx.translate(item.x, item.y);
+        textCtx.rotate(item.angle || 0);
+        textCtx.strokeStyle = '#2979FF';
+        textCtx.lineWidth = Math.max(2, Math.round((canvas.width || 600) / 400));
+        textCtx.setLineDash([8, 5]);
+        textCtx.strokeRect(-8, -m.h / 2 - 8, m.w + 16, m.h + 16);
+        textCtx.restore();
+      }
+    });
+  }
+
+  function layoutTextLayer() {
+    if (closed || canvas.style.display === 'none') return;
+    const vp = viewport.getBoundingClientRect();
+    const cr = canvas.getBoundingClientRect();
+    if (cr.width < 2 || cr.height < 2) return;
+    const cs = window.getComputedStyle(viewport);
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    textLayer.style.left = (cr.left - vp.left - (viewport.clientLeft || 0) - padLeft) + 'px';
+    textLayer.style.top = (cr.top - vp.top - (viewport.clientTop || 0) - padTop) + 'px';
+    textLayer.style.width = cr.width + 'px';
+    textLayer.style.height = cr.height + 'px';
+    if (textLayer.width !== canvas.width || textLayer.height !== canvas.height) {
+      textLayer.width = canvas.width;
+      textLayer.height = canvas.height;
+    }
+    drawTextLayer(textDrag ? textDrag.id : null);
+    positionInlineWrap();
+  }
+
+  function restoreTop() {
+    if (!historyStack.length) return;
+    const last = historyStack[historyStack.length - 1];
+    canvas.width = last.image.width;
+    canvas.height = last.image.height;
+    ctx.putImageData(last.image, 0, 0);
+    textItems = cloneTexts(last.texts);
+    noteTextIds();
+    layoutTextLayer();
+    syncEditorDirtyFlag();
+  }
+
+  function syncTextPointer() {
+    textLayer.style.pointerEvents = currentTool === 'text' ? 'auto' : 'none';
+    textLayer.style.cursor = currentTool === 'text' ? 'text' : 'default';
+  }
+
+  function initCanvasFromImage(img) {
+    dismissInlineText(false);
+    textDrag = null;
+    strokeDirty = false;
+    baselineIntact = true;
+    textItems = [];
+    nextTextId = 1;
+    pendingCropRect = null;
     const maxSide = 1280;
     let w = img.naturalWidth || img.width;
     let h = img.naturalHeight || img.height;
@@ -7962,22 +8286,27 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         h = maxSide;
       }
     }
-    canvas.width = w;
-    canvas.height = h;
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
+    canvas.width = Math.max(1, w);
+    canvas.height = Math.max(1, h);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     historyStack = [];
     pushHistory();
+    strokeDirty = false;
+    baselineIntact = true;
+    syncEditorDirtyFlag();
     loadingMsg.style.display = 'none';
     canvas.style.display = 'block';
-  };
+    textLayer.style.display = 'block';
+    syncTextPointer();
+    layoutTextLayer();
+    requestAnimationFrame(layoutTextLayer);
+  }
 
   const loadImageSafe = (urlToLoad, allowServerFallback) => {
     return new Promise((resolve, reject) => {
       const img = new Image();
-      if (urlToLoad.indexOf('http') === 0) {
-        img.crossOrigin = 'anonymous';
-      }
+      if (urlToLoad.indexOf('http') === 0) img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
           const testC = document.createElement('canvas');
@@ -7988,7 +8317,7 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
           testC.toDataURL('image/jpeg');
           resolve(img);
         } catch (corsErr) {
-          if (allowServerFallback) {
+          if (allowServerFallback && typeof callGAS === 'function') {
             callGAS('getDriveImageBase64', { url: urlToLoad })
               .then(b64Url => loadImageSafe(b64Url, false))
               .then(resolve)
@@ -7999,7 +8328,7 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         }
       };
       img.onerror = () => {
-        if (allowServerFallback && urlToLoad.indexOf('http') === 0) {
+        if (allowServerFallback && urlToLoad.indexOf('http') === 0 && typeof callGAS === 'function') {
           callGAS('getDriveImageBase64', { url: urlToLoad })
             .then(b64Url => loadImageSafe(b64Url, false))
             .then(resolve)
@@ -8012,19 +8341,174 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     });
   };
 
-  try {
-    const loadedImg = await loadImageSafe(srcUrl, true);
-    originalImageObj = loadedImg;
-    initCanvasFromImage(loadedImg);
-  } catch (err) {
-    cleanupAndClose();
-    customAlert('この画像は編集用に読み込めませんでした: ' + (err.message || err));
-    return;
+  function hideInlineWrap() {
+    if (inlineWrap) inlineWrap.style.display = 'none';
   }
 
-  // Tool switching
+  function resizeInlineInput() {
+    if (!inlineInput) return;
+    const len = Math.max(4, String(inlineInput.value || '').length + 1);
+    inlineInput.style.width = len + 'ch';
+  }
+
+  function positionInlineWrap() {
+    if (!inlineEdit || !inlineWrap || inlineWrap.style.display === 'none') return;
+    const rect = canvas.getBoundingClientRect();
+    const scale = rect.width / (canvas.width || 1);
+    const displaySize = Math.max(16, Math.round((inlineEdit.fontSize || 20) * scale));
+    inlineInput.style.fontSize = displaySize + 'px';
+    inlineInput.style.color = inlineEdit.color;
+    inlineInput.style.borderColor = inlineEdit.color;
+    inlineInput.style.height = Math.round(displaySize + 8) + 'px';
+    const anchorLeft = rect.left + inlineEdit.x * scale;
+    const anchorTop = rect.top + inlineEdit.y * scale;
+    inlineWrap.style.left = Math.round(anchorLeft - 36) + 'px';
+    inlineWrap.style.top = Math.round(anchorTop - (displaySize + 8) / 2) + 'px';
+  }
+
+  function ensureInlineVisible() {
+    positionInlineWrap();
+    if (!inlineEdit || !inlineWrap || inlineWrap.style.display === 'none' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const r = inlineWrap.getBoundingClientRect();
+    const bottom = vv.offsetTop + vv.height;
+    if (r.bottom > bottom - 8) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleY = canvas.height / (rect.height || 1);
+      inlineEdit.y -= (r.bottom - (bottom - 8)) * scaleY;
+      positionInlineWrap();
+    }
+  }
+
+  function dismissInlineText() {
+    if (!inlineEdit) {
+      hideInlineWrap();
+      return;
+    }
+    const edit = inlineEdit;
+    inlineEdit = null;
+    hideInlineWrap();
+    if (edit.id) {
+      const item = textItems.find(t => t.id === edit.id);
+      if (item) delete item._hidden;
+    }
+    drawTextLayer(textDrag ? textDrag.id : null);
+    syncEditorDirtyFlag();
+  }
+
+  function commitInlineText() {
+    if (!inlineEdit) return;
+    const edit = inlineEdit;
+    const txt = inlineInput ? String(inlineInput.value || '').trim() : '';
+    inlineEdit = null;
+    hideInlineWrap();
+    if (edit.id) {
+      const item = textItems.find(t => t.id === edit.id);
+      if (!item) {
+        drawTextLayer();
+        syncEditorDirtyFlag();
+        return;
+      }
+      delete item._hidden;
+      if (!txt) {
+        textItems = textItems.filter(t => t.id !== edit.id);
+        drawTextLayer();
+        pushHistory();
+        return;
+      }
+      const changed = item.text !== txt || item.x !== edit.x || item.y !== edit.y
+        || item.color !== edit.color || item.fontSize !== edit.fontSize
+        || (item.angle || 0) !== (edit.angle || 0);
+      item.text = txt;
+      item.x = edit.x;
+      item.y = edit.y;
+      item.color = edit.color;
+      item.fontSize = edit.fontSize;
+      item.strokeColor = edit.strokeColor;
+      item.angle = edit.angle || 0;
+      drawTextLayer();
+      if (changed) pushHistory();
+      else syncEditorDirtyFlag();
+      return;
+    }
+    if (!txt) {
+      drawTextLayer();
+      syncEditorDirtyFlag();
+      return;
+    }
+    textItems.push({
+      id: nextTextId++,
+      text: txt,
+      x: edit.x,
+      y: edit.y,
+      angle: edit.angle || 0,
+      color: edit.color,
+      fontSize: edit.fontSize,
+      strokeColor: edit.strokeColor
+    });
+    drawTextLayer();
+    pushHistory();
+  }
+
+  function openInlineText(x, y, existing) {
+    if (inlineEdit) commitInlineText();
+    const color = existing ? existing.color : currentColor;
+    const fontSize = existing ? existing.fontSize : computeFontSize();
+    inlineEdit = {
+      id: existing ? existing.id : null,
+      x: x,
+      y: y,
+      color: color,
+      fontSize: fontSize,
+      strokeColor: existing ? existing.strokeColor : strokeFor(color),
+      angle: existing ? (existing.angle || 0) : 0
+    };
+    if (existing) {
+      existing._hidden = true;
+      drawTextLayer();
+    }
+    inlineInput.value = existing ? existing.text : '';
+    inlineWrap.style.display = 'flex';
+    resizeInlineInput();
+    positionInlineWrap();
+    syncEditorDirtyFlag();
+    setTimeout(() => {
+      try {
+        inlineInput.focus();
+        if (existing) inlineInput.select();
+      } catch (e) { }
+    }, 30);
+  }
+
+  function applyLiveTextStyle() {
+    if (!inlineEdit) return;
+    inlineEdit.color = currentColor;
+    inlineEdit.fontSize = computeFontSize();
+    inlineEdit.strokeColor = strokeFor(currentColor);
+    positionInlineWrap();
+  }
+
+  function hitTestText(pt) {
+    const rect = canvas.getBoundingClientRect();
+    const pad = Math.max(14, ((canvas.width || 1) / (rect.width || 1)) * 8);
+    for (let i = textItems.length - 1; i >= 0; i--) {
+      const item = textItems[i];
+      if (!item || item._hidden || !item.text) continue;
+      const m = textLocalMetrics(item);
+      const dx = pt.x - item.x;
+      const dy = pt.y - item.y;
+      const ang = -(item.angle || 0);
+      const lx = dx * Math.cos(ang) - dy * Math.sin(ang);
+      const ly = dx * Math.sin(ang) + dy * Math.cos(ang);
+      if (lx >= -pad && lx <= m.w + pad && ly >= -m.h / 2 - pad && ly <= m.h / 2 + pad) return item;
+    }
+    return null;
+  }
+
   const toolBtns = modal.querySelectorAll('.fpe-tool-btn');
   const setTool = (toolName) => {
+    if (inlineEdit) commitInlineText();
+    textDrag = null;
     currentTool = toolName;
     pendingCropRect = null;
     toolBtns.forEach(btn => {
@@ -8035,21 +8519,13 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     });
     cropBar.style.display = toolName === 'crop' ? 'flex' : 'none';
     if (textBar) textBar.style.display = toolName === 'text' ? 'flex' : 'none';
-    if (toolName === 'text' && textInput) {
-      setTimeout(() => { try { textInput.focus(); } catch (e) { } }, 50);
-    }
-    if (historyStack.length > 0) {
-      const last = historyStack[historyStack.length - 1];
-      canvas.width = last.width;
-      canvas.height = last.height;
-      ctx.putImageData(last, 0, 0);
-    }
+    syncTextPointer();
+    restoreTop();
   };
   toolBtns.forEach(btn => {
     btn.onclick = () => setTool(btn.getAttribute('data-tool'));
   });
 
-  // Color switching
   const colorBtns = modal.querySelectorAll('.fpe-color-btn');
   colorBtns.forEach(btn => {
     btn.onclick = () => {
@@ -8059,10 +8535,10 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         b.style.border = isSel ? '3px solid #fff' : '2px solid #555';
         b.style.transform = isSel ? 'scale(1.15)' : 'scale(1)';
       });
+      applyLiveTextStyle();
     };
   });
 
-  // Size switching
   const sizeBtns = modal.querySelectorAll('.fpe-size-btn');
   sizeBtns.forEach(btn => {
     btn.onclick = () => {
@@ -8073,46 +8549,49 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         b.style.color = isSel ? '#fff' : '#cfd8dc';
         b.style.borderColor = isSel ? '#90CAF9' : '#455A64';
       });
+      applyLiveTextStyle();
     };
   });
 
-  // Undo & Reset
   document.getElementById('fpeUndoBtn').onclick = () => {
+    if (inlineEdit) dismissInlineText();
+    textDrag = null;
     if (historyStack.length > 1) {
       historyStack.pop();
-      const prev = historyStack[historyStack.length - 1];
-      canvas.width = prev.width;
-      canvas.height = prev.height;
-      ctx.putImageData(prev, 0, 0);
-      pendingCropRect = null;
+      restoreTop();
     }
+    pendingCropRect = null;
+    strokeDirty = historyStack.length > 1 || !baselineIntact;
+    syncEditorDirtyFlag();
   };
 
   document.getElementById('fpeResetBtn').onclick = async () => {
+    if (inlineEdit) dismissInlineText();
     try {
       const origImg = origUrl !== srcUrl ? await loadImageSafe(origUrl, true) : originalImageObj;
+      if (closed || window._fpeSession !== session || !origImg) return;
       initCanvasFromImage(origImg);
-      pendingCropRect = null;
     } catch (e) {
-      if (originalImageObj) initCanvasFromImage(originalImageObj);
+      if (!closed && originalImageObj) initCanvasFromImage(originalImageObj);
     }
   };
 
-  // Rotate helper
   const rotateCanvas90 = (dir) => {
-    if (historyStack.length > 0) {
-      const last = historyStack[historyStack.length - 1];
-      canvas.width = last.width;
-      canvas.height = last.height;
-      ctx.putImageData(last, 0, 0);
-    }
+    if (inlineEdit) commitInlineText();
+    if (!historyStack.length) return;
+    const last = historyStack[historyStack.length - 1];
+    canvas.width = last.image.width;
+    canvas.height = last.image.height;
+    ctx.putImageData(last.image, 0, 0);
+    textItems = cloneTexts(last.texts);
+    const oldW = canvas.width;
+    const oldH = canvas.height;
     const tempC = document.createElement('canvas');
-    tempC.width = canvas.width;
-    tempC.height = canvas.height;
+    tempC.width = oldW;
+    tempC.height = oldH;
     tempC.getContext('2d').drawImage(canvas, 0, 0);
-
-    const newW = tempC.height;
-    const newH = tempC.width;
+    const newW = oldH;
+    const newH = oldW;
     canvas.width = newW;
     canvas.height = newH;
     ctx.save();
@@ -8125,41 +8604,56 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     }
     ctx.drawImage(tempC, 0, 0);
     ctx.restore();
+    textItems.forEach(item => {
+      const x = item.x;
+      const y = item.y;
+      if (dir > 0) {
+        item.x = oldH - y;
+        item.y = x;
+        item.angle = (item.angle || 0) + Math.PI / 2;
+      } else {
+        item.x = y;
+        item.y = oldW - x;
+        item.angle = (item.angle || 0) - Math.PI / 2;
+      }
+    });
     pendingCropRect = null;
     pushHistory();
+    layoutTextLayer();
   };
-
   document.getElementById('fpeRotateLeftBtn').onclick = () => rotateCanvas90(-1);
   document.getElementById('fpeRotateRightBtn').onclick = () => rotateCanvas90(1);
 
-  // Apply crop
-  document.getElementById('fpeApplyCropBtn').onclick = () => {
+  const applyCrop = () => {
     if (!pendingCropRect || pendingCropRect.w < 20 || pendingCropRect.h < 20) {
-      customAlert('写真の上をドラッグして、切り抜く範囲を選択してください。');
-      return;
+      if (typeof customAlert === 'function') customAlert('写真の上をドラッグして、切り抜く範囲を選択してください。');
+      return false;
     }
-    const baseData = historyStack[historyStack.length - 1];
-    if (!baseData) return;
+    const base = historyStack[historyStack.length - 1];
+    if (!base) return false;
     const tempC = document.createElement('canvas');
-    tempC.width = baseData.width;
-    tempC.height = baseData.height;
-    tempC.getContext('2d').putImageData(baseData, 0, 0);
-
+    tempC.width = base.image.width;
+    tempC.height = base.image.height;
+    tempC.getContext('2d').putImageData(base.image, 0, 0);
     const rx = Math.max(0, Math.round(pendingCropRect.x));
     const ry = Math.max(0, Math.round(pendingCropRect.y));
     const rw = Math.min(tempC.width - rx, Math.round(pendingCropRect.w));
     const rh = Math.min(tempC.height - ry, Math.round(pendingCropRect.h));
-    if (rw < 20 || rh < 20) return;
-
+    if (rw < 20 || rh < 20) return false;
     canvas.width = rw;
     canvas.height = rh;
     ctx.drawImage(tempC, rx, ry, rw, rh, 0, 0, rw, rh);
+    textItems = cloneTexts(base.texts).filter(item => {
+      return item.x >= rx - 8 && item.y >= ry - 8 && item.x <= rx + rw + 8 && item.y <= ry + rh + 8;
+    }).map(item => Object.assign({}, item, { x: item.x - rx, y: item.y - ry }));
+    noteTextIds();
     pendingCropRect = null;
     pushHistory();
     setTool('pen');
+    return true;
   };
+  document.getElementById('fpeApplyCropBtn').onclick = () => { applyCrop(); };
 
-  // Pointer coordinates helper
   const getCanvasPoint = (ev) => {
     const rect = canvas.getBoundingClientRect();
     const clientX = (ev.touches && ev.touches.length > 0) ? ev.touches[0].clientX : (ev.changedTouches && ev.changedTouches.length > 0 ? ev.changedTouches[0].clientX : ev.clientX);
@@ -8168,8 +8662,7 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     const scaleY = canvas.height / (rect.height || 1);
     return {
       x: Math.max(0, Math.min(canvas.width, (clientX - rect.left) * scaleX)),
-      y: Math.max(0, Math.min(canvas.height, (clientY - rect.top) * scaleY)),
-      scale: Math.max(scaleX, scaleY)
+      y: Math.max(0, Math.min(canvas.height, (clientY - rect.top) * scaleY))
     };
   };
 
@@ -8186,7 +8679,6 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
-
     ctx.beginPath();
     ctx.moveTo(x2, y2);
     ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
@@ -8196,41 +8688,68 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
     ctx.restore();
   };
 
-  const onPointerDown = (ev) => {
+  const drawLine = (x1, y1, x2, y2, lineWidth, color) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  function markTouch(ev) {
+    if (ev && ev.type && ev.type.indexOf('touch') === 0) ignoreMouseUntil = Date.now() + 700;
+  }
+  function isGhostMouse(ev) {
+    return !!(ev && ev.type && ev.type.indexOf('mouse') === 0 && Date.now() < ignoreMouseUntil);
+  }
+
+  const onTextPointerDown = (ev) => {
+    if (closed || currentTool !== 'text') return;
+    markTouch(ev);
+    if (isGhostMouse(ev)) return;
+    if (ev.cancelable) ev.preventDefault();
+    if (inlineEdit) {
+      commitInlineText();
+      return;
+    }
+    const pt = getCanvasPoint(ev);
+    const hit = hitTestText(pt);
+    if (hit) {
+      textDrag = {
+        id: hit.id,
+        startX: pt.x,
+        startY: pt.y,
+        origX: hit.x,
+        origY: hit.y,
+        moved: false
+      };
+      drawTextLayer(hit.id);
+      return;
+    }
+    openInlineText(pt.x, pt.y, null);
+  };
+
+  const onDrawPointerDown = (ev) => {
+    if (closed || currentTool === 'text') return;
+    markTouch(ev);
+    if (isGhostMouse(ev)) return;
     if (ev.cancelable) ev.preventDefault();
     const pt = getCanvasPoint(ev);
     const scaledWidth = Math.max(3, Math.round(currentSize * (canvas.width / 600)));
-
-    if (currentTool === 'text') {
-      let txt = textInput ? textInput.value.trim() : '';
-      if (!txt) {
-        txt = (window.prompt('写真に入れる文字を入力してください:') || '').trim();
-      }
-      if (txt) {
-        if (historyStack.length > 0) {
-          ctx.putImageData(historyStack[historyStack.length - 1], 0, 0);
-        }
-        const fontSize = Math.max(20, Math.round(currentSize * 3.8 * (canvas.width / 600)));
-        ctx.save();
-        ctx.font = `bold ${fontSize}px sans-serif`;
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = Math.max(4, Math.round(fontSize / 6));
-        ctx.strokeStyle = currentColor === '#212121' ? '#FFFFFF' : 'rgba(0,0,0,0.8)';
-        ctx.fillStyle = currentColor;
-        ctx.strokeText(txt, pt.x, pt.y);
-        ctx.fillText(txt, pt.x, pt.y);
-        ctx.restore();
-        pushHistory();
-      }
-      return;
-    }
-
     isDrawing = true;
+    drawMoved = false;
     startPt = pt;
     currentBaseImageData = historyStack.length > 0
-      ? historyStack[historyStack.length - 1]
+      ? historyStack[historyStack.length - 1].image
       : ctx.getImageData(0, 0, canvas.width, canvas.height);
-
+    if (currentTool !== 'crop') {
+      strokeDirty = true;
+      syncEditorDirtyFlag();
+    }
     if (currentTool === 'pen') {
       ctx.save();
       ctx.strokeStyle = currentColor;
@@ -8246,81 +8765,194 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
   };
 
   const onPointerMove = (ev) => {
+    if (textDrag) {
+      if (ev.cancelable) ev.preventDefault();
+      const pt = getCanvasPoint(ev);
+      const item = textItems.find(t => t.id === textDrag.id);
+      if (!item) return;
+      const rect = canvas.getBoundingClientRect();
+      const threshold = Math.max(6, ((canvas.width || 1) / (rect.width || 1)) * 6);
+      if (Math.abs(pt.x - textDrag.startX) + Math.abs(pt.y - textDrag.startY) > threshold) textDrag.moved = true;
+      item.x = Math.max(-20, Math.min(canvas.width - 8, textDrag.origX + (pt.x - textDrag.startX)));
+      item.y = Math.max(12, Math.min(canvas.height - 8, textDrag.origY + (pt.y - textDrag.startY)));
+      drawTextLayer(item.id);
+      return;
+    }
     if (!isDrawing) return;
     if (ev.cancelable) ev.preventDefault();
+    drawMoved = true;
     const pt = getCanvasPoint(ev);
     const scaledWidth = Math.max(3, Math.round(currentSize * (canvas.width / 600)));
-
+    if (!currentBaseImageData) return;
     if (currentTool === 'pen') {
       ctx.lineTo(pt.x, pt.y);
       ctx.stroke();
-    } else if (currentTool === 'circle') {
+    } else if (currentTool === 'circle' || currentTool === 'arrow' || currentTool === 'line' || currentTool === 'crop') {
       ctx.putImageData(currentBaseImageData, 0, 0);
-      const cx = (startPt.x + pt.x) / 2;
-      const cy = (startPt.y + pt.y) / 2;
-      const rx = Math.abs(pt.x - startPt.x) / 2;
-      const ry = Math.abs(pt.y - startPt.y) / 2;
-      ctx.save();
-      ctx.strokeStyle = currentColor;
-      ctx.lineWidth = scaledWidth;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, Math.max(2, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    } else if (currentTool === 'arrow') {
-      ctx.putImageData(currentBaseImageData, 0, 0);
-      drawArrow(startPt.x, startPt.y, pt.x, pt.y, scaledWidth, currentColor);
-    } else if (currentTool === 'crop') {
-      ctx.putImageData(currentBaseImageData, 0, 0);
-      const rx = Math.min(startPt.x, pt.x);
-      const ry = Math.min(startPt.y, pt.y);
-      const rw = Math.abs(pt.x - startPt.x);
-      const rh = Math.abs(pt.y - startPt.y);
-      pendingCropRect = { x: rx, y: ry, w: rw, h: rh };
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.putImageData(currentBaseImageData, 0, 0, rx, ry, rw, rh);
-      ctx.strokeStyle = '#FF9800';
-      ctx.lineWidth = Math.max(2, Math.round(canvas.width / 300));
-      ctx.setLineDash([8, 6]);
-      ctx.strokeRect(rx, ry, rw, rh);
-      ctx.restore();
+      if (currentTool === 'circle') {
+        const cx = (startPt.x + pt.x) / 2;
+        const cy = (startPt.y + pt.y) / 2;
+        const rx = Math.abs(pt.x - startPt.x) / 2;
+        const ry = Math.abs(pt.y - startPt.y) / 2;
+        ctx.save();
+        ctx.strokeStyle = currentColor;
+        ctx.lineWidth = scaledWidth;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.max(2, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (currentTool === 'arrow') {
+        drawArrow(startPt.x, startPt.y, pt.x, pt.y, scaledWidth, currentColor);
+      } else if (currentTool === 'line') {
+        drawLine(startPt.x, startPt.y, pt.x, pt.y, scaledWidth, currentColor);
+      } else if (currentTool === 'crop') {
+        const rx = Math.min(startPt.x, pt.x);
+        const ry = Math.min(startPt.y, pt.y);
+        const rw = Math.abs(pt.x - startPt.x);
+        const rh = Math.abs(pt.y - startPt.y);
+        pendingCropRect = { x: rx, y: ry, w: rw, h: rh };
+        if (rw < 1 || rh < 1) return;
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        ctx.putImageData(currentBaseImageData, 0, 0, rx, ry, rw, rh);
+        ctx.save();
+        ctx.strokeStyle = '#FF9800';
+        ctx.lineWidth = Math.max(2, Math.round(canvas.width / 300));
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
+      }
     }
   };
 
   const onPointerUp = (ev) => {
+    if (isGhostMouse(ev)) return;
+    if (textDrag) {
+      const drag = textDrag;
+      textDrag = null;
+      if (ev && ev.cancelable) ev.preventDefault();
+      const item = textItems.find(t => t.id === drag.id);
+      if (drag.moved) {
+        pushHistory();
+        drawTextLayer();
+      } else if (item) {
+        openInlineText(item.x, item.y, item);
+      } else {
+        drawTextLayer();
+      }
+      return;
+    }
     if (!isDrawing) return;
     if (ev && ev.cancelable) ev.preventDefault();
     isDrawing = false;
     if (currentTool === 'pen') {
       ctx.restore();
       pushHistory();
-    } else if (currentTool === 'circle' || currentTool === 'arrow') {
+    } else if ((currentTool === 'circle' || currentTool === 'arrow' || currentTool === 'line') && drawMoved) {
       pushHistory();
+    } else if (!drawMoved) {
+      strokeDirty = historyStack.length > 1 || !baselineIntact;
+      syncEditorDirtyFlag();
     }
   };
 
-  onPointerMoveRef = onPointerMove;
-  onPointerUpRef = onPointerUp;
-  canvas.addEventListener('mousedown', onPointerDown);
-  window.addEventListener('mousemove', onPointerMove);
-  window.addEventListener('mouseup', onPointerUp);
-  canvas.addEventListener('touchstart', onPointerDown, { passive: false });
+  canvas.addEventListener('mousedown', onDrawPointerDown);
+  canvas.addEventListener('touchstart', onDrawPointerDown, { passive: false });
   canvas.addEventListener('touchmove', onPointerMove, { passive: false });
   canvas.addEventListener('touchend', onPointerUp, { passive: false });
+  textLayer.addEventListener('mousedown', onTextPointerDown);
+  textLayer.addEventListener('touchstart', onTextPointerDown, { passive: false });
+  textLayer.addEventListener('touchmove', onPointerMove, { passive: false });
+  textLayer.addEventListener('touchend', onPointerUp, { passive: false });
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mouseup', onPointerUp);
+  window.addEventListener('resize', layoutTextLayer);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', ensureInlineVisible);
+    window.visualViewport.addEventListener('scroll', positionInlineWrap);
+  }
+  let resizeObserver = null;
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(() => layoutTextLayer());
+    resizeObserver.observe(viewport);
+  }
 
-  // Save edited image
-  document.getElementById('fpeSaveBtn').onclick = () => {
-    if (currentTool === 'crop' && pendingCropRect && pendingCropRect.w >= 20 && pendingCropRect.h >= 20) {
-      document.getElementById('fpeApplyCropBtn').click();
-    } else if (currentTool === 'crop' && historyStack.length > 0) {
-      ctx.putImageData(historyStack[historyStack.length - 1], 0, 0);
+  inlineInput.addEventListener('input', () => {
+    resizeInlineInput();
+    syncEditorDirtyFlag();
+  });
+  inlineInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitInlineText();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      dismissInlineText();
     }
+  });
+  inlineInput.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (!inlineEdit || closed) return;
+      if (Date.now() < suppressInlineBlurUntil) {
+        try { inlineInput.focus(); } catch (e) { }
+        return;
+      }
+      const active = document.activeElement;
+      if (active === inlineInput || active === inlineDragBtn) return;
+      commitInlineText();
+    }, 90);
+  });
+  inlineDragBtn.addEventListener('pointerdown', (ev) => {
+    if (!inlineEdit) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    suppressInlineBlurUntil = Date.now() + 60000;
+    try { inlineDragBtn.setPointerCapture(ev.pointerId); } catch (e) { }
+    const sx = ev.clientX;
+    const sy = ev.clientY;
+    const ox = inlineEdit.x;
+    const oy = inlineEdit.y;
+    const move = (e) => {
+      if (!inlineEdit) return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / (rect.width || 1);
+      const scaleY = canvas.height / (rect.height || 1);
+      inlineEdit.x = ox + (e.clientX - sx) * scaleX;
+      inlineEdit.y = oy + (e.clientY - sy) * scaleY;
+      positionInlineWrap();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      suppressInlineBlurUntil = Date.now() + 280;
+      try { inlineInput.focus(); } catch (e) { }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
 
-    canvas.toBlob((blob) => {
+  document.getElementById('fpeSaveBtn').onclick = () => {
+    if (inlineEdit) commitInlineText();
+    if (currentTool === 'crop' && pendingCropRect && pendingCropRect.w >= 20 && pendingCropRect.h >= 20) {
+      applyCrop();
+    }
+    const last = historyStack[historyStack.length - 1];
+    if (!last) {
+      if (typeof customAlert === 'function') customAlert('編集画像の生成に失敗しました');
+      return;
+    }
+    const out = document.createElement('canvas');
+    out.width = last.image.width;
+    out.height = last.image.height;
+    const octx = out.getContext('2d');
+    octx.putImageData(last.image, 0, 0);
+    cloneTexts(last.texts).forEach(item => drawTextItem(octx, item));
+    out.toBlob((blob) => {
+      if (closed) return;
       if (!blob) {
-        customAlert('編集画像の生成に失敗しました');
+        if (typeof customAlert === 'function') customAlert('編集画像の生成に失敗しました');
         return;
       }
       const editedFile = new File([blob], filename.replace(/\.[^.]+$/, '') + '_edited.jpg', { type: 'image/jpeg' });
@@ -8341,7 +8973,6 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
         }
         renderFieldPhotoPreviews();
       } else if (sourceType === 'kept') {
-        // 既存の保存済み写真を加工した場合は、元のURLを除外して新規アップロード対象へ置き換える
         if (Array.isArray(window.fieldPhotoKeptUrls)) {
           window.fieldPhotoKeptUrls.splice(idx, 1);
         }
@@ -8369,6 +9000,18 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
       }
     }, 'image/jpeg', 0.88);
   };
+
+  try {
+    const loadedImg = await loadImageSafe(srcUrl, true);
+    if (closed || window._fpeSession !== session) return;
+    originalImageObj = loadedImg;
+    initCanvasFromImage(loadedImg);
+  } catch (err) {
+    if (!closed) {
+      cleanupAndClose();
+      if (typeof customAlert === 'function') customAlert('この画像は編集用に読み込めませんでした: ' + (err.message || err));
+    }
+  }
 };
 
 window.submitFieldPhotoRecord = async (id, opts) => {
@@ -8699,6 +9342,7 @@ window.deleteFieldPhotoRecord = async (recordId, polyId) => {
 };
 
 window.renderHistoryList = () => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.renderHistoryList, [])) return;
   const p = loadedPolygons[activePolyId];
   if (!p) {
     if (typeof closeRightPanel === 'function') closeRightPanel();
@@ -34402,6 +35046,7 @@ window.refreshWorkRecordStepUI_ = () => {
 };
 
 window.renderRecordForm = () => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.renderRecordForm, [])) return;
   if (typeof closePersonalSchedule === 'function') closePersonalSchedule();
   window.selectedWorkCrops = [];
   window.selectedWorkCropFilterKeys = [];
@@ -40393,6 +41038,7 @@ window.submitGlobalShipping = async () => {
 };
 
 window.directOpenReportForm = (id) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.directOpenReportForm, [id])) return;
   activePolyId = id; const p = loadedPolygons[activePolyId];
   document.getElementById('rightPanelTitle').innerText = `${p.name} - ⚠️ 問題報告`;
   const options = pdlPastReports[activePolyId] || [];
@@ -40704,6 +41350,7 @@ async function sendFeedback() {
 function resizeImg(file) { return new Promise(res => { const r = new FileReader(); r.onload = e => { const img = new Image(); img.onload = () => { const cvs = document.createElement('canvas'); let w = img.width, h = img.height, max = 1200; if (w > h && w > max) { h *= max / w; w = max; } else if (h > max) { w *= max / h; h = max; } cvs.width = w; cvs.height = h; cvs.getContext('2d').drawImage(img, 0, 0, w, h); res(cvs.toDataURL('image/jpeg', 0.8)); }; img.src = e.target.result; }; r.readAsDataURL(file); }); }
 // 🌟右パネルを閉じた時（作業終了時や地図の余白タップ時）に検索ピンも一緒に消し去る！
 function closeRightPanel() {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(closeRightPanel, [])) return;
   if (window.sharedLocationMarker) { window.sharedLocationMarker.setMap(null); window.sharedLocationMarker = null; }
   // マップ選択の黄ハイライト／畝オーバーレイが残らないよう必ず解除
   if (typeof window.resetWorkMapSelectionVisuals === 'function') {
@@ -40773,6 +41420,7 @@ window.cancelMachineLocSelect = () => {
 // 🚜 車両・農機の状況一覧パネル（アコーディオン式）
 // ==========================================
 window.openMachineStatusUI = (signId) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openMachineStatusUI, [signId])) return;
   const p = loadedPolygons[signId];
   document.getElementById('rightPanelTitle').innerText = `🚜 車両・農機状況`;
 
@@ -41492,6 +42140,7 @@ window.execEditMaterial = async (matId, signId) => {
 // 給油機能（直接フォームを開く最新版！）
 // ==========================================
 window.openRefuelUI = async (signId) => {
+  if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openRefuelUI, [signId])) return;
   const p = loadedPolygons[signId];
   document.getElementById('rightPanelTitle').innerText = `⛽ ${p.name} - 給油管理`;
   const panelContent = document.getElementById('rightPanelContent');

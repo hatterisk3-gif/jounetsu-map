@@ -17431,6 +17431,154 @@
   registerInventoryHandlers_();
 
   // ========================================================================
+  // 投資候補（予定画面の下メニュー: investment-candidates.js）
+  //   org_settings.investment_candidates = { items: [{ id, name, amount, category, problem, ... }] }
+  // ========================================================================
+  function registerInvestmentHandlers_() {
+    var INVEST_KEY_ = 'investment_candidates';
+    var INVEST_MAX_ = 300;
+
+    function investParseAmount_(v) {
+      if (v == null || v === '') return null;
+      if (typeof v === 'number') {
+        if (!isFinite(v)) return NaN;
+        return Math.round(v);
+      }
+      var s = String(v).replace(/[０-９．，]/g, function (c) {
+        if (c === '，') return ',';
+        if (c === '．') return '.';
+        return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+      });
+      s = s.replace(/[円,\s\u3000]/g, '');
+      var mul = 1;
+      if (/億$/.test(s)) {
+        mul = 100000000;
+        s = s.slice(0, -1);
+      } else if (/万$/.test(s)) {
+        mul = 10000;
+        s = s.slice(0, -1);
+      }
+      if (!s) return null;
+      if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
+      var n = Math.round(Number(s) * mul);
+      return isFinite(n) ? n : NaN;
+    }
+
+    function investCleanItem_(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      var id = String(raw.id || '').trim();
+      var name = String(raw.name || '').trim();
+      if (!id || !name) return null;
+      var amount = investParseAmount_(raw.amount);
+      if (typeof amount !== 'number' || isNaN(amount) || amount < 0) amount = null;
+      return {
+        id: id.slice(0, 40),
+        name: name.slice(0, 80),
+        amount: amount,
+        category: String(raw.category || '').trim().slice(0, 30) || '未分類',
+        problem: String(raw.problem || '').trim().slice(0, 500),
+        createdAt: String(raw.createdAt || '').slice(0, 40),
+        updatedAt: String(raw.updatedAt || '').slice(0, 40),
+        updatedBy: String(raw.updatedBy || '').slice(0, 40)
+      };
+    }
+
+    async function investRead_(orgId) {
+      var rows = await restFetch(
+        'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=eq.' + encodeURIComponent(INVEST_KEY_) + '&select=value&limit=1'
+      );
+      var value = parseJsonMaybe_(Array.isArray(rows) && rows.length ? rows[0].value : null, {});
+      var list = Array.isArray(value && value.items) ? value.items : [];
+      var out = [];
+      list.forEach(function (row) {
+        var item = investCleanItem_(row);
+        if (item) out.push(item);
+      });
+      return out;
+    }
+
+    async function investWrite_(orgId, items, userName) {
+      await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          setting_key: INVEST_KEY_,
+          value: { items: items },
+          updated_by: String(userName || '')
+        })
+      });
+    }
+
+    registerAction('listInvestmentCandidates', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      return { items: await investRead_(orgId) };
+    });
+
+    registerAction('saveInvestmentCandidate', async function (params) {
+      params = params || {};
+      var src = (params.item && typeof params.item === 'object') ? params.item : {};
+      var userName = String(params.userName || '').trim().slice(0, 40);
+      var name = String(src.name || '').trim().slice(0, 80);
+      if (!name) throw new Error('名前を入力してください');
+      var amount = investParseAmount_(src.amount);
+      if (typeof amount === 'number' && isNaN(amount)) {
+        throw new Error('額は数字で入力してください（例: 1200000 または 120万）');
+      }
+      if (amount != null && amount < 0) throw new Error('額にマイナスは入力できません');
+      if (amount != null && amount > 10000000000000) throw new Error('額が大きすぎます');
+      var category = String(src.category || '').trim().slice(0, 30) || '未分類';
+      var problem = String(src.problem || '').trim().slice(0, 500);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await investRead_(orgId);
+      var id = String(src.id || '').trim();
+      var now = formatJstNowParts_().fullSlash;
+      var idx = -1;
+      if (id) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].id === id) { idx = i; break; }
+        }
+        if (idx < 0) throw new Error('対象の候補が見つかりません。一覧を読み込み直してください');
+      } else if (items.length >= INVEST_MAX_) {
+        throw new Error('候補は' + INVEST_MAX_ + '件までです');
+      } else {
+        id = 'ivc-' + genUuid_().replace(/-/g, '').slice(0, 12);
+      }
+      var prev = idx >= 0 ? items[idx] : null;
+      var item = {
+        id: id,
+        name: name,
+        amount: amount,
+        category: category,
+        problem: problem,
+        createdAt: (prev && prev.createdAt) || now,
+        updatedAt: now,
+        updatedBy: userName
+      };
+      if (idx >= 0) items[idx] = item;
+      else items.unshift(item);
+      await investWrite_(orgId, items, userName);
+      return { item: item, items: items };
+    });
+
+    registerAction('deleteInvestmentCandidate', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('削除する候補が指定されていません');
+      var userName = String(params.userName || '').trim().slice(0, 40);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await investRead_(orgId);
+      var next = items.filter(function (it) { return it.id !== id; });
+      if (next.length === items.length) throw new Error('対象の候補が見つかりません。一覧を読み込み直してください');
+      await investWrite_(orgId, next, userName);
+      return { items: next };
+    });
+  }
+
+  registerInvestmentHandlers_();
+
+  // ========================================================================
   // 出荷会計記録（単価マスタ・出荷売上・領収書/人件費経費・メンバー月給）
   //   既存 public.org_settings (org_id, setting_key, value) を使用
   //   - shipacc.unit.<id>

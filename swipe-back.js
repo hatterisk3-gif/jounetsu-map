@@ -183,11 +183,247 @@
     }, 1600);
   }
 
+  const EXCLUDE_LAYER_ID = /^(loginScreen|mapDataLoadingOverlay|mainControlPanel|map|pmSwipeBackIndicator|pmSwipeBackToast)$/i;
+  const COMMIT_LABEL = /保存|上書き|登録|記録|送信|更新|確定|作成|追加|完了|開始|削除|決定|適用|実行/;
+
+  function layerKind(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'SVG' || tag === 'CANVAS' || tag === 'IMG' || tag === 'VIDEO' || tag === 'IFRAME') return '';
+    const id = String(el.id || '');
+    if (!id) {
+      // id が無い全面スクリーンだけ対象にする
+    } else if (EXCLUDE_LAYER_ID.test(id) || /loading/i.test(id)) {
+      return '';
+    }
+    if (typeof el.closest === 'function' && el.closest('.gm-style')) return '';
+    const role = String(el.getAttribute('role') || '').toLowerCase();
+    const className = typeof el.className === 'string' ? el.className : '';
+    if (role === 'dialog' || role === 'alertdialog') return 'dialog';
+    if (/(^|\s)modal-overlay(\s|$)/.test(className)) return 'dialog';
+    if (/(^|\s)overlay(\s|$)/.test(className) && /(show|is-open|open)/.test(className)) return 'dialog';
+    if (/modal|overlay|lightbox|dialog/i.test(id)) return 'dialog';
+    if (el.classList && el.classList.contains('screen')) return 'screen';
+    if (/panel|banner|selectui/i.test(id)) return 'sheet';
+    return '';
+  }
+
+  function isLayerVisible(el, kind) {
+    if (!el || el.hidden) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const opacity = parseFloat(style.opacity || '1');
+    if (!isNaN(opacity) && opacity < 0.05) return false;
+    if (style.pointerEvents === 'none') return false;
+    if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+    const rect = el.getBoundingClientRect();
+    const vw = Number(window.innerWidth || 1);
+    const vh = Number(window.innerHeight || 1);
+    const width = Math.min(rect.right, vw) - Math.max(rect.left, 0);
+    const height = Math.min(rect.bottom, vh) - Math.max(rect.top, 0);
+    if (kind === 'dialog' || kind === 'screen') return width >= 120 && height >= 80;
+    return width >= 140 && height >= 48;
+  }
+
+  function layerZ(el) {
+    const value = parseInt(window.getComputedStyle(el).zIndex, 10);
+    return isNaN(value) ? 0 : value;
+  }
+
+  function controlLabel(node) {
+    const aria = String(node.getAttribute('aria-label') || node.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+    let text = '';
+    const children = node.childNodes || [];
+    for (let i = 0; i < children.length; i++) {
+      if (children[i].nodeType === 3) text += children[i].nodeValue || '';
+    }
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text) text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+    return { text: text, aria: aria };
+  }
+
+  function isControlVisible(node) {
+    if (!node || !node.isConnected) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') return false;
+    const opacity = parseFloat(style.opacity || '1');
+    if (!isNaN(opacity) && opacity < 0.05) return false;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return false;
+    if (rect.bottom < 0 || rect.right < 0) return false;
+    if (rect.top > window.innerHeight || rect.left > window.innerWidth) return false;
+    return true;
+  }
+
+  function closesThisLayer(onclick, layer) {
+    const id = layer && layer.id ? String(layer.id) : '';
+    if (!onclick || !id) return false;
+    return onclick.indexOf(id) !== -1;
+  }
+
+  function scoreCloseControl(node, layer) {
+    if (!node || node === layer) return 0;
+    const tag = String(node.tagName || '').toUpperCase();
+    const role = String(node.getAttribute('role') || '').toLowerCase();
+    const onclick = String(node.getAttribute('onclick') || '');
+    if (tag !== 'BUTTON' && tag !== 'A' && tag !== 'SPAN' && role !== 'button' && !onclick) return 0;
+    if (node.disabled) return 0;
+    if (!isControlVisible(node)) return 0;
+    if (tag === 'SPAN') {
+      const host = typeof node.closest === 'function' ? node.closest('button, a, [role="button"]') : null;
+      if (!onclick && !host) return 0;
+    }
+    if (tag === 'A') {
+      const href = String(node.getAttribute('href') || '');
+      if (href && href.charAt(0) !== '#' && href.indexOf('javascript:') !== 0) return 0;
+    }
+    if (/history\s*\.\s*back\s*\(|location\s*\.\s*(href|assign|replace)\s*=/.test(onclick)) return 0;
+    if (/month|week|gantt|calendar|shiftGantt|日付/.test(onclick)) return 0;
+
+    const label = controlLabel(node);
+    const text = label.text;
+    const aria = label.aria;
+    if (!text && !aria) return 0;
+    if (text.length > 24) return 0;
+    if (COMMIT_LABEL.test(text) || COMMIT_LABEL.test(aria)) return 0;
+
+    let score = 0;
+    const stepBack = text === '戻る' || text === '戻す' || /^.{1,12}へ戻る$/.test(text) || aria === '戻る';
+    if (/^[×✕✖]$/.test(text)) {
+      const inRow = typeof node.closest === 'function' && node.closest('li, tr');
+      const closes = /close|hide|display\s*=\s*['\"]none|classList\.remove/.test(onclick) || aria === '閉じる';
+      if (inRow && !closes) score = 0;
+      else score = 12;
+    } else if (text === '閉じる' || aria === '閉じる') score = 10;
+    else if (text === 'キャンセル' || text === '中止' || text === 'いいえ' || text === 'やめる') score = 9;
+    else if (stepBack && !closesThisLayer(onclick, layer)) score = 13;
+    else if (text === '戻る' || text === '戻す') score = 8;
+    else if (text.length <= 20 && /閉じる|キャンセル|戻る/.test(text)) score = 7;
+    else if (/^(OK|Ok)$/.test(text) && /alert/i.test(String(layer.id || ''))) score = 5;
+    if (!score) return 0;
+    const controlId = String(node.id || '');
+    if (/back|close|cancel/i.test(controlId)) score += 1;
+    return score;
+  }
+
+  function findCloseControl(layer) {
+    const nodes = layer.querySelectorAll('button, a, span, [role="button"], [onclick]');
+    let best = null;
+    let bestScore = 0;
+    let bestTop = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const score = scoreCloseControl(node, layer);
+      if (!score) continue;
+      const top = node.getBoundingClientRect().top;
+      if (score > bestScore || (score === bestScore && top < bestTop)) {
+        best = node;
+        bestScore = score;
+        bestTop = top;
+      }
+    }
+    return best;
+  }
+
+  function collectLayers() {
+    const nodes = document.querySelectorAll('[id], [role="dialog"], [role="alertdialog"], .modal-overlay, .overlay.show, .overlay.is-open, .screen.active');
+    const list = [];
+    const seen = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (seen.indexOf(el) !== -1) continue;
+      seen.push(el);
+      const kind = layerKind(el);
+      if (!kind) continue;
+      if (!isLayerVisible(el, kind)) continue;
+      list.push({ el: el, kind: kind, z: layerZ(el) });
+    }
+    return list;
+  }
+
+  function pickTopLayer(list) {
+    const closable = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (item.kind === 'dialog') {
+        closable.push(item);
+        continue;
+      }
+      if (findCloseControl(item.el) || item.el.classList.contains('open') || item.el.classList.contains('show') || item.el.classList.contains('is-open')) {
+        closable.push(item);
+      }
+    }
+    const leaves = closable.filter(function (item) {
+      return !closable.some(function (other) {
+        return other.el !== item.el && item.el.contains(other.el);
+      });
+    });
+    leaves.sort(function (a, b) {
+      return b.z - a.z;
+    });
+    return leaves.length ? leaves[0] : null;
+  }
+
+  function callNamedCloser(el) {
+    const id = el && el.id ? String(el.id) : '';
+    if (!id) return false;
+    const cap = id.charAt(0).toUpperCase() + id.slice(1);
+    const names = ['close' + cap, 'hide' + cap];
+    if (id === 'cadOverlay') names.unshift('closeCADMode');
+    if (id === 'waterCadOverlay') names.unshift('closeWaterCadSimple');
+    if (id === 'fieldMemoOverlay') names.unshift('closeFieldMemo');
+    if (id === 'personalSchedulePanel') names.unshift('closePersonalSchedule');
+    const explicit = el.getAttribute('data-swipe-back-close');
+    if (explicit) names.unshift(explicit);
+    for (let i = 0; i < names.length; i++) {
+      const fn = window[names[i]];
+      if (typeof fn === 'function') {
+        fn();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hideDialog(el) {
+    if (!el) return false;
+    if (el.classList.contains('screen')) return false;
+    el.classList.remove('open');
+    el.classList.remove('show');
+    el.classList.remove('is-open');
+    el.style.display = 'none';
+    el.setAttribute('aria-hidden', 'true');
+    return true;
+  }
+
+  function closeTopLayer() {
+    const top = pickTopLayer(collectLayers());
+    if (!top) return false;
+    const control = findCloseControl(top.el);
+    if (control) {
+      control.click();
+      return true;
+    }
+    if (callNamedCloser(top.el)) return true;
+    if (top.kind === 'dialog') return hideDialog(top.el);
+    if (top.el.classList.contains('open') || top.el.classList.contains('show') || top.el.classList.contains('is-open')) {
+      top.el.classList.remove('open');
+      top.el.classList.remove('show');
+      top.el.classList.remove('is-open');
+      top.el.setAttribute('aria-hidden', 'true');
+      return true;
+    }
+    return false;
+  }
+
   function goBack() {
     if (!enabled) return false;
     const now = Date.now();
     if (now - lastBackAt < BACK_COOLDOWN_MS) return false;
     lastBackAt = now;
+
+    // 開いているモーダル・パネル・サブ画面を1枚だけ閉じる。ページ全体は動かさない。
+    if (closeTopLayer()) return true;
 
     if (typeof window.shouldConfirmAppExit === 'function' && window.shouldConfirmAppExit()) {
       const msg = '編集中の内容が保存されていない可能性があります。前の画面に戻りますか？';
@@ -202,25 +438,6 @@
       window.history.back();
       return true;
     }
-
-    try {
-      const ref = typeof document !== 'undefined' ? String(document.referrer || '').trim() : '';
-      if (ref && window.location) {
-        const refUrl = new URL(ref, window.location.href);
-        if (refUrl.origin === window.location.origin && refUrl.href !== window.location.href) {
-          window.location.href = refUrl.href;
-          return true;
-        }
-      }
-    } catch (e) { }
-
-    try {
-      const path = String((window.location && window.location.pathname) || '/');
-      if (path !== '/' && !/\/index\.html$/i.test(path)) {
-        window.location.href = 'index.html';
-        return true;
-      }
-    } catch (e) { }
 
     showFirstScreenToast();
     return false;
@@ -312,6 +529,7 @@
       const check = evaluateSwipe(state, dx, dy, Date.now() - state.startTime);
       if (check.validDir) {
         updateIndicator(check.side, y, absDx, check.triggered);
+        if (e.cancelable) e.preventDefault();
       } else {
         hideIndicator();
       }
@@ -331,6 +549,7 @@
     const dy = endY - st.startY;
     const check = evaluateSwipe(st, dx, dy, Date.now() - st.startTime);
     if (check.validDir && check.triggered) {
+      if (e.cancelable) e.preventDefault();
       goBack();
     }
   }
@@ -340,15 +559,29 @@
     hideIndicator();
   }
 
+  function installOverscrollLock() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('pmSwipeBackStyle')) return;
+    const style = document.createElement('style');
+    style.id = 'pmSwipeBackStyle';
+    style.textContent = 'html, body { overscroll-behavior-x: none; }';
+    document.head.appendChild(style);
+  }
+
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: true });
-    document.addEventListener('touchend', onTouchEnd, { passive: true });
-    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    installOverscrollLock();
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', installOverscrollLock);
+    }
   }
 
   window.PassionMapSwipeBack = {
     goBack: goBack,
+    closeTopLayer: closeTopLayer,
     setEnabled: function (v) {
       enabled = !!v;
       if (!enabled) {
