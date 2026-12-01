@@ -18707,18 +18707,19 @@ window.showMaintenanceMasterManageModal = ({ title, items, onAdd, onEdit, onDele
 window.addNewSymptomMaster = async (machine) => {
   const target = machine || window.requireEditableMaintenanceMachine_();
   if (!target) return;
-  if (target.isTool) {
-    if (typeof customAlert === 'function') customAlert('道具の症状登録は未対応です。農機を選んでください。');
-    return;
-  }
-  const inputName = await customPrompt('この機械に追加する「症状」名 (例: ベルトゆるみ):', '');
+  const noun = target.isVehicle ? '車両' : (target.isTool ? '道具' : '機械');
+  const inputName = await customPrompt(`この${noun}に追加する「症状」名 (例: ベルトゆるみ):`, '');
   if (!inputName || !String(inputName).trim()) return;
   const name = String(inputName).trim();
   try {
     if (typeof window.setWorkerActionLoadingOverlay_ === 'function') {
       window.setWorkerActionLoadingOverlay_(true, '登録中です...');
     }
-    await callGAS('addMachineSymptom', { machineId: target.id, newSymptom: name });
+    await callGAS('addMachineSymptom', {
+      machineId: target.id,
+      newSymptom: name,
+      assetKind: window.maintAssetKindOf_(target)
+    });
     window.appendMachineMaintOptionLocal_(target, 'symptoms', name);
     const sel = document.getElementById('m_symptom');
     if (sel) {
@@ -18765,7 +18766,8 @@ window.editSymptomMaster = async (oldName, newName, machine) => {
   safeCallGAS('addMachineSymptom', {
     oldSymptom: oldName,
     newSymptom: newName,
-    machineId: machine.id
+    machineId: machine.id,
+    assetKind: window.maintAssetKindOf_(machine)
   });
   if (typeof window.updatePartsList === 'function') window.updatePartsList();
   if (document.getElementById('maintenanceMasterManageModal')) {
@@ -18779,7 +18781,8 @@ window.deleteSymptomMaster = async (targetName, machine) => {
   window.removeMachineMaintOptionLocal_(machine, 'symptoms', targetName);
   safeCallGAS('addMachineSymptom', {
     deleteSymptom: targetName,
-    machineId: machine.id
+    machineId: machine.id,
+    assetKind: window.maintAssetKindOf_(machine)
   });
   if (typeof window.updatePartsList === 'function') window.updatePartsList();
   if (document.getElementById('maintenanceMasterManageModal')) {
@@ -18800,9 +18803,12 @@ window.openMaintenanceSymptomManagerModal = (action) => {
     return;
   }
   const items = window.getMachineMaintenanceOptions_(machine, 'symptoms');
-  const scopeTitle = String(machine.type || '').trim()
-    ? `${String(machine.type).trim()} 共通`
-    : (machine.name || 'この機械');
+  const typeLabel = String(machine.vehicleType || machine.type || '').trim();
+  const scopeTitle = machine.isTool
+    ? (machine.name || 'この道具')
+    : (typeLabel
+      ? `${typeLabel} 共通`
+      : (machine.name || (machine.isVehicle ? 'この車両' : 'この機械')));
   window.showMaintenanceMasterManageModal({
     title: `症状（${scopeTitle}）`,
     items: items,
@@ -18824,23 +18830,24 @@ window.openMaintenanceSymptomManagerModal = (action) => {
 window.addNewMaintenanceContentMaster = async (machine) => {
   const target = machine || window.requireEditableMaintenanceMachine_();
   if (!target) return;
-  if (target.isTool || target.isVehicle) {
-    if (typeof customAlert === 'function') customAlert('農機を選んでから整備内容を追加してください。');
-    return;
-  }
   const symptomNow = String(document.getElementById('m_symptom')?.value || '').trim();
   if (!symptomNow) {
     if (typeof customAlert === 'function') customAlert('先に症状を選んでください。整備内容はその症状に紐づけて登録します。');
     return;
   }
-  const inputName = await customPrompt('この機械に追加する「整備内容」 (例: 定期点検・清掃):', '');
+  const noun = target.isVehicle ? '車両' : (target.isTool ? '道具' : '機械');
+  const inputName = await customPrompt(`この${noun}に追加する「整備内容」 (例: 定期点検・清掃):`, '');
   if (!inputName || !String(inputName).trim()) return;
   const name = String(inputName).trim();
   try {
     if (typeof window.setWorkerActionLoadingOverlay_ === 'function') {
       window.setWorkerActionLoadingOverlay_(true, '登録中です...');
     }
-    await callGAS('addMachineMaintenanceContent', { machineId: target.id, newContent: name });
+    await callGAS('addMachineMaintenanceContent', {
+      machineId: target.id,
+      newContent: name,
+      assetKind: window.maintAssetKindOf_(target)
+    });
     window.appendMachineMaintOptionLocal_(target, 'maintenanceContents', name);
     if (typeof window.rememberMachineSymptomContent_ === 'function') {
       const symptom = String(document.getElementById('m_symptom')?.value || '').trim();
@@ -18876,7 +18883,8 @@ window.editMaintenanceContentMaster = async (oldName, newName, machine) => {
   safeCallGAS('addMachineMaintenanceContent', {
     oldContent: oldName,
     newContent: newName,
-    machineId: machine.id
+    machineId: machine.id,
+    assetKind: window.maintAssetKindOf_(machine)
   });
   if (typeof window.updatePartsList === 'function') window.updatePartsList();
   if (document.getElementById('maintenanceMasterManageModal')) {
@@ -18890,7 +18898,8 @@ window.deleteMaintenanceContentMaster = async (targetName, machine) => {
   window.removeMachineMaintOptionLocal_(machine, 'maintenanceContents', targetName);
   safeCallGAS('addMachineMaintenanceContent', {
     deleteContent: targetName,
-    machineId: machine.id
+    machineId: machine.id,
+    assetKind: window.maintAssetKindOf_(machine)
   });
   if (typeof window.updatePartsList === 'function') window.updatePartsList();
   if (document.getElementById('maintenanceMasterManageModal')) {
@@ -18911,9 +18920,12 @@ window.openMaintenanceContentManagerModal = (action) => {
     return;
   }
   const items = window.getMachineMaintenanceOptions_(machine, 'maintenanceContents');
-  const scopeTitle = String(machine.type || '').trim()
-    ? `${String(machine.type).trim()} 共通`
-    : (machine.name || 'この機械');
+  const typeLabel = String(machine.vehicleType || machine.type || '').trim();
+  const scopeTitle = machine.isTool
+    ? (machine.name || 'この道具')
+    : (typeLabel
+      ? `${typeLabel} 共通`
+      : (machine.name || (machine.isVehicle ? 'この車両' : 'この機械')));
   window.showMaintenanceMasterManageModal({
     title: `整備内容（${scopeTitle}）`,
     items: items,
@@ -18937,7 +18949,8 @@ async function persistMachinePartsString_(machine, before) {
   try {
     await callGAS('addMachinePart', {
       machineId: machine.id,
-      fullParts: machine.parts || ''
+      fullParts: machine.parts || '',
+      assetKind: window.maintAssetKindOf_(machine)
     });
     return true;
   } catch (e) {
@@ -18983,10 +18996,6 @@ window.deleteMachinePartMaster = async (targetName, machine, contentName) => {
 window.addNewMachinePart = async (machine) => {
   const target = machine || window.requireEditableMaintenanceMachine_();
   if (!target) return;
-  if (target.isTool || target.isVehicle) {
-    if (typeof customAlert === 'function') customAlert('農機を選んでから部品を追加してください。');
-    return;
-  }
   const content = (typeof window.getSelectedMaintenanceContent_ === 'function')
     ? window.getSelectedMaintenanceContent_()
     : String(document.getElementById('m_content')?.value || '').trim();
@@ -19006,7 +19015,12 @@ window.addNewMachinePart = async (machine) => {
   }
   try {
     for (const cName of contentList) {
-      await callGAS('addMachinePart', { machineId: target.id, newPart: name, contentName: cName });
+      await callGAS('addMachinePart', {
+        machineId: target.id,
+        newPart: name,
+        contentName: cName,
+        assetKind: window.maintAssetKindOf_(target)
+      });
       window.appendMachinePartForContent_(target, cName, name);
     }
     const partsEl = document.getElementById('m_parts');
@@ -20316,11 +20330,17 @@ window.serializeMachinePartsMap_ = (map) => {
 
 window.syncMachinePartsFieldLocal_ = (machine, rawParts) => {
   if (!machine) return;
-  machine.parts = String(rawParts == null ? '' : rawParts);
-  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines) && machine.id) {
-    const idx = pdlMachines.findIndex(m => m && String(m.id) === String(machine.id));
-    if (idx >= 0) pdlMachines[idx].parts = machine.parts;
-  }
+  const next = String(rawParts == null ? '' : rawParts);
+  machine.parts = next;
+  const touch = (list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((m) => {
+      if (m && window.maintIdsMatch_ && window.maintIdsMatch_(m.id, machine.id)) m.parts = next;
+    });
+  };
+  touch(typeof pdlMachines !== 'undefined' ? pdlMachines : null);
+  touch(window.pdlMobileVehicles);
+  touch(typeof pdlTools !== 'undefined' ? pdlTools : window.pdlTools);
 };
 
 /** 部品名が、その整備内容向けか（「交換」を除いた名前の包含） */
@@ -20377,10 +20397,75 @@ window.writeMachineSymptomContentStore_ = (store) => {
   } catch (e) { }
 };
 
-/** 同じ機械カテゴリ（機種: type）に属する農機具一覧を返す（症状・整備内容の共通化用） */
+window.maintAssetKindOf_ = (target) => {
+  if (!target) return 'machine';
+  if (target.isVehicle || target.kind === 'vehicle') return 'vehicle';
+  const id = String(target.id || '');
+  if (id.indexOf('veh:') === 0) return 'vehicle';
+  if (target.isTool || target.kind === 'tool') return 'tool';
+  if (id.indexOf('tool_') === 0 || id.indexOf('TL-') === 0) return 'tool';
+  return 'machine';
+};
+
+window.maintIdsMatch_ = (a, b) => {
+  const x = String(a || '').trim();
+  const y = String(b || '').trim();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const norm = (s) => (s.indexOf('veh:') === 0 ? s.slice(4) : s);
+  return norm(x) === norm(y);
+};
+
+/** 症状・整備内容を共有する相手（農機は機種、車両は車種、道具はその1点）へ反映する */
+window.eachMaintFamilyAsset_ = (machine, fn) => {
+  if (!machine || typeof fn !== 'function') return;
+  const peers = (typeof window.getMachineCategoryPeers_ === 'function')
+    ? window.getMachineCategoryPeers_(machine)
+    : [machine];
+  const ids = [];
+  const pushId = (id) => {
+    const s = String(id || '').trim();
+    if (!s || ids.indexOf(s) >= 0) return;
+    ids.push(s);
+  };
+  peers.forEach((p) => pushId(p && p.id));
+  pushId(machine.id);
+  fn(machine);
+  const lists = [];
+  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) lists.push(pdlMachines);
+  if (Array.isArray(window.pdlMobileVehicles)) lists.push(window.pdlMobileVehicles);
+  if (typeof pdlTools !== 'undefined' && Array.isArray(pdlTools)) lists.push(pdlTools);
+  const seen = new Set();
+  lists.forEach((list) => {
+    list.forEach((m) => {
+      if (!m) return;
+      const mid = String(m.id || '').trim();
+      if (!mid || seen.has(mid)) return;
+      if (!ids.some((id) => window.maintIdsMatch_(id, mid))) return;
+      seen.add(mid);
+      if (m === machine) return;
+      fn(m);
+    });
+  });
+};
+
+/** 同じ機械カテゴリ（機種・車種）に属する一覧を返す（症状・整備内容の共通化用） */
 window.getMachineCategoryPeers_ = (machine) => {
   if (!machine) return [];
-  if (machine.isTool || machine.isVehicle) return [machine];
+  const kind = window.maintAssetKindOf_(machine);
+  if (kind === 'tool') {
+    const list = (typeof pdlTools !== 'undefined' && Array.isArray(pdlTools)) ? pdlTools : [];
+    const hit = list.find((t) => t && window.maintIdsMatch_(t.id || ('tool_' + t.name), machine.id));
+    return hit ? [hit] : [machine];
+  }
+  if (kind === 'vehicle') {
+    const list = Array.isArray(window.pdlMobileVehicles) ? window.pdlMobileVehicles : [];
+    const self = list.find((v) => v && window.maintIdsMatch_(v.id, machine.id)) || machine;
+    const type = String(self.vehicleType || self.type || machine.vehicleType || machine.type || '').trim();
+    if (!type) return [self];
+    const peers = list.filter((v) => v && String(v.vehicleType || v.type || '').trim() === type);
+    return peers.length ? peers : [self];
+  }
   const type = String(machine.type || '').trim();
   const id = String(machine.id || '').trim();
   const out = [];
@@ -20409,11 +20494,26 @@ window.getMachineSymptomContentStoreKeys_ = (machine) => {
     const s = String(k || '').trim();
     if (s && keys.indexOf(s) < 0) keys.push(s);
   };
-  const type = (!machine || machine.isTool || machine.isVehicle) ? '' : String(machine.type || '').trim();
-  if (type) addKey('cat:' + type);
+  const kind = window.maintAssetKindOf_ ? window.maintAssetKindOf_(machine) : 'machine';
+  if (kind === 'vehicle') {
+    const vt = String((machine && (machine.vehicleType || machine.type)) || '').trim();
+    if (vt) addKey('vehcat:' + vt);
+  } else if (kind !== 'tool') {
+    const type = String((machine && machine.type) || '').trim();
+    if (type) addKey('cat:' + type);
+  }
   const peers = window.getMachineCategoryPeers_(machine);
-  peers.forEach((m) => addKey(m && m.id));
-  addKey(machine && machine.id);
+  const addId = (id) => {
+    const s = String(id || '').trim();
+    if (!s) return;
+    addKey(s);
+    if (kind === 'vehicle') {
+      if (s.indexOf('veh:') === 0) addKey(s.slice(4));
+      else addKey('veh:' + s);
+    }
+  };
+  peers.forEach((m) => addId(m && m.id));
+  addId(machine && machine.id);
   return keys;
 };
 
@@ -20421,12 +20521,17 @@ window.getMachineSymptomContentStoreKeys_ = (machine) => {
 window.collectMachineSymptomContentLinks_ = (machine) => {
   const peers = window.getMachineCategoryPeers_(machine);
   const peerIdSet = new Set();
-  peers.forEach((m) => {
-    const mid = String(m && m.id || '').trim();
-    if (mid) peerIdSet.add(mid);
-  });
-  const selfId = String(machine && machine.id || '').trim();
-  if (selfId) peerIdSet.add(selfId);
+  const isVeh = window.maintAssetKindOf_ && window.maintAssetKindOf_(machine) === 'vehicle';
+  const addPeerId = (id) => {
+    const s = String(id || '').trim();
+    if (!s) return;
+    peerIdSet.add(s);
+    if (!isVeh) return;
+    if (s.indexOf('veh:') === 0) peerIdSet.add(s.slice(4));
+    else peerIdSet.add('veh:' + s);
+  };
+  peers.forEach((m) => addPeerId(m && m.id));
+  addPeerId(machine && machine.id);
   const hasFilter = peerIdSet.size > 0;
   const storeKeys = window.getMachineSymptomContentStoreKeys_(machine);
   const out = {};
@@ -20816,11 +20921,7 @@ window.getSelectedMaintenanceMachine_ = () => {
 window.requireEditableMaintenanceMachine_ = () => {
   const machine = window.getSelectedMaintenanceMachine_();
   if (!machine || !machine.id) {
-    if (typeof customAlert === 'function') customAlert('先に対象の機械を選んでください。');
-    return null;
-  }
-  if (machine.isVehicle) {
-    if (typeof customAlert === 'function') customAlert('車両には整備候補を登録できません。農機を選んでください。');
+    if (typeof customAlert === 'function') customAlert('先に整備対象を選んでください。');
     return null;
   }
   return machine;
@@ -20843,17 +20944,8 @@ window.appendMachineMaintOptionLocal_ = (machine, kind, name, opts) => {
     if (!list.includes(name)) list.push(name);
     m[key] = window.joinMachineMaintList_(list);
   };
-  applyTo(machine);
-  const peers = (typeof window.getMachineCategoryPeers_ === 'function')
-    ? window.getMachineCategoryPeers_(machine)
-    : [];
-  const peerIds = new Set(peers.map(p => String(p && p.id || '').trim()).filter(Boolean));
-  if (machine.id) peerIds.add(String(machine.id));
-  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) {
-    pdlMachines.forEach((m) => {
-      if (m && m.id && peerIds.has(String(m.id))) applyTo(m);
-    });
-  }
+  if (typeof window.eachMaintFamilyAsset_ === 'function') window.eachMaintFamilyAsset_(machine, applyTo);
+  else applyTo(machine);
   try {
     if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
   } catch (e) { }
@@ -20871,17 +20963,8 @@ window.renameMachineMaintOptionLocal_ = (machine, kind, oldName, newName, opts) 
     const list = window.splitMachineMaintList_(m[key]).map(v => (v === oldName ? newName : v));
     m[key] = window.joinMachineMaintList_(list);
   };
-  applyTo(machine);
-  const peers = (typeof window.getMachineCategoryPeers_ === 'function')
-    ? window.getMachineCategoryPeers_(machine)
-    : [];
-  const peerIds = new Set(peers.map(p => String(p && p.id || '').trim()).filter(Boolean));
-  if (machine.id) peerIds.add(String(machine.id));
-  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) {
-    pdlMachines.forEach((m) => {
-      if (m && m.id && peerIds.has(String(m.id))) applyTo(m);
-    });
-  }
+  if (typeof window.eachMaintFamilyAsset_ === 'function') window.eachMaintFamilyAsset_(machine, applyTo);
+  else applyTo(machine);
   if (key === 'maintenanceContents') {
     window.renameMachineContentPartsKey_(machine, oldName, newName);
     if (typeof window.renameMachineSymptomContent_ === 'function') {
@@ -20906,17 +20989,8 @@ window.removeMachineMaintOptionLocal_ = (machine, kind, name, opts) => {
       window.splitMachineMaintList_(m[key]).filter(v => v !== name)
     );
   };
-  applyTo(machine);
-  const peers = (typeof window.getMachineCategoryPeers_ === 'function')
-    ? window.getMachineCategoryPeers_(machine)
-    : [];
-  const peerIds = new Set(peers.map(p => String(p && p.id || '').trim()).filter(Boolean));
-  if (machine.id) peerIds.add(String(machine.id));
-  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) {
-    pdlMachines.forEach((m) => {
-      if (m && m.id && peerIds.has(String(m.id))) applyTo(m);
-    });
-  }
+  if (typeof window.eachMaintFamilyAsset_ === 'function') window.eachMaintFamilyAsset_(machine, applyTo);
+  else applyTo(machine);
   if (key === 'maintenanceContents') {
     window.removeMachineContentPartsKey_(machine, name);
     if (typeof window.forgetMachineSymptomContent_ === 'function') {
@@ -20953,7 +21027,7 @@ window.updatePartsList = () => {
     });
   };
   fill('m_symptom', 'm_symptom_chips', 'symptoms', 'orange', {
-    emptyMessage: machine ? '候補がありません。＋追加でこの機械に登録できます' : '先に対象機械を選んでください'
+    emptyMessage: machine ? '候補がありません。＋追加でこの対象に登録できます' : '先に整備対象を選んでください'
   });
   const selectedSymptom = String(document.getElementById('m_symptom')?.value || '').trim();
   const contentList = (machine && selectedSymptom && window.getMachineContentsForSymptom_)
@@ -20968,14 +21042,14 @@ window.updatePartsList = () => {
     emptyLabel: '未選択',
     multiple: true,
     emptyMessage: !machine
-      ? '先に対象機械を選んでください'
+      ? '先に整備対象を選んでください'
       : (!selectedSymptom
         ? '先に症状を選ぶと、その症状の整備内容が出ます'
         : 'この症状の整備内容がありません。＋追加で登録できます')
   });
   const contentForParts = keepContent;
   const partsHint = !machine
-    ? '先に対象機械を選んでください'
+    ? '先に整備対象を選んでください'
     : (!selectedSymptom
       ? '先に症状を選んでください'
       : (!contentForParts
@@ -31302,8 +31376,8 @@ window.ensureMachineItemEditorModal = () => {
                 </div>
               </div>
               <div id="mie_maint_options_section" style="display:none; background:#FFF3E0; border:1px solid #FFCC80; border-radius:10px; padding:10px; margin-bottom:12px;">
-                <div style="font-size:13px; font-weight:bold; color:#E65100; margin-bottom:4px;">🔧 この機械の整備候補</div>
-                <div style="font-size:11px; color:#BF360C; line-height:1.4; margin-bottom:8px;">症状・整備内容は機械ごと。交換部品は整備内容ごとに登録し、記録時は選んだ整備内容で絞り込みます。</div>
+                <div style="font-size:13px; font-weight:bold; color:#E65100; margin-bottom:4px;">🔧 この対象の整備候補</div>
+                <div style="font-size:11px; color:#BF360C; line-height:1.4; margin-bottom:8px;">症状・整備内容は農機なら機種、車両なら車種で共通です。道具はその1点だけです。交換部品は整備内容ごとに登録し、記録時は選んだ整備内容で絞り込みます。</div>
                 <div style="margin-bottom:8px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                     <span style="font-size:12px; font-weight:bold; color:#E65100;">症状</span>
@@ -32258,10 +32332,6 @@ window.refreshMachineItemEditorMaintLists_ = () => {
 
 window.addMachineItemEditorMaintOption_ = async (kind) => {
   const st = window._machineItemEditorState || {};
-  if (st.kind === 'vehicle') {
-    if (typeof customAlert === 'function') customAlert('車両には整備候補を登録できません。');
-    return;
-  }
   const labels = {
     symptoms: '症状',
     maintenanceContents: '整備内容',
@@ -32289,10 +32359,11 @@ window.addMachineItemEditorMaintOption_ = async (kind) => {
       }
     }
   }
+  const noun = st.kind === 'vehicle' ? '車両' : '機械';
   const nameRaw = await customPrompt(
     kind === 'parts'
       ? `「${contentName}」に追加する「${label}」:`
-      : `この機械に追加する「${label}」:`
+      : `この${noun}に追加する「${label}」:`
   );
   if (!nameRaw || !String(nameRaw).trim()) return;
   const name = String(nameRaw).trim();
@@ -32310,7 +32381,7 @@ window.addMachineItemEditorMaintOption_ = async (kind) => {
       return;
     }
     if (typeof window.appendMachinePartForContent_ === 'function') {
-      const tmp = { parts: st.parts || '', id: st.itemId || '' };
+      const tmp = { parts: st.parts || '', id: st.kind === 'vehicle' ? '' : (st.itemId || '') };
       window.appendMachinePartForContent_(tmp, contentName, name);
       st.parts = tmp.parts;
     }
@@ -32328,12 +32399,19 @@ window.addMachineItemEditorMaintOption_ = async (kind) => {
   // 編集中でIDがある場合はすぐサーバーへも反映
   if (st.mode === 'edit' && st.itemId) {
     try {
+      const assetKind = st.kind === 'vehicle' ? 'vehicle' : 'machine';
+      const asset = { id: st.itemId, isVehicle: assetKind === 'vehicle', isTool: false };
       if (kind === 'symptoms') {
-        await callGAS('addMachineSymptom', { machineId: st.itemId, newSymptom: name });
+        await callGAS('addMachineSymptom', { machineId: st.itemId, newSymptom: name, assetKind: assetKind });
       } else if (kind === 'parts') {
-        await callGAS('addMachinePart', { machineId: st.itemId, newPart: name, contentName: contentName });
+        await callGAS('addMachinePart', { machineId: st.itemId, newPart: name, contentName: contentName, assetKind: assetKind });
       } else {
-        await callGAS('addMachineMaintenanceContent', { machineId: st.itemId, newContent: name });
+        await callGAS('addMachineMaintenanceContent', { machineId: st.itemId, newContent: name, assetKind: assetKind });
+      }
+      if (assetKind === 'vehicle' && kind !== 'parts' && typeof window.appendMachineMaintOptionLocal_ === 'function') {
+        window.appendMachineMaintOptionLocal_(asset, kind, name);
+      } else if (assetKind === 'vehicle' && kind === 'parts' && typeof window.syncMachinePartsFieldLocal_ === 'function') {
+        window.syncMachinePartsFieldLocal_(asset, st.parts || '');
       }
       if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) {
         const m = pdlMachines.find(x => String(x.id) === String(st.itemId));
@@ -32355,7 +32433,7 @@ window.removeMachineItemEditorMaintOption_ = async (kind, name, contentName) => 
     if (typeof window.removeMachinePartForContent_ === 'function') {
       const tmp = {
         parts: st.parts || '',
-        id: st.itemId || '',
+        id: st.kind === 'vehicle' ? '' : (st.itemId || ''),
         maintenanceContents: st.maintenanceContents || ''
       };
       window.removeMachinePartForContent_(tmp, contentName || '', name);
@@ -32366,7 +32444,7 @@ window.removeMachineItemEditorMaintOption_ = async (kind, name, contentName) => 
     const next = window.splitMachineMaintList_(st[key] || '').filter(v => v !== name);
     st[key] = window.joinMachineMaintList_(next);
     if (key === 'maintenanceContents' && typeof window.removeMachineContentPartsKey_ === 'function') {
-      const tmp = { parts: st.parts || '', id: st.itemId || '' };
+      const tmp = { parts: st.parts || '', id: st.kind === 'vehicle' ? '' : (st.itemId || '') };
       window.removeMachineContentPartsKey_(tmp, name);
       st.parts = tmp.parts;
     }
@@ -32374,15 +32452,32 @@ window.removeMachineItemEditorMaintOption_ = async (kind, name, contentName) => 
   window.refreshMachineItemEditorMaintLists_();
   if (st.mode === 'edit' && st.itemId) {
     try {
+      const assetKind = st.kind === 'vehicle' ? 'vehicle' : 'machine';
+      const asset = {
+        id: st.itemId,
+        isVehicle: assetKind === 'vehicle',
+        isTool: false,
+        parts: st.parts || '',
+        maintenanceContents: st.maintenanceContents || ''
+      };
       if (kind === 'symptoms') {
-        await callGAS('addMachineSymptom', { machineId: st.itemId, deleteSymptom: name });
+        await callGAS('addMachineSymptom', { machineId: st.itemId, deleteSymptom: name, assetKind: assetKind });
       } else if (kind === 'parts') {
         await callGAS('addMachinePart', {
           machineId: st.itemId,
-          fullParts: st.parts || ''
+          fullParts: st.parts || '',
+          assetKind: assetKind
         });
       } else {
-        await callGAS('addMachineMaintenanceContent', { machineId: st.itemId, deleteContent: name });
+        await callGAS('addMachineMaintenanceContent', { machineId: st.itemId, deleteContent: name, assetKind: assetKind });
+      }
+      if (assetKind === 'vehicle' && kind !== 'parts' && typeof window.removeMachineMaintOptionLocal_ === 'function') {
+        window.removeMachineMaintOptionLocal_(asset, kind, name);
+        if (kind === 'maintenanceContents' && typeof window.syncMachinePartsFieldLocal_ === 'function') {
+          window.syncMachinePartsFieldLocal_(asset, st.parts || '');
+        }
+      } else if (assetKind === 'vehicle' && kind === 'parts' && typeof window.syncMachinePartsFieldLocal_ === 'function') {
+        window.syncMachinePartsFieldLocal_(asset, st.parts || '');
       }
       if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) {
         const m = pdlMachines.find(x => String(x.id) === String(st.itemId));
@@ -32406,7 +32501,7 @@ window.syncMachineEditorMaintSectionUi_ = () => {
   const st = window._machineItemEditorState || {};
   const sec = document.getElementById('mie_maint_options_section');
   if (!sec) return;
-  const show = st.kind !== 'vehicle' && (st.mode === 'edit' || !!st.itemId);
+  const show = st.mode === 'edit' || !!st.itemId;
   sec.style.display = show ? 'block' : 'none';
   if (show) window.refreshMachineItemEditorMaintLists_();
 };
@@ -39384,15 +39479,25 @@ async function submitRecord() {
         const inputSymptom = document.getElementById('m_symptom')?.value?.trim() || "";
         data.maintenanceSymptom = inputSymptom;
 
-        if (toolObj && !toolObj.isVehicle && !toolObj.isTool && inputSymptom) {
+        if (toolObj && inputSymptom) {
           const symptoms = inputSymptom.split(/[,、]/).map(s => s.trim()).filter(Boolean);
-          const currentSymp = toolObj.symptoms ? toolObj.symptoms.split(/[,、]/).map(s => s.trim()) : [];
+          const known = (typeof window.getMachineMaintenanceOptions_ === 'function')
+            ? (window.getMachineMaintenanceOptions_(toolObj, 'symptoms', '') || [])
+            : (toolObj.symptoms ? String(toolObj.symptoms).split(/[,、]/).map(s => s.trim()).filter(Boolean) : []);
           symptoms.forEach(sym => {
-            if (!currentSymp.includes(sym)) {
-              toolObj.symptoms = toolObj.symptoms ? toolObj.symptoms + "," + sym : sym;
-              currentSymp.push(sym);
-              sideEffects.push({ action: 'addMachineSymptom', params: { machineId: tId, newSymptom: sym } });
+            if (known.indexOf(sym) >= 0) return;
+            known.push(sym);
+            if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
+              window.appendMachineMaintOptionLocal_(toolObj, 'symptoms', sym);
             }
+            sideEffects.push({
+              action: 'addMachineSymptom',
+              params: {
+                machineId: tId,
+                newSymptom: sym,
+                assetKind: (typeof window.maintAssetKindOf_ === 'function') ? window.maintAssetKindOf_(toolObj) : 'machine'
+              }
+            });
           });
         }
 
@@ -49353,15 +49458,7 @@ window.resolveBulkWorkMemoMaintMachine_ = (targetOrId) => {
 window.getBulkWorkMemoMaintFocusMachine_ = (draft) => {
   const id = window.getBulkWorkMemoMaintFocusId_(draft);
   if (!id) return window.getBulkWorkMemoMaintenanceMachine_(draft);
-  const machine = window.resolveBulkWorkMemoMaintMachine_(id);
-  if (machine && (machine.isTool || machine.isVehicle || machine.kind === 'tool' || machine.kind === 'vehicle')) {
-    return null;
-  }
-  const focusTarget = ((typeof window.getBulkWorkMemoMaintTargetsSelected_ === 'function')
-    ? window.getBulkWorkMemoMaintTargetsSelected_(draft)
-    : []).find(t => String(t.id) === id);
-  if (focusTarget && (focusTarget.kind === 'tool' || focusTarget.kind === 'vehicle')) return null;
-  return machine;
+  return window.resolveBulkWorkMemoMaintMachine_(id);
 };
 
 window.getBulkWorkMemoMaintenanceSymptomOptions_ = (draft) => {
@@ -49531,7 +49628,7 @@ window.buildBulkWorkMemoMaintenanceFieldChipsHtml_ = (uid, field, label, options
           ? '候補がありません。「＋追加」でこの整備内容に部品を登録できます。'
           : (field === 'maintenanceContent'
             ? 'この症状の整備内容がありません。「＋追加」で登録できます。'
-            : '候補がありません。「＋追加」でこの機械に登録できます。')));
+            : '候補がありません。「＋追加」でこの対象に登録できます。')));
   const labelExtra = (field === 'maintenanceParts' && opts && opts.contentHint)
     ? `<span style="font-weight:normal; opacity:0.85;">（${esc(opts.contentHint)}）</span>`
     : '';
@@ -49632,7 +49729,7 @@ window.buildBulkWorkMemoMaintenanceTargetHtml_ = (d, uid) => {
   const focusMachine = (typeof window.getBulkWorkMemoMaintFocusMachine_ === 'function')
     ? window.getBulkWorkMemoMaintFocusMachine_(d)
     : null;
-  const canAddMaint = !!(focusMachine && !focusMachine.isTool && !focusMachine.isVehicle);
+  const canAddMaint = !!focusMachine;
   const focusDetail = (typeof window.getBulkWorkMemoMaintDetail_ === 'function' && focusTarget)
     ? window.getBulkWorkMemoMaintDetail_(d, focusTarget.id)
     : {
@@ -49642,7 +49739,7 @@ window.buildBulkWorkMemoMaintenanceTargetHtml_ = (d, uid) => {
     };
   const focusTabs = selected.length
     ? `<div style="margin-bottom:8px;">
-        <div style="font-size:10px; font-weight:bold; color:#E65100; margin-bottom:6px;">① 整備内容を入力する機械（1台ずつ）</div>
+        <div style="font-size:10px; font-weight:bold; color:#E65100; margin-bottom:6px;">① 整備内容を入力する対象（1台ずつ）</div>
         <div style="display:flex; flex-wrap:wrap; gap:6px;">${selected.map(t => {
       const on = String(t.id) === String(focusId);
       const safeId = String(t.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -49657,7 +49754,7 @@ window.buildBulkWorkMemoMaintenanceTargetHtml_ = (d, uid) => {
     : '';
   const focusHint = (!selected.length || canAddMaint)
     ? ''
-    : `<div style="font-size:11px; color:#666; background:#fff; border:1px solid #FFE0B2; border-radius:8px; padding:8px; line-height:1.4; margin-bottom:4px;">車両・道具は症状・整備内容・部品の候補登録対象外です。農機を選んでください。</div>`;
+    : `<div style="font-size:11px; color:#666; background:#fff; border:1px solid #FFE0B2; border-radius:8px; padding:8px; line-height:1.4; margin-bottom:4px;">この対象の情報を読み込めませんでした。一度選び直してください。</div>`;
   const detailsHtml = selected.length
     ? (canAddMaint
       ? `${focusTabs}${focusHint}
@@ -49665,7 +49762,7 @@ window.buildBulkWorkMemoMaintenanceTargetHtml_ = (d, uid) => {
     ${window.buildBulkWorkMemoMaintenanceFieldChipsHtml_(uid, 'maintenanceContent', '整備内容', window.getBulkWorkMemoMaintenanceContentOptions_(d), focusDetail.content, 'green', { canAdd: !!String(focusDetail.symptom || '').trim(), needSymptom: !String(focusDetail.symptom || '').trim() })}
     ${window.buildBulkWorkMemoMaintenanceFieldChipsHtml_(uid, 'maintenanceParts', '交換部品名', window.getBulkWorkMemoMaintenancePartsOptions_(d), focusDetail.parts, 'blue', { canAdd: !!String(focusDetail.content || '').trim(), contentHint: String(focusDetail.content || '').trim() })}`
       : `${focusTabs}${focusHint}`)
-    : `<div style="font-size:11px; color:#888; padding:4px 0;">先に整備対象を選ぶと、機械ごとに症状・整備内容・交換部品を登録できます。</div>`;
+    : `<div style="font-size:11px; color:#888; padding:4px 0;">先に整備対象を選ぶと、対象ごとに症状・整備内容・交換部品を登録できます。</div>`;
   if (collapsed) {
     const summaryRows = selected.map(t => {
       const detail = (typeof window.getBulkWorkMemoMaintDetail_ === 'function')
@@ -49810,7 +49907,7 @@ window.updateBulkWorkMemoMaintenanceCustom_ = async (uid, field, value) => {
     const machine = (typeof window.resolveBulkWorkMemoMaintMachine_ === 'function')
       ? window.resolveBulkWorkMemoMaintMachine_(focusId)
       : null;
-    if (machine && !machine.isTool && !machine.isVehicle) {
+    if (machine && machine.id) {
       const kind = field === 'maintenanceSymptom' ? 'symptoms'
         : field === 'maintenanceContent' ? 'maintenanceContents'
           : field === 'maintenanceParts' ? 'parts' : '';
@@ -49818,12 +49915,13 @@ window.updateBulkWorkMemoMaintenanceCustom_ = async (uid, field, value) => {
         const known = window.getMachineMaintenanceOptions_(machine, kind, '') || [];
         if (!known.includes(next)) {
           try {
+            const assetKind = window.maintAssetKindOf_(machine);
             if (kind === 'symptoms' && typeof callGAS === 'function') {
-              await callGAS('addMachineSymptom', { machineId: machine.id, newSymptom: next });
+              await callGAS('addMachineSymptom', { machineId: machine.id, newSymptom: next, assetKind: assetKind });
             } else if (kind === 'maintenanceContents' && typeof callGAS === 'function') {
-              await callGAS('addMachineMaintenanceContent', { machineId: machine.id, newContent: next });
+              await callGAS('addMachineMaintenanceContent', { machineId: machine.id, newContent: next, assetKind: assetKind });
             } else if (kind === 'parts' && typeof callGAS === 'function') {
-              await callGAS('addMachinePart', { machineId: machine.id, newPart: next });
+              await callGAS('addMachinePart', { machineId: machine.id, newPart: next, assetKind: assetKind });
             }
             if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
               window.appendMachineMaintOptionLocal_(machine, kind, next);
@@ -49883,7 +49981,7 @@ window.addBulkWorkMemoMaintOption_ = async (uid, kind) => {
     ? window.getBulkWorkMemoMaintFocusMachine_(row)
     : null;
   if (!machine || !machine.id) {
-    if (typeof customAlert === 'function') customAlert('先に農機を選んでください（車両・道具には候補登録できません）。');
+    if (typeof customAlert === 'function') customAlert('先に整備対象を選んでください。');
     return;
   }
   const focusId = String(machine.id);
@@ -49902,9 +50000,10 @@ window.addBulkWorkMemoMaintOption_ = async (uid, kind) => {
     return;
   }
   const promptLabel = contentList.length > 1 ? contentList.join('・') : (contentList[0] || '');
+  const noun = machine.isVehicle ? '車両' : (machine.isTool ? '道具' : '機械');
   const prompts = {
-    symptoms: 'この機械に追加する「症状」名 (例: ベルトゆるみ):',
-    maintenanceContents: 'この機械に追加する「整備内容」 (例: 定期点検・清掃):',
+    symptoms: `この${noun}に追加する「症状」名 (例: ベルトゆるみ):`,
+    maintenanceContents: `この${noun}に追加する「整備内容」 (例: 定期点検・清掃):`,
     parts: `「${promptLabel}」に追加する交換部品名:`
   };
   const detailKey = kind === 'symptoms' ? 'symptom'
@@ -49943,13 +50042,14 @@ window.addBulkWorkMemoMaintOption_ = async (uid, kind) => {
   }
   try {
     window.setWorkerActionLoadingOverlay_(true, '登録中です...');
+    const assetKind = window.maintAssetKindOf_(machine);
     if (kind === 'symptoms') {
-      await callGAS('addMachineSymptom', { machineId: machine.id, newSymptom: name });
+      await callGAS('addMachineSymptom', { machineId: machine.id, newSymptom: name, assetKind: assetKind });
     } else if (kind === 'maintenanceContents') {
-      await callGAS('addMachineMaintenanceContent', { machineId: machine.id, newContent: name });
+      await callGAS('addMachineMaintenanceContent', { machineId: machine.id, newContent: name, assetKind: assetKind });
     } else if (kind === 'parts') {
       for (const cName of contentList) {
-        await callGAS('addMachinePart', { machineId: machine.id, newPart: name, contentName: cName });
+        await callGAS('addMachinePart', { machineId: machine.id, newPart: name, contentName: cName, assetKind: assetKind });
       }
     }
     if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
@@ -49990,8 +50090,8 @@ window.manageBulkWorkMemoMaintOption_ = (uid, kind) => {
   const machine = (typeof window.getBulkWorkMemoMaintFocusMachine_ === 'function')
     ? window.getBulkWorkMemoMaintFocusMachine_(row)
     : null;
-  if (!machine || !machine.id || machine.isTool || machine.isVehicle) {
-    if (typeof customAlert === 'function') customAlert('先に農機を選んでください（車両・道具には候補登録できません）。');
+  if (!machine || !machine.id) {
+    if (typeof customAlert === 'function') customAlert('先に整備対象を選んでください。');
     return;
   }
   if (typeof window.showMaintenanceMasterManageModal !== 'function') {
@@ -50010,9 +50110,12 @@ window.manageBulkWorkMemoMaintOption_ = (uid, kind) => {
     return;
   }
   const promptLabel = contentList.length > 1 ? contentList.join('・') : (contentList[0] || '');
-  const scopeTitle = String(machine.type || '').trim()
-    ? `${String(machine.type).trim()} 共通`
-    : (machine.name || 'この機械');
+  const typeLabel = String(machine.vehicleType || machine.type || '').trim();
+  const scopeTitle = machine.isTool
+    ? (machine.name || 'この道具')
+    : (typeLabel
+      ? `${typeLabel} 共通`
+      : (machine.name || (machine.isVehicle ? 'この車両' : 'この機械')));
   const titles = {
     symptoms: `症状（${scopeTitle}）`,
     maintenanceContents: `整備内容（${scopeTitle}）`,
@@ -50218,7 +50321,7 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
   const selected = (typeof window.getBulkWorkMemoMaintTargetsSelected_ === 'function')
     ? window.getBulkWorkMemoMaintTargetsSelected_(d)
     : [];
-  const machines = selected.filter(t => (t.kind || 'machine') === 'machine').map(t => {
+  const machines = selected.map(t => {
     const machine = (typeof window.resolveBulkWorkMemoMaintMachine_ === 'function')
       ? window.resolveBulkWorkMemoMaintMachine_(t.id)
       : ((typeof window.findMaintenanceTargetById_ === 'function')
@@ -50226,8 +50329,12 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
         : ((typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
           ? pdlMachines.find(m => m && String(m.id) === String(t.id)) || null
           : null));
-    if (!machine || machine.isTool || machine.isVehicle) return null;
-    return { id: String(t.id), machine };
+    if (!machine || !machine.id) return null;
+    return {
+      id: String(t.id),
+      machine: machine,
+      assetKind: (typeof window.maintAssetKindOf_ === 'function') ? window.maintAssetKindOf_(machine) : (t.kind || 'machine')
+    };
   }).filter(Boolean);
 
   const resolveKnown = (machine, field, contentName) => {
@@ -50242,7 +50349,7 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
     return [];
   };
 
-  machines.forEach(({ id, machine }) => {
+  machines.forEach(({ id, machine, assetKind }) => {
     const detail = (typeof window.getBulkWorkMemoMaintDetail_ === 'function')
       ? window.getBulkWorkMemoMaintDetail_(d, id)
       : {
@@ -50258,7 +50365,7 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
         const known = resolveKnown(machine, 'symptoms');
         if (!(known || []).includes(symptom)) {
           q.symptoms.add(key);
-          fx.push({ action: 'addMachineSymptom', params: { machineId: id, newSymptom: symptom } });
+          fx.push({ action: 'addMachineSymptom', params: { machineId: id, newSymptom: symptom, assetKind: assetKind } });
           if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
             window.appendMachineMaintOptionLocal_(machine, 'symptoms', symptom);
           }
@@ -50275,7 +50382,7 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
           q.contents.add(key);
           fx.push({
             action: 'addMachineMaintenanceContent',
-            params: { machineId: id, newContent: content }
+            params: { machineId: id, newContent: content, assetKind: assetKind }
           });
           if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
             window.appendMachineMaintOptionLocal_(machine, 'maintenanceContents', content);
@@ -50294,7 +50401,7 @@ window.buildBulkWorkMemoMaintenanceMasterSideEffects_ = (d, queued) => {
           q.parts.add(key);
           fx.push({
             action: 'addMachinePart',
-            params: { machineId: id, newPart: parts, contentName: contentName }
+            params: { machineId: id, newPart: parts, contentName: contentName, assetKind: assetKind }
           });
           if (typeof window.appendMachineMaintOptionLocal_ === 'function') {
             window.appendMachineMaintOptionLocal_(machine, 'parts', parts, { content: contentName });
@@ -50318,18 +50425,7 @@ window.buildMachineMaintenanceHistorySideEffectsFromWorkData_ = (data, queued) =
       return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
     })();
 
-  const isMachineTarget = (t) => {
-    if (!t || !t.id) return false;
-    const kind = String(t.kind || data.maintenanceTargetKind || 'machine').trim();
-    if (kind === 'vehicle' || kind === 'tool') return false;
-    const obj = (typeof window.findMaintenanceTargetById_ === 'function')
-      ? window.findMaintenanceTargetById_(t.id)
-      : ((typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
-        ? pdlMachines.find(m => m && String(m.id) === String(t.id))
-        : null);
-    if (obj && (obj.isVehicle || obj.isTool)) return false;
-    return true;
-  };
+  const isMachineTarget = (t) => !!(t && String(t.id || '').trim());
 
   const entries = [];
   const targets = Array.isArray(data.maintenanceTargets) ? data.maintenanceTargets : [];
@@ -50554,9 +50650,27 @@ window.isWorkerMaintHistoryCacheFresh_ = () => {
 };
 
 window.getWorkerMaintMachines_ = () => {
-  return (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
-    ? pdlMachines.filter(m => m && m.id && !m.isTool && !m.isVehicle)
+  const machines = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
+    ? pdlMachines.filter(m => m && m.id && !m.isTool && !m.isVehicle).map(m => Object.assign({}, m, { isVehicle: false, isTool: false }))
     : [];
+  const vehicles = (Array.isArray(window.pdlMobileVehicles) ? window.pdlMobileVehicles : []).filter(v => v && v.id).map(v => {
+    const oid = (typeof window.getMobileVehicleOptionId_ === 'function')
+      ? window.getMobileVehicleOptionId_(v)
+      : ('veh:' + v.id);
+    return Object.assign({}, v, {
+      id: oid,
+      isVehicle: true,
+      isTool: false,
+      name: v.aliasName || v.plateNumber || v.name || v.id
+    });
+  });
+  const tools = (typeof pdlTools !== 'undefined' && Array.isArray(pdlTools) ? pdlTools : []).filter(t => t && (t.id || t.name)).map(t => Object.assign({}, t, {
+    id: t.id || ('tool_' + t.name),
+    isTool: true,
+    isVehicle: false,
+    name: t.name || t.id
+  }));
+  return machines.concat(vehicles, tools);
 };
 
 window.labelWorkerMaintMachine_ = (m) => {
@@ -50568,9 +50682,13 @@ window.labelWorkerMaintMachine_ = (m) => {
 };
 
 window.hubOfWorkerMaintMachine_ = (m) => {
-  // 置き場所（現在地看板）ではなく、農機マスタの「拠点名」でグルーピング
+  // 置き場所（現在地看板）ではなく、マスタの「拠点名」でグルーピング
   const loc = String((m && m.location) || '').trim();
-  return loc || '拠点未設定';
+  if (loc) return loc;
+  if (m && (m.isVehicle || m.isTool)) {
+    return String(m.signName || m.currentLocName || '').trim() || '拠点未設定';
+  }
+  return '拠点未設定';
 };
 
 /** 整備履歴を軽量APIで取得（キャッシュあり）。force で再取得 */
@@ -50625,6 +50743,9 @@ window.renderWorkerMachineMaintHistoryList_ = (merged) => {
     const recs = byMachine.get(String(m.id)) || [];
     recs.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     return { m, count: recs.length, latest: recs[0] || null, hub: window.hubOfWorkerMaintMachine_(m) };
+  }).filter((row) => {
+    if (row.m && (row.m.isVehicle || row.m.isTool)) return row.count > 0;
+    return true;
   });
 
   // 拠点順 → 履歴件数多い順 → 名前
@@ -50697,12 +50818,12 @@ window.renderWorkerMachineMaintHistoryList_ = (merged) => {
         <div style="font-weight:bold; color:#BF360C; font-size:13px;">📍 ${esc(hub)}</div>
         <div style="font-size:11px; color:#888;">${items.length}台 / 履歴 ${hubCount}件</div>
       </div>
-      ${cards || '<div style="color:#999; font-size:12px; padding:4px 8px;">農機なし</div>'}
+      ${cards || '<div style="color:#999; font-size:12px; padding:4px 8px;">対象なし</div>'}
     </div>`;
   }).join('');
 
   const listHtml = rows.length === 0
-    ? '<p style="color:#666; text-align:center; padding:16px;">登録されている農機がありません。</p>'
+    ? '<p style="color:#666; text-align:center; padding:16px;">登録されている整備対象がありません。</p>'
     : sections;
 
   modalBody.innerHTML = `
@@ -50710,7 +50831,7 @@ window.renderWorkerMachineMaintHistoryList_ = (merged) => {
       <h3 style="margin:0; color:#E65100; font-size:17px;">🔧 整備履歴（拠点別）</h3>
       <span onclick="closeWorkerMachineMaintHistoryModal_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
     </div>
-    <p style="font-size:12px; color:#666; margin:0 0 12px; line-height:1.45;">農機マスタの拠点名ごとに表示しています。${isAdmin ? '管理者は「✏️ 設定」からマスタを編集できます。' : '写真タップで拡大できます。'}</p>
+    <p style="font-size:12px; color:#666; margin:0 0 12px; line-height:1.45;">拠点ごとに表示しています。車両と道具は、整備履歴があるものだけ出します。${isAdmin ? '管理者は「✏️ 設定」からマスタを編集できます。' : '写真タップで拡大できます。'}</p>
     <div style="max-height:62vh; overflow-y:auto; -webkit-overflow-scrolling:touch;">${listHtml}</div>
     <div style="display:flex; gap:8px; margin-top:12px;">
       <button type="button" onclick="openWorkerMachineMaintHistoryModal_({force:true})"
@@ -50730,6 +50851,9 @@ window.openWorkerMachineMaintHistoryModal_ = async (opts) => {
   }
   const force = !!(opts && opts.force);
   modal.style.display = 'flex';
+  try {
+    if (typeof window.ensureMobileVehiclesLoaded_ === 'function') await window.ensureMobileVehiclesLoaded_();
+  } catch (e) { }
 
   // キャッシュがあれば即表示して待ちをなくす
   const hasCache = Array.isArray(window._workerMachineMaintenanceRecords)
@@ -50815,6 +50939,15 @@ window.backfillMissingMachineMaintenanceRecords_ = async (serverRecords, candida
 window.openWorkerMaintMachineEdit_ = (machineId) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
     if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const id = String(machineId || '');
+  if (id.indexOf('veh:') === 0 && typeof window.openMachinePhotoEditorById === 'function') {
+    window.openMachinePhotoEditorById(id, 'vehicle');
+    return;
+  }
+  if ((id.indexOf('TL-') === 0 || id.indexOf('tool_') === 0) && typeof window.openEditToolModal === 'function') {
+    window.openEditToolModal(id, '');
     return;
   }
   if (typeof window.openEditMachineModal !== 'function') {

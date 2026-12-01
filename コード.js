@@ -1890,7 +1890,10 @@ function getInitData(opts) {
           url: String(td[i][5] || "").trim(),           // F列: 写真
           status: String(td[i][6] || "").trim(),        // G列: 稼働状況
           signName: String(td[i][7] || "").trim(),      // H列: 場所看板名
-          signId: String(td[i][8] || "").trim()         // I列: 場所看板id
+          signId: String(td[i][8] || "").trim(),        // I列: 場所看板id
+          symptoms: String(td[i][9] || "").trim(),      // J列: 症状名
+          parts: String(td[i][10] || "").trim(),        // K列: 部品名
+          maintenanceContents: String(td[i][11] || "").trim() // L列: 整備内容候補
         });
       }
     }
@@ -12489,7 +12492,142 @@ function applyMachinePartsMutation_(raw, params, maintContentsRaw) {
   return serializeMachinePartsMap_(map);
 }
 
+function maintAssetKind_(params) {
+  params = params || {};
+  const explicit = String(params.assetKind || '').trim();
+  if (explicit === 'vehicle' || explicit === 'tool' || explicit === 'machine') return explicit;
+  const id = String(params.machineId || params.vehicleId || params.toolId || '').trim();
+  if (id.indexOf('veh:') === 0) return 'vehicle';
+  if (id.indexOf('tool_') === 0 || id.indexOf('TL-') === 0) return 'tool';
+  return 'machine';
+}
+
+function stripVehicleMaintId_(id) {
+  const s = String(id || '').trim();
+  return s.indexOf('veh:') === 0 ? s.slice(4) : s;
+}
+
+function splitMaintCsv_(raw) {
+  const seen = {};
+  const out = [];
+  String(raw || '').split(/[,、]/).forEach(function (s) {
+    const v = String(s || '').trim();
+    if (!v || seen[v]) return;
+    seen[v] = true;
+    out.push(v);
+  });
+  return out;
+}
+
+function applySymptomOrContentMutation_(current, params, mode) {
+  params = params || {};
+  if (mode === 'symptom' && params.fullSymptoms != null) {
+    return { value: String(params.fullSymptoms || ''), changed: true };
+  }
+  if (mode === 'content' && params.fullContents != null) {
+    return { value: String(params.fullContents || ''), changed: true };
+  }
+  let items = splitMaintCsv_(current);
+  let changed = false;
+  if (mode === 'symptom') {
+    if (params.oldSymptom && params.newSymptom) {
+      const idx = items.indexOf(String(params.oldSymptom));
+      if (idx >= 0) { items[idx] = String(params.newSymptom); changed = true; }
+    } else if (params.deleteSymptom) {
+      const next = items.filter(function (s) { return s !== String(params.deleteSymptom); });
+      if (next.length !== items.length) { items = next; changed = true; }
+    } else if (params.newSymptom) {
+      const name = String(params.newSymptom).trim();
+      if (name && items.indexOf(name) < 0) { items.push(name); changed = true; }
+    }
+  } else if (params.oldContent && params.newContent) {
+    const idx = items.indexOf(String(params.oldContent));
+    if (idx >= 0) { items[idx] = String(params.newContent); changed = true; }
+  } else if (params.deleteContent) {
+    const next = items.filter(function (s) { return s !== String(params.deleteContent); });
+    if (next.length !== items.length) { items = next; changed = true; }
+  } else if (params.newContent) {
+    const name = String(params.newContent).trim();
+    if (name && items.indexOf(name) < 0) { items.push(name); changed = true; }
+  }
+  return { value: items.join(','), changed: changed };
+}
+
+const VEHICLE_MAINT_COL = { symptoms: 22, parts: 23, maintenanceContents: 24 };
+const TOOL_MAINT_COL = { symptoms: 10, parts: 11, maintenanceContents: 12 };
+
+function ensureToolMaintColumns_() {
+  const sheet = TENANT_SS.getSheetByName('道具マスタ');
+  if (!sheet) return null;
+  const headers = ['症状名', '部品名', '整備内容候補'];
+  const cur = sheet.getRange(1, TOOL_MAINT_COL.symptoms, 1, headers.length).getValues()[0];
+  let need = false;
+  for (let i = 0; i < headers.length; i++) {
+    if (String(cur[i] || '') !== headers[i]) need = true;
+  }
+  if (need) sheet.getRange(1, TOOL_MAINT_COL.symptoms, 1, headers.length).setValues([headers]);
+  return sheet;
+}
+
+function addVehicleOrToolMaintField_(kind, field, params) {
+  params = params || {};
+  const isVehicle = kind === 'vehicle';
+  const sheet = isVehicle ? ensureVehicleMasterSheet() : ensureToolMaintColumns_();
+  if (!sheet) throw new Error(isVehicle ? '車両マスタがありません' : '「道具マスタ」シートが見つかりません。');
+  const cols = isVehicle ? VEHICLE_MAINT_COL : TOOL_MAINT_COL;
+  const col = cols[field];
+  const idx = col - 1;
+  const rawId = isVehicle
+    ? stripVehicleMaintId_(params.machineId || params.vehicleId)
+    : String(params.machineId || params.toolId || '').trim();
+  const data = sheet.getDataRange().getValues();
+  let targetType = '';
+  if (isVehicle && field !== 'parts' && params.syncByType !== false) {
+    targetType = String(params.machineType || params.vehicleType || '').trim();
+    if (!targetType && rawId) {
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][0] || '') === rawId) {
+          targetType = String(data[i][10] || '').trim();
+          break;
+        }
+      }
+    }
+  }
+  let updated = 0;
+  let found = false;
+  for (let i = 1; i < data.length; i++) {
+    const rowId = String(data[i][0] || '').trim();
+    if (!rowId) continue;
+    const matchId = !!(rawId && rowId === rawId);
+    const rowType = isVehicle ? String(data[i][10] || '').trim() : '';
+    const matchType = !!(isVehicle && field !== 'parts' && targetType && rowType === targetType);
+    if (matchId) found = true;
+    if (!matchId && !matchType) continue;
+    let next = '';
+    let changed = false;
+    if (field === 'parts') {
+      const maintRaw = String(data[i][cols.maintenanceContents - 1] || '');
+      next = applyMachinePartsMutation_(data[i][idx], params, maintRaw);
+      changed = String(next) !== String(data[i][idx] == null ? '' : data[i][idx]);
+    } else {
+      const applied = applySymptomOrContentMutation_(data[i][idx], params, field === 'symptoms' ? 'symptom' : 'content');
+      next = applied.value;
+      changed = applied.changed;
+    }
+    if (changed) {
+      sheet.getRange(i + 1, col).setValue(next);
+      updated++;
+    }
+  }
+  if (rawId && !found) {
+    throw new Error(isVehicle ? '車両が見つかりません' : '指定された道具が見つかりません。');
+  }
+  return updated;
+}
+
 function addMachinePart(params) {
+  const assetKind = maintAssetKind_(params);
+  if (assetKind === 'vehicle' || assetKind === 'tool') return addVehicleOrToolMaintField_(assetKind, 'parts', params);
   const ss = TENANT_SS;
   const sheet = ss.getSheetByName('農機マスタ');
   if (!sheet) throw new Error("農機マスタシートがありません");
@@ -12517,6 +12655,8 @@ function addMachinePart(params) {
 // 農機の症状を自動追加/編集/削除する
 // ==========================================
 function addMachineSymptom(params) {
+  const assetKind = maintAssetKind_(params);
+  if (assetKind === 'vehicle' || assetKind === 'tool') return addVehicleOrToolMaintField_(assetKind, 'symptoms', params);
   const ss = TENANT_SS;
   const sheet = ss.getSheetByName('農機マスタ');
   if (!sheet) throw new Error("農機マスタシートがありません");
@@ -12575,6 +12715,8 @@ function addMachineSymptom(params) {
 // 農機の整備内容候補を追加/編集/削除する（機械カテゴリ共通）
 // ==========================================
 function addMachineMaintenanceContent(params) {
+  const assetKind = maintAssetKind_(params);
+  if (assetKind === 'vehicle' || assetKind === 'tool') return addVehicleOrToolMaintField_(assetKind, 'maintenanceContents', params);
   const sheet = ensureNoukiMasterSheet();
   const data = sheet.getDataRange().getValues();
   const col = NOUKI_COL.maintenanceContents; // Q列: 整備内容候補
@@ -22929,13 +23071,13 @@ function machine_saveFuel(p) {
 // 移動車両（軽トラ）管理
 // ==========================================
 function ensureVehicleMasterSheet() {
-  const headers = ['id', 'plateNumber', 'photo', 'mileage', 'driveType', 'registrationDate', 'status', 'lat', 'lng', 'mainCategory', 'vehicleType', 'vehicleNumber', 'model', 'fuelChecks', 'location', 'signName', 'signId', 'currentLocName', 'currentLocId', 'photo2', 'aliasName'];
+  const headers = ['id', 'plateNumber', 'photo', 'mileage', 'driveType', 'registrationDate', 'status', 'lat', 'lng', 'mainCategory', 'vehicleType', 'vehicleNumber', 'model', 'fuelChecks', 'location', 'signName', 'signId', 'currentLocName', 'currentLocId', 'photo2', 'aliasName', 'symptoms', 'parts', 'maintenanceContents'];
   const sheet = getOrCreateSheet('VehicleMaster', headers);
   const lastCol = Math.max(sheet.getLastColumn(), headers.length);
   const existing = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   if (String(existing[0] || '') !== 'id' || String(existing[7] || '') !== 'lat' || String(existing[8] || '') !== 'lng') {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-  } else if (lastCol < headers.length || String(existing[14] || '') !== 'location' || String(existing[19] || '') !== 'photo2' || String(existing[20] || '') !== 'aliasName') {
+  } else if (lastCol < headers.length || String(existing[14] || '') !== 'location' || String(existing[19] || '') !== 'photo2' || String(existing[20] || '') !== 'aliasName' || String(existing[21] || '') !== 'symptoms' || String(existing[23] || '') !== 'maintenanceContents') {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   }
   return sheet;
@@ -22975,7 +23117,10 @@ function parseVehicleRow_(row) {
     currentLocName: String(row[17] || signName || '').trim(),
     currentLocId: String(row[18] || signId || '').trim(),
     photo2: String(row[19] || '').trim(),
-    aliasName: String(row[20] || '').trim()
+    aliasName: String(row[20] || '').trim(),
+    symptoms: String(row[21] || '').trim(),
+    parts: String(row[22] || '').trim(),
+    maintenanceContents: String(row[23] || '').trim()
   };
 }
 
@@ -23006,6 +23151,9 @@ function vehicle_saveVehicle(p) {
   let existingCurLocId = '';
   let existingPhoto2 = '';
   let existingAlias = '';
+  let existingSymptoms = '';
+  let existingParts = '';
+  let existingMaintContents = '';
   for (let i = 1; i < data.length; i++) {
     if (data[i][0] === p.id) {
       rowIdx = i + 1;
@@ -23021,6 +23169,9 @@ function vehicle_saveVehicle(p) {
       existingCurLocId = (data[i][18] != null) ? String(data[i][18]) : '';
       existingPhoto2 = (data[i][19] != null) ? String(data[i][19]) : '';
       existingAlias = (data[i][20] != null) ? String(data[i][20]) : '';
+      existingSymptoms = (data[i][21] != null) ? String(data[i][21]) : '';
+      existingParts = (data[i][22] != null) ? String(data[i][22]) : '';
+      existingMaintContents = (data[i][23] != null) ? String(data[i][23]) : '';
       break;
     }
   }
@@ -23087,7 +23238,10 @@ function vehicle_saveVehicle(p) {
     (p.currentLocName != null) ? String(p.currentLocName).trim() : (existingCurLocName || signNameVal),
     (p.currentLocId != null) ? String(p.currentLocId).trim() : (existingCurLocId || signIdVal),
     photo2Str,
-    (p.aliasName != null) ? String(p.aliasName).trim() : existingAlias
+    (p.aliasName != null) ? String(p.aliasName).trim() : existingAlias,
+    (p.symptoms != null) ? String(p.symptoms) : existingSymptoms,
+    (p.parts != null) ? String(p.parts) : existingParts,
+    (p.maintenanceContents != null) ? String(p.maintenanceContents) : existingMaintContents
   ];
 
   if (rowIdx !== -1) {
