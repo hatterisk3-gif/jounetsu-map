@@ -356,7 +356,7 @@
       const PORTAL_ORG_ID = 'default';
 
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js?v=portal2', { scope: '/' }).catch(function () { });
+        navigator.serviceWorker.register('/sw.js?v=portal-share3', { scope: '/' }).catch(function () { });
       }
 
       function toggleOtherLinks() {
@@ -371,9 +371,12 @@
       }
 
       const urlParams = new URLSearchParams(window.location.search);
+      const sharedBatch = urlParams.get('shared_photo_batch');
       const sharedText = urlParams.get('text') || urlParams.get('url');
 
-      if (sharedText) {
+      if (sharedBatch) {
+        window.location.replace('worker.html?shared_photo_batch=' + encodeURIComponent(sharedBatch));
+      } else if (sharedText) {
         const role = localStorage.getItem('passionMapUserRole');
         if (role === '管理者') {
           window.location.replace('admin.html' + window.location.search);

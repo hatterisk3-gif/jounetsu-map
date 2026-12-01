@@ -106,15 +106,15 @@ self.addEventListener('fetch', function (event) {
   }
 
   if (req.method !== 'POST') return;
-  if (url.pathname !== '/worker' && url.pathname !== '/worker.html' &&
-      url.pathname !== '/schedule' && url.pathname !== '/schedule.html') {
-    return;
-  }
+  const isPortal = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/index';
+  const isWorker = url.pathname === '/worker' || url.pathname === '/worker.html';
+  const isSchedule = url.pathname === '/schedule' || url.pathname === '/schedule.html';
+  if (!isPortal && !isWorker && !isSchedule) return;
 
-  // /worker.html は旧アプリ範囲にも新しい範囲にも入る。/worker だけだと更新前のアプリが画面を閉じる。
-  const targetPath = (url.pathname === '/worker' || url.pathname === '/worker.html')
-    ? '/worker.html'
-    : '/schedule';
+  // 総合案内所で受け取った共有も、保存と仕分けは作業画面の受信処理へ渡す。
+  // /worker.html は旧アプリ範囲にも新しい範囲にも入る。
+  const targetPath = isSchedule ? '/schedule' : '/worker.html';
+  const shareSource = isPortal ? 'share_portal' : (isWorker ? 'share_worker' : 'share_schedule');
 
   event.respondWith((async function () {
     try {
@@ -129,7 +129,7 @@ self.addEventListener('fetch', function (event) {
         const batchId = 'sb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         await saveShareBatch_({
           id: batchId,
-          source: targetPath === '/worker.html' ? 'share_worker' : 'share_schedule',
+          source: shareSource,
           title: title,
           text: text,
           url: urlStr,
