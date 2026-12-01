@@ -705,6 +705,57 @@ ${hint ? `利用者からの補足: ${hint}\n` : ""}
   };
 }
 
+async function searchGroundedImages(apiKey: string, model: string, prompt: string, limit: number) {
+  const basePayload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.1, maxOutputTokens: 512 },
+  };
+  let imageSearch = true;
+  let json: Record<string, any>;
+  try {
+    json = await callGeminiRaw(apiKey, model, {
+      ...basePayload,
+      tools: [{ google_search: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
+    });
+  } catch (err) {
+    if (Number((err as { status?: number }).status) !== 400) throw err;
+    imageSearch = false;
+    json = await callGeminiRaw(apiKey, model, { ...basePayload, tools: [{ google_search: {} }] });
+  }
+  const cand = json?.candidates?.[0] || {};
+  const gm = cand.groundingMetadata || {};
+  const chunks: Array<Record<string, any>> = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];
+  const images: Array<{ url: string; sourceUri: string; title: string; domain: string; exp: number; sig: string }> = [];
+  const exp = Date.now() + PRODUCT_IMAGE_TTL_MS;
+  for (const c of chunks) {
+    const im = c?.image;
+    const imageUri = String(im?.imageUri || "");
+    if (!/^https?:\/\//i.test(imageUri) || images.length >= limit || images.some((x) => x.url === imageUri)) continue;
+    images.push({
+      url: imageUri,
+      sourceUri: String(im?.sourceUri || ""),
+      title: String(im?.title || "").slice(0, 120),
+      domain: String(im?.domain || "").slice(0, 80),
+      exp,
+      sig: await signProductImage(imageUri, exp),
+    });
+  }
+  return { images, imageSearch };
+}
+
+async function handleSearchEquipmentImages(apiKey: string, model: string, params: Record<string, unknown>) {
+  const query = String(params.query || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (query.length < 2) throw new Error("型式または機種名を2文字以上入力してください");
+  const prompt = `
+農業機械または農業用車両の製品写真を、Googleの画像検索で探してください。
+検索語: ${query}
+機体そのものが写っている写真を優先し、図面だけ・人物だけ・無関係な商品は避けてください。
+説明文は不要です。
+`;
+  const found = await searchGroundedImages(apiKey, model, prompt, 12);
+  return { query, images: found.images, imageSearch: found.imageSearch, model };
+}
+
 async function handleFetchProductImage(params: Record<string, unknown>) {
   const url = String(params.url || "");
   const exp = Number(params.exp || 0);
@@ -768,6 +819,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "lookupProductByBarcode":
         data = await handleLookupProductByBarcode(apiKey, model, params);
+        break;
+      case "searchEquipmentImages":
+        data = await handleSearchEquipmentImages(apiKey, model, params);
         break;
       case "fetchProductImage":
         data = await handleFetchProductImage(params);

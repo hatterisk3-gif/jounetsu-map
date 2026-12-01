@@ -71,6 +71,7 @@
   };
 
   window.addEventListener('beforeunload', function (event) {
+    if (window.__pmSuppressExitGuard) return;
     if (!shouldConfirmAppExit()) return;
     event.preventDefault();
     event.returnValue = '';

@@ -81,7 +81,7 @@ function collectSharedFiles_(formData) {
 
 self.addEventListener('fetch', function (event) {
   const req = event.request;
-  if (!req || req.method !== 'POST') return;
+  if (!req) return;
 
   let url;
   try {
@@ -91,11 +91,30 @@ self.addEventListener('fetch', function (event) {
   }
 
   if (url.origin !== self.location.origin) return;
-  if (url.pathname !== '/worker.html' && url.pathname !== '/schedule.html' && url.pathname !== '/schedule') {
+
+  // /worker.html と /schedule.html は拡張子なしURLへ 308 され、共有で付いたクエリが消える。
+  // 画面のURLはクエリ付きのままにして、中身だけ拡張子なしのページを返す。
+  if (req.method === 'GET' && req.mode === 'navigate') {
+    if (url.pathname === '/worker.html') {
+      event.respondWith(fetch(url.origin + '/worker' + url.search, { credentials: 'same-origin', redirect: 'follow' }));
+      return;
+    }
+    if (url.pathname === '/schedule.html') {
+      event.respondWith(fetch(url.origin + '/schedule' + url.search, { credentials: 'same-origin', redirect: 'follow' }));
+      return;
+    }
+  }
+
+  if (req.method !== 'POST') return;
+  if (url.pathname !== '/worker' && url.pathname !== '/worker.html' &&
+      url.pathname !== '/schedule' && url.pathname !== '/schedule.html') {
     return;
   }
 
-  const targetPath = (url.pathname === '/worker.html') ? '/worker.html' : '/schedule.html';
+  // /worker.html は旧アプリ範囲にも新しい範囲にも入る。/worker だけだと更新前のアプリが画面を閉じる。
+  const targetPath = (url.pathname === '/worker' || url.pathname === '/worker.html')
+    ? '/worker.html'
+    : '/schedule';
 
   event.respondWith((async function () {
     try {
@@ -104,8 +123,9 @@ self.addEventListener('fetch', function (event) {
       const text = String(formData.get('text') || '').trim();
       const urlStr = String(formData.get('url') || '').trim();
       const files = collectSharedFiles_(formData);
+      const sharedNote = [title, text, urlStr].filter(Boolean).join('\n').trim();
 
-      if (files.length > 0) {
+      if (files.length > 0 || sharedNote) {
         const batchId = 'sb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         await saveShareBatch_({
           id: batchId,

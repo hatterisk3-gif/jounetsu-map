@@ -12,7 +12,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1786240000001"></script>
+  <script src="exit-guard.js?v=1788600000554"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script>
     // 保存済みセッションがあるときは、CSS読込前からログイン画面を隠さない（チラつき防止）
@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000503">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
-  <link rel="stylesheet" href="photo-manual.css?v=1788600000528">
+  <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <style>
     @keyframes workerBootSpin {
       to {
@@ -899,21 +899,28 @@
   <script src="map-loading.js?v=1788600000403"></script>
   <script src="machine-taxonomy.js?v=1788600000511"></script>
   <script src="weather-agri.js?v=1788600000550"></script>
-  <script src="api-client.js?v=1788600000534"></script>
+  <script src="api-client.js?v=1788600000554"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000551"></script>
+  <script src="supabase-bridge.js?v=1788600000554"></script>
   <script src="vehicle-dispatch.js?v=1788600000528"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
-  <script src="worker.js?v=1788600000551"></script>
+  <script src="worker.js?v=1788600000554"></script>
   <script src="inventory.js?v=1788600000530"></script>
-  <script src="photo-manual.js?v=1788600000528"></script>
+  <script src="photo-manual.js?v=1788600000554"></script>
   <script src="maint-history.js?v=1794695000000"></script>
-  <script src="release-notes.js?v=1788600000551"></script>
+  <script src="release-notes.js?v=1788600000554"></script>
   <script src="tracking.js?v=1788600000528"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=worker3-share1', { scope: '/worker.html' }).catch(function () { });
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        return Promise.all((regs || []).map(function (reg) {
+          var scope = String((reg && reg.scope) || '');
+          if (scope.indexOf('/worker.html') !== -1) return reg.unregister();
+        }));
+      }).catch(function () { }).then(function () {
+        return navigator.serviceWorker.register('/sw.js?v=worker3-share3', { scope: '/worker' });
+      }).catch(function () { });
     }
     // 起動オーバーレイが残ってログインできないときの保険
     setTimeout(function () {

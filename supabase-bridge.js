@@ -17265,6 +17265,16 @@
       });
     });
 
+    registerAction('searchEquipmentImages', async function (params) {
+      params = params || {};
+      var query = String(params.query || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (query.length < 2) throw new Error('型式または機種名を2文字以上入力してください');
+      return await callEdgeFunction_('gemini-proxy', {
+        action: 'searchEquipmentImages',
+        params: { query: query }
+      });
+    });
+
     registerAction('inventory_linkCostItem', async function (params) {
       params = params || {};
       var userName = String(params.userName || '').trim();
@@ -18625,6 +18635,8 @@
       r2Key: String(v.r2Key || '').trim(),
       assetId: String(v.assetId || '').trim(),
       memo: String(v.memo || '').trim(),
+      sharedUrl: String(v.sharedUrl || '').trim(),
+      kind: (String(v.kind || '').trim() === 'text' || (!String(v.url || '').trim() && String(v.memo || '').trim())) ? 'text' : 'photo',
       cropHint: String(v.cropHint || '').trim(),
       authorName: String(v.authorName || '').trim(),
       source: String(v.source || 'manual_pick').trim(),
@@ -18648,7 +18660,7 @@
       var allItems = (Array.isArray(rows) ? rows : []).map(function (r) {
         return photoInboxNormalizeItem_(r && r.value, r && r.setting_key);
       }).filter(function (it) {
-        return !!it.id && !!it.url;
+        return !!it.id && (!!it.url || !!it.memo);
       });
       allItems.sort(function (a, b) {
         var ta = Date.parse(a.createdAt || a.updatedAt || '') || 0;
@@ -18678,7 +18690,7 @@
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
       var rawList = Array.isArray(params.items) ? params.items : [];
-      if (!rawList.length) throw new Error('送信する写真がありません');
+      if (!rawList.length) throw new Error('送信する内容がありません');
 
       var nowIso = new Date().toISOString();
       var created = [];
@@ -18707,14 +18719,17 @@
           r2Key = up.r2Key || '';
           assetId = up.assetId || '';
         }
-        if (!url) continue;
+        var memo = String(raw.memo || '').trim();
+        if (!url && !memo) continue;
 
         var item = photoInboxNormalizeItem_({
           id: id,
           url: url,
           r2Key: r2Key,
           assetId: assetId,
-          memo: String(raw.memo || '').trim(),
+          memo: memo,
+          sharedUrl: String(raw.sharedUrl || '').trim(),
+          kind: url ? 'photo' : 'text',
           cropHint: String(raw.cropHint || '').trim(),
           authorName: String(raw.authorName || params.authorName || '').trim(),
           source: String(raw.source || params.source || 'manual_pick').trim(),
@@ -18733,7 +18748,7 @@
         });
       }
 
-      if (!upsertBatch.length) throw new Error('有効な写真データがありませんでした');
+      if (!upsertBatch.length) throw new Error('有効なデータがありませんでした');
       await shipAccUpsertSettings_(orgId, upsertBatch);
       return { success: true, items: created, count: created.length };
     });

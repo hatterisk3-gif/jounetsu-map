@@ -2,8 +2,8 @@
   "id": "passion-map-worker",
   "name": "情熱MAP",
   "short_name": "情熱MAP",
-  "start_url": "/worker.html",
-  "scope": "/worker.html",
+  "start_url": "/worker",
+  "scope": "/worker",
   "display": "standalone",
   "background_color": "#f8f9fa",
   "theme_color": "#4CAF50",
@@ -20,7 +20,7 @@
     }
   ],
   "share_target": {
-    "action": "/worker.html",
+    "action": "/worker",
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {
@@ -30,7 +30,7 @@
       "files": [
         {
           "name": "photos",
-          "accept": ["image/*", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"]
+          "accept": ["image/*", "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "text/plain"]
         }
       ]
     }

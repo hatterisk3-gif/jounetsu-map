@@ -480,11 +480,27 @@ html.pm-lock body {
   box-shadow: 0 0 0 2px rgba(46, 125, 50, 0.22);
 }
 
+.pm-inbox-media {
+  position: relative;
+}
+
 .pm-inbox-img-wrap {
   position: relative;
   height: 165px;
   background: #e2e8f0;
   cursor: pointer;
+}
+
+.pm-inbox-text-wrap {
+  min-height: 140px;
+  max-height: 220px;
+  padding: 28px 12px 12px;
+  background: #fff8e1;
+  color: #3e2723;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow: auto;
 }
 
 .pm-inbox-img-wrap img {

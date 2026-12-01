@@ -17731,11 +17731,11 @@ window.buildWorkRegisteredWorkPickerHtml_ = (opts) => {
           const safeName = escJs(name);
           const style = chipBtn({
             on: on,
-            border: on ? '#7E57C2' : '#D1C4E9',
+            border: on ? '#7E57C2' : '#E0E0E0',
             bg: on ? '#EDE7F6' : '#fff',
-            color: '#4527A0'
+            color: on ? '#4527A0' : '#555'
           });
-          return `<label style="${style} cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} onchange="toggleWorkRegDetail_('${uid}','${scope}','${safeName}',this.checked)" style="margin:0 6px 0 0; flex-shrink:0;"><span>${esc(name)}</span></label>`;
+          return `<label style="${style} cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} onchange="toggleWorkRegDetail_('${uid}','${scope}','${safeName}',this.checked); if(window.syncDetailWorkChipStyle_) window.syncDetailWorkChipStyle_(this)" style="margin:0 6px 0 0; flex-shrink:0; accent-color:#7E57C2;"><span>${esc(name)}</span></label>`;
         }).join('')}</div>
       </div>`
     : '';
@@ -25528,8 +25528,8 @@ window.renderConcurrentWorkModal_ = () => {
               <div style="${chipGrid()}">${detailOpts.map(name => {
       const on = selectedDetails.indexOf(name) >= 0;
       const safe = String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      return `<label style="${chipBtn({ on: on, border: on ? '#7E57C2' : '#D1C4E9', bg: on ? '#EDE7F6' : '#fff', color: '#4527A0' })} cursor:pointer;">
-                  <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleConcurrentWorkModalDetail_('${safe}', this.checked)" style="margin:0 6px 0 0; flex-shrink:0;"> <span>${esc(name)}</span>
+      return `<label style="${chipBtn({ on: on, border: on ? '#7E57C2' : '#E0E0E0', bg: on ? '#EDE7F6' : '#fff', color: on ? '#4527A0' : '#555' })} cursor:pointer;">
+                  <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleConcurrentWorkModalDetail_('${safe}', this.checked); if(window.syncDetailWorkChipStyle_) window.syncDetailWorkChipStyle_(this)" style="margin:0 6px 0 0; flex-shrink:0; accent-color:#7E57C2;"> <span>${esc(name)}</span>
                 </label>`;
     }).join('')}${isAdminCat ? `<button type="button" onclick="openBulkConcurrentDetailEditor_('${esc(modalUid)}','${safeCurWork}')" title="詳細作業を追加・設定" style="width:100%; min-height:40px; box-sizing:border-box; padding:0; border-radius:12px; font-size:18px; font-weight:bold; cursor:pointer; border:2px dashed #7E57C2; background:#fff; color:#5E35B1; line-height:1;">＋</button>` : ''}</div>
             </div>`
@@ -30043,42 +30043,13 @@ window.openDetailWorkEditorModal = (mode, wName, index = -1, cropKey = '') => {
     return;
   }
   window.closeDetailWorkEditorModal();
-  const isPrep = typeof window.isPrepWorkName === 'function' && window.isPrepWorkName(wName);
   const resolvedCrop = window.resolveDetailWorkCropKey_(cropKey);
-  const isFieldKey = !isPrep && (
-    resolvedCrop === window.FIELD_DETAIL_COMMON_KEY_
-    || (typeof window.isFieldDetailKey_ === 'function' && window.isFieldDetailKey_(resolvedCrop))
-  );
   let details = window.getAdminEditableDetailNames_(wName, resolvedCrop);
   const isEdit = (mode === 'edit');
   const targetVal = isEdit && index >= 0 && index < details.length ? details[index] : '';
   const title = isEdit ? '詳細作業名を編集' : '新しい詳細作業を追加';
   const safeNameAttr = String(wName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const safeCropAttr = String(resolvedCrop || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-
-  // 圃場選択肢の構築
-  const selectedFields = (typeof window.getSelectedFieldsForDetailWorks_ === 'function')
-    ? window.getSelectedFieldsForDetailWorks_()
-    : [];
-  const allPolys = Object.keys(loadedPolygons || {}).map(id => loadedPolygons[id]).filter(p => p && !p.isMarker);
-  allPolys.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
-
-  let fieldOptionsHtml = `<option value="${window.FIELD_DETAIL_COMMON_KEY_}" ${resolvedCrop === window.FIELD_DETAIL_COMMON_KEY_ ? 'selected' : ''}>🌐 全圃場共通（すべての圃場で表示）</option>`;
-  if (selectedFields.length > 0) {
-    fieldOptionsHtml += `<optgroup label="📍 選択中の圃場">` + selectedFields.map(f => {
-      const sel = (resolvedCrop === f.key) ? 'selected' : '';
-      return `<option value="${f.key}" ${sel}>📍 ${String(f.label).replace(/</g, '&lt;')}</option>`;
-    }).join('') + `</optgroup>`;
-  }
-  if (allPolys.length > 0) {
-    fieldOptionsHtml += `<optgroup label="🗺️ すべての圃場から選択">` + allPolys.map(p => {
-      const key = window.fieldDetailKey_(p.id);
-      const sel = (resolvedCrop === key && !selectedFields.some(sf => sf.key === key)) ? 'selected' : '';
-      return `<option value="${key}" ${sel}>${String(p.name || '圃場').replace(/</g, '&lt;')}</option>`;
-    }).join('') + `</optgroup>`;
-  }
-
-  const isFieldChecked = isFieldKey || (selectedFields.length > 0 && (!resolvedCrop || resolvedCrop === '__common__'));
 
   const modal = document.createElement('div');
   modal.id = 'detailWorkEditorModal';
@@ -30094,41 +30065,10 @@ window.openDetailWorkEditorModal = (mode, wName, index = -1, cropKey = '') => {
               <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">詳細作業名 <span style="color:#d32f2f;">*</span></label>
               <input type="text" id="dw_edit_name_input" value="${String(targetVal).replace(/"/g, '&quot;')}" placeholder="例: 境界の草刈り, 苗の選別" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:12px; font-size:15px;" onkeydown="if(event.key==='Enter') submitDetailWorkEditor('${mode}', '${safeNameAttr}', ${index}, '${safeCropAttr}')">
 
-              ${!isFieldKey ? `
-              <div style="background:#f8fbff; border:1px solid #bbdefb; border-radius:8px; padding:10px 12px; margin-bottom:14px;">
-                ${!isPrep ? `<label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:bold; color:#1565c0; user-select:none;">
-                  <input type="checkbox" id="dw_edit_field_linked_cb" ${isFieldChecked ? 'checked' : ''} onchange="window.toggleDetailWorkFieldLinkUI_()" style="width:18px; height:18px; cursor:pointer;">
-                  <span>🗺️ 圃場と紐付ける（圃場選択時に表示）</span>
-                </label>
-                <div id="dw_edit_field_select_wrap" style="margin-top:8px; display:${isFieldChecked ? 'block' : 'none'};">
-                  <div style="font-size:11px; color:#555; margin-bottom:4px; font-weight:bold;">紐付ける圃場:</div>
-                  <select id="dw_edit_field_select" style="width:100%; padding:8px; border:1px solid #90caf9; border-radius:6px; font-size:13px; background:#fff;" onchange="window.updateDetailWorkScopeHint_()">
-                    ${fieldOptionsHtml}
-                  </select>
-                  <div id="dw_edit_field_hint" style="font-size:11px; color:#2e7d32; margin-top:4px; line-height:1.4;"></div>
-                </div>` : ''}
-                <div id="dw_edit_crop_wrap" style="margin-top:8px; display:${!isPrep && isFieldChecked ? 'none' : 'block'}; font-size:12px; color:#666;">
-                  登録先作物: <b>${window.getWorkCropLabel(resolvedCrop)}</b>
-                  <div style="font-size:11px; color:#888; margin-top:2px;">この作物でのみ表示されます</div>
-                </div>
-              </div>` : `
-              <div style="background:#f8fbff; border:1px solid #bbdefb; border-radius:8px; padding:10px 12px; margin-bottom:14px;">
-                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:bold; color:#1565c0; user-select:none;">
-                  <input type="checkbox" id="dw_edit_field_linked_cb" ${isFieldChecked ? 'checked' : ''} onchange="window.toggleDetailWorkFieldLinkUI_()" style="width:18px; height:18px; cursor:pointer;">
-                  <span>🗺️ 圃場と紐付ける（圃場選択時に表示）</span>
-                </label>
-                <div id="dw_edit_field_select_wrap" style="margin-top:8px; display:${isFieldChecked ? 'block' : 'none'};">
-                  <div style="font-size:11px; color:#555; margin-bottom:4px; font-weight:bold;">紐付ける圃場:</div>
-                  <select id="dw_edit_field_select" style="width:100%; padding:8px; border:1px solid #90caf9; border-radius:6px; font-size:13px; background:#fff;" onchange="window.updateDetailWorkScopeHint_()">
-                    ${fieldOptionsHtml}
-                  </select>
-                  <div id="dw_edit_field_hint" style="font-size:11px; color:#2e7d32; margin-top:4px; line-height:1.4;"></div>
-                </div>
-                <div id="dw_edit_crop_wrap" style="margin-top:8px; display:${!isFieldChecked ? 'block' : 'none'}; font-size:12px; color:#666;">
-                  登録先作物: <b>${window.getWorkCropLabel(resolvedCrop)}</b>
-                  <div style="font-size:11px; color:#888; margin-top:2px;">この作物でのみ表示されます</div>
-                </div>
-              </div>`}
+              <div style="background:#f8fbff; border:1px solid #bbdefb; border-radius:8px; padding:10px 12px; margin-bottom:14px; font-size:12px; color:#666;">
+                登録先作物: <b>${window.getWorkCropLabel(resolvedCrop)}</b>
+                <div style="font-size:11px; color:#888; margin-top:2px;">この作物でのみ表示されます</div>
+              </div>
 
               <div style="display:flex; gap:8px;">
                 <button type="button" onclick="closeDetailWorkEditorModal()" style="flex:1; background:#eee; color:#333; border:none; border-radius:6px; padding:12px; font-weight:bold; cursor:pointer;">キャンセル</button>
@@ -30136,46 +30076,10 @@ window.openDetailWorkEditorModal = (mode, wName, index = -1, cropKey = '') => {
               </div>
             </div>`;
   document.body.appendChild(modal);
-  if (typeof window.updateDetailWorkScopeHint_ === 'function') {
-    window.updateDetailWorkScopeHint_();
-  }
   setTimeout(() => {
     const input = document.getElementById('dw_edit_name_input');
     if (input) { input.focus(); input.select(); }
   }, 50);
-};
-
-window.toggleDetailWorkFieldLinkUI_ = () => {
-  const cb = document.getElementById('dw_edit_field_linked_cb');
-  const fWrap = document.getElementById('dw_edit_field_select_wrap');
-  const cWrap = document.getElementById('dw_edit_crop_wrap');
-  if (cb && fWrap && cWrap) {
-    fWrap.style.display = cb.checked ? 'block' : 'none';
-    cWrap.style.display = cb.checked ? 'none' : 'block';
-  }
-  if (typeof window.updateDetailWorkScopeHint_ === 'function') {
-    window.updateDetailWorkScopeHint_();
-  }
-};
-
-window.updateDetailWorkScopeHint_ = () => {
-  const cb = document.getElementById('dw_edit_field_linked_cb');
-  const sel = document.getElementById('dw_edit_field_select');
-  const hint = document.getElementById('dw_edit_field_hint');
-  if (!hint) return;
-  if (!cb || !cb.checked || !sel) {
-    hint.textContent = '';
-    return;
-  }
-  const val = sel.value;
-  if (val === window.FIELD_DETAIL_COMMON_KEY_) {
-    hint.textContent = '💡 すべての圃場が選ばれた時に共通して表示されます。';
-  } else if (val && val.indexOf('field:') === 0) {
-    const polyId = val.slice(6);
-    const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[polyId] : null;
-    const name = p ? p.name : '対象圃場';
-    hint.textContent = `💡 作業記録で「${name}」が選択された時にのみ表示されます。`;
-  }
 };
 
 window.submitDetailWorkEditor = async (mode, wName, index, cropKey) => {
@@ -30192,23 +30096,7 @@ window.submitDetailWorkEditor = async (mode, wName, index, cropKey) => {
   const origCropKey = (cropKey != null && String(cropKey).trim() !== '')
     ? cropKey
     : (modal && modal.dataset ? modal.dataset.origCropKey : '');
-  const isPrep = typeof window.isPrepWorkName === 'function' && window.isPrepWorkName(wName);
-
-  let targetCropKey = origCropKey;
-  if (!isPrep) {
-    const cb = document.getElementById('dw_edit_field_linked_cb');
-    const fSel = document.getElementById('dw_edit_field_select');
-    if (cb && cb.checked && fSel && fSel.value) {
-      targetCropKey = fSel.value;
-    } else if (cb && !cb.checked) {
-      // 圃場紐付けチェックOFFの場合：もし元が圃場キーなら通常作物キーへ
-      if (targetCropKey === window.FIELD_DETAIL_COMMON_KEY_ || (typeof window.isFieldDetailKey_ === 'function' && window.isFieldDetailKey_(targetCropKey))) {
-        const crops = (typeof window.getCropsForDetailWorks === 'function') ? window.getCropsForDetailWorks() : [];
-        const real = crops.find(c => c && c.key && c.key !== '__common__' && c.key !== window.FIELD_DETAIL_COMMON_KEY_ && !window.isFieldDetailKey_(c.key));
-        targetCropKey = real ? real.key : '__common__';
-      }
-    }
-  }
+  const targetCropKey = origCropKey;
 
   if (submitBtn) {
     oldBtnText = submitBtn.innerText;
@@ -31411,6 +31299,7 @@ window.ensureMachineItemEditorModal = () => {
                   🖼️ フォルダから
                   <input type="file" accept="image/*" multiple style="display:none;" onchange="onMachineItemEditorPhotoChange(this)">
                 </label>
+                <button type="button" onclick="openMachineModelImageSearch_()" style="flex:1; min-width:120px; background:#EF6C00; color:#fff; border:none; border-radius:8px; padding:8px; font-size:12px; font-weight:bold; cursor:pointer;">🔍 ウェブから検索</button>
               </div>
               <button type="button" id="mie_clear_photo" onclick="clearMachineItemEditorPhoto()" style="display:none; width:100%; background:#fff; color:#c62828; border:1px solid #ef9a9a; border-radius:8px; padding:7px; font-size:12px; font-weight:bold; cursor:pointer; margin-bottom:8px;">写真をすべて外す</button>
               <div id="mie_add_hint" style="font-size:11px; color:#666; line-height:1.45; margin-bottom:8px;">農機具と車両を混ぜて、何台でもリストに追加してからまとめて登録できます。</div>
@@ -31511,31 +31400,284 @@ window.renderMachineItemEditorPreview = () => {
   if (clearBtn) clearBtn.style.display = 'block';
 };
 
-window.onMachineItemEditorPhotoChange = async (input) => {
-  if (!input || !input.files || !input.files.length) return;
-  const files = Array.from(input.files);
+window.addMachineItemEditorPhotoFiles_ = async (files) => {
+  const list = Array.from(files || []).filter(Boolean);
+  if (!list.length) return 0;
   const st = window._machineItemEditorState || {};
   if (!Array.isArray(st.photoItems)) st.photoItems = [];
+  window._machineItemEditorState = st;
+  let added = 0;
+  for (let i = 0; i < list.length; i++) {
+    const file = list[i];
+    const b64 = (typeof resizeImg === 'function')
+      ? await resizeImg(file)
+      : await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(file);
+      });
+    const hasMain = st.photoItems.some(x => x && x.isMain);
+    st.photoItems.push({
+      url: '',
+      base64: b64,
+      filename: file.name || ('photo_' + Date.now() + '.jpg'),
+      isMain: !hasMain
+    });
+    added += 1;
+  }
+  window.syncMachineItemEditorMainPhotoLegacyFields_();
+  window.renderMachineItemEditorPreview();
+  return added;
+};
+
+window.onMachineItemEditorPhotoChange = async (input) => {
+  if (!input || !input.files || !input.files.length) return;
   try {
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const b64 = (typeof resizeImg === 'function')
-        ? await resizeImg(file)
-        : await new Promise((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(r.result);
-          r.onerror = reject;
-          r.readAsDataURL(file);
-        });
-      const hasMain = st.photoItems.some(x => x && x.isMain);
-      st.photoItems.push({ url: '', base64: b64, filename: file.name || ('photo_' + Date.now() + '.jpg'), isMain: !hasMain });
-    }
-    window.syncMachineItemEditorMainPhotoLegacyFields_();
-    window.renderMachineItemEditorPreview();
+    await window.addMachineItemEditorPhotoFiles_(Array.from(input.files));
   } catch (e) {
     if (typeof customAlert === 'function') customAlert('写真の読み込みに失敗しました');
   }
   input.value = '';
+};
+
+window.buildMachineModelImageQuery_ = () => {
+  const st = window._machineItemEditorState || {};
+  const kind = st.kind === 'vehicle' ? 'vehicle' : 'machine';
+  const val = (id) => String((document.getElementById(id) || {}).value || '').trim();
+  const parts = kind === 'vehicle'
+    ? [val('mie_vehicle_type'), val('mie_vehicle_model'), val('mie_vehicle_alias')]
+    : [val('mie_type'), val('mie_model'), val('mie_model2')];
+  return parts.filter(Boolean).join(' ');
+};
+
+window.exportMachineItemEditorGPhotosDraft_ = () => {
+  const modal = document.getElementById('machineItemEditorModal');
+  if (!modal || modal.style.display === 'none') return null;
+  const st = window._machineItemEditorState || {};
+  const kind = st.kind === 'vehicle' ? 'vehicle' : 'machine';
+  return {
+    state: {
+      kind: kind,
+      mode: st.mode || 'add',
+      itemId: String(st.itemId || ''),
+      photoItems: Array.isArray(st.photoItems) ? st.photoItems.map(x => Object.assign({}, x)) : [],
+      photoBase64: st.photoBase64 || '',
+      existingPhoto: st.existingPhoto || '',
+      clearPhoto: !!st.clearPhoto,
+      workCategory: st.workCategory || '',
+      symptoms: st.symptoms || '',
+      maintenanceContents: st.maintenanceContents || '',
+      parts: st.parts || '',
+      pending: Array.isArray(st.pending) ? st.pending.map(x => Object.assign({}, x)) : []
+    },
+    fields: (typeof window.readMachineItemEditorFormFields_ === 'function')
+      ? window.readMachineItemEditorFormFields_(kind)
+      : {}
+  };
+};
+
+window.restoreMachineItemEditorGPhotosDraft_ = (draft) => {
+  if (!draft || !draft.state) return false;
+  const st0 = draft.state;
+  const kind = st0.kind === 'vehicle' ? 'vehicle' : 'machine';
+  const itemId = String(st0.itemId || '');
+  let item = null;
+  if (st0.mode === 'edit' && itemId) {
+    if (kind === 'vehicle') {
+      const vehs = (typeof pdlMobileVehicles !== 'undefined' && Array.isArray(pdlMobileVehicles))
+        ? pdlMobileVehicles
+        : (window.pdlMobileVehicles || []);
+      item = vehs.find(v => String(v.id) === itemId || String(v.id) === ('veh:' + itemId.replace(/^veh:/, ''))) || null;
+    } else {
+      const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
+      item = macs.find(m => String(m.id) === itemId) || null;
+    }
+  }
+  window.openMachineItemEditorModal({
+    mode: st0.mode || 'add',
+    kind: kind,
+    item: item
+  });
+  const payload = Object.assign({}, draft.fields || {}, {
+    kind: kind,
+    photoItems: Array.isArray(st0.photoItems) ? st0.photoItems : [],
+    photoBase64: st0.photoBase64 || ''
+  });
+  if (typeof window.applyMachineItemEditorQueueItem_ === 'function') {
+    window.applyMachineItemEditorQueueItem_(payload, true);
+  }
+  const ensureSel = (id, value) => {
+    const el = document.getElementById(id);
+    const v = String(value || '');
+    if (!el || !v) return;
+    if (!Array.from(el.options).some(o => o.value === v)) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      el.appendChild(opt);
+    }
+    el.value = v;
+  };
+  const f = draft.fields || {};
+  ensureSel('mie_location', f.location);
+  ensureSel('mie_group', f.group || f.mainCategory);
+  ensureSel('mie_type', f.type);
+  ensureSel('mie_hitch', f.hitch);
+  ensureSel('mie_vehicle_location', f.location);
+  ensureSel('mie_vehicle_main', f.mainCategory || f.group);
+  ensureSel('mie_vehicle_type', f.vehicleType || f.type);
+  ensureSel('mie_sign', f.signId);
+  const st = window._machineItemEditorState || {};
+  st.kind = kind;
+  st.mode = st0.mode || 'add';
+  st.itemId = itemId;
+  st.pending = Array.isArray(st0.pending) ? st0.pending : [];
+  st.symptoms = st0.symptoms || '';
+  st.maintenanceContents = st0.maintenanceContents || '';
+  st.parts = st0.parts || '';
+  st.photoItems = Array.isArray(st0.photoItems) ? st0.photoItems.map(x => Object.assign({}, x)) : [];
+  st.photoBase64 = st0.photoBase64 || '';
+  st.existingPhoto = st0.existingPhoto || '';
+  st.clearPhoto = !!st0.clearPhoto;
+  window._machineItemEditorState = st;
+  window.syncMachineItemEditorMainPhotoLegacyFields_();
+  window.renderMachineItemEditorPreview();
+  if (typeof window.renderMachineItemEditorQueue === 'function') window.renderMachineItemEditorQueue();
+  if (typeof window.syncMachineEditorAddModeUi === 'function') window.syncMachineEditorAddModeUi();
+  if (typeof window.syncMachineEditorMaintSectionUi_ === 'function') window.syncMachineEditorMaintSectionUi_();
+  const modal = document.getElementById('machineItemEditorModal');
+  if (modal) modal.style.display = 'flex';
+  return true;
+};
+
+window.ensureMachineModelImageSearchModal_ = () => {
+  let modal = document.getElementById('machineModelImageSearchModal');
+  if (modal) return modal;
+  modal = document.createElement('div');
+  modal.id = 'machineModelImageSearchModal';
+  modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.62); z-index:27000; justify-content:center; align-items:center; padding:12px; box-sizing:border-box;';
+  modal.innerHTML = `
+    <div style="width:100%; max-width:560px; max-height:90vh; background:#fff; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 32px rgba(0,0,0,0.35);">
+      <div style="background:#EF6C00; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+        <div style="font-weight:bold; font-size:15px;">🔍 ウェブから写真を探す</div>
+        <button type="button" id="mie_webimg_close" style="background:transparent; border:none; color:#fff; font-size:22px; cursor:pointer; line-height:1;">×</button>
+      </div>
+      <div style="padding:12px 14px 8px; border-bottom:1px solid #eee;">
+        <div style="font-size:12px; color:#666; line-height:1.45; margin-bottom:8px;">型式や機種名で製品写真を検索し、選んだ写真をこの登録に追加します。</div>
+        <div style="display:flex; gap:8px;">
+          <input type="search" id="mie_webimg_query" class="form-input" placeholder="例: クボタ SL54" style="flex:1; margin:0; font-size:14px;">
+          <button type="button" id="mie_webimg_search" style="background:#EF6C00; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-weight:bold; cursor:pointer; white-space:nowrap;">検索</button>
+        </div>
+      </div>
+      <div id="mie_webimg_body" style="flex:1; overflow-y:auto; padding:12px 14px; background:#fafafa; min-height:160px;"></div>
+    </div>`;
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) window.closeMachineModelImageSearch_();
+  });
+  document.body.appendChild(modal);
+  modal.querySelector('#mie_webimg_close').addEventListener('click', () => window.closeMachineModelImageSearch_());
+  modal.querySelector('#mie_webimg_search').addEventListener('click', () => window.runMachineModelImageSearch_());
+  modal.querySelector('#mie_webimg_query').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      window.runMachineModelImageSearch_();
+    }
+  });
+  return modal;
+};
+
+window.closeMachineModelImageSearch_ = () => {
+  const modal = document.getElementById('machineModelImageSearchModal');
+  if (modal) modal.style.display = 'none';
+};
+
+window.openMachineModelImageSearch_ = () => {
+  const modal = window.ensureMachineModelImageSearchModal_();
+  const input = document.getElementById('mie_webimg_query');
+  const q = window.buildMachineModelImageQuery_();
+  if (input) input.value = q;
+  modal.style.display = 'flex';
+  if (q) {
+    window.runMachineModelImageSearch_();
+  } else {
+    const body = document.getElementById('mie_webimg_body');
+    if (body) body.innerHTML = '<div style="color:#666; font-size:13px; text-align:center; padding:28px 8px;">型式や機種名を入力して検索してください。</div>';
+    if (input) input.focus();
+  }
+};
+
+window.renderMachineModelImageResults_ = (images) => {
+  const body = document.getElementById('mie_webimg_body');
+  if (!body) return;
+  const list = Array.isArray(images) ? images : [];
+  window._machineModelImageSearchResults = list;
+  if (!list.length) {
+    body.innerHTML = '<div style="color:#666; font-size:13px; text-align:center; padding:28px 8px;">写真が見つかりませんでした。検索語を変えて、もう一度検索してください。</div>';
+    return;
+  }
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  body.innerHTML = '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">' + list.map((im, idx) => {
+    const caption = im.title || im.domain || '写真';
+    return `<button type="button" data-webimg-pick="${idx}" style="background:#fff; border:1px solid #e0e0e0; border-radius:10px; padding:6px; cursor:pointer; text-align:left;">
+      <img src="${esc(im.url)}" alt="${esc(caption)}" referrerpolicy="no-referrer" style="width:100%; height:96px; object-fit:cover; border-radius:6px; background:#eee; display:block;">
+      <div style="font-size:10px; color:#666; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(caption)}</div>
+      <div style="margin-top:6px; background:#E65100; color:#fff; border-radius:6px; text-align:center; font-size:12px; font-weight:bold; padding:5px 0;">取り込む</div>
+    </button>`;
+  }).join('') + '</div>';
+  body.querySelectorAll('[data-webimg-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => window.pickMachineModelImage_(Number(btn.getAttribute('data-webimg-pick')), btn));
+  });
+};
+
+window.runMachineModelImageSearch_ = async () => {
+  const input = document.getElementById('mie_webimg_query');
+  const body = document.getElementById('mie_webimg_body');
+  const q = String((input && input.value) || '').trim();
+  if (q.length < 2) {
+    if (typeof customAlert === 'function') customAlert('型式または機種名を2文字以上入力してください');
+    if (input) input.focus();
+    return;
+  }
+  if (body) body.innerHTML = '<div style="color:#E65100; font-size:13px; font-weight:bold; text-align:center; padding:28px 8px;">型式の写真を検索しています…<br><span style="font-weight:normal; color:#666;">10〜20秒ほどかかります</span></div>';
+  try {
+    if (typeof callGAS !== 'function') throw new Error('通信の準備ができていません。画面を再読み込みしてください');
+    const res = await callGAS('searchEquipmentImages', { query: q });
+    if (!document.getElementById('machineModelImageSearchModal') || document.getElementById('machineModelImageSearchModal').style.display === 'none') return;
+    window.renderMachineModelImageResults_((res && res.images) || []);
+  } catch (e) {
+    let msg = (e && e.message) ? e.message : String(e || '検索に失敗しました');
+    if (/未対応のaction|searchEquipmentImages/.test(msg)) {
+      msg = 'ウェブ検索の準備がまだサーバーに反映されていません。アプリの更新後にもう一度お試しください。';
+    }
+    if (body) body.innerHTML = '<div style="color:#c62828; font-size:13px; text-align:center; padding:28px 8px;">' + msg.replace(/</g, '&lt;') + '</div>';
+  }
+};
+
+window.pickMachineModelImage_ = async (idx, btn) => {
+  const im = (window._machineModelImageSearchResults || [])[idx];
+  if (!im) return;
+  const label = btn ? btn.querySelector('div:last-child') : null;
+  if (btn) btn.disabled = true;
+  if (label) label.textContent = '取り込み中...';
+  try {
+    if (typeof callGAS !== 'function') throw new Error('通信の準備ができていません');
+    const res = await callGAS('inventory_fetchImage', { url: im.url, exp: im.exp, sig: im.sig });
+    const dataUrl = res && res.dataUrl;
+    if (!dataUrl) throw new Error('この写真は取り込めませんでした');
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new File([blob], 'web_' + Date.now() + '.jpg', { type: blob.type || 'image/jpeg' });
+    await window.addMachineItemEditorPhotoFiles_([file]);
+    if (label) label.textContent = '取り込み済み';
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast('📷 ウェブの写真を追加しました', 'ok');
+    }
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (label) label.textContent = '取り込む';
+    const msg = (e && e.message) ? e.message : 'この写真は取り込めませんでした';
+    if (typeof customAlert === 'function') customAlert(msg);
+  }
 };
 
 window.clearMachineItemEditorPhoto = () => {
@@ -53650,12 +53792,12 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
         const safe = String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const style = chipBtn({
           on: on,
-          border: on ? '#7E57C2' : '#D1C4E9',
+          border: on ? '#7E57C2' : '#E0E0E0',
           bg: on ? '#EDE7F6' : '#fff',
-          color: '#4527A0'
+          color: on ? '#4527A0' : '#555'
         });
         return `<label style="${style} cursor:pointer;">
-          <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleBulkWorkMemoDetail_('${esc(uid)}','${safe}', this.checked)" style="margin:0 6px 0 0; flex-shrink:0;"> <span>${esc(name)}</span>
+          <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleBulkWorkMemoDetail_('${esc(uid)}','${safe}', this.checked); if(window.syncDetailWorkChipStyle_) window.syncDetailWorkChipStyle_(this)" style="margin:0 6px 0 0; flex-shrink:0; accent-color:#7E57C2;"> <span>${esc(name)}</span>
             </label>`;
       }).join('');
       const addBtn = `<button type="button" onclick="openBulkWorkMemoDetailEditor_('${esc(uid)}','${String(d.workName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" title="詳細作業設定" style="width:100%; min-height:42px; box-sizing:border-box; padding:0; border-radius:12px; font-size:18px; font-weight:bold; cursor:pointer; border:2px dashed #7E57C2; background:#fff; color:#5E35B1; line-height:1;">＋</button>`;
@@ -54466,13 +54608,23 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
         : null;
       const meterPh = refMeter !== null ? `前回: ${refMeter}` : '例: 1250.5';
 
+      const isInspAdmin = typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin();
       let itemsHtml = '';
       if (!items.length) {
+        const setupBtn = isInspAdmin
+          ? `<button type="button" onclick="openBulkInspItemSetup_('${safeUid}', '${typeArg}')" style="display:block; width:100%; margin-top:8px; background:#fff; color:#E65100; border:1px solid #FB8C00; border-radius:6px; padding:8px 10px; font-size:12px; font-weight:bold; cursor:pointer;">⚙️ ${esc(normType)}項目を設定する</button>
+             <div style="font-size:10px; color:#8d6e63; margin-top:4px;">管理者のみ。この機械カテゴリの全台に共通で登録されます。</div>`
+          : '';
         itemsHtml = `<div style="font-size:12px; color:#E65100; background:#FFF3E0; border:1px solid #FFE0B2; border-radius:6px; padding:8px; margin-bottom:8px;">
           ⚠️ この機械カテゴリの${esc(normType)}項目がマスタに未登録です（アワーメーター・メモのみで登録できます）。
+          ${setupBtn}
         </div>`;
       } else {
-        itemsHtml = `<div style="display:flex; justify-content:flex-end; margin-bottom:6px;">
+        const editBtn = isInspAdmin
+          ? `<button type="button" onclick="openBulkInspItemSetup_('${safeUid}', '${typeArg}')" style="background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">⚙️ 項目を編集</button>`
+          : '';
+        itemsHtml = `<div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+          ${editBtn}
           <button type="button" onclick="setBulkInspAllOk_('${safeUid}', '${typeArg}')" style="background:#2E7D32; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">✅ すべて異常なし</button>
         </div>`;
         itemsHtml += items.map((item, idx) => {
@@ -54534,6 +54686,490 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
     </div>
     ${statusAndFormHtml}
   </div>`;
+};
+
+// 点検項目が未登録のとき、管理者だけこの画面からマスタへ登録する
+window.workerInspSetupIsAdmin_ = () => (typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin());
+
+window.workerInspSetupListAll_ = () => {
+  if (typeof pdlInspections !== 'undefined' && Array.isArray(pdlInspections)) return pdlInspections;
+  return Array.isArray(window.pdlInspections) ? window.pdlInspections : [];
+};
+
+window.applyWorkerInspectionMasterList_ = (list) => {
+  if (!Array.isArray(list)) return false;
+  pdlInspections = list;
+  window.pdlInspections = list;
+  if (typeof window.syncLivePdlIntoInitCache_ === 'function') {
+    try { window.syncLivePdlIntoInitCache_(); } catch (e) { }
+  }
+  if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+    try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+  }
+  return true;
+};
+
+window.workerInspCategorySuggestions_ = (machineType) => {
+  const defaults = {
+    'トラクター': ['エンジン部', '走行部・タイヤ/クローラ', '油圧・昇降部', 'PTO・連結部', '電装・操作・安全'],
+    'コンバイン': ['エンジン部', '走行・クローラ部', '刈取部', '脱穀・選別部', '排ワラ・カッター部', '電装・安全'],
+    '田植機': ['エンジン部', '走行・車輪部', '植付部', '苗のせ台・送出部', '油圧・昇降部'],
+    '管理機': ['エンジン部', '走行・車輪部', 'ロータリー・作業部', 'ベルト・クラッチ', '操作・安全レバー'],
+    '草刈機': ['エンジン部', '刈刃・ローター部', '走行部', '飛散防止カバー', '操作・安全装置'],
+    '動噴': ['エンジン・モーター部', 'ポンプ部', 'ホース・ノズル', '圧力計・調圧弁', '薬液タンク'],
+    '散布機': ['エンジン・動力部', '散布部・シャッター', 'タンク・ノズル', '配管・フィルター'],
+    'ドローン': ['機体・フレーム', 'モーター・ESC・プロペラ', '散布装置・ノズル', 'バッテリー・充電器', '送信機・通信'],
+    '自動車': ['エンジンルーム', '足回り・タイヤ', 'ブレーキ', '灯火・電装', '車体・車内'],
+    '作業機': ['連結・ヒッチ部', '駆動部・チェーン/ギア', '刃・作業部', '油圧・配管', '安全カバー・ボルト'],
+    '軽トラ': ['エンジンルーム', '足回り・タイヤ', 'ブレーキ', '灯火・電装', '荷台・アオリ', '車内・計器'],
+    '軽バン': ['エンジンルーム', '足回り・タイヤ', 'ブレーキ', '灯火・電装', '荷室・ドア', '車内・計器'],
+    'トラック': ['エンジンルーム', 'タイヤ・ホイール', 'ブレーキ・エアー', '灯火・反射器', '荷台・油圧', '車内・計器']
+  };
+  const common = ['外観・ボルト緩み', '駆動・可動部', '給油・グリスアップ', '安全装置・機能'];
+  const key = String(machineType || '').trim();
+  const fromMaster = [];
+  window.workerInspSetupListAll_().forEach(i => {
+    if (!i) return;
+    const targets = String(i.machineType || i.target || '').split(/[,、]/).map(s => s.trim());
+    if (!targets.includes(key)) return;
+    const c = String(i.inspectionCategory || i.category || '').trim();
+    if (c) fromMaster.push(c);
+  });
+  const seen = new Set();
+  const out = [];
+  (defaults[key] || []).concat(common, fromMaster).forEach(c => {
+    if (!c || seen.has(c)) return;
+    seen.add(c);
+    out.push(c);
+  });
+  return out;
+};
+
+window.workerInspSetupItems_ = () => {
+  const ctx = window._workerInspSetup;
+  if (!ctx || typeof window.getBulkInspItemsForMachine_ !== 'function') return [];
+  return window.getBulkInspItemsForMachine_({
+    type: ctx.machineType,
+    vehicleType: ctx.machineType,
+    category: ctx.machineType
+  }, ctx.inspectionType);
+};
+
+window.workerInspSetupNormalizeType_ = (val) => {
+  const s = String(val || '').trim();
+  if (s === '定期点検' || s === '給油時点検') return s;
+  return '始動前点検';
+};
+
+window.workerInspSetupUserName_ = () => {
+  if (typeof currentUser !== 'undefined' && currentUser) return currentUser;
+  return localStorage.getItem('passionMapUserName') || '';
+};
+
+window.readWorkerInspSetupForm_ = () => {
+  const root = document.getElementById('workerInspItemSetupModal');
+  if (!root) return null;
+  const months = Array.from(root.querySelectorAll('.wis-month:checked'))
+    .map(cb => Number(cb.value))
+    .filter(n => n >= 1 && n <= 12);
+  return {
+    category: String((root.querySelector('#wis_category') || {}).value || ''),
+    item: String((root.querySelector('#wis_item') || {}).value || ''),
+    note: String((root.querySelector('#wis_note') || {}).value || ''),
+    months: months,
+    hour: String((root.querySelector('#wis_hour') || {}).value || ''),
+    dist: String((root.querySelector('#wis_dist') || {}).value || '')
+  };
+};
+
+window.openWorkerInspectionItemSetup_ = (opts) => {
+  opts = opts || {};
+  if (!window.workerInspSetupIsAdmin_()) {
+    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const machineType = String(opts.machineType || '').trim();
+  if (!machineType) {
+    if (typeof customAlert === 'function') customAlert('機械カテゴリが未設定のため、点検項目を登録できません。');
+    return;
+  }
+  window._workerInspSetup = {
+    machineType: machineType,
+    inspectionType: window.workerInspSetupNormalizeType_(opts.inspectionType),
+    refresh: typeof opts.refresh === 'function' ? opts.refresh : null,
+    saving: false,
+    editingId: '',
+    draft: { category: '', item: '', note: '', months: [], hour: '', dist: '' }
+  };
+  window.renderWorkerInspectionItemSetup_();
+};
+
+window.openBulkInspItemSetup_ = (uid, inspType) => {
+  if (!window.workerInspSetupIsAdmin_()) {
+    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const d = window.findBulkWorkMemoDraftForInsp_(uid);
+  if (!d) return;
+  const st = window.getBulkInspectionDraftState_(d, inspType);
+  const macs = window.listInspectionEquipment_();
+  const mac = macs.find(m => m && String(m.id) === String(st.machineId || ''));
+  const machineType = mac
+    ? window.getBulkInspMachineCategory_(mac)
+    : String(st.category || '').trim();
+  window.openWorkerInspectionItemSetup_({
+    machineType: machineType,
+    inspectionType: inspType,
+    refresh: () => {
+      if (typeof window.rerenderBulkWorkMemoCardUi_ === 'function') window.rerenderBulkWorkMemoCardUi_(uid);
+    }
+  });
+};
+
+window.openRecordInspItemSetup_ = () => {
+  if (!window.workerInspSetupIsAdmin_()) {
+    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const macEl = document.getElementById('insp_machine');
+  const machineId = macEl ? String(macEl.value || '') : '';
+  const macs = (typeof window.listInspectionEquipment_ === 'function') ? window.listInspectionEquipment_() : [];
+  const mac = macs.find(m => m && String(m.id) === machineId)
+    || (typeof window.resolveEquipmentObjForInspection_ === 'function' ? window.resolveEquipmentObjForInspection_(machineId) : null);
+  const machineType = mac && typeof window.getBulkInspMachineCategory_ === 'function'
+    ? window.getBulkInspMachineCategory_(mac)
+    : String((mac && (mac.type || mac.vehicleType || mac.category)) || '').trim();
+  window.openWorkerInspectionItemSetup_({
+    machineType: machineType,
+    inspectionType: window._currentInspType || '定期点検',
+    refresh: () => {
+      if (typeof window.onInspectionMachineChange === 'function') window.onInspectionMachineChange(machineId);
+    }
+  });
+};
+
+window.closeWorkerInspectionItemSetup_ = () => {
+  const el = document.getElementById('workerInspItemSetupModal');
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+  window._workerInspSetup = null;
+};
+
+window.beginEditWorkerInspectionItemSetup_ = (id) => {
+  const ctx = window._workerInspSetup;
+  if (!ctx || ctx.saving || !window.workerInspSetupIsAdmin_()) return;
+  const item = window.workerInspSetupItems_().find(x => x && String(x.id) === String(id));
+  if (!item) return;
+  const months = String(item.alertMonths || '').split(/[,、\s]+/).map(s => Number(s)).filter(n => n >= 1 && n <= 12);
+  ctx.editingId = String(item.id || '');
+  ctx.draft = {
+    category: String(item.inspectionCategory || item.category || ''),
+    item: String(item.item || ''),
+    note: String(item.note || ''),
+    months: months,
+    hour: (item.alertHourMeter !== '' && item.alertHourMeter != null) ? String(item.alertHourMeter) : '',
+    dist: (item.alertDistance !== '' && item.alertDistance != null) ? String(item.alertDistance) : ''
+  };
+  window.renderWorkerInspectionItemSetup_({ focusItem: true });
+};
+
+window.cancelEditWorkerInspectionItemSetup_ = () => {
+  const ctx = window._workerInspSetup;
+  if (!ctx || ctx.saving) return;
+  const snap = window.readWorkerInspSetupForm_() || ctx.draft;
+  ctx.editingId = '';
+  ctx.draft = {
+    category: snap.category || '',
+    item: '',
+    note: '',
+    months: Array.isArray(snap.months) ? snap.months : [],
+    hour: snap.hour || '',
+    dist: snap.dist || ''
+  };
+  window.renderWorkerInspectionItemSetup_({ focusItem: true });
+};
+
+window.renderWorkerInspectionItemSetup_ = (opts) => {
+  const ctx = window._workerInspSetup;
+  if (!ctx) return;
+  opts = opts || {};
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const js = (s) => String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const isPeriodic = ctx.inspectionType === '定期点検';
+  const isFuel = ctx.inspectionType === '給油時点検';
+  const headerBg = isPeriodic ? '#FB8C00' : (isFuel ? '#E91E63' : '#00897B');
+  const draft = ctx.draft || { category: '', item: '', note: '', months: [], hour: '', dist: '' };
+  const monthSet = new Set((draft.months || []).map(n => Number(n)));
+  const suggestions = window.workerInspCategorySuggestions_(ctx.machineType);
+  const datalist = suggestions.map(c => `<option value="${esc(c)}"></option>`).join('');
+  const items = window.workerInspSetupItems_();
+  const formatAlert = (item) => {
+    if (!item || window.workerInspSetupNormalizeType_(item.inspectionType) !== '定期点検') return '';
+    const parts = [];
+    const months = String(item.alertMonths || '').split(/[,、\s]+/).map(s => Number(s)).filter(n => n >= 1 && n <= 12);
+    if (months.length) parts.push(months.map(m => m + '月').join('・'));
+    const h = Number(item.alertHourMeter);
+    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push('⏱️ ' + h + 'h');
+    const d = Number(item.alertDistance);
+    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push('🚗 ' + d + 'km');
+    return parts.join(' / ');
+  };
+  const listHtml = items.length
+    ? items.map(item => {
+      const targets = String(item.machineType || item.target || '').split(/[,、]/).map(s => s.trim()).filter(Boolean);
+      const shared = targets.some(t => t === '共通' || t === '全般') || targets.some(t => t && t !== ctx.machineType);
+      const alert = formatAlert(item);
+      const active = String(item.id || '') === String(ctx.editingId || '');
+      return `<div style="background:${active ? '#FFF8E1' : '#fff'}; border:1px solid ${active ? '#FFB74D' : '#eee'}; border-radius:8px; padding:8px 10px; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+          <div style="min-width:0;">
+            <div style="font-size:10px; color:#777;">${esc(item.inspectionCategory || '一般')}${shared ? ' ・ 共通' : ''}</div>
+            <div style="font-size:13px; font-weight:bold; color:#333; word-break:break-all;">${esc(item.item || '')}</div>
+            ${item.note ? `<div style="font-size:11px; color:#666; margin-top:2px;">基準: ${esc(item.note)}</div>` : ''}
+            ${alert ? `<div style="font-size:11px; color:#E65100; margin-top:2px;">🔔 ${esc(alert)}</div>` : ''}
+          </div>
+          <div style="display:flex; gap:4px; flex-shrink:0;">
+            <button type="button" onclick="beginEditWorkerInspectionItemSetup_('${js(item.id)}')" style="background:#FFF3E0; color:#E65100; border:1px solid #FFB74D; border-radius:4px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;">編集</button>
+            <button type="button" onclick="deleteWorkerInspectionItemSetup_('${js(item.id)}')" style="background:#FFEBEE; color:#C62828; border:1px solid #FFCDD2; border-radius:4px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;">削除</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('')
+    : `<div style="font-size:12px; color:#888; background:#fafafa; border:1px dashed #ddd; border-radius:8px; padding:10px; text-align:center;">まだ項目がありません。下のフォームから追加してください。</div>`;
+  const monthChips = isPeriodic
+    ? Array.from({ length: 12 }, (_, idx) => {
+      const m = idx + 1;
+      const on = monthSet.has(m);
+      return `<label style="display:inline-flex; align-items:center; justify-content:center; gap:2px; padding:3px 6px; border-radius:12px; border:1px solid ${on ? '#FB8C00' : '#e0e0e0'}; background:${on ? '#FFF3E0' : '#fff'}; color:${on ? '#E65100' : '#555'}; font-size:11px; font-weight:${on ? 'bold' : 'normal'}; cursor:pointer;">
+        <input type="checkbox" class="wis-month" value="${m}" ${on ? 'checked' : ''} onchange="var lb=this.closest('label'); if(!lb)return; var on=this.checked; lb.style.background=on?'#FFF3E0':'#fff'; lb.style.borderColor=on?'#FB8C00':'#e0e0e0'; lb.style.color=on?'#E65100':'#555'; lb.style.fontWeight=on?'bold':'normal';" style="margin:0; accent-color:#FB8C00;">${m}月
+      </label>`;
+    }).join('')
+    : '';
+  const alertBox = isPeriodic
+    ? `<div style="border:1px solid #FFE0B2; background:#FFF8E1; border-radius:8px; padding:8px;">
+        <div style="font-size:11px; font-weight:bold; color:#E65100; margin-bottom:6px;">🔔 アラート（任意・複数可）</div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px;">${monthChips}</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+          <label style="font-size:11px; color:#E65100; font-weight:bold;">⏱️ アワーメーター
+            <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
+              <input id="wis_hour" type="number" min="0" step="any" value="${esc(draft.hour || '')}" placeholder="例: 100" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
+              <span>h</span>
+            </span>
+          </label>
+          <label style="font-size:11px; color:#E65100; font-weight:bold;">🚗 走行距離
+            <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
+              <input id="wis_dist" type="number" min="0" step="any" value="${esc(draft.dist || '')}" placeholder="例: 5000" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
+              <span>km</span>
+            </span>
+          </label>
+        </div>
+      </div>`
+    : '';
+  const saveLabel = ctx.saving ? '保存中...' : (ctx.editingId ? '更新する' : '追加する');
+  let modal = document.getElementById('workerInspItemSetupModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'workerInspItemSetupModal';
+    document.body.appendChild(modal);
+  }
+  modal.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:130000; display:flex; justify-content:center; align-items:flex-end; padding:0; box-sizing:border-box;';
+  modal.innerHTML = `<div style="background:#fff; width:100%; max-width:520px; max-height:92vh; border-radius:16px 16px 0 0; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 -8px 24px rgba(0,0,0,0.25);">
+    <div style="background:${headerBg}; color:#fff; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-shrink:0;">
+      <div style="min-width:0;">
+        <div style="font-weight:bold; font-size:15px;">${esc(ctx.inspectionType)}項目の設定</div>
+        <div style="font-size:11px; opacity:0.95; margin-top:2px;">機械カテゴリ「${esc(ctx.machineType)}」共通・管理者のみ</div>
+      </div>
+      <button type="button" onclick="closeWorkerInspectionItemSetup_()" style="background:rgba(255,255,255,0.2); border:none; color:#fff; border-radius:50%; width:30px; height:30px; font-size:16px; cursor:pointer; flex-shrink:0;">×</button>
+    </div>
+    <div style="padding:12px 14px; overflow-y:auto; flex:1;">
+      <div style="font-size:11px; color:#666; line-height:1.45; margin-bottom:8px;">このカテゴリの全台に同じ項目が出ます。続けて追加できます。</div>
+      <div style="font-size:11px; font-weight:bold; color:#555; margin-bottom:4px;">登録済み（${items.length}件）</div>
+      <div style="max-height:180px; overflow-y:auto; margin-bottom:10px;">${listHtml}</div>
+      <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">${ctx.editingId ? '項目を更新' : '項目を追加'}</div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <label style="font-size:11px; font-weight:bold; color:#555;">点検カテゴリ
+          <input id="wis_category" list="wis_cat_list" value="${esc(draft.category || '')}" placeholder="例: エンジン部" style="display:block; width:100%; margin-top:3px; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:14px; box-sizing:border-box;">
+        </label>
+        <datalist id="wis_cat_list">${datalist}</datalist>
+        <label style="font-size:11px; font-weight:bold; color:#555;">点検項目
+          <input id="wis_item" value="${esc(draft.item || '')}" placeholder="例: エンジンオイルの量・汚れ" style="display:block; width:100%; margin-top:3px; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:14px; box-sizing:border-box;">
+        </label>
+        <label style="font-size:11px; font-weight:bold; color:#555;">点検基準（任意）
+          <input id="wis_note" value="${esc(draft.note || '')}" placeholder="例: レベルゲージの H〜L の範囲" style="display:block; width:100%; margin-top:3px; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:14px; box-sizing:border-box;">
+        </label>
+        ${alertBox}
+        ${ctx.editingId ? `<button type="button" onclick="cancelEditWorkerInspectionItemSetup_()" style="background:#f5f5f5; color:#555; border:1px solid #ddd; border-radius:6px; padding:8px; font-size:12px; font-weight:bold; cursor:pointer;">編集をやめる</button>` : ''}
+      </div>
+    </div>
+    <div style="padding:10px 14px calc(10px + env(safe-area-inset-bottom)); border-top:1px solid #eee; display:flex; gap:8px; background:#fff; flex-shrink:0;">
+      <button type="button" id="wis_save_btn" onclick="saveWorkerInspectionItemSetup_()" ${ctx.saving ? 'disabled' : ''} style="flex:2; background:${headerBg}; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">${esc(saveLabel)}</button>
+      <button type="button" onclick="closeWorkerInspectionItemSetup_()" style="flex:1; background:#f5f5f5; color:#444; border:1px solid #ddd; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる</button>
+    </div>
+  </div>`;
+  modal.onclick = (ev) => {
+    if (ev.target === modal) window.closeWorkerInspectionItemSetup_();
+  };
+  if (opts.focusItem) {
+    const el = document.getElementById('wis_item');
+    if (el) {
+      el.focus();
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { }
+    }
+  }
+};
+
+window.saveWorkerInspectionItemSetup_ = async () => {
+  const ctx = window._workerInspSetup;
+  if (!ctx || ctx.saving) return;
+  if (!window.workerInspSetupIsAdmin_()) {
+    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const form = window.readWorkerInspSetupForm_();
+  if (!form) return;
+  const category = String(form.category || '').trim();
+  const itemName = String(form.item || '').trim();
+  const note = String(form.note || '').trim();
+  if (!category) {
+    if (typeof customAlert === 'function') customAlert('点検カテゴリを入力してください');
+    return;
+  }
+  if (!itemName) {
+    if (typeof customAlert === 'function') customAlert('点検項目を入力してください');
+    return;
+  }
+  const dup = window.workerInspSetupItems_().some(x => {
+    if (!x) return false;
+    if (ctx.editingId && String(x.id) === String(ctx.editingId)) return false;
+    const cat = String(x.inspectionCategory || x.category || '').trim();
+    return cat === category && String(x.item || '').trim() === itemName;
+  });
+  if (dup) {
+    if (typeof customAlert === 'function') customAlert(`「${itemName}」は同じ点検カテゴリに既にあります`);
+    return;
+  }
+  const isPeriodic = ctx.inspectionType === '定期点検';
+  const hourNum = Number(form.hour);
+  const distNum = Number(form.dist);
+  const alertMonths = isPeriodic ? form.months.slice().sort((a, b) => a - b).join(',') : '';
+  const alertHourMeter = (isPeriodic && String(form.hour).trim() !== '' && isFinite(hourNum) && hourNum > 0) ? hourNum : '';
+  const alertDistance = (isPeriodic && String(form.dist).trim() !== '' && isFinite(distNum) && distNum > 0) ? distNum : '';
+  const existing = ctx.editingId
+    ? window.workerInspSetupItems_().find(x => x && String(x.id) === String(ctx.editingId))
+    : null;
+  const all = window.workerInspSetupListAll_();
+  const maxSort = all.reduce((mx, x) => Math.max(mx, Number(x && x.sortOrder) || 0), 0);
+  const machineType = existing
+    ? String(existing.machineType || existing.target || ctx.machineType).trim()
+    : ctx.machineType;
+  const inspectionType = existing
+    ? window.workerInspSetupNormalizeType_(existing.inspectionType || ctx.inspectionType)
+    : ctx.inspectionType;
+  const sortOrder = existing ? (Number(existing.sortOrder) || 0) : (maxSort + 1);
+  const fields = {
+    machineType: machineType,
+    target: machineType,
+    inspectionCategory: category,
+    category: category,
+    item: itemName,
+    note: note,
+    sortOrder: sortOrder,
+    inspectionType: inspectionType,
+    alertMonths: alertMonths,
+    alertHourMeter: alertHourMeter,
+    alertDistance: alertDistance
+  };
+  ctx.saving = true;
+  const btn = document.getElementById('wis_save_btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '保存中...';
+  }
+  const wasEdit = !!ctx.editingId;
+  try {
+    if (typeof callGAS !== 'function') throw new Error('通信機能が利用できません');
+    const value = wasEdit
+      ? { id: ctx.editingId, newData: fields }
+      : Object.assign({ id: 'insp_' + Date.now() + '_' + Math.floor(Math.random() * 1000) }, fields);
+    const updated = await callGAS('manageMaster', {
+      masterType: 'inspection',
+      manageAction: wasEdit ? 'edit' : 'add',
+      value: value,
+      userName: window.workerInspSetupUserName_()
+    });
+    if (updated && updated.success === false) throw new Error(updated.error || updated.message || '保存に失敗しました');
+    if (!Array.isArray(updated)) throw new Error('保存結果を確認できませんでした');
+    window.applyWorkerInspectionMasterList_(updated);
+    ctx.saving = false;
+    ctx.editingId = '';
+    ctx.draft = { category: category, item: '', note: '', months: form.months.slice(), hour: form.hour, dist: form.dist };
+    try { if (typeof ctx.refresh === 'function') ctx.refresh(); } catch (e) { }
+    window.renderWorkerInspectionItemSetup_({ focusItem: true });
+    const msg = wasEdit ? `✅ 「${itemName}」を更新しました` : `✅ 「${itemName}」を追加しました`;
+    if (typeof window.showRecordSyncToast === 'function') window.showRecordSyncToast(msg, 'ok');
+    else if (typeof showToast === 'function') showToast(msg);
+  } catch (e) {
+    ctx.saving = false;
+    const saveBtn = document.getElementById('wis_save_btn');
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = wasEdit ? '更新する' : '追加する';
+    }
+    if (typeof customAlert === 'function') customAlert('保存に失敗しました: ' + ((e && e.message) || e));
+  }
+};
+
+window.deleteWorkerInspectionItemSetup_ = async (id) => {
+  const ctx = window._workerInspSetup;
+  if (!ctx || ctx.saving) return;
+  if (!window.workerInspSetupIsAdmin_()) {
+    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    return;
+  }
+  const item = window.workerInspSetupItems_().find(x => x && String(x.id) === String(id));
+  if (!item) return;
+  const name = String(item.item || '').trim() || 'この項目';
+  const targets = String(item.machineType || item.target || '').split(/[,、]/).map(s => s.trim()).filter(Boolean);
+  const shared = targets.some(t => t === '共通' || t === '全般') || targets.some(t => t && t !== ctx.machineType);
+  const msg = shared
+    ? `「${name}」は共通項目です。削除すると、他の機械カテゴリでも使えなくなります。削除しますか？`
+    : `「${name}」を点検マスタから削除しますか？`;
+  const ok = (typeof customConfirm === 'function') ? await customConfirm(msg) : confirm(msg);
+  if (!ok) return;
+  const snap = window.readWorkerInspSetupForm_();
+  ctx.saving = true;
+  try {
+    if (typeof callGAS !== 'function') throw new Error('通信機能が利用できません');
+    const updated = await callGAS('manageMaster', {
+      masterType: 'inspection',
+      manageAction: 'delete',
+      value: { id: String(item.id || id) },
+      userName: window.workerInspSetupUserName_()
+    });
+    if (updated && updated.success === false) throw new Error(updated.error || updated.message || '削除に失敗しました');
+    if (!Array.isArray(updated)) throw new Error('削除結果を確認できませんでした');
+    window.applyWorkerInspectionMasterList_(updated);
+    ctx.saving = false;
+    const deletedEditing = String(ctx.editingId || '') === String(item.id || id);
+    if (deletedEditing) ctx.editingId = '';
+    if (snap) {
+      ctx.draft = {
+        category: snap.category || '',
+        item: deletedEditing ? '' : (snap.item || ''),
+        note: deletedEditing ? '' : (snap.note || ''),
+        months: snap.months || [],
+        hour: snap.hour || '',
+        dist: snap.dist || ''
+      };
+    }
+    try { if (typeof ctx.refresh === 'function') ctx.refresh(); } catch (e) { }
+    window.renderWorkerInspectionItemSetup_();
+    const done = `🗑️ 「${name}」を削除しました`;
+    if (typeof window.showRecordSyncToast === 'function') window.showRecordSyncToast(done, 'ok');
+    else if (typeof showToast === 'function') showToast(done);
+  } catch (e) {
+    ctx.saving = false;
+    if (typeof customAlert === 'function') customAlert('削除に失敗しました: ' + ((e && e.message) || e));
+  }
 };
 
 window.buildBulkWorkMemoCommentForSave_ = (draft) => {
@@ -55942,6 +56578,17 @@ window.removeBulkWorkMemoDraft_ = (uid) => {
 
 window.pickBulkWorkMemoRestName_ = (uid, name) => {
   window.pickBulkWorkMemoWorkName_(uid, name);
+};
+
+/** 詳細作業チップ：紫の塗りとチェックを同じ選択状態にする */
+window.syncDetailWorkChipStyle_ = (chkEl) => {
+  if (!chkEl) return;
+  const label = chkEl.closest ? chkEl.closest('label') : null;
+  if (!label) return;
+  const on = !!chkEl.checked;
+  label.style.background = on ? '#EDE7F6' : '#fff';
+  label.style.borderColor = on ? '#7E57C2' : '#E0E0E0';
+  label.style.color = on ? '#4527A0' : '#555';
 };
 
 window.toggleBulkWorkMemoDetail_ = (uid, detailName, checked) => {
@@ -67818,6 +68465,7 @@ window.deleteQualification = async function (userName, index) {
     if (!container) return;
 
     const curInspType = window.normalizeWorkerInspectionType_(window._currentInspType);
+    const isInspAdmin = typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin();
     const nowMonth = new Date().getMonth() + 1;
     const allInsps = (typeof pdlInspections !== 'undefined' && Array.isArray(pdlInspections))
       ? pdlInspections
@@ -67869,11 +68517,15 @@ window.deleteQualification = async function (userName, index) {
       .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
 
     if (!items.length) {
+      const setupBtn = isInspAdmin
+        ? `<button type="button" onclick="openRecordInspItemSetup_()" style="margin-top:10px; background:#fff; color:#e65100; border:1px solid #fb8c00; border-radius:6px; padding:8px 12px; font-size:13px; font-weight:bold; cursor:pointer;">⚙️ ${esc(curInspType)}項目を設定する</button>
+           <div style="font-size:11px; color:#8d6e63; margin-top:6px;">管理者のみ。この機械カテゴリの全台に共通で登録されます。</div>`
+        : `管理画面（Admin）の「🚜 機械管理 ＞ 📋 点検項目」から登録してください。`;
       container.innerHTML = `
         <div style="background:#fff3e0; border:1px solid #ffe0b2; border-radius:8px; padding:16px; text-align:center; color:#e65100; font-size:13px; line-height:1.5;">
           <div style="font-weight:bold; font-size:14px; margin-bottom:4px;">⚠️ ${esc(curInspType)}項目が未登録です</div>
           機械カテゴリ「<strong>${esc(macType || '未設定')}</strong>」の${esc(curInspType)}項目はまだ登録されていません。<br>
-          管理画面（Admin）の「🚜 機械管理 ＞ 📋 点検項目」から登録してください。
+          ${setupBtn}
         </div>
       `;
       return;
@@ -67961,6 +68613,12 @@ window.deleteQualification = async function (userName, index) {
         </div>
       `;
     });
+
+    if (isInspAdmin) {
+      html = `<div style="display:flex; justify-content:flex-end;">
+        <button type="button" onclick="openRecordInspItemSetup_()" style="background:#fff; color:#e65100; border:1px solid #ffb74d; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">⚙️ ${esc(curInspType)}項目を編集</button>
+      </div>` + html;
+    }
 
     container.innerHTML = html;
   };

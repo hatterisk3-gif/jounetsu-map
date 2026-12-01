@@ -316,7 +316,11 @@
           var list = Array.isArray(req.result) ? req.result : [];
           var cutoff = Date.now() - (maxAgeMs || 15 * 60 * 1000);
           var fresh = list.filter(function (b) {
-            return b && Array.isArray(b.files) && b.files.length > 0 && Number(b.receivedAt || 0) >= cutoff;
+            if (!b || Number(b.receivedAt || 0) < cutoff) return false;
+            var hasFiles = Array.isArray(b.files) && b.files.length > 0;
+            var hasText = !!composeSharedText_(b);
+            if (hasFiles) return true;
+            return hasText && !b.textSaved;
           }).sort(function (a, b) {
             return Number(b.receivedAt || 0) - Number(a.receivedAt || 0);
           });
@@ -329,6 +333,67 @@
         };
       });
     }).catch(function () { return []; });
+  }
+
+  function composeSharedText_(batch) {
+    if (!batch) return '';
+    var title = String(batch.title || '').trim();
+    var text = String(batch.text || '').trim();
+    var urlStr = String(batch.url || '').trim();
+    var parts = [];
+    if (title && text.indexOf(title) !== 0) parts.push(title);
+    if (text) parts.push(text);
+    if (urlStr && text.indexOf(urlStr) < 0 && title.indexOf(urlStr) < 0) parts.push(urlStr);
+    return parts.join('\n').trim();
+  }
+
+  function isTextInboxItem_(it) {
+    return !String((it && it.url) || '').trim();
+  }
+
+  function inboxItemText_(it) {
+    return String((it && (it.memo || it.sharedUrl)) || '').trim();
+  }
+
+  function putShareBatch_(batch) {
+    if (!batch || !batch.id) return Promise.resolve();
+    return openIdb_().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(batch);
+        tx.oncomplete = function () {
+          try { db.close(); } catch (e) {}
+          resolve();
+        };
+        tx.onerror = function () {
+          try { db.close(); } catch (e) {}
+          resolve();
+        };
+      });
+    }).catch(function () {});
+  }
+
+  async function saveSharedTextItem_(text, meta) {
+    var body = String(text || '').trim();
+    if (!body) return false;
+    meta = meta || {};
+    var authed = await ensureAuthSessionReady_(8000);
+    if (!authed) return false;
+    var res = await callApi_('photoInbox_add', {
+      items: [{
+        kind: 'text',
+        memo: body,
+        sharedUrl: String(meta.sharedUrl || '').trim(),
+        authorName: currentUserName_(),
+        source: meta.source || 'share_text'
+      }],
+      authorName: currentUserName_(),
+      source: meta.source || 'share_text'
+    });
+    if (!res || res.success === false) {
+      throw new Error((res && res.message) || '文字の保存に失敗しました');
+    }
+    return true;
   }
 
   function deleteShareBatch_(batchId) {
@@ -427,9 +492,14 @@
       return '<option value="' + esc(c) + '"' + sel + '>' + esc(c) + '</option>';
     }).join('');
 
+    var titleEl = modal.querySelector('.pm-header-title');
+    if (titleEl) titleEl.textContent = files.length ? '📸 情熱MAPへ写真を送る' : '📝 共有された文字を保存';
+
     body.innerHTML =
       '<div style="font-size:12px; color:#475569; margin-bottom:8px;">' +
-        '送った写真は <b>予定MAP（schedule.html）の写真仕分けボックス</b> にたまります。あとからまとめてマニュアル化できます。' +
+        (files.length
+          ? '写真も文字も <b>予定MAPの仕分けボックス</b> にたまります。あとからマニュアルへ振り分けできます。'
+          : '共有された文字は <b>予定MAPの仕分けボックス</b> に保存されます。あとからマニュアルの注意文へ振り分けできます。') +
       '</div>' +
       '<div class="pm-share-preview-grid">' +
         thumbsHtml +
@@ -471,6 +541,7 @@
     if (memoInput) {
       memoInput.addEventListener('input', function () {
         state.shareModal.memo = memoInput.value;
+        syncShareSubmitBtn_();
       });
     }
     var cropSel = document.getElementById('pmShareCropSelect');
@@ -497,10 +568,7 @@
     }
 
     if (submitBtn) {
-      submitBtn.disabled = state.shareModal.sending || files.length === 0;
-      submitBtn.textContent = state.shareModal.sending
-        ? '送信中...'
-        : ('📤 送信する（' + files.length + '枚）');
+      syncShareSubmitBtn_();
     }
 
     modal.classList.add('is-open');
@@ -508,22 +576,40 @@
     refreshScrollLock_();
   }
 
+  function syncShareSubmitBtn_() {
+    var submitBtn = document.getElementById('pmShareSubmitBtn');
+    if (!submitBtn) return;
+    var files = state.shareModal.files || [];
+    var memo = String(state.shareModal.memo || '').trim();
+    if (state.shareModal.sending) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '送信中...';
+      return;
+    }
+    if (!files.length) {
+      submitBtn.disabled = !memo;
+      submitBtn.textContent = '📤 文字を保存する';
+      return;
+    }
+    submitBtn.disabled = false;
+    submitBtn.textContent = '📤 送信する（' + files.length + '枚）';
+  }
+
   async function submitShareModal_() {
     if (state.shareModal.sending) return;
     var files = state.shareModal.files || [];
-    if (!files.length) {
-      toast('送信する写真を選択してください', true);
-      return;
-    }
-
     var memoEl = document.getElementById('pmShareMemoInput');
     var cropEl = document.getElementById('pmShareCropSelect');
     var statusEl = document.getElementById('pmShareStatusBox');
     var memo = memoEl ? memoEl.value.trim() : (state.shareModal.memo || '').trim();
     var cropHint = cropEl ? cropEl.value.trim() : (state.shareModal.cropHint || '').trim();
-
     state.shareModal.memo = memo;
     state.shareModal.cropHint = cropHint;
+    if (!files.length && !memo) {
+      toast('保存する文字がありません', true);
+      return;
+    }
+
     state.shareModal.sending = true;
     var submitBtn = document.getElementById('pmShareSubmitBtn');
     if (submitBtn) {
@@ -536,6 +622,24 @@
       var authed = await ensureAuthSessionReady_(5000);
       if (!authed) {
         throw new Error('ログイン後に、もう一度「送信する」を押してください');
+      }
+
+      if (!files.length) {
+        if (statusEl) statusEl.textContent = '文字を保存中...';
+        await saveSharedTextItem_(memo, {
+          source: state.shareModal.source || 'share_text',
+          sharedUrl: ''
+        });
+        var textBatchId = state.shareModal.batchId;
+        state.shareModal.sending = false;
+        closeShareReceiveModal_();
+        if (textBatchId) await deleteShareBatch_(textBatchId);
+        toast('✅ 文字を保存しました（予定MAPの仕分けで後から整理できます）');
+        refreshPhotoInboxBadge();
+        if (state.mode === 'schedule' && document.getElementById('pmHubModal') && document.getElementById('pmHubModal').classList.contains('is-open')) {
+          loadInbox_(true);
+        }
+        return;
       }
 
       var items = [];
@@ -613,6 +717,62 @@
     renderShareReceiveModal_();
   }
 
+  async function absorbSharedText_(text, meta) {
+    var body = String(text || '').trim();
+    if (!body) return true;
+    meta = meta || {};
+    try {
+      var saved = await saveSharedTextItem_(body, meta);
+      if (!saved) return false;
+      toast('✅ 共有された文字を保存しました。予定MAPの仕分けで後から整理できます');
+      refreshPhotoInboxBadge();
+      if (state.mode === 'schedule' && document.getElementById('pmHubModal') && document.getElementById('pmHubModal').classList.contains('is-open')) {
+        loadInbox_(true);
+      }
+      return true;
+    } catch (err) {
+      toast(err && err.message ? err.message : '文字の保存に失敗しました', true);
+      return false;
+    }
+  }
+
+  async function consumeShareBatch_(batch) {
+    if (!batch || state.shareModal.open) return;
+    var sharedText = composeSharedText_(batch);
+    var files = Array.isArray(batch.files) ? batch.files : [];
+    if (sharedText && !batch.textSaved) {
+      var saved = await absorbSharedText_(sharedText, {
+        source: batch.source || 'share_text',
+        sharedUrl: batch.url || ''
+      });
+      if (saved) {
+        batch.textSaved = true;
+        if (!files.length) {
+          await deleteShareBatch_(batch.id);
+          return;
+        }
+        await putShareBatch_(batch);
+      } else if (!files.length) {
+        openQuickPhotoSendModal([], {
+          batchId: batch.id,
+          source: batch.source || 'share_text',
+          memo: sharedText
+        });
+        return;
+      }
+    } else if (!files.length) {
+      await deleteShareBatch_(batch.id);
+      return;
+    }
+    if (files.length) {
+      openQuickPhotoSendModal(files, {
+        batchId: batch.id,
+        source: batch.source || 'share_target',
+        memo: sharedText
+      });
+    }
+  }
+
   async function checkIncomingSharedPhotos_() {
     try {
       var sp = new URLSearchParams(global.location.search || '');
@@ -625,27 +785,34 @@
         } catch (e) {}
 
         var batch = await getShareBatch_(batchId);
-        if (batch && Array.isArray(batch.files) && batch.files.length > 0) {
-          var defaultMemo = [batch.title, batch.text].filter(Boolean).join(' ').trim();
-          openQuickPhotoSendModal(batch.files, {
-            batchId: batch.id,
-            source: batch.source || 'share_target',
-            memo: defaultMemo
-          });
+        if (batch) {
+          await consumeShareBatch_(batch);
           return;
         }
       }
 
-      // 送信途中でリロードした場合などのフォールバック（直近15分以内の未送信バッチ）
+      var queryText = [sp.get('title'), sp.get('text'), sp.get('url')].map(function (v) {
+        return String(v || '').trim();
+      }).filter(Boolean).join('\n').trim();
+      if (queryText) {
+        try {
+          var cleaned = new URL(global.location.href);
+          ['title', 'text', 'url'].forEach(function (key) { cleaned.searchParams.delete(key); });
+          global.history.replaceState(null, '', cleaned.toString());
+        } catch (e) {}
+        var querySaved = await absorbSharedText_(queryText, {
+          source: 'share_text',
+          sharedUrl: String(sp.get('url') || '').trim()
+        });
+        if (!querySaved && !state.shareModal.open) {
+          openQuickPhotoSendModal([], { source: 'share_text', memo: queryText });
+        }
+        return;
+      }
+
       var recent = await listRecentShareBatches_(15 * 60 * 1000);
       if (recent.length > 0 && !state.shareModal.open) {
-        var latest = recent[0];
-        var memoText = [latest.title, latest.text].filter(Boolean).join(' ').trim();
-        openQuickPhotoSendModal(latest.files, {
-          batchId: latest.id,
-          source: latest.source || 'share_target',
-          memo: memoText
-        });
+        await consumeShareBatch_(recent[0]);
       }
     } catch (e) {
       console.warn('checkIncomingSharedPhotos_ error:', e);
@@ -1038,7 +1205,7 @@
     modal.innerHTML =
       '<div class="pm-dialog-card" onclick="event.stopPropagation()">' +
         '<div class="pm-header">' +
-          '<div class="pm-header-title">➕ 既存マニュアルへ写真を追加（' + inboxIds.length + '枚）</div>' +
+          '<div class="pm-header-title">➕ 既存マニュアルへ追加（' + inboxIds.length + '件）</div>' +
           '<button type="button" class="pm-close-btn" id="pmAppendCloseBtn">×</button>' +
         '</div>' +
         '<div class="pm-body" style="display:flex; flex-direction:column; gap:8px;">' + listHtml + '</div>' +
@@ -1065,7 +1232,13 @@
 
         try {
           var nextPhotos = (target.photos || []).slice();
+          var extraNotes = [];
           selectedItems.forEach(function (it) {
+            if (isTextInboxItem_(it)) {
+              var note = inboxItemText_(it);
+              if (note) extraNotes.push(note);
+              return;
+            }
             nextPhotos.push({
               id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
               url: it.url,
@@ -1076,7 +1249,8 @@
               rotation: 0
             });
           });
-          var updatedManual = Object.assign({}, target, { photos: nextPhotos });
+          var nextNotice = [String(target.notice || '').trim()].concat(extraNotes).filter(Boolean).join('\n');
+          var updatedManual = Object.assign({}, target, { photos: nextPhotos, notice: nextNotice });
           var saveRes = await callApi_('saveManualData', { manual: updatedManual });
           if (!saveRes || saveRes.success === false) {
             throw new Error((saveRes && saveRes.message) || 'マニュアル更新に失敗しました');
@@ -1094,7 +1268,7 @@
           refreshScrollLock_();
           await Promise.all([loadManuals_(false), loadInbox_(false)]);
           renderHubContent_();
-          toast('✅ 「' + target.title + '」に' + selectedItems.length + '枚を追加しました');
+          toast('✅ 「' + target.title + '」に' + selectedItems.length + '件を追加しました');
         } catch (err) {
           btn.disabled = false;
           toast(err && err.message ? err.message : '追加に失敗しました', true);
@@ -1128,15 +1302,18 @@
 
     var picked = new Set();
     var cardsHtml = items.map(function (it) {
+      var media = isTextInboxItem_(it)
+        ? '<div class="pm-inbox-text-wrap" style="min-height:96px; max-height:120px;">' + esc(inboxItemText_(it) || '（文字なし）') + '</div>'
+        : '<div class="pm-inbox-img-wrap" style="height:120px;"><img src="' + esc(it.url) + '" alt="写真"></div>';
       return (
         '<label class="pm-inbox-card" style="cursor:pointer;">' +
-          '<div class="pm-inbox-img-wrap" style="height:120px;">' +
-            '<img src="' + esc(it.url) + '" alt="写真">' +
+          '<div class="pm-inbox-media">' +
+            media +
             '<span class="pm-inbox-check"><input type="checkbox" value="' + esc(it.id) + '"></span>' +
             '<span class="pm-status-tag ' + (it.status === 'sorted' ? 'is-sorted' : 'is-pending') + '">' + (it.status === 'sorted' ? '仕分け済' : '未仕分け') + '</span>' +
           '</div>' +
           '<div class="pm-inbox-card-body">' +
-            '<div style="font-size:12px; font-weight:bold;">' + esc(it.memo || '（メモなし）') + '</div>' +
+            '<div style="font-size:12px; font-weight:bold;">' + esc(isTextInboxItem_(it) ? '共有された文字' : (it.memo || '（メモなし）')) + '</div>' +
           '</div>' +
         '</label>'
       );
@@ -1174,22 +1351,30 @@
         return;
       }
       var isAlert = state.draftManual && state.draftManual.manualType === 'damage_alert';
+      if (!Array.isArray(state.draftManual.inboxItemIds)) state.draftManual.inboxItemIds = [];
       items.forEach(function (it) {
-        if (picked.has(it.id)) {
-          state.draftManual.photos.push({
-            id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-            url: it.url,
-            dataUrl: it.url,
-            caption: it.memo || '',
-            badge: isAlert ? 'ng' : '',
-            inboxItemId: it.id,
-            rotation: 0
-          });
+        if (!picked.has(it.id)) return;
+        if (isTextInboxItem_(it)) {
+          var note = inboxItemText_(it);
+          if (note) {
+            state.draftManual.notice = [String(state.draftManual.notice || '').trim(), note].filter(Boolean).join('\n');
+          }
+          if (state.draftManual.inboxItemIds.indexOf(it.id) < 0) state.draftManual.inboxItemIds.push(it.id);
+          return;
         }
+        state.draftManual.photos.push({
+          id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+          url: it.url,
+          dataUrl: it.url,
+          caption: it.memo || '',
+          badge: isAlert ? 'ng' : '',
+          inboxItemId: it.id,
+          rotation: 0
+        });
       });
       closePicker();
       renderHubContent_();
-      toast('写真' + picked.size + '枚を追加しました');
+      toast(picked.size + '件を追加しました');
     });
 
     modal.classList.add('is-open');
@@ -1487,6 +1672,7 @@
       notice: overrides.notice || '',
       steps: Array.isArray(overrides.steps) && overrides.steps.length ? overrides.steps.slice() : [''],
       photos: Array.isArray(overrides.photos) ? overrides.photos.slice() : [],
+      inboxItemIds: Array.isArray(overrides.inboxItemIds) ? overrides.inboxItemIds.slice() : [],
       authorName: overrides.authorName || currentUserName_(),
       createdAt: overrides.createdAt || ''
     };
@@ -1496,15 +1682,26 @@
     var list = Array.isArray(items) ? items : [];
     var cropSet = [];
     var memos = [];
+    var photoItems = [];
+    var textIds = [];
     list.forEach(function (it) {
       if (it.cropHint && cropSet.indexOf(it.cropHint) < 0) cropSet.push(it.cropHint);
-      if (it.memo && memos.indexOf(it.memo) < 0) memos.push(it.memo);
+      var body = inboxItemText_(it);
+      if (body && memos.indexOf(body) < 0) memos.push(body);
+      if (isTextInboxItem_(it)) textIds.push(it.id);
+      else photoItems.push(it);
     });
+    var title = '';
+    if (!photoItems.length && memos.length) {
+      title = memos[0].split('\n')[0].trim().slice(0, 28);
+    }
     state.draftManual = newDraftManual_({
-      manualType: 'damage_alert',
+      manualType: photoItems.length ? 'damage_alert' : 'other',
+      title: title,
       crops: cropSet,
       notice: memos.join('\n'),
-      photos: list.map(function (it) {
+      inboxItemIds: textIds,
+      photos: photoItems.map(function (it) {
         return {
           id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
           url: it.url,
@@ -1561,14 +1758,14 @@
     modal.innerHTML =
       '<div class="pm-full-sheet" onclick="event.stopPropagation()">' +
         '<div class="pm-header">' +
-          '<div class="pm-header-title">📸 写真仕分け・マニュアル</div>' +
+          '<div class="pm-header-title">📥 写真・文字の仕分け</div>' +
           '<div class="pm-header-actions">' +
             '<button type="button" class="pm-hdr-btn" id="pmHubQuickSendBtn">＋ 写真追加</button>' +
             '<button type="button" class="pm-close-btn" id="pmHubCloseBtn" aria-label="閉じる">×</button>' +
           '</div>' +
         '</div>' +
         '<div class="pm-tabs">' +
-          '<button type="button" class="pm-tab-btn" data-pm-tab="inbox">📥 写真仕分け <span class="pm-tab-count" id="pmHubInboxTabCount" style="display:none;">0</span></button>' +
+          '<button type="button" class="pm-tab-btn" data-pm-tab="inbox">📥 仕分け <span class="pm-tab-count" id="pmHubInboxTabCount" style="display:none;">0</span></button>' +
           '<button type="button" class="pm-tab-btn" data-pm-tab="manuals">📖 マニュアル一覧</button>' +
           '<button type="button" class="pm-tab-btn" data-pm-tab="editor">✏️ 作成・編集</button>' +
         '</div>' +
@@ -1624,6 +1821,7 @@
       if (state.inboxFilter === 'sorted' && it.status !== 'sorted') return false;
       if (!q) return true;
       return (it.memo || '').toLowerCase().indexOf(q) >= 0 ||
+        (it.sharedUrl || '').toLowerCase().indexOf(q) >= 0 ||
         (it.cropHint || '').toLowerCase().indexOf(q) >= 0 ||
         (it.authorName || '').toLowerCase().indexOf(q) >= 0;
     });
@@ -1644,8 +1842,8 @@
       gridHtml =
         '<div class="pm-empty-box">' +
           '<div style="font-size:32px; margin-bottom:6px;">📥</div>' +
-          '<div style="font-weight:bold; font-size:15px; margin-bottom:4px;">' + (state.inboxFilter === 'pending' ? '未仕分けの写真はありません' : '該当する写真がありません') + '</div>' +
-          '<div style="font-size:12px;">Androidの「共有」から情熱MAP・予定MAPへ送った写真がここにたまります。</div>' +
+          '<div style="font-weight:bold; font-size:15px; margin-bottom:4px;">' + (state.inboxFilter === 'pending' ? '未仕分けの写真・文字はありません' : '該当する項目がありません') + '</div>' +
+          '<div style="font-size:12px;">LINEなどから情熱MAPへ送った写真と文字がここにたまります。あとからマニュアルへ振り分けできます。</div>' +
         '</div>';
     } else {
       gridHtml = '<div class="pm-inbox-grid">' + filtered.map(function (it) {
@@ -1653,17 +1851,21 @@
         var linksHtml = (it.sortedLinks || []).map(function (lnk) {
           return '<button type="button" class="pm-link-chip" data-open-manual="' + esc(lnk.id) + '">📖 ' + esc(lnk.title || 'マニュアル') + '</button>';
         }).join('');
+        var textItem = isTextInboxItem_(it);
+        var mediaHtml = textItem
+          ? '<div class="pm-inbox-text-wrap">' + esc(inboxItemText_(it) || '（文字なし）') + '</div>'
+          : '<div class="pm-inbox-img-wrap" data-inbox-zoom="' + esc(it.id) + '"><img src="' + esc(it.url) + '" alt="共有写真"></div>';
         return (
-          '<div class="pm-inbox-card ' + (checked ? 'is-selected' : '') + '">' +
-            '<div class="pm-inbox-img-wrap" data-inbox-zoom="' + esc(it.id) + '">' +
-              '<img src="' + esc(it.url) + '" alt="共有写真">' +
+          '<div class="pm-inbox-card ' + (checked ? 'is-selected' : '') + (textItem ? ' is-text' : '') + '">' +
+            '<div class="pm-inbox-media">' +
+              mediaHtml +
               '<label class="pm-inbox-check" onclick="event.stopPropagation()">' +
                 '<input type="checkbox" data-inbox-check="' + esc(it.id) + '"' + (checked ? ' checked' : '') + '>' +
               '</label>' +
               '<span class="pm-status-tag ' + (it.status === 'sorted' ? 'is-sorted' : 'is-pending') + '">' + (it.status === 'sorted' ? '仕分け済' : '未仕分け') + '</span>' +
             '</div>' +
             '<div class="pm-inbox-card-body">' +
-              '<div class="pm-inbox-memo ' + (it.memo ? '' : 'is-empty') + '">' + esc(it.memo || '（メモなし）') + '</div>' +
+              '<div class="pm-inbox-memo ' + (it.memo ? '' : 'is-empty') + '">' + esc(textItem ? (it.memo ? '共有された文字' : '（文字なし）') : (it.memo || '（メモなし）')) + '</div>' +
               '<div class="pm-inbox-meta">' +
                 (it.cropHint ? ('<span>🌱 ' + esc(it.cropHint) + '</span>') : '') +
                 (it.authorName ? ('<span>👤 ' + esc(it.authorName) + '</span>') : '') +
@@ -1684,7 +1886,7 @@
     var selCount = state.selectedInboxIds.size;
     var bulkHtml = selCount > 0
       ? '<div class="pm-bulk-bar">' +
-          '<div style="font-weight:bold; font-size:13px;">選択中: ' + selCount + '枚 <button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" id="pmInboxClearSelBtn" style="margin-left:6px;">解除</button></div>' +
+          '<div style="font-weight:bold; font-size:13px;">選択中: ' + selCount + '件 <button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" id="pmInboxClearSelBtn" style="margin-left:6px;">解除</button></div>' +
           '<div class="pm-bulk-actions">' +
             '<button type="button" class="pm-btn pm-btn-primary pm-btn-sm" id="pmBulkNewManualBtn">📖 新規マニュアル作成</button>' +
             '<button type="button" class="pm-btn pm-btn-blue pm-btn-sm" id="pmBulkAppendManualBtn">➕ 既存マニュアルに追加</button>' +
@@ -1760,7 +1962,7 @@
         var id = btn.getAttribute('data-inbox-edit-memo');
         var it = state.inboxItems.find(function (x) { return x.id === id; });
         if (!it) return;
-        var nextMemo = prompt('写真の一言メモを編集', it.memo || '');
+        var nextMemo = prompt(isTextInboxItem_(it) ? '共有された文字を編集' : '写真の一言メモを編集', it.memo || '');
         if (nextMemo === null) return;
         try {
           var res = await callApi_('photoInbox_update', { id: id, memo: nextMemo, userName: currentUserName_() });
@@ -1777,7 +1979,7 @@
     container.querySelectorAll('[data-inbox-del]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var id = btn.getAttribute('data-inbox-del');
-        if (!confirm('この写真をボックスから削除しますか？')) return;
+        if (!confirm(isTextInboxItem_(it) ? 'この文字を仕分けボックスから削除しますか？' : 'この写真をボックスから削除しますか？')) return;
         try {
           await callApi_('photoInbox_delete', { id: id });
           state.selectedInboxIds.delete(id);
@@ -1818,7 +2020,7 @@
       });
       container.querySelector('#pmBulkDeleteBtn').addEventListener('click', async function () {
         var ids = Array.from(state.selectedInboxIds);
-        if (!confirm('選択した ' + ids.length + ' 枚の写真を削除しますか？')) return;
+        if (!confirm('選択した ' + ids.length + ' 件を削除しますか？')) return;
         try {
           for (var i = 0; i < ids.length; i++) {
             await callApi_('photoInbox_delete', { id: ids[i] });
@@ -2304,7 +2506,7 @@
       // インボックス由来の写真を自動で仕分け済に更新
       var linkedInboxIds = Array.from(new Set(manualPayload.photos.map(function (p) {
         return p.inboxItemId;
-      }).filter(Boolean)));
+      }).concat(d.inboxItemIds || []).filter(Boolean)));
       var nowIso = new Date().toISOString();
       for (var i = 0; i < linkedInboxIds.length; i++) {
         try {
