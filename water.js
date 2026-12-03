@@ -131,6 +131,7 @@ async function executeLogin(isAuto = false, options = {}) {
     try {
         const result = await callGAS('login', { orgId: 'default', userId: id, password: pw });
         if (result.success) {
+            if (window.__pmLoggingOut) return;
             if (startupLoad && !fromCache) startupLoad.update({ detail: 'ログイン確認完了', current: 1, total: 4 });
             currentUserName = result.name;
             currentUser = currentUserName;
@@ -200,7 +201,15 @@ async function executeLogin(isAuto = false, options = {}) {
     }
 }
 
-function executeLogout() { localStorage.clear(); location.reload(); }
+function executeLogout() {
+  if (typeof window.passionMapPerformLogout === 'function') {
+    window.passionMapPerformLogout();
+    return;
+  }
+  try { window.__pmSuppressExitGuard = true; } catch (e) {}
+  try { localStorage.clear(); } catch (e) {}
+  location.reload();
+}
 
 // ====== 地図初期化 ======
 function initMap() {
@@ -365,12 +374,15 @@ function drawPolygons(dataList) {
 
         // ラベル表示
         const center = getPolygonCenter(coords);
+        const labelText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+            ? window.formatMapFieldLabelWithArea_(pData.name, pData.area, coords)
+            : (pData.name || '');
         const labelMarker = new google.maps.Marker({
             position: center,
             map: map,
             clickable: false,
             icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
-            label: { text: pData.name || '', color: '#fff', fontSize: '11px', fontWeight: 'bold',
+            label: { text: labelText, color: '#fff', fontSize: '11px', fontWeight: 'bold',
                      className: 'polygon-label' }
         });
         labelMarker._waterStatus = waterStatus;

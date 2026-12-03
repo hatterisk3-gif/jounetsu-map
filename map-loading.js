@@ -53,7 +53,8 @@
       '.app-inline-loading-bar{height:100%;background:#4CAF50;border-radius:999px;transition:width .25s ease;}' +
       '.app-inline-loading.is-indeterminate .app-inline-loading-bar{width:35%;animation:appLoadSlide 1.2s ease-in-out infinite;}' +
       '.app-inline-loading.is-error{color:#c62828}.app-inline-loading.is-error .app-inline-loading-bar{background:#d32f2f;}' +
-      '.app-inline-loading-detail{font-size:10px;color:#999;margin-top:5px;}';
+      '.app-inline-loading-detail{font-size:10px;color:#999;margin-top:5px;}' +
+      '.polygon-label{text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000;}';
     document.head.appendChild(style);
   }
 
@@ -620,8 +621,57 @@
     }
   }
 
+  function computeCoordsAreaSqm_(coords) {
+    var list = coords;
+    if (typeof list === 'string') {
+      try { list = JSON.parse(list); } catch (e) { return 0; }
+    }
+    if (!Array.isArray(list) || list.length < 3) return 0;
+    var normalized = [];
+    for (var i = 0; i < list.length; i++) {
+      var pt = list[i];
+      if (!pt) continue;
+      var lat = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat != null ? pt.lat : pt[0]);
+      var lng = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng != null ? pt.lng : pt[1]);
+      if (isFinite(lat) && isFinite(lng)) normalized.push({ lat: lat, lng: lng });
+    }
+    if (normalized.length < 3) return 0;
+    try {
+      if (typeof google !== 'undefined' && google.maps && google.maps.geometry && google.maps.geometry.spherical) {
+        var latLngs = normalized.map(function (c) { return new google.maps.LatLng(c.lat, c.lng); });
+        var sqm = google.maps.geometry.spherical.computeArea(latLngs);
+        if (sqm > 0) return sqm;
+      }
+    } catch (e) { /* fallback below */ }
+    var R = 6378137;
+    var rad = Math.PI / 180;
+    var total = 0;
+    for (var j = 0; j < normalized.length; j++) {
+      var p1 = normalized[j];
+      var p2 = normalized[(j + 1) % normalized.length];
+      total += ((p2.lng - p1.lng) * rad) * (2 + Math.sin(p1.lat * rad) + Math.sin(p2.lat * rad));
+    }
+    return Math.abs(total * R * R / 2);
+  }
+
+  function formatMapFieldLabelWithArea_(name, area, coords) {
+    var cleanName = String(name == null ? '' : name).trim();
+    var areaNum = parseFloat(area);
+    if (!(areaNum > 0)) {
+      var sqm = computeCoordsAreaSqm_(coords);
+      if (sqm > 0) areaNum = Math.round((sqm / 100) * 10) / 10;
+    }
+    if (isFinite(areaNum) && areaNum > 0) {
+      var rounded = Math.round(areaNum * 10) / 10;
+      var areaText = rounded + 'a';
+      return cleanName ? (cleanName + ' / ' + areaText) : areaText;
+    }
+    return cleanName;
+  }
+
   global.setupStretchedZoom = setupStretchedZoom;
   global.ensureNoPoiStretchedMapType_ = ensureNoPoiStretchedMapType;
+  global.formatMapFieldLabelWithArea_ = formatMapFieldLabelWithArea_;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { ensureOverlay(); });

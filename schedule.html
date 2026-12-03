@@ -12,9 +12,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1788600000554"></script>
+  <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
-  <script src="map-loading.js?v=1788600000403"></script>
+  <script src="map-loading.js?v=1788600000562"></script>
   <link rel="stylesheet" href="schedule.css?v=1788600000542">
   <link rel="stylesheet" href="cad.css?v=1788600000540">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
+  <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
   <script type="importmap">
     {
       "imports": {
@@ -896,6 +897,11 @@
       <div style="font-size:20px;">⚙️</div>
       <div style="font-weight:bold;">栽培設定</div>
     </button>
+    <button type="button" id="btnCultivationDiagram" onclick="window.openCultivationDiagramModal && openCultivationDiagramModal()"
+      title="栽培指標図（整枝・摘心・仕立て図の作成・保存・印刷）">
+      <div style="font-size:20px;">🌿</div>
+      <div style="font-weight:bold;">指標図</div>
+    </button>
     <button type="button" onclick="openCropCostCalcModal()">
       <div style="font-size:20px;">💰</div>
       <div style="font-weight:bold;">原価計算</div>
@@ -1382,7 +1388,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000555';
+    const cacheBust = '1788600000562';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1554,6 +1560,7 @@
           window.PhotoManualUI.init({ mode: 'schedule' });
         }
       }).catch(function () { }))
+      .then(() => appendScript('cultivation-diagram.js?v=' + cacheBust).catch(function () { }))
       .then(() => finishScheduleBootstrapIfReady())
       .catch(err => {
         console.error('予定確認アプリの読み込み失敗', err);
@@ -2672,6 +2679,7 @@
           return;
         }
         menu.style.display = 'block';
+        if (menu.parentElement !== document.body) document.body.appendChild(menu);
         positionMenu_(menu, ev && (ev.currentTarget || ev.target));
       }
 

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>情熱MAP 経営ダッシュボード（経営者専用）</title>
+  <link rel="icon" href="icon_admin.png">
+  <link rel="apple-touch-icon" href="icon_admin.png">
+  <meta name="theme-color" content="#0f172a">
+  <script src="exit-guard.js?v=1788600000562"></script>
+  <script src="swipe-back.js?v=1788600000561" defer></script>
+  <link rel="stylesheet" href="management.css?v=1788600000562">
+</head>
+<body>
+  <!-- 1. 未ログイン時ゲート -->
+  <section id="mgmtLoginGate" class="mgmt-gate" style="display:none;">
+    <div class="mgmt-gate-card">
+      <span class="mgmt-gate-badge">EXECUTIVE ONLY</span>
+      <h1>経営ダッシュボード ログイン</h1>
+      <p class="mgmt-gate-desc">売上・経費・人件費と命式バランス分析を含むため、経営者・管理者アカウントでのログインが必要です。</p>
+      <div id="mgmtLoginError" class="mgmt-error-box" style="display:none;"></div>
+      <div class="mgmt-field">
+        <label for="mgmtLoginId">スタッフID</label>
+        <input type="text" id="mgmtLoginId" class="mgmt-input" autocomplete="username" placeholder="経営者・管理者ID">
+      </div>
+      <div class="mgmt-field">
+        <label for="mgmtLoginPw">パスワード</label>
+        <input type="password" id="mgmtLoginPw" class="mgmt-input" autocomplete="current-password" placeholder="パスワード">
+      </div>
+      <button type="button" id="btnMgmtLogin" class="mgmt-btn mgmt-btn-primary mgmt-btn-block">ログインして開く</button>
+      <div style="margin-top:12px; text-align:center;">
+        <a href="index.html" class="mgmt-btn mgmt-btn-outline mgmt-btn-sm">← 総合案内所に戻る</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 経営者パスコードロック -->
+  <section id="mgmtPasscodeGate" class="mgmt-gate" style="display:none;">
+    <div class="mgmt-gate-card">
+      <span class="mgmt-gate-badge">PASSCODE LOCK</span>
+      <h1>経営者パスコード確認</h1>
+      <p class="mgmt-gate-desc">この組織では経営ダッシュボードの保護パスコードが設定されています。パスコードを入力してください。</p>
+      <div id="mgmtPasscodeError" class="mgmt-error-box" style="display:none;"></div>
+      <div class="mgmt-field">
+        <label for="mgmtPasscodeInput">パスコード</label>
+        <input type="password" id="mgmtPasscodeInput" class="mgmt-input" autocomplete="off" placeholder="経営者パスコードを入力">
+      </div>
+      <button type="button" id="btnMgmtPasscodeUnlock" class="mgmt-btn mgmt-btn-gold mgmt-btn-block">ロックを解除</button>
+      <div style="margin-top:12px; text-align:center;">
+        <a href="index.html" class="mgmt-btn mgmt-btn-outline mgmt-btn-sm">← 総合案内所に戻る</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 権限拒否画面 -->
+  <section id="mgmtDeniedGate" class="mgmt-gate" style="display:none;">
+    <div class="mgmt-gate-card">
+      <span class="mgmt-gate-badge" style="background:#fee2e2; color:#991b1b;">ACCESS DENIED</span>
+      <h1>アクセス権限がありません</h1>
+      <p id="mgmtDeniedReason" class="mgmt-gate-desc">この画面は経営者専用です。</p>
+      <div id="mgmtDeniedUser" class="mgmt-muted" style="margin-bottom:16px;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a href="index.html" class="mgmt-btn mgmt-btn-primary" style="flex:1;">総合案内所に戻る</a>
+        <button type="button" id="btnMgmtSwitchAccount" class="mgmt-btn mgmt-btn-outline" style="flex:1;">別アカウントでログイン</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 経営ダッシュボード本体 -->
+  <div id="mgmtAppShell" style="display:none;">
+    <header class="mgmt-header">
+      <div class="mgmt-header-inner">
+        <div class="mgmt-brand">
+          <div class="mgmt-brand-icon">🏛️</div>
+          <div>
+            <h1 class="mgmt-brand-title" id="mgmtHeaderCompany">経営ダッシュボード</h1>
+            <div class="mgmt-brand-sub" id="mgmtHeaderSub">経営者専用｜業績数字 × 組織エネルギー診断</div>
+          </div>
+        </div>
+        <div class="mgmt-header-controls">
+          <select id="mgmtYearSelect" class="mgmt-header-select" aria-label="対象年"></select>
+          <select id="mgmtMonthSelect" class="mgmt-header-select" aria-label="注目月"></select>
+          <button type="button" id="btnMgmtReload" class="mgmt-hdr-btn">🔄 更新</button>
+          <a href="index.html" class="mgmt-hdr-btn">← 案内所</a>
+        </div>
+      </div>
+    </header>
+
+    <nav class="mgmt-tabs-wrap" aria-label="経営メニュー">
+      <div class="mgmt-tabs" id="mgmtTabsBar">
+        <button type="button" class="mgmt-tab-btn is-active" data-tab="summary">📊 経営サマリー</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="roles">🎯 適材適所</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="friction">🤝 摩擦コスト・相性</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="cycle">⏱️ 攻め・守りサイクル</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="focus">🧭 自前 vs 手放す領域</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="recruit">🔍 採用・面接診断</button>
+        <button type="button" class="mgmt-tab-btn" data-tab="settings">⚙️ 経営者設定</button>
+      </div>
+    </nav>
+
+    <main class="mgmt-main" id="mgmtMainContent">
+      <div class="mgmt-card">読み込み中...</div>
+    </main>
+  </div>
+
+  <!-- 相性詳細モーダル -->
+  <div id="mgmtPairModal" class="mgmt-modal" role="dialog" aria-modal="true">
+    <div class="mgmt-modal-card" id="mgmtPairModalBody"></div>
+  </div>
+
+  <script src="api-client.js?v=1788600000562"></script>
+  <script src="supabase-config.js?v=1788600000561"></script>
+  <script src="supabase-bridge.js?v=1788600000562"></script>
+  <script src="management-meishiki.js?v=1788600000562"></script>
+  <script src="management.js?v=1788600000562"></script>
+</body>
+</html>

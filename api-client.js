@@ -828,8 +828,14 @@
     } catch (e) {
       return false;
     }
+    var msg = customMsg || '📋 クリップボードから画像を貼り付けました';
+    try {
+      inp.setAttribute('data-pm-last-source-msg', msg);
+    } catch (eAttr) { }
     inp.dispatchEvent(new Event('change', { bubbles: true }));
-    notifyPaste_(customMsg || '📋 クリップボードから画像を貼り付けました', false);
+    if (inp.getAttribute('data-pm-dedup-async') !== '1') {
+      notifyPaste_(msg, false);
+    }
     return true;
   }
 
@@ -995,7 +1001,20 @@
     } else if (mime === 'image/jpeg' && /\.(heic|heif)$/i.test(rawName)) {
       rawName = rawName.replace(/\.(heic|heif)$/i, '.jpg');
     }
-    return new File([blob], rawName, { type: mime });
+    var f = new File([blob], rawName, { type: mime });
+    if (mediaItem && mediaItem.id) {
+      var gpId = String(mediaItem.id);
+      try { f._pmGPhotoId = gpId; } catch (eProp) { }
+      try {
+        var nowMs = Date.now();
+        var cache = Array.isArray(window._pmGPhotoMetaCache) ? window._pmGPhotoMetaCache : [];
+        cache = cache.filter(function (entry) { return entry && (nowMs - entry.ts) < 5 * 60 * 1000; });
+        cache.push({ key: f.name + '|' + f.size, gphotoId: gpId, ts: nowMs });
+        if (cache.length > 60) cache = cache.slice(-60);
+        window._pmGPhotoMetaCache = cache;
+      } catch (eCache) { }
+    }
+    return f;
   }
 
   var GPHOTOS_PENDING_KEY_ = 'pmGPhotosPending';

@@ -124,13 +124,291 @@
     initDataRecentP2_ = null;
   }
 
+  var ACTIVITY_LOCAL_KEY_ = 'passionMapMyActivityLog';
+  var ACTIVITY_LOCAL_MAX_ = 400;
+  var ACTIVITY_LOCAL_TTL_MS_ = 14 * 24 * 3600 * 1000;
+  var ACTIVITY_NAV_SYNC_COOLDOWN_MS_ = 180 * 1000;
+  var activityNavLastSync_ = {};
+
+  function resolveCurrentActorName_(params) {
+    try {
+      if (params && typeof params === 'object') {
+        var cand = params.userName || params.author || params.actorName || params.recorderName || params.requesterName || params.updatedBy;
+        if (cand && String(cand).trim()) return String(cand).trim();
+      }
+      if (typeof localStorage !== 'undefined') {
+        var u = localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || '';
+        if (u && String(u).trim()) return String(u).trim();
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function resolveCurrentPageLabel_() {
+    try {
+      var raw = (typeof window !== 'undefined' && window.location && window.location.pathname) ? String(window.location.pathname) : '';
+      var decoded = decodeURIComponent(raw);
+      var file = decoded.split('/').pop() || '';
+      var lower = file.toLowerCase();
+      var map = {
+        'worker.html': '作業画面',
+        'worker2.html': '作業画面',
+        'schedule.html': 'スケジュール',
+        'admin.html': '管理画面',
+        'admin2.html': '管理画面',
+        'map.html': 'マップ',
+        'map-test.html': 'マップ',
+        'machine.html': '農機管理',
+        'spray.html': '防除管理',
+        'manure.html': '堆肥管理',
+        'water.html': '水管理',
+        'estimate.html': '見積・発注',
+        'farm-board.html': 'ファームボード',
+        'manual.html': 'マニュアル',
+        'ops-index.html': '操作索引',
+        'アイデア.html': 'アイデアボード',
+        'index.html': 'ポータル',
+        'index2.html': 'ポータル'
+      };
+      if (map[lower]) return map[lower];
+      if (file) return file.replace(/\.html?$/i, '');
+    } catch (e) {}
+    return '情熱MAP';
+  }
+
+  function readLocalActivityLog_() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      var raw = localStorage.getItem(ACTIVITY_LOCAL_KEY_);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      var cutoff = Date.now() - ACTIVITY_LOCAL_TTL_MS_;
+      return arr.filter(function (it) {
+        if (!it || !it.at) return false;
+        var ms = Date.parse(it.at);
+        return isFinite(ms) && ms >= cutoff;
+      });
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function recordLocalActivity_(entry) {
+    try {
+      if (typeof localStorage === 'undefined' || !entry) return entry;
+      var list = readLocalActivityLog_();
+      var nowMs = Date.parse(entry.at) || Date.now();
+      if (entry.source === 'client_nav') {
+        var dup = list.some(function (it) {
+          if (!it || it.source !== 'client_nav') return false;
+          if (it.actor !== entry.actor || it.action !== entry.action || it.target !== entry.target) return false;
+          var t = Date.parse(it.at);
+          return isFinite(t) && Math.abs(nowMs - t) < 120000;
+        });
+        if (dup) return null;
+      }
+      list.push(entry);
+      if (list.length > ACTIVITY_LOCAL_MAX_) {
+        list = list.slice(list.length - ACTIVITY_LOCAL_MAX_);
+      }
+      localStorage.setItem(ACTIVITY_LOCAL_KEY_, JSON.stringify(list));
+      return entry;
+    } catch (e) {
+      return entry;
+    }
+  }
+
+  function syncActivityToAuditLogs_(entry) {
+    try {
+      if (!entry || !entry.actor || !config_.enabled) return;
+      if (!getAccessToken()) return;
+      if (entry.source === 'client_nav') {
+        var k = entry.actor + '|' + entry.action + '|' + entry.target;
+        var now = Date.now();
+        if (activityNavLastSync_[k] && (now - activityNavLastSync_[k]) < ACTIVITY_NAV_SYNC_COOLDOWN_MS_) {
+          return;
+        }
+        activityNavLastSync_[k] = now;
+      }
+      resolveCurrentOrgId_().then(function (orgId) {
+        if (!orgId) return;
+        return restFetch('rest/v1/audit_logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            org_id: orgId,
+            actor_name: String(entry.actor || ''),
+            action: String(entry.action || ''),
+            target: String(entry.target || ''),
+            detail: String(entry.detail || ''),
+            meta: {
+              source: entry.source || 'client_nav',
+              page: entry.page || '',
+              fieldId: entry.fieldId || '',
+              fieldName: entry.fieldName || '',
+              cropName: entry.cropName || '',
+              category: entry.category || '',
+              actionKey: entry.actionKey || ''
+            }
+          })
+        });
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function logPassionMapActivity_(action, target, detail, meta) {
+    try {
+      meta = meta || {};
+      var actor = String(meta.actor || resolveCurrentActorName_(meta) || '').trim();
+      if (!actor) return null;
+      var page = String(meta.page || resolveCurrentPageLabel_() || '').trim();
+      var entry = {
+        id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        at: new Date().toISOString(),
+        actor: actor,
+        category: String(meta.category || 'nav'),
+        action: String(action || '').trim() || '操作',
+        target: String(target || '').trim(),
+        detail: String(detail || '').trim(),
+        page: page,
+        fieldId: String(meta.fieldId || '').trim(),
+        fieldName: String(meta.fieldName || '').trim(),
+        cropName: String(meta.cropName || '').trim(),
+        actionKey: String(meta.actionKey || '').trim(),
+        source: String(meta.source || 'client_nav')
+      };
+      var saved = recordLocalActivity_(entry);
+      if (saved) {
+        syncActivityToAuditLogs_(saved);
+      }
+      return saved;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var AUTO_ACTIVITY_SKIP_ = {
+    login: true,
+    signup: true,
+    googleAuth: true,
+    lineAuth: true,
+    refreshSession: true,
+    logout: true,
+    saveTrackingData: true,
+    saveWorkRecordTimeHint: true,
+    recordUserActivity: true,
+    getMyActivityHistory: true,
+    getUnifiedLogs: true,
+    saveTempWorkRecord: true,
+    clearTempWorkRecord: true,
+    saveRecord: true,
+    saveRecordBatch: true,
+    saveAttendance: true,
+    saveLunchBreakRecord: true,
+    saveSowingRecord: true,
+    saveLot: true,
+    invAdjustStock: true,
+    machine_saveMaintenance: true,
+    machine_saveInspection: true,
+    machine_saveFuel: true,
+    addWorkSchedule: true,
+    updateWorkScheduleDates: true,
+    updateWorkScheduleVehicles: true,
+    completeWorkSchedule: true,
+    deleteWorkSchedule: true,
+    manageMaster: true,
+    addMachineToSign: true,
+    addToolToMaster: true,
+    editToolInMaster: true,
+    deleteToolFromMaster: true,
+    updateToolStatus: true,
+    addMaterialToSign: true,
+    saveIdea: true,
+    updateIdea: true,
+    addIdeaMemo: true,
+    addIdeaCategory: true,
+    mergePolygons: true,
+    splitPolygon: true,
+    reportProblem: true,
+    saveProdMgmtCategories: true,
+    resetAllManureStatus: true,
+    saveDepartments: true,
+    saveWorkDept: true,
+    saveUserDept: true,
+    saveUserLocation: true,
+    saveNextDayVehicleUsage: true,
+    removeNextDayVehicleUsage: true,
+    sendFeedback: true
+  };
+
+  var AUTO_ACTIVITY_LABELS_ = {
+    savePolygon: { category: 'map', label: '圃場・看板を登録' },
+    savePolygonBatch: { category: 'map', label: '圃場・看板を登録' },
+    updatePolygon: { category: 'map', label: '圃場・看板を更新' },
+    deletePolygon: { category: 'map', label: '圃場・看板を削除' },
+    deletePolygonBatch: { category: 'map', label: '圃場・看板を削除' },
+    saveFieldMemo: { category: 'memo', label: '圃場メモを保存' },
+    updateRecordItem: { category: 'record', label: '記録を編集' },
+    updateWorkRecordById: { category: 'record', label: '記録を編集' },
+    deleteRecordItem: { category: 'record', label: '記録を削除' },
+    deleteWorkRecordById: { category: 'record', label: '記録を削除' },
+    assignScheduleMember: { category: 'schedule', label: '作業担当を設定' },
+    bulkCompleteWorkSchedule: { category: 'schedule', label: '作業予定を完了' },
+    delegateCompleteWork: { category: 'schedule', label: '作業予定を完了' },
+    undoCompleteWorkSchedule: { category: 'schedule', label: '作業予定の完了を取消' },
+    bulkUndoCompleteWorkSchedule: { category: 'schedule', label: '作業予定の完了を取消' },
+    saveCultivationPlans: { category: 'cultivation', label: '栽培計画を保存' },
+    executeCultivationPlans: { category: 'cultivation', label: '栽培計画を予定へ反映' },
+    completeFarmBoardTasks: { category: 'schedule', label: 'ファームボード完了' },
+    saveCropChemPlan: { category: 'cultivation', label: '品目別農薬設定を保存' },
+    saveCropCostPlan: { category: 'cultivation', label: '品目別原価設定を保存' },
+    saveCropWorkPlan: { category: 'cultivation', label: '品目別作業設定を保存' },
+    machine_saveMachine: { category: 'machine', label: '農機情報を保存' },
+    machine_saveStatus: { category: 'machine', label: '農機ステータス更新' },
+    machine_saveLocation: { category: 'machine', label: '農機の場所を更新' },
+    updateMachineLocations: { category: 'machine', label: '農機の場所を更新' },
+    saveShiftPlan: { category: 'schedule', label: 'シフトを保存' },
+    publishShiftPlan: { category: 'schedule', label: 'シフトを確定' },
+    saveWorkAssignPlan: { category: 'schedule', label: '作業割当を保存' },
+    saveTouki: { category: 'map', label: '登記情報を保存' },
+    saveViewpoint: { category: 'map', label: '視野地点を保存' },
+    saveManual: { category: 'system', label: 'マニュアルを保存' },
+    saveQuotation: { category: 'estimate', label: '見積を保存' },
+    saveOpsRoute: { category: 'system', label: '操作索引を保存' },
+    cultivationDiagram_save: { category: 'cultivation', label: '栽培指標図を保存' },
+    saveCultivationDiagram: { category: 'cultivation', label: '栽培指標図を保存' }
+  };
+
   function wrapActionWithCacheInvalidation_(key, handlerFn) {
     if (key === 'getInitData' || key.indexOf('get') === 0 || key.indexOf('list') === 0 || key.indexOf('search') === 0 || key.indexOf('load') === 0) {
       return handlerFn;
     }
     return async function () {
       invalidateInitDataCacheP2_();
-      return await handlerFn.apply(this, arguments);
+      var res = await handlerFn.apply(this, arguments);
+      try {
+        var info = !AUTO_ACTIVITY_SKIP_[key] ? AUTO_ACTIVITY_LABELS_[key] : null;
+        if (info) {
+          var p = (arguments && arguments[0] && typeof arguments[0] === 'object') ? arguments[0] : {};
+          var fieldId = String(p.polyId || p.fieldId || p.id || '').trim();
+          var fieldName = String(p.fieldName || p.polyName || (p.polygon && p.polygon.name) || '').trim();
+          var cropName = String(p.cropName || '').trim();
+          var target = String(fieldName || p.name || cropName || p.workName || p.assetName || p.title || p.subject || p.itemName || '').trim();
+          var detail = String(p.memo || p.text || p.note || p.workName || p.status || '').trim().slice(0, 120);
+          logPassionMapActivity_(info.label, target, detail, {
+            source: 'auto_action',
+            actionKey: key,
+            category: info.category,
+            actor: resolveCurrentActorName_(p),
+            page: resolveCurrentPageLabel_(),
+            fieldId: fieldId,
+            fieldName: fieldName,
+            cropName: cropName
+          });
+        }
+      } catch (e) {}
+      return res;
     };
   }
 
@@ -1613,6 +1891,8 @@
       startTime: 1, endTime: 1, totalTime: 1, progressStatus: 1,
       notes: 1, comment: 1, placeLabel: 1,
       photoTags: 1, photoTitle: 1, isPhotoOnly: 1, photoDate: 1, photoTime: 1,
+      sowingLink: 1, sowingRecord: 1, plantingRecord: 1,
+      photoFingerprints: 1,
       isPhotoAnalysis: 1, photoAnalysis: 1,
       bulkBatchId: 1, recordKind: 1, fromBulkMemo: 1,
       workMembers: 1, sharedFromAuthor: 1, alsoSaveForMembers: 1, concurrentWorks: 1, registeredWork: 1
@@ -2005,6 +2285,50 @@
     };
   }
 
+  function sanitizePhotoFingerprintEntry_(fp) {
+    if (!fp || typeof fp !== 'object') return null;
+    var out = {};
+    if (fp.sha256) out.sha256 = String(fp.sha256).trim().slice(0, 64);
+    if (fp.dhash) out.dhash = String(fp.dhash).trim().slice(0, 32);
+    if (fp.ahash) out.ahash = String(fp.ahash).trim().slice(0, 32);
+    if (fp.rgb4) out.rgb4 = String(fp.rgb4).trim().slice(0, 64);
+    if (fp.aspect != null && isFinite(Number(fp.aspect)) && Number(fp.aspect) > 0) {
+      out.aspect = Math.round(Number(fp.aspect));
+    }
+    if (fp.gphotoId) out.gphotoId = String(fp.gphotoId).trim().slice(0, 128);
+    if (fp.url) out.url = String(fp.url).trim().slice(0, 512);
+    if (!out.sha256 && !out.dhash && !out.ahash && !out.gphotoId) return null;
+    return out;
+  }
+
+  function attachUrlsToPhotoFingerprints_(fps, newUrls, keptUrls) {
+    var list = Array.isArray(fps) ? fps : [];
+    var uploaded = Array.isArray(newUrls) ? newUrls.filter(Boolean).map(String) : [];
+    var hasKeptFilter = Array.isArray(keptUrls);
+    var keptSet = new Set(hasKeptFilter ? keptUrls.filter(Boolean).map(String) : []);
+    var uploadedSet = new Set(uploaded);
+    var uploadIdx = 0;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var clean = sanitizePhotoFingerprintEntry_(list[i]);
+      if (!clean) continue;
+      if (clean.url) {
+        if (hasKeptFilter && !keptSet.has(clean.url) && !uploadedSet.has(clean.url)) {
+          continue;
+        }
+        out.push(clean);
+      } else {
+        if (uploadIdx < uploaded.length) {
+          clean.url = uploaded[uploadIdx++];
+          out.push(clean);
+        } else if (!hasKeptFilter) {
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  }
+
   function registerPhase2Handlers() {
     registerAction('getMapDelta', async function (params) {
       params = params || {};
@@ -2082,6 +2406,113 @@
         '&record_type=in.(work,growth,sign,report)&order=recorded_at.asc'
       );
       return recs.map(fieldRecordToPhotoItem_);
+    });
+
+    registerAction('getFieldPhotoFingerprints', async function (params) {
+      params = params || {};
+      var rawIds = Array.isArray(params.ids) ? params.ids : (params.id ? [params.id] : []);
+      var seenIds = new Set();
+      var reqIds = [];
+      for (var i = 0; i < rawIds.length; i++) {
+        var s = String(rawIds[i] || '').trim();
+        if (!s || s === '__global__' || seenIds.has(s)) continue;
+        seenIds.add(s);
+        reqIds.push(s);
+        if (reqIds.length >= 20) break;
+      }
+      var resultMap = {};
+      if (!reqIds.length) return { byField: resultMap };
+
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var uuidToInputIds = {};
+      var fieldUuids = [];
+      for (var fi = 0; fi < reqIds.length; fi++) {
+        var reqId = reqIds[fi];
+        resultMap[reqId] = { fingerprints: [], legacyUrls: [] };
+        var fld = await findFieldByAnyId_(orgId, reqId);
+        if (fld && fld.id) {
+          if (!uuidToInputIds[fld.id]) {
+            uuidToInputIds[fld.id] = [];
+            fieldUuids.push(fld.id);
+          }
+          uuidToInputIds[fld.id].push(reqId);
+        }
+      }
+      if (!fieldUuids.length) return { byField: resultMap };
+
+      var uuidCsv = fieldUuids.map(function (u) { return encodeURIComponent(u); }).join(',');
+      var fetched = await Promise.all([
+        restSelectAll_(
+          'field_records',
+          'org_id=eq.' + encOrg +
+          '&field_id=in.(' + uuidCsv + ')' +
+          '&record_type=in.(work,growth,sign,report)' +
+          '&select=id,legacy_id,field_id,photos,payload&order=recorded_at.desc'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'work_schedules',
+          'org_id=eq.' + encOrg +
+          '&field_id=in.(' + uuidCsv + ')' +
+          '&schedule_kind=eq.work&work_name=ilike.*%E5%95%8F%E9%A1%8C%E5%AF%BE%E5%BF%9C*' +
+          '&select=id,field_id,photos,payload&order=created_at.desc'
+        ).catch(function () { return []; })
+      ]);
+
+      var legacySeenByField = {};
+      function collectRowPhotos_(row, isReport) {
+        if (!row || !row.field_id) return;
+        var targetInputIds = uuidToInputIds[row.field_id];
+        if (!targetInputIds || !targetInputIds.length) return;
+        var photos = Array.isArray(row.photos)
+          ? row.photos.map(function (u) { return String(u || '').trim(); }).filter(Boolean)
+          : [];
+        if (!photos.length) return;
+        var photoSet = new Set(photos);
+        var payload = (row.payload && typeof row.payload === 'object') ? row.payload : {};
+        var fpList = isReport
+          ? (Array.isArray(payload.photoFingerprints) ? payload.photoFingerprints : [])
+          : (payload.data && Array.isArray(payload.data.photoFingerprints) ? payload.data.photoFingerprints : []);
+        var recId = String(payload.origRecordId || row.legacy_id || row.id || '');
+        if (recId.indexOf('::') >= 0) recId = recId.split('::')[0];
+
+        var coveredUrls = new Set();
+        var validFps = [];
+        for (var k = 0; k < fpList.length; k++) {
+          var clean = sanitizePhotoFingerprintEntry_(fpList[k]);
+          if (!clean) continue;
+          if (clean.url) {
+            if (!photoSet.has(clean.url)) continue;
+            coveredUrls.add(clean.url);
+          }
+          if (recId) clean.recordId = recId;
+          validFps.push(clean);
+        }
+
+        targetInputIds.forEach(function (inputId) {
+          var bucket = resultMap[inputId];
+          if (!bucket) return;
+          for (var vf = 0; vf < validFps.length; vf++) {
+            bucket.fingerprints.push(Object.assign({}, validFps[vf]));
+          }
+          if (!legacySeenByField[inputId]) legacySeenByField[inputId] = new Set();
+          var seenLegacy = legacySeenByField[inputId];
+          for (var pi = 0; pi < photos.length; pi++) {
+            var pu = photos[pi];
+            if (coveredUrls.has(pu) || seenLegacy.has(pu)) continue;
+            if (bucket.legacyUrls.length >= 50) continue;
+            seenLegacy.add(pu);
+            bucket.legacyUrls.push(pu);
+          }
+        });
+      }
+
+      var recRows = Array.isArray(fetched[0]) ? fetched[0] : [];
+      var rptRows = Array.isArray(fetched[1]) ? fetched[1] : [];
+      for (var ri = 0; ri < recRows.length; ri++) collectRowPhotos_(recRows[ri], false);
+      for (var wi = 0; wi < rptRows.length; wi++) collectRowPhotos_(rptRows[wi], true);
+
+      return { byField: resultMap };
     });
 
     registerAction('getDriveImageBase64', async function (params) {
@@ -2691,6 +3122,11 @@
       var isSign = fields.length && fields[0].entity_type === 'sign';
       var normalizedType = recordType === 'work' ? 'work' : (recordType === 'report' ? 'report' : (isSign ? 'sign' : 'growth'));
       var urls = await uploadPhotoPayloadsToR2_(params.photos, isSign ? 'sign_photos' : 'field_photos', origId);
+      if (Array.isArray(recordData.photoFingerprints)) {
+        recordData = Object.assign({}, recordData, {
+          photoFingerprints: attachUrlsToPhotoFingerprints_(recordData.photoFingerprints, urls, null)
+        });
+      }
 
       var workDateYmd = (recordData.workDate || today).replace(/\//g, '-').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(workDateYmd)) workDateYmd = nowP.dateDash;
@@ -2833,6 +3269,11 @@
       var kept = Array.isArray(params.keptUrls) ? params.keptUrls.filter(Boolean) : [];
       var finalUrls = kept.concat(newUrls);
       var newData = params.data || {};
+      if (Array.isArray(newData.photoFingerprints)) {
+        newData = Object.assign({}, newData, {
+          photoFingerprints: attachUrlsToPhotoFingerprints_(newData.photoFingerprints, newUrls, kept)
+        });
+      }
       var p = Object.assign({}, rec.payload || {}, { data: newData });
       if (newData.photoDate) p.dateStr = String(newData.photoDate).replace(/-/g, '/');
       if (newData.photoTime) p.timeStr = String(newData.photoTime);
@@ -2872,6 +3313,11 @@
       var kept = Array.isArray(params.keptUrls) ? params.keptUrls.filter(Boolean) : [];
       var finalUrls = kept.concat(newUrls);
       var newData = params.data || {};
+      if (Array.isArray(newData.photoFingerprints)) {
+        newData = Object.assign({}, newData, {
+          photoFingerprints: attachUrlsToPhotoFingerprints_(newData.photoFingerprints, newUrls, kept)
+        });
+      }
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
         var p = Object.assign({}, r.payload || {}, { data: newData });
@@ -3405,7 +3851,7 @@
     });
 
     return [
-      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getDriveImageBase64',
+      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getFieldPhotoFingerprints', 'getDriveImageBase64',
       'savePolygon', 'savePolygonBatch', 'updatePolygon', 'deletePolygon', 'deletePolygonBatch',
       'getViewpoints', 'saveViewpoint', 'deleteViewpoint',
       'getToukiDetails', 'saveTouki', 'saveFieldMemo', 'getFieldMemoHistory',
@@ -10087,6 +10533,35 @@
       return buildSowingProgressFromCtx_(ctx, params);
     });
 
+    registerAction('getSowingRecordsForPhoto', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var limit = Math.min(200, Math.max(20, Number(params.limit) || 120));
+      var query = 'org_id=eq.' + encodeURIComponent(orgId) +
+        '&select=id,legacy_id,tag,crop_name,variety_name,section_name,direction,sowing_date,tray_count,plan_id,note,recorded_at' +
+        '&order=sowing_date.desc.nullslast,recorded_at.desc&limit=' + limit;
+      var since = String(params.since || '').trim().replace(/\//g, '-').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(since)) {
+        query += '&sowing_date=gte.' + encodeURIComponent(since);
+      }
+      var rows = await restFetch('rest/v1/sowing_records?' + query);
+      var records = (Array.isArray(rows) ? rows : []).map(function (r) {
+        return {
+          recordId: r.legacy_id || r.id,
+          sowingDate: r.sowing_date || '',
+          tag: r.tag || '',
+          cropName: r.crop_name || '',
+          variety: r.variety_name || '',
+          nurseryName: r.section_name || '',
+          direction: r.direction || '',
+          trays: Number(r.tray_count) || 0,
+          planId: r.plan_id || '',
+          note: r.note || ''
+        };
+      });
+      return { success: true, records: records };
+    });
+
     registerAction('getCurrentSowingPlanOptions', async function (params) {
       var orgId = await resolveCurrentOrgId_();
       var y = (params && params.year) ? String(params.year) : String(new Date().getFullYear());
@@ -11257,7 +11732,7 @@
       'getCropChemPlan', 'saveCropChemPlan', 'listCropChemPlans', 'deleteCropChemPlan',
       'getCropCostPlan', 'saveCropCostPlan', 'listCropCostPlans', 'deleteCropCostPlan', 'calcCropCost',
       'getCropWorkPlan', 'saveCropWorkPlan', 'listCropWorkPlans', 'deleteCropWorkPlan', 'previewCropWorkSchedule',
-      'getSowingProgress', 'getSowingNurseryBundle', 'getCurrentSowingPlanOptions', 'getSowingNurseryFormOptions',
+      'getSowingProgress', 'getSowingRecordsForPhoto', 'getSowingNurseryBundle', 'getCurrentSowingPlanOptions', 'getSowingNurseryFormOptions',
       'manageCultivationListOption', 'saveSowingRecord',
       'lookupCultivationByTag', 'getCropWorkProgressSummary', 'getHarvestingFieldsSummary', 'getWeatherPlantingPriorities', 'getAgriGrowthCareBundle', 'getMarketForecastContext',
       'saveCultivationPlans', 'getCultivationPlans', 'previewCultivationPlanTags', 'executeCultivationPlans',
@@ -13730,6 +14205,13 @@
       }
       var parts = formatJstNowParts_();
       var field = params.id ? await findFieldByAnyId_(orgId, params.id) : null;
+      var reportPayload = {
+        placeId: String(params.id || ''), rawHours: '', rawPerson: String(params.author || ''),
+        rawPlanDate: parts.dateSlash, rawDueDate: parts.dateSlash
+      };
+      if (Array.isArray(params.photoFingerprints) && params.photoFingerprints.length) {
+        reportPayload.photoFingerprints = attachUrlsToPhotoFingerprints_(params.photoFingerprints, urls, null);
+      }
       await restFetch('rest/v1/work_schedules', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({
@@ -13742,10 +14224,7 @@
           assigned_users: params.author ? [String(params.author)] : [],
           owner_name: String(params.author || ''), is_completed: false,
           photos: urls,
-          payload: {
-            placeId: String(params.id || ''), rawHours: '', rawPerson: String(params.author || ''),
-            rawPlanDate: parts.dateSlash, rawDueDate: parts.dateSlash
-          }
+          payload: reportPayload
         })
       });
       await writeLogP5_(orgId, params.author, '問題報告', params.name, '内容: ' + String(params.text || ''));
@@ -15417,7 +15896,7 @@
           return [];
         }
       }
-      var audits = await takeRecent_('audit_logs', qOrg + '&select=actor_name,action,target,detail,created_at&order=created_at.desc');
+      var audits = await takeRecent_('audit_logs', qOrg + '&select=actor_name,action,target,detail,meta,created_at&order=created_at.desc');
       var inventories = await takeRecent_('inventory_logs', qOrg + '&select=changed_at,recorder_name,item_name,qty_delta,operation,sign_name&order=changed_at.desc');
       var assets = await takeRecent_('asset_logs', qOrg + '&select=created_at,log_kind,asset_name,actor_name,summary,comment&order=created_at.desc');
       var kindLabel = {
@@ -15429,6 +15908,7 @@
       };
       var items = [];
       audits.forEach(function (r) {
+        if (r && r.meta && r.meta.source === 'client_nav') return;
         items.push({
           at: r.created_at || '',
           kind: '操作',
@@ -18384,6 +18864,395 @@
   registerShippingAccountingHandlers_();
 
   // ========================================================================
+  // 経営ダッシュボード（経営者専用：売上・経費・人件費・命式バランス・採用診断）
+  //   既存 public.org_settings (org_id, setting_key, value) を使用
+  //   - mgmt.config
+  //   - mgmt.candidates
+  // ========================================================================
+  function mgmtYearFilter_(raw) {
+    var s = String(raw || '').trim();
+    if (s.toUpperCase() === 'ALL') return 'ALL';
+    if (/^\d{4}$/.test(s)) return s;
+    return formatJstNowParts_().dateDash.slice(0, 4);
+  }
+
+  function mgmtResolveCurrentMember_(members, params) {
+    params = params || {};
+    var cands = [];
+    function pushCand(v) {
+      var s = String(v || '').trim();
+      if (s && cands.indexOf(s) < 0) cands.push(s);
+    }
+    pushCand(params.userId);
+    pushCand(params.loginId);
+    pushCand(params.userName);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        pushCand(localStorage.getItem('passionMapUserId'));
+        pushCand(localStorage.getItem('pMapAdminId'));
+        pushCand(localStorage.getItem('passionMapUserName'));
+        pushCand(localStorage.getItem('pMapAdminName'));
+      }
+    } catch (e) {}
+    pushCand(resolveCurrentActorName_(params));
+
+    var list = Array.isArray(members) ? members : [];
+    for (var i = 0; i < cands.length; i++) {
+      var low = cands[i].toLowerCase();
+      for (var j = 0; j < list.length; j++) {
+        if (String(list[j].login_id || '').trim().toLowerCase() === low) {
+          return list[j];
+        }
+      }
+    }
+    for (var k = 0; k < cands.length; k++) {
+      var lowName = cands[k].toLowerCase();
+      for (var m = 0; m < list.length; m++) {
+        if (String(list[m].display_name || '').trim().toLowerCase() === lowName) {
+          return list[m];
+        }
+      }
+    }
+    return null;
+  }
+
+  function mgmtCheckExecutiveAccess_(members, config, currentMember) {
+    if (!currentMember) {
+      return {
+        allowed: false,
+        needsOwnerSetup: false,
+        reason: 'ログイン中のメンバー情報を確認できません。経営者アカウントでログインしてください。'
+      };
+    }
+    var role = String(currentMember.role || '').trim().toLowerCase();
+    if (role === 'worker') {
+      return {
+        allowed: false,
+        needsOwnerSetup: false,
+        reason: '経営者権限がありません（作業員アカウントでは閲覧できません）'
+      };
+    }
+    var allowedRaw = (config && Array.isArray(config.allowedOwnerIds)) ? config.allowedOwnerIds : [];
+    var allowedIds = [];
+    allowedRaw.forEach(function (item) {
+      var s = String(item || '').trim();
+      if (s && allowedIds.indexOf(s) < 0) allowedIds.push(s);
+    });
+
+    if (allowedIds.length > 0) {
+      if (role === 'owner') {
+        return { allowed: true, needsOwnerSetup: false, reason: '' };
+      }
+      var loginLow = String(currentMember.login_id || '').trim().toLowerCase();
+      var nameLow = String(currentMember.display_name || '').trim().toLowerCase();
+      var matched = allowedIds.some(function (idStr) {
+        var low = idStr.toLowerCase();
+        return (loginLow && low === loginLow) || (nameLow && low === nameLow);
+      });
+      if (matched) {
+        return { allowed: true, needsOwnerSetup: false, reason: '' };
+      }
+      return {
+        allowed: false,
+        needsOwnerSetup: false,
+        reason: '経営ダッシュボードの閲覧許可リストに含まれていません。経営者アカウントに閲覧許可を依頼してください。'
+      };
+    }
+
+    var hasOwner = (Array.isArray(members) ? members : []).some(function (m) {
+      return String(m.role || '').trim().toLowerCase() === 'owner';
+    });
+    if (hasOwner) {
+      if (role === 'owner') {
+        return { allowed: true, needsOwnerSetup: false, reason: '' };
+      }
+      return {
+        allowed: false,
+        needsOwnerSetup: false,
+        reason: '経営者（owner）アカウントのみ閲覧できます（経営者設定の閲覧許可IDで追加可能です）。'
+      };
+    }
+
+    if (role === 'admin') {
+      return { allowed: true, needsOwnerSetup: true, reason: '' };
+    }
+    return {
+      allowed: false,
+      needsOwnerSetup: false,
+      reason: '経営者権限がありません。'
+    };
+  }
+
+  function mgmtNormalizeConfig_(val) {
+    var v = (val && typeof val === 'object' && !Array.isArray(val)) ? val : {};
+    var fiscal = parseInt(v.fiscalStartMonth, 10);
+    if (!isFinite(fiscal) || fiscal < 1 || fiscal > 12) fiscal = 1;
+
+    var allowedOut = [];
+    (Array.isArray(v.allowedOwnerIds) ? v.allowedOwnerIds : []).forEach(function (id) {
+      var s = String(id || '').trim();
+      if (s && allowedOut.indexOf(s) < 0) allowedOut.push(s);
+    });
+
+    var mbOut = {};
+    var rawMb = (v.memberBirthDates && typeof v.memberBirthDates === 'object' && !Array.isArray(v.memberBirthDates))
+      ? v.memberBirthDates
+      : {};
+    Object.keys(rawMb).forEach(function (k) {
+      var key = String(k || '').trim();
+      if (!key) return;
+      var entry = rawMb[k];
+      var bdate = '';
+      var rnote = '';
+      if (typeof entry === 'string') {
+        bdate = shipAccYmd_(entry);
+      } else if (entry && typeof entry === 'object') {
+        bdate = shipAccYmd_(entry.birthDate);
+        rnote = String(entry.roleNote || '').trim().slice(0, 120);
+      }
+      if (bdate || rnote) {
+        mbOut[key] = { birthDate: bdate, roleNote: rnote };
+      }
+    });
+
+    return {
+      companyName: String(v.companyName || '').trim().slice(0, 100),
+      companyFoundedDate: shipAccYmd_(v.companyFoundedDate),
+      ceoMemberId: String(v.ceoMemberId || '').trim(),
+      ceoBirthDate: shipAccYmd_(v.ceoBirthDate),
+      fiscalStartMonth: fiscal,
+      allowedOwnerIds: allowedOut,
+      passcodeHash: String(v.passcodeHash || '').trim().slice(0, 128),
+      memberBirthDates: mbOut,
+      updatedAt: String(v.updatedAt || ''),
+      updatedBy: String(v.updatedBy || '')
+    };
+  }
+
+  function mgmtNormalizeCandidate_(val) {
+    var v = (val && typeof val === 'object') ? val : {};
+    return {
+      id: String(v.id || '').trim() || ('cand-' + genUuid_()),
+      name: String(v.name || '').trim().slice(0, 80),
+      birthDate: shipAccYmd_(v.birthDate),
+      note: String(v.note || '').trim().slice(0, 500),
+      diagnosedAt: String(v.diagnosedAt || '').trim() || new Date().toISOString()
+    };
+  }
+
+  function registerManagementHandlers_() {
+    registerAction('mgmt_getDashboardBundle', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var year = mgmtYearFilter_(params.year);
+      var saleLike = year === 'ALL' ? 'shipacc.sale.*' : ('shipacc.sale.' + year + '-*');
+      var expLike = year === 'ALL' ? 'shipacc.exp.*' : ('shipacc.exp.' + year + '-*');
+
+      var fetched = await Promise.all([
+        restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,department,location,role,hire_date'),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.config') + '&select=value&limit=1').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.candidates') + '&select=value&limit=1').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(saleLike) + '&select=setting_key,value'),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(expLike) + '&select=setting_key,value'),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipacc.member.salaries') + '&select=value&limit=1').catch(function () { return []; })
+      ]);
+
+      var rawMembers = Array.isArray(fetched[0]) ? fetched[0] : [];
+      var rawConfig = (Array.isArray(fetched[1]) && fetched[1].length && fetched[1][0].value) ? fetched[1][0].value : {};
+      var config = mgmtNormalizeConfig_(rawConfig);
+      var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
+      var access = mgmtCheckExecutiveAccess_(rawMembers, config, currentMember);
+
+      var currentUserInfo = currentMember ? {
+        id: String(currentMember.id || ''),
+        loginId: String(currentMember.login_id || ''),
+        name: String(currentMember.display_name || currentMember.login_id || ''),
+        role: String(currentMember.role || '')
+      } : null;
+
+      if (!access.allowed) {
+        return {
+          allowed: false,
+          reason: access.reason,
+          currentUser: currentUserInfo
+        };
+      }
+
+      var rawCandRow = (Array.isArray(fetched[2]) && fetched[2].length && fetched[2][0].value) ? fetched[2][0].value : {};
+      var candidates = (Array.isArray(rawCandRow.items) ? rawCandRow.items : [])
+        .map(mgmtNormalizeCandidate_)
+        .filter(function (c) { return c.name && c.birthDate; });
+
+      var sales = (fetched[3] || [])
+        .map(function (r) { return shipAccNormalizeSale_(r.value, r.setting_key); })
+        .filter(function (s) { return s.id && s.saleDate; });
+
+      var expenses = (fetched[4] || [])
+        .map(function (r) { return shipAccNormalizeExpense_(r.value, r.setting_key); })
+        .filter(function (e) { return e.id && e.expenseDate; });
+
+      var salRow = (Array.isArray(fetched[5]) && fetched[5].length && fetched[5][0].value) ? fetched[5][0].value : {};
+      var memberSalaries = Array.isArray(salRow.salaries) ? salRow.salaries : [];
+
+      var members = rawMembers.map(function (m) {
+        return {
+          id: String(m.id || ''),
+          loginId: String(m.login_id || ''),
+          name: String(m.display_name || m.login_id || '').trim(),
+          department: String(m.department || '').trim(),
+          location: String(m.location || '').trim(),
+          role: String(m.role || '').trim(),
+          hireDate: normMemberYmdP5_(m.hire_date)
+        };
+      }).filter(function (m) { return m.name; });
+
+      return {
+        allowed: true,
+        currentUser: currentUserInfo,
+        needsOwnerSetup: access.needsOwnerSetup,
+        year: year,
+        today: formatJstNowParts_().dateDash,
+        config: config,
+        candidates: candidates,
+        members: members,
+        sales: sales,
+        expenses: expenses,
+        memberSalaries: memberSalaries
+      };
+    });
+
+    registerAction('mgmt_saveConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var fetched = await Promise.all([
+        restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,role'),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.config') + '&select=value&limit=1').catch(function () { return []; })
+      ]);
+      var rawMembers = Array.isArray(fetched[0]) ? fetched[0] : [];
+      var existingRaw = (Array.isArray(fetched[1]) && fetched[1].length && fetched[1][0].value) ? fetched[1][0].value : {};
+      var existing = mgmtNormalizeConfig_(existingRaw);
+      var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
+      var access = mgmtCheckExecutiveAccess_(rawMembers, existing, currentMember);
+      if (!access.allowed) {
+        throw new Error(access.reason || '経営者権限が必要です');
+      }
+
+      var actor = resolveCurrentActorName_(params) || (currentMember && (currentMember.display_name || currentMember.login_id)) || '経営者';
+      var nowIso = new Date().toISOString();
+      var input = (params.config && typeof params.config === 'object') ? params.config : params;
+
+      var nextPassHash = existing.passcodeHash;
+      if (params.clearPasscode === true || input.clearPasscode === true) {
+        nextPassHash = '';
+      } else if (typeof input.passcodeHash === 'string' && input.passcodeHash.trim()) {
+        nextPassHash = input.passcodeHash.trim();
+      }
+
+      var merged = mgmtNormalizeConfig_({
+        companyName: input.companyName !== undefined ? input.companyName : existing.companyName,
+        companyFoundedDate: input.companyFoundedDate !== undefined ? input.companyFoundedDate : existing.companyFoundedDate,
+        ceoMemberId: input.ceoMemberId !== undefined ? input.ceoMemberId : existing.ceoMemberId,
+        ceoBirthDate: input.ceoBirthDate !== undefined ? input.ceoBirthDate : existing.ceoBirthDate,
+        fiscalStartMonth: input.fiscalStartMonth !== undefined ? input.fiscalStartMonth : existing.fiscalStartMonth,
+        allowedOwnerIds: input.allowedOwnerIds !== undefined ? input.allowedOwnerIds : existing.allowedOwnerIds,
+        passcodeHash: nextPassHash,
+        memberBirthDates: input.memberBirthDates !== undefined ? input.memberBirthDates : existing.memberBirthDates,
+        updatedAt: nowIso,
+        updatedBy: actor
+      });
+
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: 'mgmt.config',
+        value: merged,
+        updated_by: actor
+      });
+      await invWriteAudit_(orgId, actor, '経営設定保存', merged.companyName || '経営ダッシュボード', '');
+      return { success: true, config: merged };
+    });
+
+    registerAction('mgmt_saveCandidate', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var fetched = await Promise.all([
+        restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,role'),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.config') + '&select=value&limit=1').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.candidates') + '&select=value&limit=1').catch(function () { return []; })
+      ]);
+      var rawMembers = Array.isArray(fetched[0]) ? fetched[0] : [];
+      var existingConfig = mgmtNormalizeConfig_((Array.isArray(fetched[1]) && fetched[1].length && fetched[1][0].value) ? fetched[1][0].value : {});
+      var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
+      var access = mgmtCheckExecutiveAccess_(rawMembers, existingConfig, currentMember);
+      if (!access.allowed) {
+        throw new Error(access.reason || '経営者権限が必要です');
+      }
+
+      var candInput = (params.candidate && typeof params.candidate === 'object') ? params.candidate : params;
+      var item = mgmtNormalizeCandidate_(candInput);
+      if (!item.name || !item.birthDate) {
+        throw new Error('候補者名と生年月日を入力してください');
+      }
+      item.diagnosedAt = new Date().toISOString();
+
+      var candRow = (Array.isArray(fetched[2]) && fetched[2].length && fetched[2][0].value) ? fetched[2][0].value : {};
+      var list = (Array.isArray(candRow.items) ? candRow.items : []).map(mgmtNormalizeCandidate_);
+      var nextList = [item];
+      list.forEach(function (c) {
+        if (c.id !== item.id && c.name && c.birthDate) nextList.push(c);
+      });
+      if (nextList.length > 100) nextList = nextList.slice(0, 100);
+
+      var actor = resolveCurrentActorName_(params) || (currentMember && (currentMember.display_name || currentMember.login_id)) || '経営者';
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: 'mgmt.candidates',
+        value: { items: nextList, updatedAt: item.diagnosedAt, updatedBy: actor },
+        updated_by: actor
+      });
+      await invWriteAudit_(orgId, actor, '採用候補診断保存', item.name, item.birthDate);
+      return { success: true, candidate: item, candidates: nextList };
+    });
+
+    registerAction('mgmt_deleteCandidate', async function (params) {
+      params = params || {};
+      var targetId = String(params.id || '').trim();
+      if (!targetId) throw new Error('削除対象の候補者IDが指定されていません');
+
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var fetched = await Promise.all([
+        restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,role'),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.config') + '&select=value&limit=1').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('mgmt.candidates') + '&select=value&limit=1').catch(function () { return []; })
+      ]);
+      var rawMembers = Array.isArray(fetched[0]) ? fetched[0] : [];
+      var existingConfig = mgmtNormalizeConfig_((Array.isArray(fetched[1]) && fetched[1].length && fetched[1][0].value) ? fetched[1][0].value : {});
+      var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
+      var access = mgmtCheckExecutiveAccess_(rawMembers, existingConfig, currentMember);
+      if (!access.allowed) {
+        throw new Error(access.reason || '経営者権限が必要です');
+      }
+
+      var candRow = (Array.isArray(fetched[2]) && fetched[2].length && fetched[2][0].value) ? fetched[2][0].value : {};
+      var nextList = (Array.isArray(candRow.items) ? candRow.items : [])
+        .map(mgmtNormalizeCandidate_)
+        .filter(function (c) { return c.id !== targetId && c.name && c.birthDate; });
+
+      var actor = resolveCurrentActorName_(params) || (currentMember && (currentMember.display_name || currentMember.login_id)) || '経営者';
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: 'mgmt.candidates',
+        value: { items: nextList, updatedAt: new Date().toISOString(), updatedBy: actor },
+        updated_by: actor
+      });
+      await invWriteAudit_(orgId, actor, '採用候補診断削除', targetId, '');
+      return { success: true, candidates: nextList };
+    });
+  }
+
+  registerManagementHandlers_();
+
+  // ========================================================================
   // 出荷マスタ機能（値段規格・ラベルコード・休み店舗・容量・個数ルール・軽トラ・店舗記録・値段記録表）
   //   既存 public.org_settings (org_id, setting_key, value) を使用
   //   - shipmst.config
@@ -18822,6 +19691,837 @@
 
   registerPhotoInboxHandlers_();
 
+  // ========================================================================
+  // 栽培指標図（整枝・摘心・仕立て図）
+  //   既存 public.org_settings (setting_key = 'cultdiag.item.<id>')
+  // ========================================================================
+  function cultDiagNormalizeRule_(r, idx) {
+    r = (r && typeof r === 'object') ? r : {};
+    var fromN = parseInt(r.fromNode, 10);
+    if (!isFinite(fromN) || fromN < 1) fromN = 1;
+    if (fromN > 30) fromN = 30;
+    var toN = parseInt(r.toNode, 10);
+    if (!isFinite(toN) || toN < 1) toN = fromN;
+    if (toN > 30) toN = 30;
+    if (toN < fromN) {
+      var tmp = fromN;
+      fromN = toN;
+      toN = tmp;
+    }
+    var fruit = String(r.fruitAction || 'harvest').trim();
+    if (fruit !== 'remove' && fruit !== 'harvest' && fruit !== 'none') fruit = 'harvest';
+    var lateral = String(r.lateralAction || 'none').trim();
+    if (lateral !== 'remove' && lateral !== 'stop1' && lateral !== 'stop2' && lateral !== 'extend' && lateral !== 'none') {
+      lateral = 'none';
+    }
+    var subStop = (String(r.subVineStop || 'wire').trim() === 'nodes') ? 'nodes' : 'wire';
+    var subNodes = parseInt(r.subVineNodes, 10);
+    if (!isFinite(subNodes) || subNodes < 1) subNodes = 6;
+    if (subNodes > 20) subNodes = 20;
+    var dm = String(r.displayMode || 'auto').trim();
+    if (dm !== 'inline' && dm !== 'right_group') dm = 'auto';
+    return {
+      id: String(r.id || ('r' + (idx + 1))).trim(),
+      fromNode: fromN,
+      toNode: toN,
+      fruitAction: fruit,
+      lateralAction: lateral,
+      pinchMain: Boolean(r.pinchMain),
+      pinchLabel: String(r.pinchLabel || '').trim().slice(0, 40),
+      subVineStop: subStop,
+      subVineNodes: subNodes,
+      subVinePinchMark: r.subVinePinchMark !== false,
+      displayMode: dm,
+      customText: String(r.customText || '').trim().slice(0, 200)
+    };
+  }
+
+  function cultDiagNormalizeOverrides_(ovMap) {
+    var out = {};
+    if (!ovMap || typeof ovMap !== 'object' || Array.isArray(ovMap)) return out;
+    Object.keys(ovMap).forEach(function (k) {
+      var n = parseInt(k, 10);
+      if (!isFinite(n) || n < 1 || n > 30) return;
+      var src = ovMap[k];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+      var clean = {};
+      if (src.fruitAction === 'remove' || src.fruitAction === 'harvest' || src.fruitAction === 'none') {
+        clean.fruitAction = src.fruitAction;
+      }
+      if (src.lateralAction === 'remove' || src.lateralAction === 'stop1' || src.lateralAction === 'stop2' || src.lateralAction === 'extend' || src.lateralAction === 'none') {
+        clean.lateralAction = src.lateralAction;
+      }
+      if (typeof src.pinchMain === 'boolean') clean.pinchMain = src.pinchMain;
+      if (typeof src.pinchLabel === 'string') clean.pinchLabel = src.pinchLabel.trim().slice(0, 40);
+      if (src.subVineStop === 'wire' || src.subVineStop === 'nodes') clean.subVineStop = src.subVineStop;
+      if (src.subVineNodes != null && isFinite(Number(src.subVineNodes))) {
+        clean.subVineNodes = Math.max(1, Math.min(20, Math.round(Number(src.subVineNodes))));
+      }
+      if (typeof src.subVinePinchMark === 'boolean') clean.subVinePinchMark = src.subVinePinchMark;
+      if (src.displayMode === 'auto' || src.displayMode === 'inline' || src.displayMode === 'right_group') {
+        clean.displayMode = src.displayMode;
+      }
+      if (typeof src.customText === 'string') clean.customText = src.customText.trim().slice(0, 200);
+      if (Object.keys(clean).length) out[String(n)] = clean;
+    });
+    return out;
+  }
+
+  function cultDiagNormalizeItem_(v, settingKey) {
+    v = (v && typeof v === 'object') ? v : {};
+    var id = String(v.id || '').trim();
+    if (!id && settingKey && String(settingKey).indexOf('cultdiag.item.') === 0) {
+      id = String(settingKey).slice('cultdiag.item.'.length);
+    }
+    var tn = parseInt(v.totalNodes, 10);
+    if (!isFinite(tn)) tn = 15;
+    tn = Math.max(4, Math.min(30, tn));
+    var rawRules = Array.isArray(v.rules) ? v.rules : [];
+    return {
+      id: id,
+      settingKey: String(settingKey || (id ? ('cultdiag.item.' + id) : '')).trim(),
+      title: String(v.title || '').trim().slice(0, 120),
+      crop: String(v.crop || '').trim().slice(0, 60),
+      variety: String(v.variety || '').trim().slice(0, 80),
+      subtitle: String(v.subtitle || '').trim().slice(0, 140),
+      totalNodes: tn,
+      startSide: String(v.startSide || '').trim() === 'right' ? 'right' : 'left',
+      showGroundLine: v.showGroundLine !== false,
+      groundLabel: String(v.groundLabel || '').trim().slice(0, 60),
+      showTopWire: v.showTopWire !== false,
+      topWireLabel: String(v.topWireLabel || '').trim().slice(0, 60),
+      vineColor: String(v.vineColor || '').trim().slice(0, 24) || '#6A994E',
+      pinchColor: String(v.pinchColor || '').trim().slice(0, 24) || '#D32F2F',
+      showDetailIcons: v.showDetailIcons === true,
+      showLeaderLines: v.showLeaderLines === true,
+      rules: rawRules.map(cultDiagNormalizeRule_),
+      nodeOverrides: cultDiagNormalizeOverrides_(v.nodeOverrides),
+      footerMemo: String(v.footerMemo || '').trim().slice(0, 500),
+      createdAt: String(v.createdAt || '').trim(),
+      updatedAt: String(v.updatedAt || '').trim(),
+      updatedBy: String(v.updatedBy || '').trim().slice(0, 60)
+    };
+  }
+
+  function registerCultivationDiagramHandlers_() {
+    registerAction('cultivationDiagram_list', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(
+        'org_settings',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=like.' + encodeURIComponent('cultdiag.item.*')
+      );
+      var items = (Array.isArray(rows) ? rows : []).map(function (r) {
+        return cultDiagNormalizeItem_(r && r.value, r && r.setting_key);
+      }).filter(function (it) {
+        return !!it.id && !!it.title;
+      });
+      items.sort(function (a, b) {
+        var ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+        var tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+        return tb - ta;
+      });
+      return { success: true, items: items };
+    });
+
+    registerAction('cultivationDiagram_save', async function (params) {
+      params = params || {};
+      var src = (params.item && typeof params.item === 'object') ? params.item : params;
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || (src && src.updatedBy) || '').trim().slice(0, 60);
+      var norm = cultDiagNormalizeItem_(src, src && src.settingKey);
+      if (!norm.title) {
+        throw new Error('タイトルを入力してください');
+      }
+      var id = norm.id || ('cd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      var nowIso = new Date().toISOString();
+      var settingKey = 'cultdiag.item.' + id;
+      var saved = Object.assign({}, norm, {
+        id: id,
+        settingKey: settingKey,
+        createdAt: norm.createdAt || nowIso,
+        updatedAt: nowIso,
+        updatedBy: userName || norm.updatedBy || ''
+      });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: saved,
+        updated_by: saved.updatedBy
+      });
+      return { success: true, item: saved };
+    });
+
+    registerAction('cultivationDiagram_delete', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('指標図IDが必要です');
+      var orgId = await resolveCurrentOrgId_();
+      var row = await shipAccFindByPrefixAndId_(orgId, 'cultdiag.item.', id, params.settingKey || ('cultdiag.item.' + id));
+      if (!row) return { success: true, id: id };
+      await shipAccDeleteSetting_(orgId, row.setting_key);
+      return { success: true, id: id };
+    });
+  }
+
+  registerCultivationDiagramHandlers_();
+
+  function registerActivityHistoryHandlers_() {
+    function normActUserKey_(name) {
+      return String(name || '').replace(/\s+/g, '').toLowerCase();
+    }
+
+    function actJstFromIsoOrDate_(raw) {
+      if (!raw) return null;
+      var ms = (typeof raw === 'number') ? raw : Date.parse(String(raw));
+      if (!isFinite(ms)) return null;
+      var j = new Date(ms + 9 * 3600 * 1000);
+      var ymd = j.getUTCFullYear() + '-' + ('0' + (j.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + j.getUTCDate()).slice(-2);
+      var hm = ('0' + j.getUTCHours()).slice(-2) + ':' + ('0' + j.getUTCMinutes()).slice(-2);
+      return { ms: ms, ymd: ymd, hm: hm, at: new Date(ms).toISOString() };
+    }
+
+    function actPadHm_(hm) {
+      var m = String(hm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+      if (!m) return '';
+      var h = parseInt(m[1], 10);
+      var mi = parseInt(m[2], 10);
+      if (isNaN(h) || isNaN(mi) || h < 0 || h > 23 || mi < 0 || mi > 59) return '';
+      return ('0' + h).slice(-2) + ':' + ('0' + mi).slice(-2);
+    }
+
+    function actCombineJstMs_(ymd, hm) {
+      var p = actPadHm_(hm);
+      if (!ymd || !p) return null;
+      var ms = Date.parse(ymd + 'T' + p + ':00+09:00');
+      return isFinite(ms) ? { ms: ms, ymd: ymd, hm: p, at: new Date(ms).toISOString() } : null;
+    }
+
+    function actNormYmd_(val) {
+      var s = String(val || '').trim().replace(/\//g, '-');
+      var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (!m) return '';
+      return m[1] + '-' + ('0' + parseInt(m[2], 10)).slice(-2) + '-' + ('0' + parseInt(m[3], 10)).slice(-2);
+    }
+
+    registerAction('recordUserActivity', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var actor = String(params.actorName || params.userName || resolveCurrentActorName_(params) || '').trim();
+      if (!actor) return { ok: false, skipped: 'no_actor' };
+      await restFetch('rest/v1/audit_logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          actor_name: actor,
+          action: String(params.action || '操作'),
+          target: String(params.target || ''),
+          detail: String(params.detail || ''),
+          meta: (params.meta && typeof params.meta === 'object') ? params.meta : {}
+        })
+      });
+      return { ok: true };
+    });
+
+    registerAction('getMyActivityHistory', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var todayJst = formatJstNowParts_().dateDash;
+      var dateYmd = actNormYmd_(params.dateYmd) || todayJst;
+      var endYmd = actNormYmd_(params.endDateYmd) || dateYmd;
+      if (endYmd < dateYmd) endYmd = dateYmd;
+
+      var fromIso = new Date(dateYmd + 'T00:00:00+09:00').toISOString();
+      var toIso = new Date(endYmd + 'T23:59:59+09:00').toISOString();
+      var encFrom = encodeURIComponent(fromIso);
+      var encTo = encodeURIComponent(toIso);
+
+      var excludeId = String(params.excludeRecordId || '').trim();
+      var reqUserName = String(params.userName || resolveCurrentActorName_(params) || '').trim();
+      var reqUserKey = normActUserKey_(reqUserName);
+
+      async function safeQuery_(table, query) {
+        try {
+          var rows = await restFetch('rest/v1/' + encodeURIComponent(table) + '?' + query);
+          return Array.isArray(rows) ? rows : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      var members = await safeQuery_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name');
+      var myMember = null;
+      var myMemberIds = {};
+      var myNames = {};
+      if (reqUserKey) myNames[reqUserKey] = true;
+      var sess = getSession();
+      var sessLoginKey = normActUserKey_(sess && sess.loginId);
+      if (sessLoginKey) myNames[sessLoginKey] = true;
+
+      members.forEach(function (m) {
+        if (!m) return;
+        var dnKey = normActUserKey_(m.display_name);
+        var lidKey = normActUserKey_(m.login_id);
+        var hit = false;
+        if (reqUserKey && (dnKey === reqUserKey || lidKey === reqUserKey)) hit = true;
+        if (!hit && sessLoginKey && (lidKey === sessLoginKey || dnKey === sessLoginKey)) hit = true;
+        if (hit) {
+          if (!myMember) myMember = m;
+          if (m.id) myMemberIds[String(m.id)] = true;
+          if (dnKey) myNames[dnKey] = true;
+          if (lidKey) myNames[lidKey] = true;
+        }
+      });
+
+      var targetUserName = (myMember && myMember.display_name) || reqUserName || '';
+      var myKeysList = Object.keys(myNames);
+
+      function isMe_(actorName, memberId) {
+        if (memberId && myMemberIds[String(memberId)]) return true;
+        var k = normActUserKey_(actorName);
+        if (!k || !myKeysList.length) return false;
+        if (myNames[k]) return true;
+        for (var i = 0; i < myKeysList.length; i++) {
+          var mk = myKeysList[i];
+          if (mk.length >= 2 && k.length >= 2 && (k.indexOf(mk) >= 0 || mk.indexOf(k) >= 0)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      var results = await Promise.all([
+        safeQuery_('audit_logs', 'org_id=eq.' + encOrg + '&created_at=gte.' + encFrom + '&created_at=lte.' + encTo + '&select=id,actor_member_id,actor_name,action,target,detail,meta,created_at&order=created_at.asc&limit=400'),
+        safeQuery_('field_records', 'org_id=eq.' + encOrg + '&recorded_at=gte.' + encFrom + '&recorded_at=lte.' + encTo + '&select=id,field_id,field_legacy_id,field_name,record_type,legacy_id,work_date,recorded_at,author_member_id,author_name,work_name,crop_name,start_time,end_time,progress,photos,payload,created_at,updated_at&order=recorded_at.asc&limit=300'),
+        safeQuery_('field_records', 'org_id=eq.' + encOrg + '&work_date=gte.' + encodeURIComponent(dateYmd) + '&work_date=lte.' + encodeURIComponent(endYmd) + '&select=id,field_id,field_legacy_id,field_name,record_type,legacy_id,work_date,recorded_at,author_member_id,author_name,work_name,crop_name,start_time,end_time,progress,photos,payload,created_at,updated_at&limit=300'),
+        safeQuery_('sowing_records', 'org_id=eq.' + encOrg + '&recorded_at=gte.' + encFrom + '&recorded_at=lte.' + encTo + '&select=id,recorded_at,created_at,recorder_name,crop_name,variety_name,section_name,tray_count,hole_count,note&order=recorded_at.asc&limit=200'),
+        safeQuery_('lots', 'org_id=eq.' + encOrg + '&generated_at=gte.' + encFrom + '&generated_at=lte.' + encTo + '&select=id,lot_id,generated_at,created_at,generator_name,crop_name,field_name,container_type,initial_containers,location_name&order=generated_at.asc&limit=200'),
+        safeQuery_('inventory_logs', 'org_id=eq.' + encOrg + '&changed_at=gte.' + encFrom + '&changed_at=lte.' + encTo + '&select=id,changed_at,recorder_name,item_name,qty_delta,operation,sign_name,payload&order=changed_at.asc&limit=200'),
+        safeQuery_('asset_logs', 'org_id=eq.' + encOrg + '&created_at=gte.' + encFrom + '&created_at=lte.' + encTo + '&select=id,created_at,log_kind,asset_name,asset_type,actor_name,hour_meter,fuel_amount,summary,comment&order=created_at.asc&limit=200'),
+        safeQuery_('attendance_records', 'org_id=eq.' + encOrg + '&work_date=gte.' + encodeURIComponent(dateYmd) + '&work_date=lte.' + encodeURIComponent(endYmd) + '&select=id,record_kind,member_id,user_name,work_date,event_type,start_time,end_time,break_minutes,created_at,payload&order=created_at.asc&limit=100'),
+        safeQuery_('work_schedules', 'org_id=eq.' + encOrg + '&updated_at=gte.' + encFrom + '&updated_at=lte.' + encTo + '&select=id,schedule_kind,field_id,field_name,crop_name,work_name,owner_member_id,owner_name,is_completed,start_time,end_time,created_at,updated_at,payload&order=updated_at.asc&limit=200'),
+        safeQuery_('fields', 'org_id=eq.' + encOrg + '&created_at=gte.' + encFrom + '&created_at=lte.' + encTo + '&select=id,legacy_id,entity_type,name,location_name,created_by,created_at&order=created_at.asc&limit=100'),
+        safeQuery_('idea_board', 'org_id=eq.' + encOrg + '&updated_at=gte.' + encFrom + '&updated_at=lte.' + encTo + '&select=id,author_name,updated_by,category,issue,content,status,created_at,updated_at&order=updated_at.asc&limit=100'),
+        safeQuery_('quotations', 'org_id=eq.' + encOrg + '&updated_at=gte.' + encFrom + '&updated_at=lte.' + encTo + '&select=id,doc_type,partner_name,subject,created_by,updated_by,created_at,updated_at&order=updated_at.asc&limit=100'),
+        safeQuery_('crop_plans', 'org_id=eq.' + encOrg + '&updated_at=gte.' + encFrom + '&updated_at=lte.' + encTo + '&select=id,plan_kind,crop_name,updated_by,updated_at&order=updated_at.asc&limit=100'),
+        safeQuery_('tracking_logs', 'org_id=eq.' + encOrg + '&recorded_at=gte.' + encFrom + '&recorded_at=lte.' + encTo + '&select=id,member_id,user_name,lat,lng,recorded_at&order=recorded_at.asc&limit=1000')
+      ]);
+
+      var audits = results[0];
+      var frByTime = results[1];
+      var frByDate = results[2];
+      var sowings = results[3];
+      var lots = results[4];
+      var invLogs = results[5];
+      var assetLogs = results[6];
+      var attLogs = results[7];
+      var schedules = results[8];
+      var fieldsCreated = results[9];
+      var ideas = results[10];
+      var quotes = results[11];
+      var cropPlans = results[12];
+      var trackRows = results[13];
+
+      var items = [];
+
+      // 1. audit_logs
+      audits.forEach(function (r) {
+        if (!r || !isMe_(r.actor_name, r.actor_member_id)) return;
+        var ts = actJstFromIsoOrDate_(r.created_at);
+        if (!ts) return;
+        var meta = (r.meta && typeof r.meta === 'object') ? r.meta : {};
+        var isNav = meta.source === 'client_nav';
+        var cat = meta.category || (isNav ? 'nav' : 'audit');
+        var iconMap = {
+          nav: '👀',
+          map: '🗺️',
+          memo: '📝',
+          record: '✏️',
+          schedule: '📅',
+          cultivation: '🌱',
+          machine: '🚜',
+          estimate: '📄',
+          system: '⚙️'
+        };
+        items.push({
+          id: 'audit_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: cat,
+          icon: iconMap[cat] || '🧭',
+          label: r.action || '操作',
+          title: r.target || r.action || '操作',
+          detail: r.detail || (meta.page ? (meta.page + 'での操作') : ''),
+          fieldId: String(meta.fieldId || ''),
+          fieldName: String(meta.fieldName || ''),
+          cropName: String(meta.cropName || ''),
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'audit_logs'
+        });
+      });
+
+      // 2 & 3. field_records (dedupe by id)
+      var frMap = {};
+      frByTime.concat(frByDate).forEach(function (r) {
+        if (r && r.id && !frMap[r.id]) frMap[r.id] = r;
+      });
+      var frMetaMap = {
+        work: { icon: '🚜', label: '登録済み作業', cat: 'work' },
+        growth: { icon: '🌱', label: '生育記録', cat: 'growth' },
+        sign: { icon: '📷', label: '看板写真', cat: 'sign' },
+        report: { icon: '⚠️', label: '問題報告', cat: 'report' },
+        memo: { icon: '📝', label: '圃場メモ', cat: 'memo' },
+        drawing: { icon: '📐', label: '畝CAD・図面', cat: 'drawing' }
+      };
+      Object.keys(frMap).forEach(function (fid) {
+        var r = frMap[fid];
+        if (!r || !isMe_(r.author_name, r.author_member_id)) return;
+        var ridStr = String(r.id || '');
+        var legStr = String(r.legacy_id || '');
+        if (excludeId && (ridStr === excludeId || legStr === excludeId)) return;
+
+        var payload = (r.payload && typeof r.payload === 'object') ? r.payload : {};
+        var photoArr = Array.isArray(r.photos) ? r.photos : [];
+        var photoCount = photoArr.filter(Boolean).length;
+        var rType = String(r.record_type || 'work');
+        var metaInfo = frMetaMap[rType] || { icon: '📋', label: '記録', cat: rType };
+        var rWorkDate = actNormYmd_(r.work_date);
+        var recTs = actJstFromIsoOrDate_(r.recorded_at || r.created_at);
+        var ts = recTs;
+        var endHm = '';
+        var endMs = null;
+
+        if (rType === 'work' && rWorkDate && r.start_time) {
+          var stCombined = actCombineJstMs_(rWorkDate, r.start_time);
+          if (stCombined) ts = stCombined;
+          if (r.end_time) {
+            var etCombined = actCombineJstMs_(rWorkDate, r.end_time);
+            if (etCombined) {
+              if (ts && etCombined.ms < ts.ms) {
+                etCombined.ms += 24 * 3600 * 1000;
+              }
+              endHm = etCombined.hm;
+              endMs = etCombined.ms;
+            }
+          }
+        }
+        if (!ts) return;
+
+        var titleParts = [];
+        if (r.field_name) titleParts.push(r.field_name);
+        if (r.work_name) titleParts.push(r.work_name);
+        else if (r.crop_name) titleParts.push(r.crop_name);
+        var title = titleParts.join(' / ') || metaInfo.label;
+
+        var detailParts = [];
+        if (rType === 'work' && r.crop_name) detailParts.push('作物: ' + r.crop_name);
+        if (r.progress) detailParts.push(r.progress);
+        var commentText = String(payload.comment || payload.memo || payload.text || payload.notes || payload.title || '').trim();
+        if (commentText) detailParts.push(commentText.slice(0, 80));
+        if (rType === 'work' && recTs && r.start_time) {
+          detailParts.push('記録時刻: ' + recTs.hm);
+        }
+
+        items.push({
+          id: 'fr_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: endHm,
+          endMs: endMs,
+          category: metaInfo.cat,
+          icon: metaInfo.icon,
+          label: metaInfo.label,
+          title: title,
+          detail: detailParts.join(' ／ '),
+          fieldId: String(r.field_legacy_id || r.field_id || ''),
+          fieldName: String(r.field_name || ''),
+          cropName: String(r.crop_name || ''),
+          workName: String(r.work_name || ''),
+          photoCount: photoCount,
+          sourceTable: 'field_records'
+        });
+      });
+
+      // 4. sowing_records
+      sowings.forEach(function (r) {
+        if (!r || !isMe_(r.recorder_name, null)) return;
+        var ts = actJstFromIsoOrDate_(r.recorded_at || r.created_at);
+        if (!ts) return;
+        var detailParts = [];
+        if (r.variety_name) detailParts.push(r.variety_name);
+        if (r.tray_count != null) detailParts.push(r.tray_count + '枚');
+        if (r.section_name) detailParts.push(r.section_name);
+        if (r.note) detailParts.push(String(r.note).slice(0, 60));
+        items.push({
+          id: 'sow_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'sowing',
+          icon: '🌾',
+          label: '播種記録',
+          title: r.crop_name || '播種',
+          detail: detailParts.join(' ／ '),
+          fieldId: '',
+          fieldName: '',
+          cropName: String(r.crop_name || ''),
+          workName: '播種',
+          photoCount: 0,
+          sourceTable: 'sowing_records'
+        });
+      });
+
+      // 5. lots
+      lots.forEach(function (r) {
+        if (!r || !isMe_(r.generator_name, null)) return;
+        var ts = actJstFromIsoOrDate_(r.generated_at || r.created_at);
+        if (!ts) return;
+        var detailParts = [];
+        if (r.lot_id) detailParts.push('ロット: ' + r.lot_id);
+        if (r.container_type) detailParts.push(r.container_type + (r.initial_containers ? (' ×' + r.initial_containers) : ''));
+        if (r.location_name) detailParts.push(r.location_name);
+        items.push({
+          id: 'lot_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'lot',
+          icon: '🧺',
+          label: '収穫ロット',
+          title: [r.field_name, r.crop_name].filter(Boolean).join(' / ') || (r.lot_id || 'ロット発行'),
+          detail: detailParts.join(' ／ '),
+          fieldId: '',
+          fieldName: String(r.field_name || ''),
+          cropName: String(r.crop_name || ''),
+          workName: '収穫',
+          photoCount: 0,
+          sourceTable: 'lots'
+        });
+      });
+
+      // 6. inventory_logs
+      invLogs.forEach(function (r) {
+        if (!r || !isMe_(r.recorder_name, null)) return;
+        var ts = actJstFromIsoOrDate_(r.changed_at);
+        if (!ts) return;
+        var p = (r.payload && typeof r.payload === 'object') ? r.payload : {};
+        var delta = Number(r.qty_delta);
+        var deltaStr = isFinite(delta) ? ((delta > 0 ? '+' : '') + delta) : '';
+        items.push({
+          id: 'inv_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'inventory',
+          icon: '📦',
+          label: p.label || r.operation || '在庫操作',
+          title: r.item_name || '資材在庫',
+          detail: [deltaStr ? ('数量: ' + deltaStr) : '', r.sign_name].filter(Boolean).join(' ／ '),
+          fieldId: '',
+          fieldName: '',
+          cropName: '',
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'inventory_logs'
+        });
+      });
+
+      // 7. asset_logs
+      var assetKindMap = {
+        maintenance: { icon: '🔧', label: '機械整備' },
+        inspection: { icon: '✅', label: '機械点検' },
+        machine_fuel: { icon: '⏱️', label: 'アワーメーター' },
+        refuel: { icon: '⛽', label: '給油記録' },
+        tool_usage: { icon: '🛠️', label: '道具使用' }
+      };
+      assetLogs.forEach(function (r) {
+        if (!r || !isMe_(r.actor_name, null)) return;
+        var ts = actJstFromIsoOrDate_(r.created_at);
+        if (!ts) return;
+        var kInfo = assetKindMap[r.log_kind] || { icon: '🚜', label: '機械記録' };
+        var detailParts = [];
+        if (r.summary) detailParts.push(r.summary);
+        if (r.hour_meter != null) detailParts.push(r.hour_meter + 'h');
+        if (r.fuel_amount != null) detailParts.push(r.fuel_amount + 'L');
+        if (r.comment) detailParts.push(String(r.comment).slice(0, 60));
+        items.push({
+          id: 'asset_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'machine',
+          icon: kInfo.icon,
+          label: kInfo.label,
+          title: r.asset_name || kInfo.label,
+          detail: detailParts.join(' ／ '),
+          fieldId: '',
+          fieldName: '',
+          cropName: '',
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'asset_logs'
+        });
+      });
+
+      // 8. attendance_records
+      attLogs.forEach(function (r) {
+        if (!r || !isMe_(r.user_name, r.member_id)) return;
+        var aYmd = actNormYmd_(r.work_date) || dateYmd;
+        var kind = String(r.record_kind || '');
+        if (kind === 'clock') {
+          var evTime = r.start_time || r.end_time || '';
+          var ts = actCombineJstMs_(aYmd, evTime) || actJstFromIsoOrDate_(r.created_at);
+          if (!ts) return;
+          var evType = String(r.event_type || '打刻');
+          items.push({
+            id: 'att_' + r.id,
+            at: ts.at,
+            ms: ts.ms,
+            ymd: ts.ymd,
+            hm: ts.hm,
+            endHm: '',
+            endMs: null,
+            category: 'attendance',
+            icon: evType.indexOf('退') >= 0 ? '🏠' : '🕒',
+            label: evType,
+            title: evType + '打刻',
+            detail: r.break_minutes ? ('休憩: ' + r.break_minutes + '分') : '',
+            fieldId: '',
+            fieldName: '',
+            cropName: '',
+            workName: '',
+            photoCount: 0,
+            sourceTable: 'attendance_records'
+          });
+        } else if (kind === 'lunch_break') {
+          var st = actCombineJstMs_(aYmd, r.start_time);
+          var et = actCombineJstMs_(aYmd, r.end_time);
+          var tsLunch = st || actJstFromIsoOrDate_(r.created_at);
+          if (!tsLunch) return;
+          items.push({
+            id: 'lunch_' + r.id,
+            at: tsLunch.at,
+            ms: tsLunch.ms,
+            ymd: tsLunch.ymd,
+            hm: tsLunch.hm,
+            endHm: et ? et.hm : '',
+            endMs: et ? et.ms : null,
+            category: 'attendance',
+            icon: '🍱',
+            label: '昼休憩',
+            title: '昼休憩',
+            detail: (st && et) ? (st.hm + '〜' + et.hm) : (r.break_minutes ? (r.break_minutes + '分') : ''),
+            fieldId: '',
+            fieldName: '',
+            cropName: '',
+            workName: '',
+            photoCount: 0,
+            sourceTable: 'attendance_records'
+          });
+        }
+      });
+
+      // 9. work_schedules
+      schedules.forEach(function (r) {
+        if (!r) return;
+        var p = (r.payload && typeof r.payload === 'object') ? r.payload : {};
+        var actorCand = r.owner_name || p.completedBy || p.createdBy || p.updatedBy || '';
+        if (!isMe_(actorCand, r.owner_member_id)) return;
+        var ts = actJstFromIsoOrDate_(r.updated_at || r.created_at);
+        if (!ts) return;
+        var lbl = r.is_completed ? '予定を完了' : '予定を更新';
+        items.push({
+          id: 'sched_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'schedule',
+          icon: r.is_completed ? '✅' : '📅',
+          label: lbl,
+          title: [r.field_name, r.work_name].filter(Boolean).join(' / ') || '作業予定',
+          detail: r.crop_name ? ('作物: ' + r.crop_name) : '',
+          fieldId: String(r.field_id || ''),
+          fieldName: String(r.field_name || ''),
+          cropName: String(r.crop_name || ''),
+          workName: String(r.work_name || ''),
+          photoCount: 0,
+          sourceTable: 'work_schedules'
+        });
+      });
+
+      // 10. fields created
+      fieldsCreated.forEach(function (r) {
+        if (!r || !isMe_(r.created_by, null)) return;
+        var ts = actJstFromIsoOrDate_(r.created_at);
+        if (!ts) return;
+        var isSign = r.entity_type === 'sign';
+        items.push({
+          id: 'fld_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'map',
+          icon: isSign ? '🪧' : '🗺️',
+          label: isSign ? '看板を作成' : '圃場を作成',
+          title: r.name || (isSign ? '看板' : '圃場'),
+          detail: r.location_name || '',
+          fieldId: isSign ? '' : String(r.legacy_id || r.id || ''),
+          fieldName: isSign ? '' : String(r.name || ''),
+          cropName: '',
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'fields'
+        });
+      });
+
+      // 11. idea_board
+      ideas.forEach(function (r) {
+        if (!r || !(isMe_(r.author_name, null) || isMe_(r.updated_by, null))) return;
+        var ts = actJstFromIsoOrDate_(r.updated_at || r.created_at);
+        if (!ts) return;
+        items.push({
+          id: 'idea_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'idea',
+          icon: '💡',
+          label: 'アイデア',
+          title: r.category || r.issue || 'アイデアボード',
+          detail: String(r.content || r.issue || '').slice(0, 80),
+          fieldId: '',
+          fieldName: '',
+          cropName: '',
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'idea_board'
+        });
+      });
+
+      // 12. quotations
+      quotes.forEach(function (r) {
+        if (!r || !(isMe_(r.updated_by, null) || isMe_(r.created_by, null))) return;
+        var ts = actJstFromIsoOrDate_(r.updated_at || r.created_at);
+        if (!ts) return;
+        items.push({
+          id: 'quote_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'estimate',
+          icon: '📄',
+          label: r.doc_type || '見積',
+          title: r.subject || r.partner_name || '見積・発注',
+          detail: r.partner_name ? ('相手先: ' + r.partner_name) : '',
+          fieldId: '',
+          fieldName: '',
+          cropName: '',
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'quotations'
+        });
+      });
+
+      // 13. crop_plans
+      cropPlans.forEach(function (r) {
+        if (!r || !isMe_(r.updated_by, null)) return;
+        var ts = actJstFromIsoOrDate_(r.updated_at);
+        if (!ts) return;
+        var kindMap = { chem: '農薬設定', cost: '原価設定', work: '作業設定' };
+        items.push({
+          id: 'cplan_' + r.id,
+          at: ts.at,
+          ms: ts.ms,
+          ymd: ts.ymd,
+          hm: ts.hm,
+          endHm: '',
+          endMs: null,
+          category: 'cultivation',
+          icon: '🌿',
+          label: kindMap[r.plan_kind] || '品目設定',
+          title: r.crop_name || '品目設定',
+          detail: '',
+          fieldId: '',
+          fieldName: '',
+          cropName: String(r.crop_name || ''),
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'crop_plans'
+        });
+      });
+
+      // 14. tracking_logs (downsample for client-side field stay clustering)
+      var trackingPoints = [];
+      var lastPtMs = 0;
+      for (var ti = 0; ti < trackRows.length; ti++) {
+        var tr = trackRows[ti];
+        if (!tr || !isMe_(tr.user_name, tr.member_id)) continue;
+        var tts = actJstFromIsoOrDate_(tr.recorded_at);
+        if (!tts) continue;
+        if (lastPtMs && (tts.ms - lastPtMs) < 90000) continue;
+        var lat = parseFloat(tr.lat);
+        var lng = parseFloat(tr.lng);
+        if (!isFinite(lat) || !isFinite(lng)) continue;
+        lastPtMs = tts.ms;
+        trackingPoints.push({
+          at: tts.at,
+          ms: tts.ms,
+          ymd: tts.ymd,
+          hm: tts.hm,
+          lat: lat,
+          lng: lng
+        });
+        if (trackingPoints.length >= 150) break;
+      }
+
+      items.sort(function (a, b) {
+        return (a.ms || 0) - (b.ms || 0);
+      });
+
+      return {
+        items: items,
+        trackingPoints: trackingPoints,
+        dateYmd: dateYmd,
+        endDateYmd: endYmd,
+        userName: targetUserName
+      };
+    });
+  }
+
+  registerActivityHistoryHandlers_();
+
   if (config_.enableAllActions) {
     Object.keys(registeredHandlers_).forEach(function (k) {
       config_.supabaseActions[k] = true;
@@ -19169,6 +20869,26 @@
       return keys;
     },
     toHalfWidthKana: toHalfWidthKana_,
-    buildCatalogSearchVariants: buildCatalogSearchVariants_
+    buildCatalogSearchVariants: buildCatalogSearchVariants_,
+    logActivity: logPassionMapActivity_,
+    getLocalActivityLog: readLocalActivityLog_
   };
+
+  global.logPassionMapActivity = logPassionMapActivity_;
+
+  if (typeof window !== 'undefined' && typeof setTimeout === 'function') {
+    setTimeout(function () {
+      try {
+        var actor = resolveCurrentActorName_();
+        if (!actor) return;
+        var page = resolveCurrentPageLabel_();
+        logPassionMapActivity_('画面を開く', page, '', {
+          source: 'client_nav',
+          category: 'nav',
+          actor: actor,
+          page: page
+        });
+      } catch (e) {}
+    }, 1500);
+  }
 })(typeof window !== 'undefined' ? window : this);

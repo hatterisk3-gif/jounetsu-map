@@ -1,6 +1,7 @@
 // machine.js
 let map;
 let fieldPolygons = []; // 圃場表示用
+let fieldLabelMarkers = []; // 圃場名＋面積ラベル表示用
 let pdlLocations = []; // 拠点マスタ
 let pdlSigns = []; // 看板（定位置用）
 let pdlWorkMaster = []; // 作業マスタ（作業分類選択用）
@@ -101,6 +102,7 @@ function initMap() {
     if (typeof window.setupStretchedZoom === 'function') {
         window.setupStretchedZoom(map, { maxZoom: 45 });
     }
+    map.addListener('zoom_changed', updateFieldLabelMarkersVisibility_);
 
     map.addListener('click', (e) => {
         if (isPickingLocation) {
@@ -312,9 +314,19 @@ function openRegistrationFromQuery_() {
 // ======================
 // 圃場ポリゴン描画（閲覧のみ）
 // ======================
+function updateFieldLabelMarkersVisibility_() {
+    if (!map) return;
+    const visible = map.getZoom() >= 15;
+    fieldLabelMarkers.forEach(m => {
+        if (m) m.setVisible(visible);
+    });
+}
+
 function renderFieldPolygons(polygons) {
     fieldPolygons.forEach(p => p.setMap(null));
     fieldPolygons = [];
+    fieldLabelMarkers.forEach(m => m.setMap(null));
+    fieldLabelMarkers = [];
     
     let bounds = new google.maps.LatLngBounds();
     let hasPoint = false;
@@ -338,10 +350,31 @@ function renderFieldPolygons(polygons) {
             clickable: false
         });
         fieldPolygons.push(poly);
-        coords.forEach(c => { bounds.extend(c); hasPoint = true; });
+        const fBounds = new google.maps.LatLngBounds();
+        coords.forEach(c => {
+            bounds.extend(c);
+            fBounds.extend(c);
+            hasPoint = true;
+        });
+        const labelText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+            ? window.formatMapFieldLabelWithArea_(p.name, p.area, coords)
+            : (p.name || '');
+        fieldLabelMarkers.push(new google.maps.Marker({
+            position: fBounds.getCenter(),
+            map: map,
+            visible: map ? map.getZoom() >= 15 : true,
+            clickable: false,
+            icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
+            label: { text: labelText, color: '#fff', fontSize: '12px', fontWeight: 'bold', className: 'polygon-label' },
+            zIndex: 1
+        }));
     });
     
-    if (hasPoint) map.fitBounds(bounds);
+    if (hasPoint) {
+        map.fitBounds(bounds);
+        google.maps.event.addListenerOnce(map, 'idle', updateFieldLabelMarkersVisibility_);
+    }
+    updateFieldLabelMarkersVisibility_();
 }
 
 // ======================

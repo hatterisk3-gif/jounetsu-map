@@ -380,6 +380,7 @@
       return;
     }
     menu.style.display = 'block';
+    if (menu.parentElement !== document.body) document.body.appendChild(menu);
     // 横スクロールバー内だと absolute が切れるため fixed ではみ出して表示
     const anchor = (ev && (ev.currentTarget || ev.target)) || null;
     window.positionAccountMenuDropdown_(menu, anchor);

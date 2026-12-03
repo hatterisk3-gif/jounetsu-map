@@ -64,10 +64,11 @@
   const _recState = { region: 'tokyo', sowingDate: '', cover: '露地', areaA: 10, includeOut: false };
   /** 肥料タブ状態 */
   let _fertSubTab = 'domestic'; // 'domestic' | 'intl'
-  let _fertDomesticMetric = 'index'; // 'index' | 'retail'
+  let _fertDomesticMetric = 'retail'; // 'retail' | 'index'
   let _fertIntlCurrency = 'jpy'; // 'jpy' | 'usd'
   let _fertPeriodMonths = 36; // 12 | 36 | 0(全期間)
   let _fertSelectedCode = 'all';
+  let _fertSortMode = 'default'; // 'default' | 'yoy_desc' | 'yoy_asc'
   let _fertHoverIdx = -1;
   /** 選択中の品目名（空 = すべて） */
   const _selectedItems = { tokyo: new Set(), osaka: new Set() };
@@ -190,7 +191,72 @@
     style.textContent = [
       '@keyframes marketSpin { to { transform: rotate(360deg); } }',
       '@keyframes marketSlide { 0% { transform: translateX(-110%); } 50% { transform: translateX(95%); } 100% { transform: translateX(285%); } }',
-      '@keyframes marketPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }'
+      '@keyframes marketPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }',
+      '.fert-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); padding: 12px 14px; margin-bottom: 10px; }',
+      '.fert-outlook-card { border-left-width: 4px; }',
+      '.fert-gauge { margin: 8px 0 10px; }',
+      '.fert-gauge-track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; align-items: center; }',
+      '.fert-gauge-seg { height: 8px; border-radius: 999px; opacity: 0.35; transition: all 0.15s ease; }',
+      '.fert-gauge-seg.is-active { height: 11px; opacity: 1; box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px currentColor; }',
+      '.fert-gauge-labels { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 4px; font-size: 9.5px; color: #78909C; text-align: center; }',
+      '.fert-gauge-labels span.is-active { font-weight: 800; color: #263238; }',
+      '.fert-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }',
+      '.fert-kpi { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-variant-numeric: tabular-nums; }',
+      '.fert-kpi-label { font-size: 10.5px; color: #64748b; font-weight: 700; margin-bottom: 2px; }',
+      '.fert-kpi-val { font-size: 17px; font-weight: 900; color: #1e293b; line-height: 1.25; }',
+      '.fert-kpi-sub { font-size: 10.5px; color: #64748b; margin-top: 2px; line-height: 1.35; }',
+      '.fert-drivers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }',
+      '.fert-driver-item { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 7px; padding: 6px 8px; font-variant-numeric: tabular-nums; }',
+      '.fert-subtabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }',
+      '.fert-subtab-btn { padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left; transition: all 0.15s ease; }',
+      '.fert-subtab-title { font-size: 12.5px; font-weight: 800; line-height: 1.3; }',
+      '.fert-subtab-sub { font-size: 10px; opacity: 0.85; margin-top: 1px; }',
+      '.fert-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }',
+      '.fert-seg-group { display: inline-flex; gap: 3px; background: #f1f5f9; padding: 3px; border-radius: 7px; border: 1px solid #e2e8f0; }',
+      '.fert-seg-btn { border: none; border-radius: 5px; padding: 4px 9px; font-size: 11px; font-weight: 700; cursor: pointer; transition: all 0.12s ease; }',
+      '.fert-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }',
+      '.fert-chip-btn { border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 800; cursor: pointer; transition: transform 0.1s ease; }',
+      '.fert-chip-btn:hover { transform: translateY(-1px); }',
+      '.fert-period-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }',
+      '.fert-pstat { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; padding: 6px 8px; }',
+      '.fert-pstat-k { font-size: 10px; color: #64748b; font-weight: 700; }',
+      '.fert-pstat-v { font-size: 13px; font-weight: 900; color: #1e293b; margin-top: 1px; }',
+      '.fert-pstat-s { font-size: 9.5px; color: #64748b; }',
+      '.fert-hover-detail { margin-top: 8px; padding: 9px 11px; border-radius: 8px; font-size: 11px; color: #334155; }',
+      '.fert-hover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; margin-top: 6px; }',
+      '.fert-hover-item { background: rgba(255,255,255,0.88); border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; font-variant-numeric: tabular-nums; }',
+      '.fert-list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }',
+      '.fert-item-list { display: flex; flex-direction: column; gap: 6px; }',
+      '.fert-item-row { display: grid; grid-template-columns: minmax(150px, 1.45fr) 64px minmax(92px, 0.9fr) 64px 64px 86px; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; cursor: pointer; text-align: left; transition: background 0.12s ease, border-color 0.12s ease; font-variant-numeric: tabular-nums; }',
+      '.fert-item-row:hover { background: #f8fafc; border-color: #cbd5e1; }',
+      '.fert-item-row.is-selected { background: #f1f8e9; border-color: #2E7D32; box-shadow: inset 3px 0 0 #2E7D32; }',
+      '.fert-item-name { font-size: 12.5px; font-weight: 800; color: #1e293b; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }',
+      '.fert-item-spec { font-size: 10px; color: #64748b; margin-top: 2px; }',
+      '.fert-item-val { text-align: right; }',
+      '.fert-item-val-main { font-size: 13.5px; font-weight: 900; color: #0f172a; }',
+      '.fert-item-val-sub { font-size: 10px; color: #64748b; }',
+      '.fert-pct-cell { text-align: right; font-size: 11.5px; font-weight: 800; white-space: nowrap; }',
+      '.fert-pct-cap { display: none; font-size: 9.5px; color: #64748b; font-weight: 700; margin-right: 3px; }',
+      '.fert-trend-cell { text-align: right; white-space: nowrap; }',
+      '.fert-col-headers { display: grid; grid-template-columns: minmax(150px, 1.45fr) 64px minmax(92px, 0.9fr) 64px 64px 86px; gap: 8px; padding: 0 10px 5px; font-size: 10px; font-weight: 800; color: #64748b; }',
+      '.fert-notices-details summary { cursor: pointer; font-size: 11px; font-weight: 700; color: #2E7D32; margin-top: 6px; user-select: none; }',
+      '.fert-sources-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10.5px; color: #64748b; margin-top: 4px; }',
+      '@media (max-width: 600px) {',
+      '  .fert-card { padding: 10px 11px; }',
+      '  .fert-kpi-grid { grid-template-columns: 1fr; gap: 6px; }',
+      '  .fert-drivers { grid-template-columns: 1fr; gap: 5px; }',
+      '  .fert-subtabs { grid-template-columns: 1fr; }',
+      '  .fert-period-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
+      '  .fert-col-headers { display: none; }',
+      '  .fert-item-row { grid-template-columns: 1fr auto; grid-template-areas: "name val" "spark trend" "pcts pcts"; gap: 5px 8px; padding: 9px 10px; }',
+      '  .fert-item-main { grid-area: name; }',
+      '  .fert-item-spark { grid-area: spark; }',
+      '  .fert-item-val { grid-area: val; }',
+      '  .fert-item-mom, .fert-item-yoy { display: inline-block; text-align: left; }',
+      '  .fert-item-pcts-wrap { grid-area: pcts; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding-top: 3px; border-top: 1px dashed #e2e8f0; }',
+      '  .fert-pct-cap { display: inline; }',
+      '  .fert-trend-cell { grid-area: trend; align-self: center; }',
+      '}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -281,7 +347,7 @@
 
     card.appendChild(root);
 
-    try { card.style.maxWidth = '720px'; } catch (e) {}
+    try { card.style.maxWidth = '820px'; } catch (e) {}
 
     const filter = document.getElementById('marketActiveFilter');
     if (filter && !filter.dataset.bound) {
@@ -1780,6 +1846,243 @@
     return _fertDomesticMetric === 'retail' ? '円/20kg袋（参考換算）' : '価格指数（令和2年=100）';
   }
 
+  function fmtFertAxisVal_(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return '0';
+    if (_fertSubTab === 'intl') {
+      if (_fertIntlCurrency === 'jpy') {
+        if (Math.abs(n) >= 10000) {
+          const man = Math.round((n / 10000) * 10) / 10;
+          return man + '万';
+        }
+        return Math.round(n).toLocaleString('ja-JP') + '円';
+      }
+      return '$' + Math.round(n).toLocaleString('ja-JP');
+    }
+    if (_fertDomesticMetric === 'retail') {
+      return Math.round(n).toLocaleString('ja-JP') + '円';
+    }
+    return fmtNum_(Math.round(n * 10) / 10);
+  }
+
+  function buildFertGaugeHtml_(pressureCode) {
+    const steps = [
+      { code: 'strong_down', label: '大幅下落', color: '#1565C0' },
+      { code: 'down', label: 'やや下落', color: '#0288D1' },
+      { code: 'flat', label: '横ばい', color: '#607D8B' },
+      { code: 'up', label: 'やや上昇', color: '#EF6C00' },
+      { code: 'strong_up', label: '大幅上昇', color: '#C62828' }
+    ];
+    const activeCode = pressureCode || 'flat';
+    const segs = steps.map(function (st) {
+      const on = st.code === activeCode;
+      return '<div class="fert-gauge-seg' + (on ? ' is-active' : '') + '" style="background:' + st.color + ';color:' + st.color + ';"></div>';
+    }).join('');
+    const labels = steps.map(function (st) {
+      const on = st.code === activeCode;
+      return '<span class="' + (on ? 'is-active' : '') + '" style="' + (on ? 'color:' + st.color + ';' : '') + '">' + st.label + '</span>';
+    }).join('');
+    return [
+      '<div class="fert-gauge" aria-label="価格改定圧力メーター">',
+      '  <div class="fert-gauge-track">' + segs + '</div>',
+      '  <div class="fert-gauge-labels">' + labels + '</div>',
+      '</div>'
+    ].join('');
+  }
+
+  function buildFertSparklineSvg_(points, color, useJpy) {
+    const arr = slicePointsByPeriod_(points, 12);
+    const vals = [];
+    arr.forEach(function (pt) {
+      const v = useJpy
+        ? (pt && pt.jpyValue != null && isFinite(Number(pt.jpyValue)) ? Number(pt.jpyValue) : null)
+        : (pt && pt.value != null && isFinite(Number(pt.value)) ? Number(pt.value) : null);
+      if (v != null) vals.push(v);
+    });
+    if (vals.length < 2) {
+      return '<svg width="56" height="20" viewBox="0 0 56 20" aria-hidden="true"><line x1="2" y1="10" x2="54" y2="10" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>';
+    }
+    const minV = Math.min.apply(null, vals);
+    const maxV = Math.max.apply(null, vals);
+    const span = maxV - minV;
+    const W = 56;
+    const H = 20;
+    const padX = 3;
+    const padY = 3;
+    const coords = vals.map(function (v, idx) {
+      const x = padX + (idx / (vals.length - 1)) * (W - padX * 2);
+      const y = span > 0
+        ? (padY + (1 - (v - minV) / span) * (H - padY * 2))
+        : (H / 2);
+      return { x: x.toFixed(1), y: y.toFixed(1) };
+    });
+    const poly = coords.map(function (c) { return c.x + ',' + c.y; }).join(' ');
+    const last = coords[coords.length - 1];
+    return [
+      '<svg width="56" height="20" viewBox="0 0 56 20" aria-hidden="true" style="display:block;">',
+      '  <polyline fill="none" stroke="' + esc_(color || '#2E7D32') + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="' + poly + '" />',
+      '  <circle cx="' + last.x + '" cy="' + last.y + '" r="2.3" fill="' + esc_(color || '#2E7D32') + '" />',
+      '</svg>'
+    ].join('');
+  }
+
+  function getSortedFertSeries_(seriesList) {
+    const arr = (seriesList || []).slice();
+    if (_fertSortMode === 'yoy_desc' || _fertSortMode === 'yoy_asc') {
+      arr.sort(function (a, b) {
+        const pa = (a.points && a.points.length) ? a.points[a.points.length - 1] : null;
+        const pb = (b.points && b.points.length) ? b.points[b.points.length - 1] : null;
+        const ya = (pa && pa.yoyPct != null && isFinite(Number(pa.yoyPct))) ? Number(pa.yoyPct) : -9999;
+        const yb = (pb && pb.yoyPct != null && isFinite(Number(pb.yoyPct))) ? Number(pb.yoyPct) : -9999;
+        if (_fertSortMode === 'yoy_desc') return yb - ya;
+        const yaAsc = (pa && pa.yoyPct != null && isFinite(Number(pa.yoyPct))) ? Number(pa.yoyPct) : 9999;
+        const ybAsc = (pb && pb.yoyPct != null && isFinite(Number(pb.yoyPct))) ? Number(pb.yoyPct) : 9999;
+        return yaAsc - ybAsc;
+      });
+    }
+    return arr;
+  }
+
+  function formatFertSecondaryVal_(itemCode, data) {
+    if (!data) return '';
+    if (_fertSubTab === 'intl') {
+      const ser = (data.intlRawSeries || []).filter(function (s) { return s.itemCode === itemCode; })[0];
+      const pt = ser && ser.points && ser.points.length ? ser.points[ser.points.length - 1] : null;
+      if (!pt) return '';
+      if (_fertIntlCurrency === 'jpy') {
+        return pt.value != null && isFinite(Number(pt.value))
+          ? ('$' + Math.round(Number(pt.value)).toLocaleString('ja-JP') + '/t')
+          : '';
+      }
+      return pt.jpyValue != null && isFinite(Number(pt.jpyValue))
+        ? (Math.round(Number(pt.jpyValue)).toLocaleString('ja-JP') + '円/t')
+        : '';
+    }
+    if (_fertDomesticMetric === 'retail') {
+      const idxSer = (data.jpIndexSeries || []).filter(function (s) { return s.itemCode === itemCode; })[0];
+      const pt = idxSer && idxSer.points && idxSer.points.length ? idxSer.points[idxSer.points.length - 1] : null;
+      return pt && pt.value != null && isFinite(Number(pt.value))
+        ? ('指数 ' + Number(pt.value).toFixed(1))
+        : '';
+    }
+    const retSer = (data.jpRetailSeries || []).filter(function (s) { return s.itemCode === itemCode; })[0];
+    const pt = retSer && retSer.points && retSer.points.length ? retSer.points[retSer.points.length - 1] : null;
+    return pt && pt.value != null && isFinite(Number(pt.value))
+      ? ('目安 ' + Math.round(Number(pt.value)).toLocaleString('ja-JP') + '円')
+      : '';
+  }
+
+  function buildFertOutlookCardHtml_(data, conf) {
+    const ol = (data && data.outlook) || {};
+    const compChg = ol.compositeChangePct3mVs6m;
+    const compYoy = ol.compositeChangePctYoy;
+    const fxChg = ol.fxChangePct3mVs6m;
+    const fxRateTxt = ol.latestFxRate != null ? (Number(ol.latestFxRate).toFixed(1) + '円/$') : '—';
+    const fxHint = fxChg != null && isFinite(Number(fxChg))
+      ? (Number(fxChg) >= 1.5 ? '円安傾向（輸入高要因）' : (Number(fxChg) <= -1.5 ? '円高傾向（輸入安要因）' : '為替は比較的安定'))
+      : '3ヶ月平均比';
+
+    // 国内代表指標（肥料総合指数 + 高度化成20kg目安）
+    const totalSer = (data.jpIndexSeries || []).filter(function (s) { return s.itemCode === 'fert_total'; })[0];
+    const totalLast = totalSer && totalSer.points && totalSer.points.length ? totalSer.points[totalSer.points.length - 1] : null;
+    const totalValTxt = totalLast && totalLast.value != null ? Number(totalLast.value).toFixed(1) : '—';
+    const totalYoyTxt = totalLast ? fmtPctBadge_(totalLast.yoyPct) : '—';
+    const totalMomTxt = totalLast ? fmtPctBadge_(totalLast.momPct) : '—';
+    const highSer = (data.jpRetailSeries || []).filter(function (s) { return s.itemCode === 'high_analysis_compound'; })[0];
+    const highLast = highSer && highSer.points && highSer.points.length ? highSer.points[highSer.points.length - 1] : null;
+    const highSub = highLast && highLast.value != null
+      ? ('高度化成目安 ' + Math.round(Number(highLast.value)).toLocaleString('ja-JP') + '円/20kg')
+      : ('対象月 ' + (ol.latestJpYm || '—'));
+
+    const comps = Array.isArray(ol.components) ? ol.components : [];
+    const driversHtml = comps.length ? [
+      '<div style="font-size:10.5px;font-weight:800;color:#475569;margin-bottom:5px;">構成原料の足元動向（円換算コスト寄与）</div>',
+      '<div class="fert-drivers">',
+      comps.map(function (c) {
+        const tonTxt = c.latestJpyPerTon != null ? (Math.round(Number(c.latestJpyPerTon)).toLocaleString('ja-JP') + '円/t') : '—';
+        const chg = c.changePct3mVs6m;
+        return [
+          '<div class="fert-driver-item">',
+          '  <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">',
+          '    <span style="font-size:11px;font-weight:800;color:#1e293b;">' + esc_(c.name) + '</span>',
+          '    <span style="font-size:10px;background:#f1f5f9;color:#475569;border-radius:4px;padding:1px 5px;font-weight:700;">比重' + esc_(c.weightPct) + '%</span>',
+          '  </div>',
+          '  <div style="display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin-top:3px;">',
+          '    <span style="font-size:11.5px;font-weight:700;color:#334155;">' + esc_(tonTxt) + '</span>',
+          '    <span style="font-size:11.5px;font-weight:900;color:' + pctColor_(chg) + ';">' + esc_(fmtPctBadge_(chg)) + '</span>',
+          '  </div>',
+          '</div>'
+        ].join('');
+      }).join(''),
+      '</div>'
+    ].join('') : '';
+
+    return [
+      '<div class="fert-card fert-outlook-card" style="border-color:' + (ol.pressureBorder || conf.border) + ';border-left-color:' + (ol.pressureColor || conf.color) + ';">',
+      '  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;">',
+      '    <div>',
+      '      <div style="font-size:10.5px;color:#64748b;font-weight:700;">現在: ' + esc_(ol.currentSeasonLabel || '—') + (ol.currentSeasonPeriod ? ('（' + esc_(ol.currentSeasonPeriod) + '）') : '') + '</div>',
+      '      <div style="font-size:14.5px;font-weight:900;color:#0f172a;margin-top:1px;">🔮 次期見通し：' + esc_(ol.nextSeasonLabel || '次期') + (ol.nextSeasonPeriod ? (' <span style="font-size:11px;font-weight:700;color:#64748b;">(' + esc_(ol.nextSeasonPeriod) + ')</span>') : '') + '</div>',
+      '    </div>',
+      '    <span style="display:inline-flex;align-items:center;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:900;color:' + (ol.pressureColor || conf.color) + ';background:' + (ol.pressureBg || conf.bg) + ';border:1px solid ' + (ol.pressureBorder || conf.border) + ';">' + esc_(ol.pressureBadge || '→ 横ばい圏') + '</span>',
+      '  </div>',
+      buildFertGaugeHtml_(ol.pressureCode),
+      '  <div class="fert-kpi-grid">',
+      '    <div class="fert-kpi">',
+      '      <div class="fert-kpi-label">国内肥料 総合指数 <span style="font-weight:600;">(' + esc_(ol.latestJpYm || '—') + ')</span></div>',
+      '      <div class="fert-kpi-val">' + esc_(totalValTxt) + ' <span style="font-size:11px;font-weight:800;color:' + pctColor_(totalLast && totalLast.yoyPct) + ';">前年比 ' + esc_(totalYoyTxt) + '</span></div>',
+      '      <div class="fert-kpi-sub">前月比 ' + esc_(totalMomTxt) + ' ／ ' + esc_(highSub) + '</div>',
+      '    </div>',
+      '    <div class="fert-kpi">',
+      '      <div class="fert-kpi-label">国際原料(円) 3ヶ月変化</div>',
+      '      <div class="fert-kpi-val" style="color:' + pctColor_(compChg) + ';">' + esc_(fmtPctBadge_(compChg)) + '</div>',
+      '      <div class="fert-kpi-sub">前期3ヶ月平均比 ／ 前年同月比 <strong style="color:' + pctColor_(compYoy) + ';">' + esc_(fmtPctBadge_(compYoy)) + '</strong></div>',
+      '    </div>',
+      '    <div class="fert-kpi">',
+      '      <div class="fert-kpi-label">為替 USD/JPY <span style="font-weight:600;">(' + esc_(ol.latestFxYm || '—') + ')</span></div>',
+      '      <div class="fert-kpi-val">' + esc_(fxRateTxt) + ' <span style="font-size:11px;font-weight:800;color:' + pctColor_(fxChg) + ';">(' + esc_(fmtPctBadge_(fxChg)) + ')</span></div>',
+      '      <div class="fert-kpi-sub">' + esc_(fxHint) + '</div>',
+      '    </div>',
+      '  </div>',
+      driversHtml,
+      '  <div style="font-size:11px;color:#475569;line-height:1.5;background:#f8fafc;border-radius:6px;padding:6px 9px;">💡 ' + esc_(ol.summaryText || '') + '</div>',
+      '</div>'
+    ].join('');
+  }
+
+  function buildFertNoticesCardHtml_(data) {
+    const notices = Array.isArray(data && data.zennohNotices) ? data.zennohNotices : [];
+    if (!notices.length) return '';
+    const renderNotice = function (n, idx) {
+      return [
+        '<div style="padding:' + (idx === 0 ? '0' : '6px 0 0') + ';' + (idx > 0 ? 'border-top:1px dashed #e2e8f0;margin-top:6px;' : '') + 'font-size:11.5px;line-height:1.45;color:#334155;">',
+        '  <div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">',
+        '    <span style="display:inline-block;background:#E8F5E9;border:1px solid #C8E6C9;color:#2E7D32;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;">' + esc_(n.season || '肥料') + '</span>',
+        '    <span style="font-size:10.5px;color:#64748b;">' + esc_(n.date || '') + '</span>',
+        '    <a href="' + esc_(n.url || 'https://www.zennoh.or.jp/press/') + '" target="_blank" rel="noopener" style="color:#1565C0;font-weight:800;text-decoration:underline;">' + esc_(n.title) + '</a>',
+        '  </div>',
+        (n.summary ? '<div style="font-size:11px;color:#475569;margin-top:3px;padding-left:2px;">' + esc_(n.summary) + '</div>' : ''),
+        '</div>'
+      ].join('');
+    };
+    const latestHtml = renderNotice(notices[0], 0);
+    const olderHtml = notices.length > 1
+      ? [
+        '<details class="fert-notices-details">',
+        '  <summary>過去の発表を表示（他' + (notices.length - 1) + '件）</summary>',
+        '  <div style="margin-top:6px;">' + notices.slice(1).map(function (n, i) { return renderNotice(n, i + 1); }).join('') + '</div>',
+        '</details>'
+      ].join('')
+      : '';
+    return [
+      '<div class="fert-card">',
+      '  <div style="font-size:12px;font-weight:900;color:#2E7D32;margin-bottom:6px;">📢 JA全農 肥料価格発表</div>',
+      latestHtml,
+      olderHtml,
+      '</div>'
+    ].join('');
+  }
+
   function renderFertilizerPanel_() {
     const wrap = document.getElementById('marketFertilizerPanel');
     const conf = MARKETS.fertilizer;
@@ -1792,119 +2095,77 @@
     if (!data || !Array.isArray(data.jpIndexSeries)) {
       if (isLoading) {
         wrap.innerHTML = [
-          '<div style="background:#fff;border:1px solid ' + conf.border + ';border-radius:8px;padding:36px 16px;text-align:center;">',
+          '<div class="fert-card" style="border-color:' + conf.border + ';padding:36px 16px;text-align:center;">',
           '  <div style="width:36px;height:36px;margin:0 auto 12px;border:3.5px solid ' + conf.border + ';border-top-color:' + conf.color + ';border-radius:50%;animation:marketSpin 0.8s linear infinite;"></div>',
           '  <div style="font-size:14px;font-weight:700;color:' + conf.color + ';margin-bottom:4px;">' + (isRefresh ? '公的統計・国際原料データを同期中...' : '肥料価格データを読み込み中...') + '</div>',
           '  <div style="font-size:11px;color:#78909C;line-height:1.5;">農水省「農業物価統計調査」・World Bank・為替・JA全農の情報を整理しています。</div>',
           '</div>'
         ].join('');
       } else {
-        wrap.innerHTML = '<div style="background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:24px 12px;text-align:center;color:#90A4AE;font-size:12px;">肥料価格データがありません。「更新」を押してください。</div>';
+        wrap.innerHTML = '<div class="fert-card" style="padding:24px 12px;text-align:center;color:#90A4AE;font-size:12px;">肥料価格データがありません。「更新」を押してください。</div>';
       }
       return;
     }
 
-    const ol = data.outlook || {};
     const seriesList = getActiveFertSeriesList_(data);
     if (_fertSelectedCode !== 'all' && !seriesList.some(function (s) { return s.itemCode === _fertSelectedCode; })) {
       _fertSelectedCode = 'all';
     }
 
-    // 1) 次期（春肥・秋肥）改定圧力バナー
-    const compChg = ol.compositeChangePct3mVs6m;
-    const compYoy = ol.compositeChangePctYoy;
-    const fxChg = ol.fxChangePct3mVs6m;
-    const fxRateTxt = ol.latestFxRate != null ? (Number(ol.latestFxRate).toFixed(1) + '円/$') : '—';
-    const notices = Array.isArray(data.zennohNotices) ? data.zennohNotices.slice(0, 3) : [];
-    const noticesHtml = notices.length ? [
-      '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed ' + (ol.pressureBorder || '#C8E6C9') + ';">',
-      '  <div style="font-size:11px;font-weight:800;color:#2E7D32;margin-bottom:4px;">📢 JA全農 肥料価格発表</div>',
-      notices.map(function (n) {
-        return [
-          '<div style="font-size:11px;line-height:1.45;margin-bottom:3px;color:#37474F;">',
-          '  <span style="display:inline-block;background:#fff;border:1px solid #C8E6C9;color:#2E7D32;border-radius:4px;padding:0 5px;font-size:10px;font-weight:700;margin-right:4px;">' + esc_(n.season || '肥料') + '</span>',
-          '  <span style="color:#78909C;margin-right:4px;">' + esc_(n.date || '') + '</span>',
-          '  <a href="' + esc_(n.url || 'https://www.zennoh.or.jp/press/') + '" target="_blank" rel="noopener" style="color:#1565C0;font-weight:700;text-decoration:underline;">' + esc_(n.title) + '</a>',
-          (n.summary ? '<div style="font-size:10px;color:#546E7A;padding-left:4px;">' + esc_(n.summary) + '</div>' : ''),
-          '</div>'
-        ].join('');
-      }).join(''),
-      '</div>'
-    ].join('') : '';
+    // 1) 次期見通しヒーローカード
+    const outlookHtml = buildFertOutlookCardHtml_(data, conf);
 
-    const outlookHtml = [
-      '<div style="background:#fff;border:1px solid ' + (ol.pressureBorder || conf.border) + ';border-left:4px solid ' + (ol.pressureColor || conf.color) + ';border-radius:8px;padding:10px 12px;margin-bottom:10px;">',
-      '  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">',
-      '    <div>',
-      '      <div style="font-size:10px;color:#607D8B;font-weight:700;">現在: ' + esc_(ol.currentSeasonLabel || '—') + '（' + esc_(ol.currentSeasonPeriod || '') + '）</div>',
-      '      <div style="font-size:13px;font-weight:800;color:#263238;">🔮 次期見通し（' + esc_(ol.nextSeasonLabel || '次期') + '）</div>',
-      '    </div>',
-      '    <span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:800;color:' + (ol.pressureColor || conf.color) + ';background:' + (ol.pressureBg || conf.bg) + ';border:1px solid ' + (ol.pressureBorder || conf.border) + ';">' + esc_(ol.pressureBadge || '→ 横ばい圏') + '</span>',
-      '  </div>',
-      '  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-bottom:6px;">',
-      '    <div style="background:#fafafa;border:1px solid #eceff1;border-radius:6px;padding:5px 8px;">',
-      '      <div style="font-size:10px;color:#78909C;">国際原料(円) 3ヶ月変化</div>',
-      '      <div style="font-size:13px;font-weight:800;color:' + pctColor_(compChg) + ';">' + esc_(fmtPctBadge_(compChg)) + '</div>',
-      '    </div>',
-      '    <div style="background:#fafafa;border:1px solid #eceff1;border-radius:6px;padding:5px 8px;">',
-      '      <div style="font-size:10px;color:#78909C;">国際原料(円) 前年同月比</div>',
-      '      <div style="font-size:13px;font-weight:800;color:' + pctColor_(compYoy) + ';">' + esc_(fmtPctBadge_(compYoy)) + '</div>',
-      '    </div>',
-      '    <div style="background:#fafafa;border:1px solid #eceff1;border-radius:6px;padding:5px 8px;">',
-      '      <div style="font-size:10px;color:#78909C;">為替 USD/JPY（3ヶ月比）</div>',
-      '      <div style="font-size:13px;font-weight:800;color:#37474F;">' + esc_(fxRateTxt) + ' <span style="font-size:11px;color:' + pctColor_(fxChg) + ';">(' + esc_(fmtPctBadge_(fxChg)) + ')</span></div>',
-      '    </div>',
-      '  </div>',
-      '  <div style="font-size:11px;color:#546E7A;line-height:1.45;">' + esc_(ol.summaryText || '') + '</div>',
-      noticesHtml,
-      '</div>'
-    ].join('');
-
-    // 2) サブタブ & 単位・期間コントロール
+    // 2) サブタブ（国内 vs 国際原料）
     const subTabsHtml = [
-      '<div style="display:flex;gap:6px;margin-bottom:8px;">',
-      '  <button type="button" class="fert-subtab-btn" data-subtab="domestic" style="flex:1;padding:7px 8px;border-radius:6px;font-size:12px;font-weight:800;cursor:pointer;border:1px solid ' + conf.border + ';background:' + (_fertSubTab === 'domestic' ? conf.color : '#fff') + ';color:' + (_fertSubTab === 'domestic' ? '#fff' : '#37474F') + ';">🇯🇵 国内肥料（農水省統計）</button>',
-      '  <button type="button" class="fert-subtab-btn" data-subtab="intl" style="flex:1;padding:7px 8px;border-radius:6px;font-size:12px;font-weight:800;cursor:pointer;border:1px solid ' + conf.border + ';background:' + (_fertSubTab === 'intl' ? conf.color : '#fff') + ';color:' + (_fertSubTab === 'intl' ? '#fff' : '#37474F') + ';">🌍 国際原料・為替（先行指標）</button>',
+      '<div class="fert-subtabs">',
+      '  <button type="button" class="fert-subtab-btn" data-subtab="domestic" style="border:1.5px solid ' + (_fertSubTab === 'domestic' ? conf.color : conf.border) + ';background:' + (_fertSubTab === 'domestic' ? conf.color : '#fff') + ';color:' + (_fertSubTab === 'domestic' ? '#fff' : '#334155') + ';">',
+      '    <div class="fert-subtab-title">🇯🇵 国内肥料（農水省統計）</div>',
+      '    <div class="fert-subtab-sub">20kg袋目安・物価指数（令和2年=100）</div>',
+      '  </button>',
+      '  <button type="button" class="fert-subtab-btn" data-subtab="intl" style="border:1.5px solid ' + (_fertSubTab === 'intl' ? conf.color : conf.border) + ';background:' + (_fertSubTab === 'intl' ? conf.color : '#fff') + ';color:' + (_fertSubTab === 'intl' ? '#fff' : '#334155') + ';">',
+      '    <div class="fert-subtab-title">🌍 国際原料・為替（先行指標）</div>',
+      '    <div class="fert-subtab-sub">国内価格へ3〜6ヶ月後に波及する原料市況</div>',
+      '  </button>',
       '</div>'
     ].join('');
 
+    // 3) グラフカード（単位・期間・品目チップ・SVG・月別詳細）
     const metricBtnsHtml = _fertSubTab === 'domestic'
       ? [
-        '<div style="display:inline-flex;gap:3px;background:#fff;padding:3px;border-radius:6px;border:1px solid ' + conf.border + ';">',
-        '  <button type="button" class="fert-metric-btn" data-metric="index" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (_fertDomesticMetric === 'index' ? conf.color : 'transparent') + ';color:' + (_fertDomesticMetric === 'index' ? '#fff' : '#546E7A') + ';">📊 指数 (2020=100)</button>',
-        '  <button type="button" class="fert-metric-btn" data-metric="retail" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (_fertDomesticMetric === 'retail' ? conf.color : 'transparent') + ';color:' + (_fertDomesticMetric === 'retail' ? '#fff' : '#546E7A') + ';">💴 参考価格 (円/20kg)</button>',
+        '<div class="fert-seg-group">',
+        '  <button type="button" class="fert-metric-btn fert-seg-btn" data-metric="retail" style="background:' + (_fertDomesticMetric === 'retail' ? conf.color : 'transparent') + ';color:' + (_fertDomesticMetric === 'retail' ? '#fff' : '#475569') + ';">💴 20kg参考価格</button>',
+        '  <button type="button" class="fert-metric-btn fert-seg-btn" data-metric="index" style="background:' + (_fertDomesticMetric === 'index' ? conf.color : 'transparent') + ';color:' + (_fertDomesticMetric === 'index' ? '#fff' : '#475569') + ';">📊 指数(2020=100)</button>',
         '</div>'
       ].join('')
       : [
-        '<div style="display:inline-flex;gap:3px;background:#fff;padding:3px;border-radius:6px;border:1px solid ' + conf.border + ';">',
-        '  <button type="button" class="fert-curr-btn" data-curr="jpy" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (_fertIntlCurrency === 'jpy' ? conf.color : 'transparent') + ';color:' + (_fertIntlCurrency === 'jpy' ? '#fff' : '#546E7A') + ';">💴 円換算 (円/t)</button>',
-        '  <button type="button" class="fert-curr-btn" data-curr="usd" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (_fertIntlCurrency === 'usd' ? conf.color : 'transparent') + ';color:' + (_fertIntlCurrency === 'usd' ? '#fff' : '#546E7A') + ';">💵 ドル建て (USD/t)</button>',
+        '<div class="fert-seg-group">',
+        '  <button type="button" class="fert-curr-btn fert-seg-btn" data-curr="jpy" style="background:' + (_fertIntlCurrency === 'jpy' ? conf.color : 'transparent') + ';color:' + (_fertIntlCurrency === 'jpy' ? '#fff' : '#475569') + ';">💴 円換算(円/t)</button>',
+        '  <button type="button" class="fert-curr-btn fert-seg-btn" data-curr="usd" style="background:' + (_fertIntlCurrency === 'usd' ? conf.color : 'transparent') + ';color:' + (_fertIntlCurrency === 'usd' ? '#fff' : '#475569') + ';">💵 ドル建て($/t)</button>',
         '</div>'
       ].join('');
 
     const periodBtnsHtml = [
-      { m: 12, label: '12ヶ月' },
-      { m: 36, label: '36ヶ月' },
+      { m: 12, label: '1年' },
+      { m: 36, label: '3年' },
       { m: 0, label: '全期間' }
     ].map(function (p) {
       const on = _fertPeriodMonths === p.m;
-      return '<button type="button" class="fert-period-btn" data-months="' + p.m + '" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (on ? conf.color : 'transparent') + ';color:' + (on ? '#fff' : '#546E7A') + ';">' + p.label + '</button>';
+      return '<button type="button" class="fert-period-btn fert-seg-btn" data-months="' + p.m + '" style="background:' + (on ? conf.color : 'transparent') + ';color:' + (on ? '#fff' : '#475569') + ';">' + p.label + '</button>';
     }).join('');
 
     const controlsRowHtml = [
-      '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">',
+      '<div class="fert-toolbar">',
       metricBtnsHtml,
-      '  <div style="display:inline-flex;gap:3px;background:#fff;padding:3px;border-radius:6px;border:1px solid ' + conf.border + ';">' + periodBtnsHtml + '</div>',
+      '  <div class="fert-seg-group">' + periodBtnsHtml + '</div>',
       '</div>'
     ].join('');
 
-    // 3) 品目チップ & 月次折れ線グラフ
     const chipsHtml = [
-      '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">',
-      '  <button type="button" class="fert-chip-btn" data-code="all" style="border:1px solid ' + (_fertSelectedCode === 'all' ? conf.color : conf.border) + ';background:' + (_fertSelectedCode === 'all' ? conf.color : '#fff') + ';color:' + (_fertSelectedCode === 'all' ? '#fff' : '#37474F') + ';border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;">主要品目を比較</button>',
+      '<div class="fert-chips">',
+      '  <button type="button" class="fert-chip-btn" data-code="all" style="border:1px solid ' + (_fertSelectedCode === 'all' ? conf.color : conf.border) + ';background:' + (_fertSelectedCode === 'all' ? conf.color : '#fff') + ';color:' + (_fertSelectedCode === 'all' ? '#fff' : '#334155') + ';">主要品目を比較</button>',
       seriesList.map(function (s) {
         const on = _fertSelectedCode === s.itemCode;
-        return '<button type="button" class="fert-chip-btn" data-code="' + esc_(s.itemCode) + '" style="border:1px solid ' + (on ? s.color : conf.border) + ';background:' + (on ? s.color : '#fff') + ';color:' + (on ? '#fff' : '#37474F') + ';border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + (on ? '#fff' : s.color) + ';margin-right:4px;"></span>' + esc_(s.shortName || s.itemName) + '</button>';
+        return '<button type="button" class="fert-chip-btn" data-code="' + esc_(s.itemCode) + '" style="border:1px solid ' + (on ? s.color : conf.border) + ';background:' + (on ? s.color : '#fff') + ';color:' + (on ? '#fff' : '#334155') + ';"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + (on ? '#fff' : s.color) + ';margin-right:4px;"></span>' + esc_(s.shortName || s.itemName) + '</button>';
       }).join(''),
       '</div>'
     ].join('');
@@ -1922,60 +2183,99 @@
       targetSeries = seriesList.filter(function (s) { return s.itemCode === _fertSelectedCode; });
     }
 
-    const chartBox = buildFertilizerChartHtml_(targetSeries, data.fxSeries || [], conf);
+    const chartBox = buildFertilizerChartHtml_(targetSeries, data.fxSeries || [], conf, controlsRowHtml + chipsHtml);
 
-    // 4) 品目別 最新動向テーブル
-    const tableRowsHtml = seriesList.map(function (s) {
+    // 4) 品目別 最新価格・動向リスト（スクロール閉じ込めなし・全行クリック可能）
+    const sortedSeries = getSortedFertSeries_(seriesList);
+    const useSparkJpy = _fertSubTab === 'intl' && _fertIntlCurrency === 'jpy';
+    const rowsHtml = sortedSeries.map(function (s) {
       const pts = s.points || [];
       const last = pts[pts.length - 1];
       const val = fertPointDisplayVal_(last);
+      const secondaryTxt = formatFertSecondaryVal_(s.itemCode, data);
       const badge = fertTrendBadgeInfo_(last && last.momPct, last && last.yoyPct);
       const isEst = _fertSubTab === 'domestic' && _fertDomesticMetric === 'retail' && last && last.meta && last.meta.estimatedRetail;
-      const specLine = s.spec ? '<div style="font-size:10px;color:#78909C;">' + esc_(s.spec) + (isEst ? ' ※指数換算' : '') + '</div>' : '';
+      const isFocused = _fertSelectedCode === s.itemCode;
+      const sparkSvg = buildFertSparklineSvg_(pts, s.color, useSparkJpy);
+      const focusTag = isFocused
+        ? '<span style="font-size:9.5px;background:#2E7D32;color:#fff;border-radius:4px;padding:1px 5px;font-weight:800;">グラフ表示中</span>'
+        : '';
+      const specLine = [s.spec || '', (last && last.ym) ? ('(' + last.ym.replace('-', '/') + ')') : '', isEst ? '※指数換算' : '']
+        .filter(Boolean).join(' ');
+
       return [
-        '<tr style="border-bottom:1px solid #f0f0f0;">',
-        '  <td style="padding:7px 6px;font-weight:700;color:#263238;">',
-        '    <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + esc_(s.color) + ';margin-right:4px;"></span>' + esc_(s.itemName),
-        '    <button type="button" class="fert-row-focus-btn" data-code="' + esc_(s.itemCode) + '" title="グラフで確認" style="border:1px solid ' + conf.border + ';background:' + conf.bg + ';color:' + conf.color + ';border-radius:4px;padding:1px 5px;font-size:10px;cursor:pointer;margin-left:4px;">📈</button>',
-        specLine,
-        '  </td>',
-        '  <td style="padding:7px 5px;text-align:center;font-size:11px;color:#546E7A;white-space:nowrap;">' + esc_((last && last.ym) || '—') + '</td>',
-        '  <td style="padding:7px 6px;text-align:right;font-weight:800;color:#263238;white-space:nowrap;">' + esc_(fmtFertValue_(val)) + '</td>',
-        '  <td style="padding:7px 5px;text-align:right;font-weight:700;color:' + pctColor_(last && last.momPct) + ';white-space:nowrap;">' + esc_(fmtPctBadge_(last && last.momPct)) + '</td>',
-        '  <td style="padding:7px 5px;text-align:right;font-weight:700;color:' + pctColor_(last && last.yoyPct) + ';white-space:nowrap;">' + esc_(fmtPctBadge_(last && last.yoyPct)) + '</td>',
-        '  <td style="padding:7px 5px;text-align:center;white-space:nowrap;"><span style="display:inline-block;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:800;color:' + badge.color + ';background:' + badge.bg + ';">' + esc_(badge.text) + '</span></td>',
-        '</tr>'
+        '<button type="button" class="fert-item-row' + (isFocused ? ' is-selected' : '') + '" data-code="' + esc_(s.itemCode) + '" aria-pressed="' + (isFocused ? 'true' : 'false') + '">',
+        '  <div class="fert-item-main">',
+        '    <div class="fert-item-name">',
+        '      <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + esc_(s.color) + ';flex:0 0 9px;"></span>',
+        '      <span>' + esc_(s.itemName) + '</span>',
+        focusTag,
+        '    </div>',
+        (specLine ? '<div class="fert-item-spec">' + esc_(specLine) + '</div>' : ''),
+        '  </div>',
+        '  <div class="fert-item-spark" title="直近12ヶ月の推移">' + sparkSvg + '</div>',
+        '  <div class="fert-item-val">',
+        '    <div class="fert-item-val-main">' + esc_(fmtFertValue_(val)) + '</div>',
+        (secondaryTxt ? '<div class="fert-item-val-sub">' + esc_(secondaryTxt) + '</div>' : ''),
+        '  </div>',
+        '  <div class="fert-pct-cell fert-item-mom" style="color:' + pctColor_(last && last.momPct) + ';"><span class="fert-pct-cap">前月比</span>' + esc_(fmtPctBadge_(last && last.momPct)) + '</div>',
+        '  <div class="fert-pct-cell fert-item-yoy" style="color:' + pctColor_(last && last.yoyPct) + ';"><span class="fert-pct-cap">前年比</span>' + esc_(fmtPctBadge_(last && last.yoyPct)) + '</div>',
+        '  <div class="fert-trend-cell"><span style="display:inline-block;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:800;color:' + badge.color + ';background:' + badge.bg + ';">' + esc_(badge.text) + '</span></div>',
+        '</button>'
       ].join('');
     }).join('');
 
-    const tableHint = (_fertSubTab === 'domestic' && _fertDomesticMetric === 'retail')
-      ? '<div style="font-size:10px;color:#78909C;margin-top:5px;">※「指数換算」は令和2年全国平均小売価格（農水省）に月次価格指数を掛けた参考価格（20kg袋目安）です。</div>'
+    const sortBtnsHtml = [
+      { key: 'default', label: '標準順' },
+      { key: 'yoy_desc', label: '前年比 ▲高い順' },
+      { key: 'yoy_asc', label: '前年比 ▼安い順' }
+    ].map(function (sb) {
+      const on = _fertSortMode === sb.key;
+      return '<button type="button" class="fert-sort-btn fert-seg-btn" data-sort="' + sb.key + '" style="background:' + (on ? conf.color : 'transparent') + ';color:' + (on ? '#fff' : '#475569') + ';">' + sb.label + '</button>';
+    }).join('');
+
+    const listHint = (_fertSubTab === 'domestic' && _fertDomesticMetric === 'retail')
+      ? '<div style="font-size:10px;color:#64748b;margin-top:8px;">※「指数換算」は令和2年全国平均小売価格（農水省）に月次価格指数を掛けた参考価格（20kg袋目安）です。</div>'
       : '';
 
-    const tableHtml = [
-      '<div style="background:#fff;border:1px solid #e0e0e0;border-radius:8px;overflow:auto;margin-top:10px;max-height:min(38vh,320px);">',
-      '  <table style="width:100%;border-collapse:collapse;font-size:12px;">',
-      '    <thead style="position:sticky;top:0;background:#eceff1;z-index:1;">',
-      '      <tr>',
-      '        <th style="text-align:left;padding:7px 6px;border-bottom:1px solid #cfd8dc;">品目・規格</th>',
-      '        <th style="text-align:center;padding:7px 5px;border-bottom:1px solid #cfd8dc;">対象月</th>',
-      '        <th style="text-align:right;padding:7px 6px;border-bottom:1px solid #cfd8dc;">最新値</th>',
-      '        <th style="text-align:right;padding:7px 5px;border-bottom:1px solid #cfd8dc;">前月比</th>',
-      '        <th style="text-align:right;padding:7px 5px;border-bottom:1px solid #cfd8dc;">前年比</th>',
-      '        <th style="text-align:center;padding:7px 5px;border-bottom:1px solid #cfd8dc;">動向</th>',
-      '      </tr>',
-      '    </thead>',
-      '    <tbody>' + tableRowsHtml + '</tbody>',
-      '  </table>',
-      '</div>',
-      tableHint
+    const listCardHtml = [
+      '<div class="fert-card">',
+      '  <div class="fert-list-head">',
+      '    <div>',
+      '      <span style="font-size:13px;font-weight:900;color:#0f172a;">📋 品目別 最新価格・動向</span>',
+      '      <span style="font-size:10.5px;color:#64748b;margin-left:6px;">行をタップするとグラフを拡大表示</span>',
+      '    </div>',
+      '    <div class="fert-seg-group">' + sortBtnsHtml + '</div>',
+      '  </div>',
+      '  <div class="fert-col-headers">',
+      '    <span>品目・規格</span><span>1年推移</span><span style="text-align:right;">最新値</span><span style="text-align:right;">前月比</span><span style="text-align:right;">前年比</span><span style="text-align:right;">動向</span>',
+      '  </div>',
+      '  <div class="fert-item-list">' + rowsHtml + '</div>',
+      listHint,
+      '</div>'
     ].join('');
 
-    wrap.innerHTML = outlookHtml + subTabsHtml + controlsRowHtml + chipsHtml + chartBox.html + tableHtml;
-    bindFertilizerControls_(wrap, chartBox.months, targetSeries, chartBox.fxByYm, conf);
+    // 5) JA全農発表カード & ソース鮮度フッター
+    const noticesCardHtml = buildFertNoticesCardHtml_(data);
+    const live = data.liveSources || {};
+    const srcBadge = function (label, ok) {
+      return '<span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;background:' + (ok ? '#E8F5E9' : '#f1f5f9') + ';color:' + (ok ? '#2E7D32' : '#64748b') + ';border:1px solid ' + (ok ? '#C8E6C9' : '#e2e8f0') + ';">' + (ok ? '● ' : '○ ') + label + '</span>';
+    };
+    const sourcesFooterHtml = [
+      '<div class="fert-sources-bar">',
+      '  <span>データ取得状況:</span>',
+      srcBadge('農水省統計', !!live.maff),
+      srcBadge('World Bank', !!live.worldBank),
+      srcBadge('為替USD/JPY', !!live.fx),
+      srcBadge('JA全農', !!live.zennoh),
+      '</div>'
+    ].join('');
+
+    wrap.innerHTML = outlookHtml + subTabsHtml + chartBox.html + listCardHtml + noticesCardHtml + sourcesFooterHtml;
+    bindFertilizerControls_(wrap, chartBox.months, targetSeries, chartBox.fxByYm, chartBox.coordsByIdx, conf);
   }
 
-  function buildFertilizerChartHtml_(targetSeries, fxSeries, conf) {
+  function buildFertilizerChartHtml_(targetSeries, fxSeries, conf, headerControlsHtml) {
     const ymSet = new Set();
     const slicedByCode = {};
     targetSeries.forEach(function (s) {
@@ -1994,7 +2294,13 @@
       return {
         months: [],
         fxByYm: fxByYm,
-        html: '<div style="background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:24px;text-align:center;color:#90A4AE;font-size:12px;">グラフデータがありません</div>'
+        coordsByIdx: {},
+        html: [
+          '<div id="fertChartCard" class="fert-card">',
+          (headerControlsHtml || ''),
+          '  <div style="padding:24px;text-align:center;color:#90A4AE;font-size:12px;">グラフデータがありません</div>',
+          '</div>'
+        ].join('')
       };
     }
 
@@ -2003,20 +2309,24 @@
       _fertHoverIdx = n - 1;
     }
 
-    const W = 640;
-    const H = 250;
-    const padL = 56;
-    const padR = 16;
-    const padT = 22;
+    const W = 680;
+    const H = 275;
+    const padL = 64;
+    const padR = 18;
+    const padT = 26;
     const padB = 34;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
     const allVals = [];
+    const singleStatPts = [];
     targetSeries.forEach(function (s) {
       months.forEach(function (ym) {
         const v = fertPointDisplayVal_(slicedByCode[s.itemCode][ym]);
-        if (v != null) allVals.push(v);
+        if (v != null) {
+          allVals.push(v);
+          if (targetSeries.length === 1) singleStatPts.push({ ym: ym, val: v });
+        }
       });
     });
 
@@ -2040,64 +2350,116 @@
       return padT + plotH - ((v - yMin) / (yMax - yMin || 1)) * plotH;
     }
 
+    // 単一品目選択時の期間サマリーバー
+    let periodStatsHtml = '';
+    if (targetSeries.length === 1 && singleStatPts.length) {
+      let minPt = singleStatPts[0];
+      let maxPt = singleStatPts[0];
+      singleStatPts.forEach(function (p) {
+        if (p.val < minPt.val) minPt = p;
+        if (p.val > maxPt.val) maxPt = p;
+      });
+      const firstPt = singleStatPts[0];
+      const lastPt = singleStatPts[singleStatPts.length - 1];
+      const chgPct = firstPt.val > 0 ? (((lastPt.val - firstPt.val) / firstPt.val) * 100) : null;
+      periodStatsHtml = [
+        '<div class="fert-period-stats">',
+        '  <div class="fert-pstat"><div class="fert-pstat-k">最新値</div><div class="fert-pstat-v">' + esc_(fmtFertValue_(lastPt.val)) + '</div><div class="fert-pstat-s">' + esc_(lastPt.ym.replace('-', '/')) + '</div></div>',
+        '  <div class="fert-pstat"><div class="fert-pstat-k">期間最安</div><div class="fert-pstat-v" style="color:#1565C0;">' + esc_(fmtFertValue_(minPt.val)) + '</div><div class="fert-pstat-s">' + esc_(minPt.ym.replace('-', '/')) + '</div></div>',
+        '  <div class="fert-pstat"><div class="fert-pstat-k">期間最高</div><div class="fert-pstat-v" style="color:#C62828;">' + esc_(fmtFertValue_(maxPt.val)) + '</div><div class="fert-pstat-s">' + esc_(maxPt.ym.replace('-', '/')) + '</div></div>',
+        '  <div class="fert-pstat"><div class="fert-pstat-k">期間変化</div><div class="fert-pstat-v" style="color:' + pctColor_(chgPct) + ';">' + esc_(fmtPctBadge_(chgPct)) + '</div><div class="fert-pstat-s">' + esc_(firstPt.ym.replace('-', '/')) + '比</div></div>',
+        '</div>'
+      ].join('');
+    }
+
     const parts = [];
-    parts.push('<div id="fertChartCard" style="background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:10px;">');
-    parts.push('<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;font-size:10px;color:#607D8B;">');
+    parts.push('<div id="fertChartCard" class="fert-card">');
+    if (headerControlsHtml) parts.push(headerControlsHtml);
+    if (periodStatsHtml) parts.push(periodStatsHtml);
+    parts.push('<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;font-size:10.5px;color:#64748b;">');
     parts.push('  <div style="display:inline-flex;flex-wrap:wrap;gap:10px;">' + targetSeries.map(function (s) {
-      return '<span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:12px;border-top:2.5px solid ' + esc_(s.color) + ';"></span><span>' + esc_(s.shortName || s.itemName) + '</span></span>';
+      return '<span style="display:inline-flex;align-items:center;gap:4px;font-weight:700;color:#334155;"><span style="display:inline-block;width:12px;border-top:2.5px solid ' + esc_(s.color) + ';"></span><span>' + esc_(s.shortName || s.itemName) + '</span></span>';
     }).join('') + '</div>');
     parts.push('  <span>単位: ' + esc_(fertUnitLabel_()) + '</span>');
     parts.push('</div>');
 
     parts.push('<svg id="fertTrendSvg" viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;touch-action:pan-y;user-select:none;">');
 
+    const isSingle = targetSeries.length === 1;
+    if (isSingle) {
+      const gradColor = targetSeries[0].color || conf.color;
+      parts.push('<defs><linearGradient id="fertAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + esc_(gradColor) + '" stop-opacity="0.22"/><stop offset="100%" stop-color="' + esc_(gradColor) + '" stop-opacity="0.02"/></linearGradient></defs>');
+    }
+
     // Y軸グリッド
     let guard = 0;
     for (let v = yMin; v <= yMax + step * 0.001; v += step) {
       if (++guard > 20) break;
       const yy = yFor(v);
-      parts.push('<line x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yy.toFixed(1) + '" stroke="#eceff1" stroke-width="1" />');
-      parts.push('<text x="' + (padL - 6) + '" y="' + (yy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="#78909C">' + esc_(fmtNum_(Math.round(v * 10) / 10)) + '</text>');
+      parts.push('<line x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yy.toFixed(1) + '" stroke="#e2e8f0" stroke-width="1" />');
+      parts.push('<text x="' + (padL - 7) + '" y="' + (yy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="#64748b">' + esc_(fmtFertAxisVal_(v)) + '</text>');
     }
 
-    // 国内指数100基準線
+    // 国内指数100基準線 または 単一品目平均線
     if (_fertSubTab === 'domestic' && _fertDomesticMetric === 'index' && 100 >= yMin && 100 <= yMax) {
       const y100 = yFor(100);
-      parts.push('<line x1="' + padL + '" y1="' + y100.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y100.toFixed(1) + '" stroke="#90A4AE" stroke-width="1.2" stroke-dasharray="4 3" />');
-      parts.push('<text x="' + (W - padR - 2) + '" y="' + (y100 - 4).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="#78909C">2020年基準(100)</text>');
+      parts.push('<line x1="' + padL + '" y1="' + y100.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y100.toFixed(1) + '" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 3" />');
+      parts.push('<text x="' + (W - padR - 2) + '" y="' + (y100 - 4).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="#64748b">2020年基準(100)</text>');
+    } else if (isSingle && allVals.length >= 2) {
+      const avgVal = allVals.reduce(function (acc, v) { return acc + v; }, 0) / allVals.length;
+      if (avgVal >= yMin && avgVal <= yMax) {
+        const yAvg = yFor(avgVal);
+        parts.push('<line x1="' + padL + '" y1="' + yAvg.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yAvg.toFixed(1) + '" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="4 3" />');
+        parts.push('<text x="' + (W - padR - 2) + '" y="' + (yAvg - 4).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="#64748b">期間平均 ' + esc_(fmtFertValue_(avgVal)) + '</text>');
+      }
     }
 
     // 春肥(11月)・秋肥(6月)改定月縦ガイド線
     months.forEach(function (ym, idx) {
       const mm = ym.slice(5, 7);
       if (mm !== '06' && mm !== '11') return;
-      const xx = xFor(idx).toFixed(1);
+      const xx = xFor(idx);
       const isAutumn = mm === '06';
-      const stroke = isAutumn ? '#FFE0B2' : '#C8E6C9';
-      const txtCol = isAutumn ? '#EF6C00' : '#2E7D32';
-      parts.push('<line x1="' + xx + '" y1="' + padT + '" x2="' + xx + '" y2="' + (padT + plotH) + '" stroke="' + stroke + '" stroke-width="1.2" stroke-dasharray="2 2" />');
-      parts.push('<text x="' + xx + '" y="' + (padT - 6) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="' + txtCol + '">' + (isAutumn ? '秋' : '春') + '</text>');
+      const stroke = isAutumn ? '#FFCC80' : '#A5D6A7';
+      const bgPill = isAutumn ? '#FFF3E0' : '#E8F5E9';
+      const txtCol = isAutumn ? '#E65100' : '#2E7D32';
+      parts.push('<line x1="' + xx.toFixed(1) + '" y1="' + padT + '" x2="' + xx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="' + stroke + '" stroke-width="1.2" stroke-dasharray="3 3" />');
+      parts.push('<rect x="' + (xx - 8).toFixed(1) + '" y="' + (padT - 17).toFixed(1) + '" width="16" height="14" rx="4" fill="' + bgPill + '" stroke="' + stroke + '" stroke-width="0.8" />');
+      parts.push('<text x="' + xx.toFixed(1) + '" y="' + (padT - 6.5).toFixed(1) + '" text-anchor="middle" font-size="9.5" font-weight="800" fill="' + txtCol + '">' + (isAutumn ? '秋' : '春') + '</text>');
     });
 
-    // 折れ線描画
-    const isSingle = targetSeries.length === 1;
+    // 折れ線 & エリア描画 + ホバー用座標マップ収集
+    const coordsByIdx = {};
     targetSeries.forEach(function (s) {
       const ptsStr = [];
+      const areaPts = [];
       const dotCoords = [];
+      let firstX = null;
+      let lastX = null;
       months.forEach(function (ym, i) {
         const v = fertPointDisplayVal_(slicedByCode[s.itemCode][ym]);
         if (v == null) return;
         const xx = xFor(i).toFixed(1);
         const yy = yFor(v).toFixed(1);
+        if (firstX == null) firstX = xx;
+        lastX = xx;
         ptsStr.push(xx + ',' + yy);
+        areaPts.push(xx + ',' + yy);
         dotCoords.push({ x: xx, y: yy });
+        if (!coordsByIdx[i]) coordsByIdx[i] = {};
+        coordsByIdx[i][s.itemCode] = { x: xx, y: yy };
       });
-      if (ptsStr.length >= 2) {
-        parts.push('<polyline fill="none" stroke="' + esc_(s.color) + '" stroke-width="' + (isSingle ? '2.8' : '2.1') + '" stroke-linejoin="round" stroke-linecap="round" points="' + ptsStr.join(' ') + '" />');
+      if (isSingle && areaPts.length >= 2 && firstX != null && lastX != null) {
+        const baseBottom = (padT + plotH).toFixed(1);
+        const areaPoly = firstX + ',' + baseBottom + ' ' + areaPts.join(' ') + ' ' + lastX + ',' + baseBottom;
+        parts.push('<polygon fill="url(#fertAreaGrad)" points="' + areaPoly + '" />');
       }
-      if (isSingle || n <= 18) {
+      if (ptsStr.length >= 2) {
+        parts.push('<polyline fill="none" stroke="' + esc_(s.color) + '" stroke-width="' + (isSingle ? '2.8' : '2.2') + '" stroke-linejoin="round" stroke-linecap="round" points="' + ptsStr.join(' ') + '" />');
+      }
+      if (isSingle && n <= 36) {
         dotCoords.forEach(function (dc) {
-          parts.push('<circle cx="' + dc.x + '" cy="' + dc.y + '" r="' + (isSingle ? '3.3' : '2.3') + '" fill="' + esc_(s.color) + '" stroke="#fff" stroke-width="1" />');
+          parts.push('<circle cx="' + dc.x + '" cy="' + dc.y + '" r="2.6" fill="' + esc_(s.color) + '" stroke="#fff" stroke-width="1" />');
         });
       }
     });
@@ -2109,12 +2471,16 @@
       if (i % labelStep !== 0 && !(isLast && (n - 1) % labelStep >= Math.ceil(labelStep / 2))) return;
       const cx = xFor(i);
       const anchor = i === 0 && n > 1 ? 'start' : (isLast && n > 1 ? 'end' : 'middle');
-      parts.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="' + anchor + '" font-size="10" fill="#78909C">' + esc_(ym.replace('-', '/')) + '</text>');
+      parts.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="' + anchor + '" font-size="10.5" fill="#64748b">' + esc_(ym.replace('-', '/')) + '</text>');
     });
 
-    // クロスヘア
+    // クロスヘア + 選択月ドットマーカー
     const selX = xFor(_fertHoverIdx).toFixed(1);
-    parts.push('<line id="fertChartCrosshair" x1="' + selX + '" y1="' + padT + '" x2="' + selX + '" y2="' + (padT + plotH) + '" stroke="' + conf.color + '" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.75" />');
+    parts.push('<line id="fertChartCrosshair" x1="' + selX + '" y1="' + padT + '" x2="' + selX + '" y2="' + (padT + plotH) + '" stroke="' + conf.color + '" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.8" />');
+    targetSeries.forEach(function (s) {
+      const pt = coordsByIdx[_fertHoverIdx] && coordsByIdx[_fertHoverIdx][s.itemCode];
+      parts.push('<circle class="fert-hover-dot" data-code="' + esc_(s.itemCode) + '" cx="' + (pt ? pt.x : selX) + '" cy="' + (pt ? pt.y : padT) + '" r="4.5" fill="' + esc_(s.color) + '" stroke="#fff" stroke-width="2" visibility="' + (pt ? 'visible' : 'hidden') + '" />');
+    });
 
     // ホバー/タップ判定領域
     const slotW = n > 1 ? plotW / (n - 1) : plotW;
@@ -2126,31 +2492,56 @@
     });
 
     parts.push('</svg>');
-    parts.push('<div id="fertChartHoverDetail" style="margin-top:6px;padding:7px 10px;border-radius:6px;background:' + conf.bg + ';border:1px solid ' + conf.border + ';font-size:11px;color:#37474F;line-height:1.5;">' + formatFertHoverDetailHtml_(months[_fertHoverIdx], targetSeries, fxByYm) + '</div>');
-    parts.push('<div style="font-size:10px;color:#90A4AE;margin-top:4px;">※グラフの縦線「春(11月)」「秋(6月)」は全農の肥期改定時期です。タップ/マウス移動で月別詳細を確認できます。</div>');
+    parts.push('<div id="fertChartHoverDetail" class="fert-hover-detail" style="background:' + conf.bg + ';border:1px solid ' + conf.border + ';">' + formatFertHoverDetailHtml_(months[_fertHoverIdx], targetSeries, fxByYm) + '</div>');
+    parts.push('<div style="font-size:10px;color:#64748b;margin-top:6px;">※縦線「春(11月)」「秋(6月)」はJA全農の肥期改定月です。グラフ上をタップ・なぞると月別詳細を確認できます。</div>');
     parts.push('</div>');
 
-    return { months: months, fxByYm: fxByYm, html: parts.join('') };
+    return { months: months, fxByYm: fxByYm, coordsByIdx: coordsByIdx, html: parts.join('') };
   }
 
   function formatFertHoverDetailHtml_(ym, targetSeries, fxByYm) {
     if (!ym) return '';
     const ymLabel = ym.replace('-', '年') + '月';
+    const mm = ym.slice(5, 7);
+    const seasonBadge = mm === '11'
+      ? '<span style="background:#E8F5E9;color:#2E7D32;border:1px solid #A5D6A7;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;">春肥改定月</span>'
+      : (mm === '06'
+        ? '<span style="background:#FFF3E0;color:#E65100;border:1px solid #FFCC80;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;">秋肥改定月</span>'
+        : '');
     const fx = fxByYm[ym];
-    const fxTag = (_fertSubTab === 'intl' && fx != null)
-      ? (' <span style="color:#546E7A;font-weight:700;">（為替 ' + Number(fx).toFixed(1) + '円/$）</span>')
+    const fxTag = fx != null
+      ? ('<span style="background:#fff;color:#475569;border:1px solid #cbd5e1;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;">為替 ' + Number(fx).toFixed(1) + '円/$</span>')
       : '';
-    const itemsHtml = targetSeries.map(function (s) {
+    const cardsHtml = targetSeries.map(function (s) {
       const pt = (s.points || []).filter(function (p) { return p.ym === ym; })[0];
       const val = fertPointDisplayVal_(pt);
-      const mom = pt && pt.momPct != null ? (' 前月比' + fmtPctBadge_(pt.momPct)) : '';
-      const yoy = pt && pt.yoyPct != null ? (' / 前年比' + fmtPctBadge_(pt.yoyPct)) : '';
-      return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + esc_(s.color) + ';"></span><strong>' + esc_(s.shortName || s.itemName) + ':</strong> ' + esc_(fmtFertValue_(val)) + '<span style="font-size:10px;color:#607D8B;">' + esc_(mom + yoy) + '</span></span>';
+      const momTxt = pt && pt.momPct != null ? fmtPctBadge_(pt.momPct) : '—';
+      const yoyTxt = pt && pt.yoyPct != null ? fmtPctBadge_(pt.yoyPct) : '—';
+      return [
+        '<div class="fert-hover-item">',
+        '  <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">',
+        '    <span style="display:inline-flex;align-items:center;gap:4px;font-weight:800;color:#334155;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + esc_(s.color) + ';"></span>' + esc_(s.shortName || s.itemName) + '</span>',
+        '    <span style="font-size:12.5px;font-weight:900;color:#0f172a;">' + esc_(fmtFertValue_(val)) + '</span>',
+        '  </div>',
+        '  <div style="font-size:10px;color:#64748b;margin-top:2px;">',
+        '    前月比 <strong style="color:' + pctColor_(pt && pt.momPct) + ';">' + esc_(momTxt) + '</strong>',
+        '    <span style="margin:0 4px;">/</span>',
+        '    前年比 <strong style="color:' + pctColor_(pt && pt.yoyPct) + ';">' + esc_(yoyTxt) + '</strong>',
+        '  </div>',
+        '</div>'
+      ].join('');
     }).join('');
-    return '<div><strong>📅 ' + esc_(ymLabel) + '</strong>' + fxTag + '</div><div style="margin-top:2px;">' + itemsHtml + '</div>';
+    return [
+      '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;">',
+      '  <strong style="font-size:12px;color:#0f172a;">📅 ' + esc_(ymLabel) + '</strong>',
+      seasonBadge,
+      fxTag,
+      '</div>',
+      '<div class="fert-hover-grid">' + cardsHtml + '</div>'
+    ].join('');
   }
 
-  function bindFertilizerControls_(wrap, months, targetSeries, fxByYm, conf) {
+  function bindFertilizerControls_(wrap, months, targetSeries, fxByYm, coordsByIdx, conf) {
     wrap.querySelectorAll('.fert-subtab-btn').forEach(function (btn) {
       btn.onclick = function () {
         _fertSubTab = btn.getAttribute('data-subtab') === 'intl' ? 'intl' : 'domestic';
@@ -2161,7 +2552,7 @@
     });
     wrap.querySelectorAll('.fert-metric-btn').forEach(function (btn) {
       btn.onclick = function () {
-        _fertDomesticMetric = btn.getAttribute('data-metric') === 'retail' ? 'retail' : 'index';
+        _fertDomesticMetric = btn.getAttribute('data-metric') === 'index' ? 'index' : 'retail';
         _fertHoverIdx = -1;
         renderFertilizerPanel_();
       };
@@ -2186,9 +2577,17 @@
         renderFertilizerPanel_();
       };
     });
-    wrap.querySelectorAll('.fert-row-focus-btn').forEach(function (btn) {
+    wrap.querySelectorAll('.fert-sort-btn').forEach(function (btn) {
       btn.onclick = function () {
-        _fertSelectedCode = btn.getAttribute('data-code') || 'all';
+        const mode = btn.getAttribute('data-sort') || 'default';
+        _fertSortMode = (mode === 'yoy_desc' || mode === 'yoy_asc') ? mode : 'default';
+        renderFertilizerPanel_();
+      };
+    });
+    wrap.querySelectorAll('.fert-item-row').forEach(function (row) {
+      row.onclick = function () {
+        const code = row.getAttribute('data-code') || 'all';
+        _fertSelectedCode = (_fertSelectedCode === code) ? 'all' : code;
         renderFertilizerPanel_();
         const card = document.getElementById('fertChartCard');
         if (card && typeof card.scrollIntoView === 'function') {
@@ -2199,6 +2598,7 @@
 
     const cross = wrap.querySelector('#fertChartCrosshair');
     const detail = wrap.querySelector('#fertChartHoverDetail');
+    const hoverDots = wrap.querySelectorAll('.fert-hover-dot');
     function selectMonthIdx(idx, cx) {
       if (idx < 0 || idx >= months.length) return;
       _fertHoverIdx = idx;
@@ -2206,14 +2606,40 @@
         cross.setAttribute('x1', cx);
         cross.setAttribute('x2', cx);
       }
+      const coordMap = (coordsByIdx && coordsByIdx[idx]) || {};
+      hoverDots.forEach(function (dot) {
+        const code = dot.getAttribute('data-code');
+        const pt = coordMap[code];
+        if (pt) {
+          dot.setAttribute('cx', pt.x);
+          dot.setAttribute('cy', pt.y);
+          dot.setAttribute('visibility', 'visible');
+        } else {
+          dot.setAttribute('visibility', 'hidden');
+        }
+      });
       if (detail) {
         detail.innerHTML = formatFertHoverDetailHtml_(months[idx], targetSeries, fxByYm);
       }
+    }
+
+    let pointerScrubbing = false;
+    const svgEl = wrap.querySelector('#fertTrendSvg');
+    if (svgEl) {
+      svgEl.addEventListener('pointerdown', function () { pointerScrubbing = true; });
+      svgEl.addEventListener('pointerup', function () { pointerScrubbing = false; });
+      svgEl.addEventListener('pointercancel', function () { pointerScrubbing = false; });
+      svgEl.addEventListener('pointerleave', function () { pointerScrubbing = false; });
     }
     wrap.querySelectorAll('.fert-chart-hit').forEach(function (hit) {
       const idx = Number(hit.getAttribute('data-idx'));
       const cx = hit.getAttribute('data-cx');
       hit.addEventListener('mouseenter', function () { selectMonthIdx(idx, cx); });
+      hit.addEventListener('pointermove', function (ev) {
+        if (pointerScrubbing || ev.pointerType === 'mouse') {
+          selectMonthIdx(idx, cx);
+        }
+      });
       hit.addEventListener('click', function () { selectMonthIdx(idx, cx); });
     });
   }
@@ -2746,10 +3172,11 @@
       return;
     }
     if (key === 'fertilizer') {
-      const ol = (data && data.outlook) || {};
       const jpCnt = ((data && data.jpIndexSeries) || []).length;
       const intlCnt = ((data && data.intlRawSeries) || []).length;
-      setStatus_('国内' + jpCnt + '系列・国際原料' + intlCnt + '品目を表示中（' + (ol.nextSeasonLabel || '次期') + '：' + (ol.pressureBadge || '—') + '）', false, false);
+      const live = (data && data.liveSources) || {};
+      const liveCount = ['maff', 'worldBank', 'fx', 'zennoh'].filter(function (k) { return !!live[k]; }).length;
+      setStatus_('国内' + jpCnt + '品目・国際原料' + intlCnt + '品目を表示中（ライブ取得 ' + liveCount + '/4ソース）', false, false);
       return;
     }
     const selected = _selectedItems[key] || new Set();

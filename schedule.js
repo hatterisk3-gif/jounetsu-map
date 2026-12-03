@@ -119,6 +119,7 @@ async function executeLogin(options) {
       { timeoutMs: 60000 }
     );
     if (result && result.success) {
+      if (window.__pmLoggingOut) return;
       document.getElementById('loginScreen').style.display = 'none';
       const errEl = document.getElementById('loginError');
       if (errEl) errEl.innerText = '';
@@ -183,7 +184,15 @@ async function executeLogin(options) {
 }
 window.executeLogin = executeLogin;
 
-function executeLogout() { localStorage.clear(); location.reload(); }
+function executeLogout() {
+  if (typeof window.passionMapPerformLogout === 'function') {
+    window.passionMapPerformLogout();
+    return;
+  }
+  try { window.__pmSuppressExitGuard = true; } catch (e) {}
+  try { localStorage.clear(); } catch (e) {}
+  location.reload();
+}
 window.executeLogout = executeLogout;
 
 if (typeof window.refreshAccountNameButtons === 'function') {
@@ -2215,11 +2224,20 @@ function updateMapVisuals() {
       const polyOpacity = workerModeCol ? 0.5 : (isActiveForDept ? 0.6 : 0.2);
       const polyWeight = workerModeCol ? 3 : (hasProblem ? 4 : (isActiveForDept ? 3 : 1));
       const markerColor = workerModeCol ? 'white' : (hasProblem ? '#FFEB3B' : (isActiveForDept ? 'white' : '#aaa'));
+      const fieldBaseLabel = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+        ? window.formatMapFieldLabelWithArea_(p.name, p.area, p.coords)
+        : (p.name || '');
+      let fieldLabelText = fieldBaseLabel;
+      if (hasProblem) {
+        const probTasks = filteredTasks.filter(t => String(t.workName).includes('⚠️'));
+        const desc = probTasks[0].workName.replace('⚠️問題対応: ', '').replace('⚠️問題対応:', '');
+        fieldLabelText = `⚠️ ${fieldBaseLabel} (${desc.substring(0, 8)}${desc.length > 8 ? '...' : ''})`;
+      }
 
       if (!p.polygon) {
         p.polygon = new google.maps.Polygon({ paths: p.coords, map, fillColor: polyColor, fillOpacity: polyOpacity, strokeColor: polyStroke, strokeOpacity: 1, strokeWeight: polyWeight });
         const bounds = new google.maps.LatLngBounds(); p.coords.forEach(pt => bounds.extend(pt));
-        p.marker = new google.maps.Marker({ position: bounds.getCenter(), map, visible: map.getZoom() >= 14, clickable: false, label: { text: labelText, color: markerColor, fontSize: '13px', fontWeight: 'bold', className: 'polygon-label' }, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 } });
+        p.marker = new google.maps.Marker({ position: bounds.getCenter(), map, visible: map.getZoom() >= 14, clickable: false, label: { text: fieldLabelText, color: markerColor, fontSize: '13px', fontWeight: 'bold', className: 'polygon-label' }, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 } });
         google.maps.event.addListener(p.polygon, 'click', (e) => {
           if (window.SignGroup && window.SignGroup.getExpandedParentId()) {
             window.SignGroup.collapse(map, loadedPolygons, () => {
@@ -2244,7 +2262,7 @@ function updateMapVisuals() {
           const bounds = new google.maps.LatLngBounds();
           p.coords.forEach(pt => bounds.extend(pt));
           p.marker.setPosition(bounds.getCenter());
-          p.marker.setLabel({ text: labelText, color: markerColor, fontSize: '13px', fontWeight: 'bold', className: 'polygon-label' });
+          p.marker.setLabel({ text: fieldLabelText, color: markerColor, fontSize: '13px', fontWeight: 'bold', className: 'polygon-label' });
         }
       }
     }

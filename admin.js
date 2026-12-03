@@ -1891,6 +1891,7 @@ async function executeLogin(isAuto = false, options = {}) {
             softNetRetries: fromCache || isAuto ? 1 : 2
         });
         if (res.success) {
+            if (window.__pmLoggingOut) return;
             if (res.role !== "管理者") {
                 window._adminLoginConfirmed = false;
                 window._adminCacheSessionActive = false;
@@ -2004,10 +2005,12 @@ async function executeLogin(isAuto = false, options = {}) {
 }
 
 function executeLogout() {
-    localStorage.removeItem('passionMapUserId');
-    localStorage.removeItem('passionMapUserPw');
-    localStorage.removeItem('pMapAdminName');
-    localStorage.removeItem('pMapAdminInitData');
+    if (typeof window.passionMapPerformLogout === 'function') {
+        window.passionMapPerformLogout();
+        return;
+    }
+    try { window.__pmSuppressExitGuard = true; } catch (e) {}
+    try { localStorage.clear(); } catch (e) {}
     location.reload();
 }
 
@@ -10411,7 +10414,12 @@ function createLabelMarker(n, c, col, a) {
         map,
         visible: map ? map.getZoom() >= 16 : true,
         clickable: false,
-        label: { text: `${n} / ${a}a`, color: 'white', fontSize: '13px', fontWeight: 'bold', className: 'polygon-label' },
+        label: {
+            text: (typeof window.formatMapFieldLabelWithArea_ === 'function')
+                ? window.formatMapFieldLabelWithArea_(n, a, c)
+                : `${n} / ${a}a`,
+            color: 'white', fontSize: '13px', fontWeight: 'bold', className: 'polygon-label'
+        },
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
     });
 }

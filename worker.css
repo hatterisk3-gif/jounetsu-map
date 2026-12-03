@@ -2085,3 +2085,316 @@ body.map-selecting-mode #clockOutNudgeBanner {
     padding: 1px 2px;
   }
 }
+
+/* ==========================================
+   作業時間帯の情熱MAP履歴（操作・記録リコール）
+   ========================================== */
+.work-act-card {
+  background: #F5F9FF;
+  border: 1px solid #BBDEFB;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  text-align: left;
+}
+
+.work-act-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.work-act-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.work-act-title {
+  font-size: 13px;
+  font-weight: bold;
+  color: #1565C0;
+}
+
+.work-act-time-pill {
+  background: #E3F2FD;
+  color: #0D47A1;
+  border: 1px solid #90CAF9;
+  border-radius: 12px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.work-act-count-pill {
+  background: #1565C0;
+  color: #fff;
+  border-radius: 12px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.work-act-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.work-act-icon-btn {
+  background: #fff;
+  color: #1565C0;
+  border: 1px solid #BBDEFB;
+  border-radius: 6px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.work-act-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.work-act-tab {
+  flex: 1;
+  background: #fff;
+  color: #455A64;
+  border: 1px solid #CFD8DC;
+  border-radius: 8px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.work-act-tab.is-active {
+  background: #1976D2;
+  color: #fff;
+  border-color: #1976D2;
+}
+
+.work-act-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.work-act-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.work-act-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: #fff;
+  border: 1px solid #E3EEF8;
+  border-left: 3px solid #1976D2;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.work-act-item.is-margin {
+  border-left-color: #90A4AE;
+  background: #FAFAFA;
+}
+
+.work-act-item-time {
+  flex-shrink: 0;
+  min-width: 50px;
+  font-size: 11px;
+  font-weight: bold;
+  color: #37474F;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.work-act-margin-tag {
+  background: #ECEFF1;
+  color: #546E7A;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 9px;
+  font-weight: bold;
+}
+
+.work-act-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-act-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.work-act-badge {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: bold;
+  background: #ECEFF1;
+  color: #37474F;
+}
+
+.work-act-cat-growth,
+.work-act-cat-sowing,
+.work-act-cat-cultivation {
+  background: #E8F5E9;
+  color: #2E7D32;
+}
+
+.work-act-cat-work {
+  background: #FFF3E0;
+  color: #E65100;
+}
+
+.work-act-cat-memo,
+.work-act-cat-drawing,
+.work-act-cat-map {
+  background: #E0F7FA;
+  color: #00695C;
+}
+
+.work-act-cat-machine,
+.work-act-cat-inventory {
+  background: #FFF8E1;
+  color: #F57F17;
+}
+
+.work-act-cat-gps {
+  background: #E8EAF6;
+  color: #283593;
+}
+
+.work-act-cat-report {
+  background: #FFEBEE;
+  color: #C62828;
+}
+
+.work-act-cat-attendance,
+.work-act-cat-schedule {
+  background: #F3E5F5;
+  color: #6A1B9A;
+}
+
+.work-act-photo-badge {
+  font-size: 10px;
+  color: #2E7D32;
+  background: #E8F5E9;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-weight: bold;
+}
+
+.work-act-field-btn {
+  margin-left: auto;
+  background: #E8F5E9;
+  color: #1B5E20;
+  border: 1px solid #81C784;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.work-act-field-selected {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: bold;
+  color: #2E7D32;
+}
+
+.work-act-item-title {
+  font-size: 12px;
+  font-weight: bold;
+  color: #263238;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.work-act-item-detail {
+  font-size: 11px;
+  color: #546E7A;
+  margin-top: 2px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.work-act-empty {
+  text-align: center;
+  color: #546E7A;
+  font-size: 12px;
+  padding: 12px 8px;
+  background: #fff;
+  border: 1px dashed #B0BEC5;
+  border-radius: 8px;
+}
+
+.work-act-quick-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.work-act-quick-btn {
+  background: #E3F2FD;
+  color: #1565C0;
+  border: 1px solid #90CAF9;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.work-act-step-wrap {
+  margin-bottom: 10px;
+}
+
+.work-act-step-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: #F5F9FF;
+  color: #1565C0;
+  border: 1px solid #BBDEFB;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.work-act-step-body {
+  margin-top: 6px;
+  background: #F5F9FF;
+  border: 1px solid #BBDEFB;
+  border-radius: 8px;
+  padding: 8px;
+}

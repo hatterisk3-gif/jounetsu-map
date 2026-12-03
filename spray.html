@@ -6,12 +6,13 @@
   <title>情熱MAP 防除アプリ v1.0</title>
   <link rel="apple-touch-icon" href="icon.png">
   <link rel="icon" href="icon.png">
-  <script src="exit-guard.js?v=1788600000554"></script>
+  <script src="exit-guard.js?v=1788600000562"></script>
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; height: 100%; font-family: sans-serif; background: #102018; }
     #map { position: absolute; inset: 0; z-index: 1; }
     .gm-style-cc { display: none !important; }
+    .polygon-label { text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; }
     #loginScreen {
       position: fixed; inset: 0; z-index: 40000; display: flex; align-items: center; justify-content: center;
       background: #102018;
@@ -185,14 +186,14 @@
     </div>
   </div>
 
-  <script src="map-loading.js?v=1788600000403"></script>
+  <script src="map-loading.js?v=1788600000562"></script>
   <script>
     window.initMap = function () { window._sprayNeedInit = true; };
   </script>
-  <script src="api-client.js?v=1788600000554"></script>
+  <script src="api-client.js?v=1788600000562"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000554"></script>
-  <script src="spray.js?v=1788600000399"></script>
+  <script src="supabase-bridge.js?v=1788600000562"></script>
+  <script src="spray.js?v=1788600000562"></script>
   <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry&language=en&v=weekly&callback=initMap" async defer></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ let userLocationMarker = null;
 let allFields = [];
 let pesticides = [];
 let fieldPolys = {};
+let fieldLabels = {};
 let selectedIds = [];
 let chemicals = [];
 let runIndex = 0;
@@ -160,6 +161,7 @@ window.initMap = function initMap() {
   if (typeof window.setupStretchedZoom === 'function') {
     window.setupStretchedZoom(map, { maxZoom: 45 });
   }
+  map.addListener("zoom_changed", updateFieldLabelsVisibility_);
   const gps = document.getElementById("btnCurrentLocation");
   if (gps) {
     gps.onclick = () => {
@@ -313,11 +315,23 @@ function visibleFields() {
   });
 }
 
+function updateFieldLabelsVisibility_() {
+  if (!map) return;
+  const visible = map.getZoom() >= 15;
+  Object.keys(fieldLabels).forEach((id) => {
+    if (fieldLabels[id]) fieldLabels[id].setVisible(visible);
+  });
+}
+
 function drawFields() {
   Object.keys(fieldPolys).forEach((id) => {
     if (fieldPolys[id]) fieldPolys[id].setMap(null);
   });
+  Object.keys(fieldLabels).forEach((id) => {
+    if (fieldLabels[id]) fieldLabels[id].setMap(null);
+  });
   fieldPolys = {};
+  fieldLabels = {};
   const bounds = new google.maps.LatLngBounds();
   let has = false;
   allFields.forEach((f) => {
@@ -334,12 +348,30 @@ function drawFields() {
     });
     poly.addListener("click", () => toggleField(f.id));
     fieldPolys[f.id] = poly;
+    const fBounds = new google.maps.LatLngBounds();
     coords.forEach((c) => {
       bounds.extend(c);
+      fBounds.extend(c);
       has = true;
     });
+    const labelText = (typeof window.formatMapFieldLabelWithArea_ === "function")
+      ? window.formatMapFieldLabelWithArea_(f.name, fieldAreaA(f), coords)
+      : (f.name || "");
+    fieldLabels[f.id] = new google.maps.Marker({
+      position: fBounds.getCenter(),
+      map: map,
+      visible: map ? map.getZoom() >= 15 : true,
+      clickable: false,
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
+      label: { text: labelText, color: "#fff", fontSize: "12px", fontWeight: "bold", className: "polygon-label" },
+      zIndex: 2
+    });
   });
-  if (has && map) map.fitBounds(bounds);
+  if (has && map) {
+    map.fitBounds(bounds);
+    google.maps.event.addListenerOnce(map, "idle", updateFieldLabelsVisibility_);
+  }
+  updateFieldLabelsVisibility_();
   refreshFieldStyles();
 }
 

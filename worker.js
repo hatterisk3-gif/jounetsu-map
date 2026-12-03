@@ -550,6 +550,7 @@ async function executeLogin(isAuto = false, options = {}) {
       fromCache ? { timeoutMs: 60000 } : { timeoutMs: 60000 }
     );
     if (result.success) {
+      if (window.__pmLoggingOut) return;
       window._workerLoginSucceeded = true;
       window._workerCacheLoginRetryCount = 0;
       if (window._workerCacheLoginRetryTimer) {
@@ -664,7 +665,16 @@ async function executeLogin(isAuto = false, options = {}) {
   }
 }
 
-function executeLogout() { localStorage.clear(); location.reload(); }
+function executeLogout() {
+  if (typeof window.passionMapPerformLogout === 'function') {
+    window.passionMapPerformLogout();
+    return;
+  }
+  try { window.__pmSuppressExitGuard = true; } catch (e) {}
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
+  try { localStorage.clear(); } catch (e) {}
+  location.reload();
+}
 window.executeLogin = executeLogin;
 window.executeLogout = executeLogout;
 
@@ -1262,6 +1272,9 @@ function loadInitData(options = {}) {
       if (hasCache && (!data || !data.pdl || incomingCount === 0)) {
         console.warn('getInitData が空のためキャッシュを維持します');
         window._workerInitDataBgFailCount = 0;
+        if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
+          setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e2) { } }, 140);
+        }
         // 空応答でキャッシュ維持は正常系なのでトースト不要
         if (ownsLoad) appLoad.done();
         else if (!background && !appLoad) {
@@ -1278,6 +1291,9 @@ function loadInitData(options = {}) {
       if (newDataStr === oldDataStr) {
         console.log("変更なし：再描画をスキップしました");
         window._workerInitDataBgFailCount = 0;
+        if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
+          setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e) { } }, 140);
+        }
         // 変更なしの裏更新完了トーストは出さない（毎回うっさいため）
         if (ownsLoad) appLoad.done();
         else if (!background && !appLoad) {
@@ -1296,7 +1312,7 @@ function loadInitData(options = {}) {
           try { localStorage.setItem('passionMapInitData', newDataStr); } catch (eSave) { }
         }
         if (appLoad) appLoad.update({ detail: '地図を描画しています', current: 3 });
-        renderInitData(data);
+        renderInitData(data, { fromNetwork: true });
         if (background && typeof window.scheduleStartupRecordSync_ === 'function') {
           window.scheduleStartupRecordSync_({ delayMs: 400, force: true, silent: true });
         }
@@ -1339,6 +1355,9 @@ function loadInitData(options = {}) {
         || (e && e.name === 'AbortError');
 
       if (hasCache) {
+        if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
+          setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e2) { } }, 140);
+        }
         // 指数バックオフで静かに再取得（最大約2分間隔）
         if (!window[retryTimerKey]) {
           const delayMs = Math.min(120000, 8000 * Math.pow(1.6, Math.min(failCount, 6)));
@@ -1933,7 +1952,7 @@ function clearWorkerFieldOverlays_() {
 }
 
 // 🌟 3. キャッシュからも呼ばれる描画専用処理 🌟
-function renderInitData(data) {
+function renderInitData(data, opts) {
   if (!data || !data.pdl) return; // データがない時は安全に止める
   const renderGen = ++_workerRenderInitGen;
 
@@ -2111,6 +2130,12 @@ function renderInitData(data) {
   try {
     if (typeof window.consumeOpsDeepLink === 'function') {
       setTimeout(() => window.consumeOpsDeepLink(), 200);
+    }
+  } catch (e) { }
+  try {
+    if (typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
+      const fromNet = !!(opts && opts.fromNetwork);
+      setTimeout(() => { window.tryRestorePhotoGrowthDraft_({ fromNetwork: fromNet }); }, 140);
     }
   } catch (e) { }
   setTimeout(async () => {
@@ -3922,7 +3947,10 @@ function createSignboardMarker(name, pos, icon, id, signFunc) {
 function createLabelMarker(n, c, col, a, id) {
   const b = new google.maps.LatLngBounds();
   c.forEach(pt => b.extend(pt));
-  const marker = new google.maps.Marker({ position: b.getCenter(), map, visible: map.getZoom() >= 16, clickable: true, /* ← ★ここの「14」を変更 */ label: { text: `${n} / ${a}a`, color: 'white', fontSize: '14px', fontWeight: 'bold', className: 'polygon-label' }, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, zIndex: 2 });
+  const labelText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+    ? window.formatMapFieldLabelWithArea_(n, a, c)
+    : `${n} / ${a}a`;
+  const marker = new google.maps.Marker({ position: b.getCenter(), map, visible: map.getZoom() >= 16, clickable: true, /* ← ★ここの「14」を変更 */ label: { text: labelText, color: 'white', fontSize: '14px', fontWeight: 'bold', className: 'polygon-label' }, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, zIndex: 2 });
   if (id) {
     google.maps.event.addListener(marker, 'click', (e) => {
       handleFieldPolygonClick_(id, e);
@@ -4257,6 +4285,16 @@ window.openWorkRecordFromFieldSchedule_ = (polyId, schedId) => {
 window.openMainMenu = (id) => {
   const p = loadedPolygons[id];
   if (!p) return;
+  try {
+    if (typeof window.logPassionMapActivity === 'function') {
+      window.logPassionMapActivity(p.isMarker ? '看板を確認' : '圃場を確認', p.name || '', p.location || '', {
+        source: 'client_nav',
+        category: 'nav',
+        fieldId: String(id),
+        fieldName: p.isMarker ? '' : String(p.name || '')
+      });
+    }
+  } catch (e) {}
   const isU = (p.status === '未使用（返却）' || p.status === '未使用');
   if (!Array.isArray(p.photos)) p.photos = [];
 
@@ -4366,6 +4404,7 @@ window.openMainMenu = (id) => {
 // --- 在庫管理の画面表示（アコーディオン版！） ---
 window.openInventoryUI = (signId, options) => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openInventoryUI, [signId, options])) return;
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
   const p = loadedPolygons[signId];
   if (!p) {
     if (typeof customAlert === 'function') customAlert('保管場所が地図にありません。');
@@ -4677,6 +4716,17 @@ window.execInventoryUpdate = async (matId, matName, signId, signName, direction)
 
 window.executeNavigation = (id) => {
   const p = loadedPolygons[id]; let lat, lng;
+  if (!p) return;
+  try {
+    if (typeof window.logPassionMapActivity === 'function') {
+      window.logPassionMapActivity('ナビ開始', p.name || '', p.location || '', {
+        source: 'client_nav',
+        category: 'nav',
+        fieldId: p.isMarker ? '' : String(id),
+        fieldName: p.isMarker ? '' : String(p.name || '')
+      });
+    }
+  } catch (e) {}
   if (p.isMarker) { lat = p.marker.getPosition().lat(); lng = p.marker.getPosition().lng(); }
   else { const b = new google.maps.LatLngBounds(); p.polygon.getPath().forEach(pt => b.extend(pt)); lat = b.getCenter().lat(); lng = b.getCenter().lng(); }
   window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`, '_blank');
@@ -4749,6 +4799,12 @@ window.fieldPhotoPendingFiles = [];
 window.fieldPhotoSelectedTags = [];
 window.fieldPhotoActiveFilterTag = 'ALL';
 window.fieldPhotoTagEditMode = false;
+window.fieldPhotoSelectedSowing = null;
+window.fieldPhotoActiveFilterSowing = 'ALL';
+window.fieldPhotoSowingPickerExpanded = false;
+window.fieldPhotoSowingSearchText = '';
+window._fieldPhotoSowingRecordsCache = { loadedAt: 0, records: [], inFlight: null };
+window._fieldPhotoSowingCandidateList = [];
 window.fieldPhotoSelectMode = false;
 window.fieldPhotoSelectedItems = [];
 window.fieldPhotoAnalysisState = null;
@@ -4767,6 +4823,8 @@ const FIELD_PHOTO_AI_FILTER_KEY_ = '__AI_ANALYSIS__';
 const FIELD_PHOTO_DEFAULT_TAGS_ = ['生育記録', '圃場状況'];
 const FIELD_PHOTO_CUSTOM_TAGS_KEY_ = 'passionMap_fieldPhotoCustomTags';
 const FIELD_PHOTO_TAGS_KEY_ = 'passionMap_fieldPhotoTags';
+const FIELD_PHOTO_MANUAL_SOWINGS_KEY_ = 'passionMap_fieldPhotoManualSowings';
+const FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_ = '__SOWING_UNSET__';
 
 function escapeHtmlFieldPhoto_(str) {
   if (!str) return '';
@@ -4853,6 +4911,295 @@ function getFieldPhotoTagStyle_(tag) {
   if (tag === '生育記録') return 'background:#E8F5E9; color:#2E7D32; border:1px solid #A5D6A7;';
   if (tag === '圃場状況') return 'background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9;';
   return 'background:#F3E5F5; color:#6A1B9A; border:1px solid #CE93D8;';
+}
+
+function formatFieldPhotoSowingLabel_(sowing, opts) {
+  if (!sowing || typeof sowing !== 'object') return '';
+  const ymd = rpCalParseYmd_(sowing.sowingDate);
+  if (!ymd) return '';
+  const parts = ymd.split('-').map(Number);
+  const currentYear = Number(getTodayJstYmd_().slice(0, 4));
+  const showYear = (opts && opts.alwaysYear) || (parts[0] !== currentYear);
+  const datePart = (showYear ? `${parts[0]}/${parts[1]}/${parts[2]}` : `${parts[1]}/${parts[2]}`) + '播種';
+  const cropName = String(sowing.cropName || '').trim();
+  const variety = String(sowing.variety || '').trim();
+  const tag = String(sowing.tag || '').trim();
+  let suffix = '';
+  if (cropName) {
+    suffix = variety ? `${cropName}（${variety}）` : cropName;
+  } else if (variety) {
+    suffix = variety;
+  } else if (tag) {
+    suffix = tag;
+  }
+  return suffix ? `${datePart} ${suffix}` : datePart;
+}
+
+function normalizeFieldPhotoSowingLink_(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const sowingDate = rpCalParseYmd_(raw.sowingDate || raw.date || '');
+  if (!sowingDate) return null;
+  const cropName = String(raw.cropName || raw.crop || '').trim();
+  const variety = String(raw.variety || raw.varietyName || '').trim();
+  const tag = String(raw.tag || '').trim();
+  const allowedSources = ['field_work', 'cultivation', 'sowing_record', 'photo', 'manual'];
+  const source = allowedSources.includes(raw.source) ? raw.source : 'manual';
+  const sourceId = String(raw.sourceId || '').trim();
+  const key = [sowingDate, cropName, variety, tag].join('|');
+  const label = formatFieldPhotoSowingLabel_({ sowingDate, cropName, variety, tag });
+  return {
+    key,
+    sowingDate,
+    cropName,
+    variety,
+    tag,
+    label,
+    source,
+    sourceId
+  };
+}
+
+function calcFieldPhotoDaysAfterSowing_(sowingDateYmd, photoDateRaw) {
+  const sYmd = rpCalParseYmd_(sowingDateYmd);
+  const pYmd = rpCalParseYmd_(photoDateRaw);
+  if (!sYmd || !pYmd) return '';
+  const diff = fieldMenuDiffDays_(sYmd, pYmd);
+  if (!isFinite(diff)) return '';
+  if (diff === 0) return '播種当日';
+  if (diff > 0) return `播種後${diff}日`;
+  return `播種${-diff}日前`;
+}
+
+function getFieldPhotoManualSowings_(polyId) {
+  try {
+    const raw = localStorage.getItem(FIELD_PHOTO_MANUAL_SOWINGS_KEY_);
+    const arr = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    const pid = polyId != null ? String(polyId) : '';
+    return arr.filter(x => x && typeof x === 'object' && (!pid || !x.polyId || String(x.polyId) === pid));
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveFieldPhotoManualSowing_(sowingLink, polyId) {
+  const norm = normalizeFieldPhotoSowingLink_(sowingLink);
+  if (!norm) return;
+  try {
+    const raw = localStorage.getItem(FIELD_PHOTO_MANUAL_SOWINGS_KEY_);
+    const arr = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(arr) ? arr.filter(x => x && x.key && x.key !== norm.key) : [];
+    list.unshift({
+      key: norm.key,
+      sowingDate: norm.sowingDate,
+      cropName: norm.cropName,
+      variety: norm.variety,
+      tag: norm.tag,
+      label: norm.label,
+      polyId: polyId ? String(polyId) : '',
+      savedAt: Date.now()
+    });
+    localStorage.setItem(FIELD_PHOTO_MANUAL_SOWINGS_KEY_, JSON.stringify(list.slice(0, 30)));
+  } catch (e) { }
+}
+
+async function loadFieldPhotoSowingRecords_(force) {
+  const cache = window._fieldPhotoSowingRecordsCache || (window._fieldPhotoSowingRecordsCache = { loadedAt: 0, records: [], inFlight: null });
+  if (!force && cache.loadedAt > 0 && (Date.now() - cache.loadedAt) < 60000) {
+    return cache.records;
+  }
+  if (cache.inFlight) return cache.inFlight;
+  const p = (async () => {
+    try {
+      const res = await callGAS('getSowingRecordsForPhoto', { limit: 120 }, 1, { timeoutMs: 15000 });
+      const list = (res && Array.isArray(res.records)) ? res.records : [];
+      cache.records = list;
+      cache.loadedAt = Date.now();
+      return list;
+    } catch (e) {
+      console.warn('loadFieldPhotoSowingRecords_ failed:', e);
+      return cache.records || [];
+    } finally {
+      if (cache.inFlight === p) cache.inFlight = null;
+    }
+  })();
+  cache.inFlight = p;
+  return p;
+}
+
+function collectFieldPhotoSowingCandidates_(polyId) {
+  const pid = String(polyId || activePolyId || '');
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons && pid) ? loadedPolygons[pid] : null;
+  const relatedCrops = new Set();
+  const plantedTags = new Set();
+
+  const fieldMap = new Map();
+  const orgMap = new Map();
+
+  const addToMap = (targetMap, rawCandidate, sourceBadge) => {
+    const norm = normalizeFieldPhotoSowingLink_(rawCandidate);
+    if (!norm) return;
+    const partialKey = [norm.sowingDate, norm.cropName, norm.variety].join('|');
+    let existing = targetMap.get(norm.key);
+    if (!existing && norm.tag) {
+      for (const [k, v] of targetMap.entries()) {
+        if ([v.sowingDate, v.cropName, v.variety].join('|') === partialKey && !v.tag) {
+          targetMap.delete(k);
+          existing = v;
+          break;
+        }
+      }
+    } else if (!existing && !norm.tag) {
+      for (const v of targetMap.values()) {
+        if ([v.sowingDate, v.cropName, v.variety].join('|') === partialKey) {
+          return;
+        }
+      }
+    }
+    if (existing) {
+      if (!existing.tag && norm.tag) existing.tag = norm.tag;
+      if (!existing.variety && norm.variety) existing.variety = norm.variety;
+      if (!existing.cropName && norm.cropName) existing.cropName = norm.cropName;
+      if (!existing.sourceId && norm.sourceId) existing.sourceId = norm.sourceId;
+      existing.label = formatFieldPhotoSowingLabel_(existing);
+      return;
+    }
+    targetMap.set(norm.key, Object.assign({}, norm, {
+      sourceBadge: sourceBadge || '',
+      isRelatedCrop: !!(rawCandidate && rawCandidate.isRelatedCrop)
+    }));
+  };
+
+  const isSowWork = (name) => {
+    if (typeof window.isSowingWorkName === 'function') return window.isSowingWorkName(name);
+    const n = String(name || '').trim();
+    return n === '播種' || n.indexOf('播種') === 0;
+  };
+
+  if (p && Array.isArray(p.photos)) {
+    p.photos.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const d = (item.data && typeof item.data === 'object') ? item.data : {};
+      if (d.crop) relatedCrops.add(String(d.crop).trim());
+      if (d.cropName) relatedCrops.add(String(d.cropName).trim());
+      if (d.plantingRecord && typeof d.plantingRecord === 'object') {
+        if (d.plantingRecord.cropName) relatedCrops.add(String(d.plantingRecord.cropName).trim());
+        if (d.plantingRecord.tag) plantedTags.add(String(d.plantingRecord.tag).trim());
+      }
+      if (d.sowingRecord && typeof d.sowingRecord === 'object') {
+        const sr = d.sowingRecord;
+        if (sr.cropName) relatedCrops.add(String(sr.cropName).trim());
+        addToMap(fieldMap, {
+          sowingDate: sr.sowingDate || d.workDate || item.date,
+          cropName: sr.cropName || d.crop || d.cropName || '',
+          variety: sr.variety || '',
+          tag: sr.tag || '',
+          source: 'field_work',
+          sourceId: String(item.id || '')
+        }, '圃場の播種');
+      } else if (((item.type === 'work') || d.workName) && isSowWork(d.workName)) {
+        addToMap(fieldMap, {
+          sowingDate: d.workDate || item.date,
+          cropName: d.crop || d.cropName || '',
+          variety: d.variety || '',
+          tag: d.tag || '',
+          source: 'field_work',
+          sourceId: String(item.id || '')
+        }, '圃場の播種');
+      }
+      if (d.sowingLink) {
+        addToMap(fieldMap, Object.assign({}, d.sowingLink, {
+          source: 'photo',
+          sourceId: String(item.id || '')
+        }), '登録済');
+      }
+    });
+  }
+
+  const cultRecords = Array.isArray(window.pdlCultivationRecords) ? window.pdlCultivationRecords : [];
+  cultRecords.forEach(r => {
+    if (!r || String(r.fieldId || '') !== pid) return;
+    if (r.cropName) relatedCrops.add(String(r.cropName).trim());
+    if (r.anchorLabel === 'sowing' && r.plantDate) {
+      addToMap(fieldMap, {
+        sowingDate: r.plantDate,
+        cropName: r.cropName || '',
+        variety: r.variety || '',
+        tag: r.tag || '',
+        source: 'cultivation',
+        sourceId: String(r.id || '')
+      }, '栽培歴');
+    }
+  });
+
+  getFieldPhotoManualSowings_(pid).forEach(m => {
+    addToMap(fieldMap, Object.assign({}, m, { source: 'manual' }), '手動');
+  });
+
+  const todayYmd = getTodayJstYmd_();
+  const orgRecords = (window._fieldPhotoSowingRecordsCache && Array.isArray(window._fieldPhotoSowingRecordsCache.records))
+    ? window._fieldPhotoSowingRecordsCache.records
+    : [];
+  orgRecords.forEach(r => {
+    if (!r || !r.sowingDate) return;
+    const tag = String(r.tag || '').trim();
+    const cropName = String(r.cropName || '').trim();
+    const isPlantedHere = !!(tag && plantedTags.has(tag));
+    if (isPlantedHere) {
+      addToMap(fieldMap, {
+        sowingDate: r.sowingDate,
+        cropName,
+        variety: r.variety || '',
+        tag,
+        source: 'sowing_record',
+        sourceId: String(r.recordId || '')
+      }, '定植TAGの播種');
+      return;
+    }
+    const daysAgo = fieldMenuDiffDays_(rpCalParseYmd_(r.sowingDate), todayYmd);
+    const isRecent = isFinite(daysAgo) && daysAgo >= -14 && daysAgo <= 180;
+    const isRelatedCrop = !!(cropName && relatedCrops.has(cropName) && isRecent);
+    addToMap(orgMap, {
+      sowingDate: r.sowingDate,
+      cropName,
+      variety: r.variety || '',
+      tag,
+      source: 'sowing_record',
+      sourceId: String(r.recordId || ''),
+      isRelatedCrop
+    }, r.nurseryName ? `育苗:${r.nurseryName}` : '播種記録');
+  });
+
+  // 圃場候補と重複する組織候補を除外（補完できる情報があればマージ）
+  for (const [k, orgItem] of orgMap.entries()) {
+    const partialOrg = [orgItem.sowingDate, orgItem.cropName, orgItem.variety].join('|');
+    let matchedField = fieldMap.get(k);
+    if (!matchedField) {
+      for (const fv of fieldMap.values()) {
+        if ([fv.sowingDate, fv.cropName, fv.variety].join('|') === partialOrg) {
+          matchedField = fv;
+          break;
+        }
+      }
+    }
+    if (matchedField) {
+      if (!matchedField.tag && orgItem.tag) matchedField.tag = orgItem.tag;
+      if (!matchedField.variety && orgItem.variety) matchedField.variety = orgItem.variety;
+      if (!matchedField.cropName && orgItem.cropName) matchedField.cropName = orgItem.cropName;
+      matchedField.label = formatFieldPhotoSowingLabel_(matchedField);
+      orgMap.delete(k);
+    }
+  }
+
+  const fieldCandidates = Array.from(fieldMap.values()).sort((a, b) => {
+    return String(b.sowingDate).localeCompare(String(a.sowingDate));
+  });
+  const orgCandidates = Array.from(orgMap.values()).sort((a, b) => {
+    if (!!a.isRelatedCrop !== !!b.isRelatedCrop) return a.isRelatedCrop ? -1 : 1;
+    return String(b.sowingDate).localeCompare(String(a.sowingDate));
+  });
+
+  return { fieldCandidates, orgCandidates };
 }
 
 function fastResizeFieldPhoto_(file) {
@@ -4942,6 +5289,719 @@ function clearFieldPhotoPendingFiles_() {
   window.fieldPhotoPendingFiles = [];
 }
 
+// ──────────────────────────────────────────────────────────────
+// 🔍 同じ圃場への重複写真自動除外エンジン（指紋算出・照合・通知）
+// ──────────────────────────────────────────────────────────────
+const FIELD_PHOTO_FP_CACHE_TTL_MS_ = 30 * 1000;
+const FIELD_PHOTO_URL_FP_LS_KEY_ = 'passionMap_photoUrlVisualFp_v1';
+const FIELD_PHOTO_SENT_FP_LS_KEY_ = 'passionMap_fieldPhotoSentFp_v1';
+window._fieldPhotoFpCache = window._fieldPhotoFpCache || {};
+
+function loadFieldPhotoUrlFpStore_() {
+  try {
+    const raw = localStorage.getItem(FIELD_PHOTO_URL_FP_LS_KEY_);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) { return {}; }
+}
+
+function saveFieldPhotoUrlFpStore_(store) {
+  try {
+    const keys = Object.keys(store || {});
+    if (keys.length > 300) {
+      keys.sort((a, b) => ((store[a] && store[a].ts) || 0) - ((store[b] && store[b].ts) || 0));
+      keys.slice(0, keys.length - 300).forEach(k => { delete store[k]; });
+    }
+    localStorage.setItem(FIELD_PHOTO_URL_FP_LS_KEY_, JSON.stringify(store));
+  } catch (e) { }
+}
+
+function loadFieldPhotoSentStore_() {
+  try {
+    const raw = localStorage.getItem(FIELD_PHOTO_SENT_FP_LS_KEY_);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) { return {}; }
+}
+
+function saveFieldPhotoSentStore_(store) {
+  try {
+    localStorage.setItem(FIELD_PHOTO_SENT_FP_LS_KEY_, JSON.stringify(store));
+  } catch (e) { }
+}
+
+function cloneCleanPhotoFp_(fp) {
+  if (!fp || typeof fp !== 'object') return null;
+  const out = {};
+  if (fp.sha256) out.sha256 = String(fp.sha256).trim();
+  if (fp.dhash) out.dhash = String(fp.dhash).trim();
+  if (fp.ahash) out.ahash = String(fp.ahash).trim();
+  if (fp.rgb4) out.rgb4 = String(fp.rgb4).trim();
+  if (fp.aspect != null && isFinite(Number(fp.aspect)) && Number(fp.aspect) > 0) {
+    out.aspect = Math.round(Number(fp.aspect));
+  }
+  if (fp.gphotoId) out.gphotoId = String(fp.gphotoId).trim();
+  if (fp.url) out.url = String(fp.url).trim();
+  if (fp.recordId) out.recordId = String(fp.recordId).trim();
+  if (!out.sha256 && !out.dhash && !out.ahash && !out.gphotoId) return null;
+  return out;
+}
+
+window.invalidateFieldPhotoFingerprints_ = (polyIds) => {
+  const cache = window._fieldPhotoFpCache || {};
+  const list = Array.isArray(polyIds) ? polyIds.map(String).filter(Boolean) : [];
+  const sentStore = loadFieldPhotoSentStore_();
+  let sentChanged = false;
+  if (!list.length) {
+    window._fieldPhotoFpCache = {};
+    saveFieldPhotoSentStore_({});
+    return;
+  }
+  list.forEach(pid => {
+    delete cache[pid];
+    if (sentStore[pid]) {
+      delete sentStore[pid];
+      sentChanged = true;
+    }
+  });
+  if (sentChanged) saveFieldPhotoSentStore_(sentStore);
+};
+
+window.recordSentPhotoFingerprints_ = (polyIds, fps, urls) => {
+  const ids = Array.isArray(polyIds) ? polyIds.map(String).filter(id => id && id !== '__global__') : [];
+  const list = (Array.isArray(fps) ? fps : []).map(cloneCleanPhotoFp_).filter(Boolean);
+  if (!ids.length || !list.length) return;
+  const urlList = Array.isArray(urls) ? urls.filter(Boolean).map(String) : [];
+  const withUrls = list.map((fp, idx) => {
+    const copy = Object.assign({}, fp);
+    if (!copy.url && urlList[idx]) copy.url = urlList[idx];
+    return copy;
+  });
+
+  const sentStore = loadFieldPhotoSentStore_();
+  const urlStore = loadFieldPhotoUrlFpStore_();
+  let urlDirty = false;
+  const now = Date.now();
+
+  ids.forEach(pid => {
+    const prev = Array.isArray(sentStore[pid]) ? sentStore[pid] : [];
+    const merged = prev.concat(withUrls.map(fp => Object.assign({}, fp, { ts: now })));
+    sentStore[pid] = merged.slice(-200);
+    if (window._fieldPhotoFpCache && window._fieldPhotoFpCache[pid]) {
+      const cached = window._fieldPhotoFpCache[pid];
+      if (Array.isArray(cached.fingerprints)) {
+        cached.fingerprints = cached.fingerprints.concat(withUrls);
+      }
+      cached.fetchedAt = now;
+    }
+  });
+
+  withUrls.forEach(fp => {
+    if (fp.url && fp.dhash && fp.ahash) {
+      urlStore[fp.url] = { dhash: fp.dhash, ahash: fp.ahash, rgb4: fp.rgb4 || '', aspect: fp.aspect || 0, ts: now };
+      urlDirty = true;
+    }
+  });
+
+  saveFieldPhotoSentStore_(sentStore);
+  if (urlDirty) saveFieldPhotoUrlFpStore_(urlStore);
+};
+
+async function computeSha256Short_(fileOrBlob) {
+  if (!fileOrBlob) return '';
+  try {
+    let buf = null;
+    if (typeof fileOrBlob.arrayBuffer === 'function') {
+      buf = await fileOrBlob.arrayBuffer();
+    } else {
+      buf = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(fileOrBlob);
+      });
+    }
+    if (!buf) return '';
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      const bytes = new Uint8Array(digest);
+      let hex = '';
+      for (let i = 0; i < 16 && i < bytes.length; i++) {
+        hex += bytes[i].toString(16).padStart(2, '0');
+      }
+      return hex;
+    }
+    const u8 = new Uint8Array(buf);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    const step = Math.max(1, Math.floor(u8.length / 4096));
+    for (let i = 0; i < u8.length; i += step) {
+      h1 ^= u8[i];
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= u8[u8.length - 1 - i];
+      h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0') + '_' + u8.length.toString(16);
+  } catch (e) {
+    return '';
+  }
+}
+
+function computeVisualFpFromSource_(source, origW, origH) {
+  const w = Math.max(1, Number(origW) || 1);
+  const h = Math.max(1, Number(origH) || 1);
+  const aspect = Math.round((w / h) * 100);
+
+  const sampleGray = (cw, ch) => {
+    const cvs = document.createElement('canvas');
+    cvs.width = cw;
+    cvs.height = ch;
+    const ctx = cvs.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, cw, ch);
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    const grays = new Float32Array(cw * ch);
+    for (let i = 0, p = 0; i < grays.length; i++, p += 4) {
+      grays[i] = data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+    }
+    return grays;
+  };
+
+  const bitsToHex64 = (bits) => {
+    let hex = '';
+    for (let i = 0; i < 64; i += 4) {
+      const nib = (bits[i] << 3) | (bits[i + 1] << 2) | (bits[i + 2] << 1) | bits[i + 3];
+      hex += nib.toString(16);
+    }
+    return hex;
+  };
+
+  // dhash (9x8 -> 64bit)
+  const dGrays = sampleGray(9, 8);
+  const dBits = new Array(64);
+  let di = 0;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      dBits[di++] = dGrays[y * 9 + x] > dGrays[y * 9 + x + 1] ? 1 : 0;
+    }
+  }
+  const dhash = bitsToHex64(dBits);
+
+  // ahash (8x8 -> 64bit)
+  const aGrays = sampleGray(8, 8);
+  let sum = 0;
+  for (let i = 0; i < 64; i++) sum += aGrays[i];
+  const avg = sum / 64;
+  const aBits = new Array(64);
+  for (let i = 0; i < 64; i++) aBits[i] = aGrays[i] >= avg ? 1 : 0;
+  const ahash = bitsToHex64(aBits);
+
+  // rgb4 (4x4 -> 48 hex)
+  const rCvs = document.createElement('canvas');
+  rCvs.width = 4;
+  rCvs.height = 4;
+  const rCtx = rCvs.getContext('2d', { willReadFrequently: true });
+  rCtx.drawImage(source, 0, 0, 4, 4);
+  const rData = rCtx.getImageData(0, 0, 4, 4).data;
+  let rgb4 = '';
+  for (let p = 0; p < 16 * 4; p += 4) {
+    rgb4 += Math.min(15, rData[p] >> 4).toString(16);
+    rgb4 += Math.min(15, rData[p + 1] >> 4).toString(16);
+    rgb4 += Math.min(15, rData[p + 2] >> 4).toString(16);
+  }
+
+  return { dhash, ahash, rgb4, aspect };
+}
+
+async function computeVisualFpFromBlob_(fileOrBlob) {
+  if (!fileOrBlob) return null;
+  const objUrl = URL.createObjectURL(fileOrBlob);
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(fileOrBlob);
+        try {
+          return computeVisualFpFromSource_(bitmap, bitmap.width, bitmap.height);
+        } finally {
+          if (typeof bitmap.close === 'function') bitmap.close();
+        }
+      } catch (eBitmap) { }
+    }
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          resolve(computeVisualFpFromSource_(img, img.naturalWidth || img.width, img.naturalHeight || img.height));
+        } catch (eDraw) {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = objUrl;
+    });
+  } finally {
+    try { URL.revokeObjectURL(objUrl); } catch (eRev) { }
+  }
+}
+
+function resolveGPhotoIdForFile_(file) {
+  if (!file) return '';
+  if (file._pmGPhotoId) return String(file._pmGPhotoId);
+  try {
+    const cache = Array.isArray(window._pmGPhotoMetaCache) ? window._pmGPhotoMetaCache : [];
+    const now = Date.now();
+    const key = String(file.name || '') + '|' + String(file.size || 0);
+    for (let i = cache.length - 1; i >= 0; i--) {
+      const e = cache[i];
+      if (!e || (now - e.ts) >= 5 * 60 * 1000) continue;
+      if (e.key === key && e.gphotoId) return String(e.gphotoId);
+    }
+  } catch (e) { }
+  return '';
+}
+
+async function computeFieldPhotoFingerprint_(fileOrBlob) {
+  if (!fileOrBlob) return null;
+  const gphotoId = resolveGPhotoIdForFile_(fileOrBlob);
+  const [sha256, visual] = await Promise.all([
+    computeSha256Short_(fileOrBlob),
+    computeVisualFpFromBlob_(fileOrBlob)
+  ]);
+  const fp = {
+    sha256: sha256 || '',
+    dhash: (visual && visual.dhash) || '',
+    ahash: (visual && visual.ahash) || '',
+    rgb4: (visual && visual.rgb4) || '',
+    aspect: (visual && visual.aspect) || 0,
+    gphotoId: gphotoId || '',
+    size: Number(fileOrBlob.size) || 0,
+    name: String(fileOrBlob.name || '')
+  };
+  return fp;
+}
+
+async function computeVisualFpFromImageUrl_(url) {
+  const u = String(url || '').trim();
+  if (!u) return null;
+  const urlStore = loadFieldPhotoUrlFpStore_();
+  const cached = urlStore[u];
+  if (cached && cached.dhash && cached.ahash) {
+    return {
+      dhash: cached.dhash,
+      ahash: cached.ahash,
+      rgb4: cached.rgb4 || '',
+      aspect: cached.aspect || 0,
+      url: u
+    };
+  }
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) { } }, 2200) : null;
+    const res = await fetch(u, ctrl ? { signal: ctrl.signal, mode: 'cors' } : { mode: 'cors' });
+    if (tid) clearTimeout(tid);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const vis = await computeVisualFpFromBlob_(blob);
+    if (vis && vis.dhash && vis.ahash) {
+      const storeNext = loadFieldPhotoUrlFpStore_();
+      storeNext[u] = {
+        dhash: vis.dhash,
+        ahash: vis.ahash,
+        rgb4: vis.rgb4 || '',
+        aspect: vis.aspect || 0,
+        ts: Date.now()
+      };
+      saveFieldPhotoUrlFpStore_(storeNext);
+      return Object.assign({}, vis, { url: u });
+    }
+  } catch (e) { }
+  return null;
+}
+
+function hammingHex64_(a, b) {
+  if (!a || !b || a.length !== 16 || b.length !== 16) return 999;
+  let dist = 0;
+  for (let i = 0; i < 16; i++) {
+    const va = parseInt(a[i], 16);
+    const vb = parseInt(b[i], 16);
+    if (isNaN(va) || isNaN(vb)) return 999;
+    let x = va ^ vb;
+    while (x) {
+      dist += x & 1;
+      x >>= 1;
+    }
+  }
+  return dist;
+}
+
+function rgb4DiffStats_(a, b) {
+  if (!a || !b || a.length !== 48 || b.length !== 48) return { mean: 99, max: 99 };
+  let sum = 0;
+  let max = 0;
+  for (let i = 0; i < 48; i++) {
+    const va = parseInt(a[i], 16);
+    const vb = parseInt(b[i], 16);
+    if (isNaN(va) || isNaN(vb)) return { mean: 99, max: 99 };
+    const d = Math.abs(va - vb);
+    sum += d;
+    if (d > max) max = d;
+  }
+  return { mean: sum / 48, max: max };
+}
+
+function isSameFieldPhotoFingerprint_(a, b) {
+  if (!a || !b) return false;
+  if (a.gphotoId && b.gphotoId && String(a.gphotoId) === String(b.gphotoId)) return true;
+  if (a.sha256 && b.sha256 && String(a.sha256) === String(b.sha256)) return true;
+  if (a.dhash && b.dhash && a.ahash && b.ahash) {
+    if (a.aspect > 0 && b.aspect > 0 && Math.abs(a.aspect - b.aspect) > 3) return false;
+    if (hammingHex64_(a.dhash, b.dhash) > 3) return false;
+    if (hammingHex64_(a.ahash, b.ahash) > 4) return false;
+    if (a.rgb4 && b.rgb4 && a.rgb4.length === 48 && b.rgb4.length === 48) {
+      const stats = rgb4DiffStats_(a.rgb4, b.rgb4);
+      if (stats.mean > 0.75 || stats.max > 3) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function collectLocalPolygonPhotoFingerprints_(polyId, opts) {
+  opts = opts || {};
+  const pid = String(polyId || '').trim();
+  const editRecId = opts.editingRecordId ? String(opts.editingRecordId) : '';
+  const keptSet = Array.isArray(opts.keptUrls) ? new Set(opts.keptUrls.filter(Boolean).map(String)) : null;
+  const fingerprints = [];
+  const legacyUrls = [];
+  const legacySeen = new Set();
+
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[pid] : null;
+  const photos = (p && Array.isArray(p.photos)) ? p.photos : [];
+  photos.forEach(rec => {
+    if (!rec) return;
+    const recId = String(rec.id || '');
+    const isSelfEdit = !!(editRecId && recId && recId === editRecId);
+    const urls = (Array.isArray(rec.urls) && rec.urls.length)
+      ? rec.urls.filter(Boolean).map(String)
+      : (rec.url ? [String(rec.url)] : []);
+    const activeUrls = isSelfEdit && keptSet ? urls.filter(u => keptSet.has(u)) : urls;
+    const activeSet = new Set(activeUrls);
+    const coveredUrls = new Set();
+    const fpList = (rec.data && Array.isArray(rec.data.photoFingerprints)) ? rec.data.photoFingerprints : [];
+    fpList.forEach(fp => {
+      const clean = cloneCleanPhotoFp_(fp);
+      if (!clean) return;
+      if (clean.url) {
+        if (urls.length && !activeSet.has(clean.url)) return;
+        coveredUrls.add(clean.url);
+      } else if (isSelfEdit && keptSet && activeUrls.length === 0) {
+        return;
+      }
+      clean.recordId = recId;
+      fingerprints.push(clean);
+    });
+    activeUrls.forEach(u => {
+      if (!u || u.indexOf('blob:') === 0 || u.indexOf('data:') === 0) return;
+      if (coveredUrls.has(u) || legacySeen.has(u)) return;
+      legacySeen.add(u);
+      legacyUrls.push(u);
+    });
+  });
+
+  const sentStore = loadFieldPhotoSentStore_();
+  const localSent = Array.isArray(sentStore[pid]) ? sentStore[pid] : [];
+  localSent.forEach(fp => {
+    const clean = cloneCleanPhotoFp_(fp);
+    if (!clean) return;
+    if (editRecId && clean.url && keptSet && !keptSet.has(clean.url)) return;
+    fingerprints.push(clean);
+  });
+
+  return { fingerprints, legacyUrls };
+}
+
+function mergeFieldFpBucket_(serverBucket, localBucket, opts) {
+  opts = opts || {};
+  const editRecId = opts.editingRecordId ? String(opts.editingRecordId) : '';
+  const keptSet = Array.isArray(opts.keptUrls) ? new Set(opts.keptUrls.filter(Boolean).map(String)) : null;
+
+  const filterEntry = (fp) => {
+    if (!fp) return false;
+    if (editRecId && fp.recordId && String(fp.recordId) === editRecId) {
+      if (!keptSet) return false;
+      if (fp.url && !keptSet.has(fp.url)) return false;
+    }
+    return true;
+  };
+
+  const outFps = [];
+  const seenKey = new Set();
+  const pushFp = (fp) => {
+    if (!filterEntry(fp)) return;
+    const k = [fp.gphotoId || '', fp.sha256 || '', fp.dhash || '', fp.url || ''].join('|');
+    if (seenKey.has(k)) return;
+    seenKey.add(k);
+    outFps.push(fp);
+  };
+  ((serverBucket && serverBucket.fingerprints) || []).forEach(pushFp);
+  ((localBucket && localBucket.fingerprints) || []).forEach(pushFp);
+
+  const legacySeen = new Set();
+  const outUrls = [];
+  const pushUrl = (u) => {
+    if (!u || legacySeen.has(u)) return;
+    legacySeen.add(u);
+    outUrls.push(u);
+  };
+  ((serverBucket && serverBucket.legacyUrls) || []).forEach(pushUrl);
+  ((localBucket && localBucket.legacyUrls) || []).forEach(pushUrl);
+
+  return { fingerprints: outFps, legacyUrls: outUrls.slice(0, 50) };
+}
+
+window.ensureFieldPhotoFingerprints_ = async (polyIds) => {
+  const ids = Array.from(new Set((Array.isArray(polyIds) ? polyIds : []).map(String).filter(id => id && id !== '__global__')));
+  const out = {};
+  if (!ids.length) return out;
+  const now = Date.now();
+  const cache = window._fieldPhotoFpCache || (window._fieldPhotoFpCache = {});
+  const needFetch = [];
+
+  ids.forEach(pid => {
+    const c = cache[pid];
+    if (c && c.data && (now - c.fetchedAt) < FIELD_PHOTO_FP_CACHE_TTL_MS_) {
+      out[pid] = c.data;
+    } else {
+      needFetch.push(pid);
+    }
+  });
+
+  if (needFetch.length && typeof callGAS === 'function') {
+    const inflightKey = needFetch.slice().sort().join(',');
+    if (!window._fieldPhotoFpInflight) window._fieldPhotoFpInflight = {};
+    let p = window._fieldPhotoFpInflight[inflightKey];
+    if (!p) {
+      p = (async () => {
+        try {
+          const res = await Promise.race([
+            callGAS('getFieldPhotoFingerprints', { ids: needFetch }),
+            new Promise((resolve) => setTimeout(() => resolve(null), 3000))
+          ]);
+          const byField = (res && res.byField && typeof res.byField === 'object') ? res.byField : null;
+          if (byField) {
+            const doneTs = Date.now();
+            needFetch.forEach(pid => {
+              const b = byField[pid] || { fingerprints: [], legacyUrls: [] };
+              cache[pid] = { fetchedAt: doneTs, data: b };
+            });
+          }
+          return byField;
+        } catch (e) {
+          return null;
+        } finally {
+          delete window._fieldPhotoFpInflight[inflightKey];
+        }
+      })();
+      window._fieldPhotoFpInflight[inflightKey] = p;
+    }
+    await p;
+  }
+
+  ids.forEach(pid => {
+    const c = cache[pid];
+    out[pid] = (c && c.data) ? c.data : { fingerprints: [], legacyUrls: [] };
+  });
+  return out;
+};
+
+window.prefetchFieldPhotoFingerprints_ = (polyIds) => {
+  try {
+    const ids = (Array.isArray(polyIds) ? polyIds : []).map(String).filter(id => id && id !== '__global__');
+    if (ids.length) {
+      window.ensureFieldPhotoFingerprints_(ids).catch(() => { });
+    }
+  } catch (e) { }
+};
+
+async function resolveLegacyUrlFingerprints_(urls) {
+  const list = Array.from(new Set((Array.isArray(urls) ? urls : []).filter(Boolean).map(String))).slice(0, 35);
+  if (!list.length) return [];
+  const results = [];
+  let cursor = 0;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; }, 2500);
+  const workerCount = Math.min(6, list.length);
+  const workers = [];
+  for (let w = 0; w < workerCount; w++) {
+    workers.push((async () => {
+      while (!timedOut) {
+        const idx = cursor++;
+        if (idx >= list.length) break;
+        const fp = await computeVisualFpFromImageUrl_(list[idx]);
+        if (fp) results.push(fp);
+      }
+    })());
+  }
+  await Promise.all(workers);
+  clearTimeout(timer);
+  return results;
+}
+
+window.filterDuplicateFieldPhotos_ = async (opts) => {
+  opts = opts || {};
+  const files = Array.isArray(opts.files) ? opts.files : [];
+  const polyIds = Array.from(new Set((Array.isArray(opts.polyIds) ? opts.polyIds : []).map(String).filter(id => id && id !== '__global__')));
+  const currentPendingFps = Array.isArray(opts.currentPendingFps) ? opts.currentPendingFps.filter(Boolean) : [];
+
+  const fileFpsPromise = Promise.all(files.map(f => computeFieldPhotoFingerprint_(f)));
+  const serverFpsPromise = polyIds.length ? window.ensureFieldPhotoFingerprints_(polyIds) : Promise.resolve({});
+
+  const [fileFps, serverByField] = await Promise.all([fileFpsPromise, serverFpsPromise]);
+
+  const fieldEntries = [];
+  const allLegacyUrls = [];
+  polyIds.forEach(pid => {
+    const localB = collectLocalPolygonPhotoFingerprints_(pid, {
+      editingRecordId: opts.editingRecordId,
+      keptUrls: opts.keptUrls
+    });
+    const merged = mergeFieldFpBucket_(serverByField[pid], localB, {
+      editingRecordId: opts.editingRecordId,
+      keptUrls: opts.keptUrls
+    });
+    const pObj = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[pid] : null;
+    fieldEntries.push({
+      polyId: pid,
+      fieldName: (pObj && pObj.name) ? String(pObj.name) : '',
+      fingerprints: merged.fingerprints,
+      legacyUrls: merged.legacyUrls
+    });
+    merged.legacyUrls.forEach(u => allLegacyUrls.push(u));
+  });
+
+  if (allLegacyUrls.length) {
+    const resolved = await resolveLegacyUrlFingerprints_(allLegacyUrls);
+    const byUrl = new Map();
+    resolved.forEach(r => { if (r && r.url) byUrl.set(r.url, r); });
+    fieldEntries.forEach(fe => {
+      fe.legacyUrls.forEach(u => {
+        const fp = byUrl.get(u);
+        if (fp) fe.fingerprints.push(fp);
+      });
+    });
+  }
+
+  const accepted = [];
+  const skipped = [];
+  const batchAcceptedFps = [];
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const fp = fileFps[i];
+    let dupReason = '';
+    let dupFieldName = '';
+
+    if (fp) {
+      for (let feIdx = 0; feIdx < fieldEntries.length; feIdx++) {
+        const fe = fieldEntries[feIdx];
+        if (fe.fingerprints.some(ex => isSameFieldPhotoFingerprint_(fp, ex))) {
+          dupReason = 'sent';
+          dupFieldName = fe.fieldName;
+          break;
+        }
+      }
+      if (!dupReason && currentPendingFps.some(pf => isSameFieldPhotoFingerprint_(fp, pf))) {
+        dupReason = 'pending';
+      }
+      if (!dupReason && batchAcceptedFps.some(bf => isSameFieldPhotoFingerprint_(fp, bf))) {
+        dupReason = 'batch';
+      }
+    }
+
+    if (dupReason) {
+      skipped.push({ file: f, fp, reason: dupReason, fieldName: dupFieldName });
+    } else {
+      accepted.push({ file: f, fp });
+      if (fp) batchAcceptedFps.push(fp);
+    }
+  }
+
+  return { accepted, skipped };
+};
+
+window.renderFieldPhotoDedupNotice_ = (containerId, skippedItems, onForceAdd) => {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  const list = Array.isArray(skippedItems) ? skippedItems : [];
+  if (!list.length) {
+    box.innerHTML = '';
+    return;
+  }
+
+  const esc = escapeHtmlFieldPhoto_;
+  const sentCount = list.filter(x => x && x.reason === 'sent').length;
+  const localCount = list.length - sentCount;
+  let titleText = `⚠️ 重複のため ${list.length}枚 を除外しました`;
+  if (sentCount > 0 && localCount === 0) {
+    titleText = `⚠️ この圃場に送信済みの写真 ${sentCount}枚 を除外しました`;
+  } else if (sentCount === 0 && localCount > 0) {
+    titleText = `⚠️ すでに入力欄にある写真 ${localCount}枚 を除外しました`;
+  }
+
+  const names = list.slice(0, 3).map(x => {
+    const nm = (x && x.file && x.file.name) ? x.file.name : '写真';
+    return x && x.fieldName ? `${nm}（${x.fieldName}）` : nm;
+  });
+  const moreText = list.length > 3 ? ` ほか${list.length - 3}件` : '';
+
+  box.innerHTML = `
+    <div style="background:#FFF8E1; border:1px solid #FFB300; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:12px; color:#5D4037; line-height:1.45;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+        <div style="font-weight:bold; color:#E65100;">${esc(titleText)}</div>
+        <button type="button" data-dedup-close="1" style="background:none; border:none; color:#8D6E63; font-size:16px; line-height:1; cursor:pointer; padding:0 2px;" title="閉じる">×</button>
+      </div>
+      <div style="font-size:11px; color:#6D4C41; margin-top:3px; word-break:break-all;">
+        対象: ${esc(names.join('、'))}${esc(moreText)}
+      </div>
+      ${typeof onForceAdd === 'function' ? `
+        <div style="margin-top:6px; display:flex; justify-content:flex-end;">
+          <button type="button" data-dedup-force="1" style="background:#fff; color:#E65100; border:1px solid #FFB300; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">
+            重複でも追加する (${list.length}枚)
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  const closeBtn = box.querySelector('[data-dedup-close="1"]');
+  if (closeBtn) {
+    closeBtn.onclick = () => { box.innerHTML = ''; };
+  }
+  const forceBtn = box.querySelector('[data-dedup-force="1"]');
+  if (forceBtn && typeof onForceAdd === 'function') {
+    forceBtn.onclick = () => {
+      box.innerHTML = '';
+      onForceAdd(list);
+    };
+  }
+};
+
+function showFieldPhotoDedupToast_(acceptedCount, skippedCount, sourceMsg) {
+  const show = (msg, kind) => {
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast(msg, kind || 'info');
+    } else if (typeof window.showToast === 'function') {
+      window.showToast(msg);
+    }
+  };
+  if (skippedCount > 0 && acceptedCount === 0) {
+    show(`⚠️ 選んだ${skippedCount}枚はこの圃場に送信済み（または追加済み）のため除外しました`, 'info');
+  } else if (skippedCount > 0 && acceptedCount > 0) {
+    show(`📷 ${acceptedCount}枚を追加しました（重複${skippedCount}枚を除外）`, 'ok');
+  } else if (sourceMsg && acceptedCount > 0) {
+    show(sourceMsg, 'ok');
+  }
+}
+
 function escapeJsSingleFieldPhoto_(str) {
   return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -4969,6 +6029,7 @@ function extractFieldPhotoRecordMeta_(item) {
     : (item && item.url ? [item.url] : []);
   const data = (item && item.data && typeof item.data === 'object') ? item.data : {};
   const tags = Array.isArray(data.photoTags) ? data.photoTags.filter(Boolean) : [];
+  const sowingLink = normalizeFieldPhotoSowingLink_(data.sowingLink);
   const photoTitle = (data.photoTitle || data.title) ? String(data.photoTitle || data.title).trim() : '';
   let memo = (data.notes || data.memo || data.comment) ? String(data.notes || data.memo || data.comment).trim() : '';
   if (!memo && data.workName) {
@@ -4976,7 +6037,7 @@ function extractFieldPhotoRecordMeta_(item) {
   } else if (!memo && data.crop) {
     memo = `作物: ${data.crop}`;
   }
-  return { urls, tags, photoTitle, memo };
+  return { urls, tags, photoTitle, memo, sowingLink };
 }
 
 window.refreshPolygonPhotos = async (id) => {
@@ -5020,6 +6081,7 @@ window.openFieldPhotosList = (id) => {
   activePolyId = id;
   clearFieldPhotoPendingFiles_();
   window.fieldPhotoActiveFilterTag = 'ALL';
+  window.fieldPhotoActiveFilterSowing = 'ALL';
   window.fieldPhotoSelectMode = false;
   window.fieldPhotoSelectedItems = [];
   window.fieldPhotoAnalysisState = null;
@@ -5033,6 +6095,18 @@ window.openFieldPhotosList = (id) => {
 
 window.setFieldPhotoFilterTag = (tag, polyId) => {
   window.fieldPhotoActiveFilterTag = tag || 'ALL';
+  if (typeof getRpRecordCalState_ === 'function') {
+    const st = getRpRecordCalState_('photo', polyId || activePolyId);
+    st.selectedDate = '';
+  }
+  window.renderFieldPhotosTable(polyId);
+};
+
+window.setFieldPhotoFilterSowing = (sowingKey, polyId) => {
+  window.fieldPhotoActiveFilterSowing = sowingKey || 'ALL';
+  if (window.fieldPhotoActiveFilterSowing !== 'ALL' && window.fieldPhotoActiveFilterTag === FIELD_PHOTO_AI_FILTER_KEY_) {
+    window.fieldPhotoActiveFilterTag = 'ALL';
+  }
   if (typeof getRpRecordCalState_ === 'function') {
     const st = getRpRecordCalState_('photo', polyId || activePolyId);
     st.selectedDate = '';
@@ -5817,6 +6891,7 @@ function makeFieldPhotoSelectedEntry_(item, uIdx) {
     author: String(item.author || '').trim(),
     title: meta.photoTitle,
     tags: meta.tags.slice(),
+    sowingLink: meta.sowingLink || null,
     memo: meta.memo
   };
 }
@@ -6197,6 +7272,11 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
       const bits = [];
       if (it.date) bits.push(it.date);
       if (it.title) bits.push(`タイトル:${it.title}`);
+      const sl = normalizeFieldPhotoSowingLink_(it.sowingLink);
+      if (sl) {
+        const dTxt = calcFieldPhotoDaysAfterSowing_(sl.sowingDate, it.date || getTodayJstYmd_());
+        bits.push(`播種分:${sl.label}${dTxt ? `(${dTxt})` : ''}`);
+      }
       if (Array.isArray(it.tags) && it.tags.length) bits.push(`#${it.tags.join(' #')}`);
       if (it.memo) bits.push(it.memo);
       return bits.length ? `写真${idx + 1}: ${bits.join(' / ')}` : '';
@@ -6335,13 +7415,22 @@ window.runFieldPhotoAiAnalysis_ = async (polyId) => {
       const progEl = document.getElementById('field_photo_ai_progress_text');
       if (progEl) progEl.textContent = `写真を読み込み・最適化中 (${i + 1}/${st.items.length})...`;
       const imgData = await loadFieldPhotoAsAiPayload_(it.fullUrl || it.url);
+      const baseTags = st.includeMemo && Array.isArray(it.tags) ? it.tags.slice() : [];
+      const sl = st.includeMemo ? normalizeFieldPhotoSowingLink_(it.sowingLink) : null;
+      let sowPrefix = '';
+      if (sl) {
+        const dTxt = calcFieldPhotoDaysAfterSowing_(sl.sowingDate, it.date || getTodayJstYmd_());
+        const sowStr = `播種分:${sl.label}${dTxt ? `（${dTxt}）` : ''}`;
+        baseTags.push(sowStr);
+        sowPrefix = `[${sowStr}] `;
+      }
       imagesPayload.push({
         mimeType: imgData.mimeType,
         base64Data: imgData.base64Data,
         date: it.date || '',
         title: st.includeMemo ? (it.title || '') : '',
-        tags: st.includeMemo ? (Array.isArray(it.tags) ? it.tags : []) : [],
-        memo: st.includeMemo ? (it.memo || '') : ''
+        tags: baseTags,
+        memo: st.includeMemo ? (sowPrefix + (it.memo || '')) : ''
       });
     }
 
@@ -7176,9 +8265,31 @@ window.renderFieldPhotosTable = (id) => {
   }));
 
   const usedTagsSet = new Set();
+  const sowingGroupMap = new Map();
+  let sowingUnsetCount = 0;
   allPhotoRecords.forEach(item => {
     const tags = (item.data && Array.isArray(item.data.photoTags)) ? item.data.photoTags : [];
     tags.forEach(t => { if (t) usedTagsSet.add(t); });
+    const sl = normalizeFieldPhotoSowingLink_(item.data && item.data.sowingLink);
+    if (sl) {
+      const grp = sowingGroupMap.get(sl.key);
+      if (grp) {
+        grp.count += 1;
+      } else {
+        sowingGroupMap.set(sl.key, {
+          key: sl.key,
+          sowingDate: sl.sowingDate,
+          label: sl.label,
+          tag: sl.tag,
+          count: 1
+        });
+      }
+    } else {
+      sowingUnsetCount += 1;
+    }
+  });
+  const sowingGroups = Array.from(sowingGroupMap.values()).sort((a, b) => {
+    return String(b.sowingDate).localeCompare(String(a.sowingDate));
   });
   const filterTags = ['生育記録', '圃場状況', ...Array.from(usedTagsSet).filter(t => t !== '生育記録' && t !== '圃場状況')];
 
@@ -7186,17 +8297,36 @@ window.renderFieldPhotosTable = (id) => {
   if (selectMode && activeFilter === FIELD_PHOTO_AI_FILTER_KEY_) activeFilter = 'ALL';
   if (!selectMode && activeFilter === FIELD_PHOTO_AI_FILTER_KEY_ && allAnalysisRecords.length === 0) activeFilter = 'ALL';
 
+  let activeSowingFilter = window.fieldPhotoActiveFilterSowing || 'ALL';
+  if (activeSowingFilter !== 'ALL' && activeSowingFilter !== FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_ && !sowingGroupMap.has(activeSowingFilter)) {
+    activeSowingFilter = 'ALL';
+    window.fieldPhotoActiveFilterSowing = 'ALL';
+  }
+  if (activeSowingFilter === FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_ && (sowingGroups.length === 0 || sowingUnsetCount === 0)) {
+    activeSowingFilter = 'ALL';
+    window.fieldPhotoActiveFilterSowing = 'ALL';
+  }
+
+  const matchesTagFilter = (item) => {
+    if (activeFilter === 'ALL') return true;
+    return !!(item.data && Array.isArray(item.data.photoTags) && item.data.photoTags.includes(activeFilter));
+  };
+  const matchesSowingFilter = (item) => {
+    if (activeSowingFilter === 'ALL') return true;
+    const sl = normalizeFieldPhotoSowingLink_(item.data && item.data.sowingLink);
+    if (activeSowingFilter === FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_) return !sl;
+    return !!(sl && sl.key === activeSowingFilter);
+  };
+
   let displayRecords;
   if (selectMode) {
-    displayRecords = (activeFilter === 'ALL')
-      ? allPhotoRecords
-      : allPhotoRecords.filter(item => item.data && Array.isArray(item.data.photoTags) && item.data.photoTags.includes(activeFilter));
+    displayRecords = allPhotoRecords.filter(item => matchesTagFilter(item) && matchesSowingFilter(item));
   } else if (activeFilter === FIELD_PHOTO_AI_FILTER_KEY_) {
     displayRecords = allAnalysisRecords;
-  } else if (activeFilter === 'ALL') {
+  } else if (activeFilter === 'ALL' && activeSowingFilter === 'ALL') {
     displayRecords = sortFieldPhotoRecordsDesc_([...allPhotoRecords, ...allAnalysisRecords]);
   } else {
-    displayRecords = allPhotoRecords.filter(item => item.data && Array.isArray(item.data.photoTags) && item.data.photoTags.includes(activeFilter));
+    displayRecords = allPhotoRecords.filter(item => matchesTagFilter(item) && matchesSowingFilter(item));
   }
 
   const selectedItems = Array.isArray(window.fieldPhotoSelectedItems) ? window.fieldPhotoSelectedItems : [];
@@ -7262,13 +8392,41 @@ window.renderFieldPhotosTable = (id) => {
     bodyHtml += filterHtml;
   }
 
+  if (sowingGroups.length > 0 && activeFilter !== FIELD_PHOTO_AI_FILTER_KEY_) {
+    let sowFilterHtml = `
+      <div style="display:flex; align-items:center; gap:6px; overflow-x:auto; padding:0 2px 10px 2px; margin-bottom:4px;">
+        <button type="button" onclick="setFieldPhotoFilterSowing('ALL', '${jsPolyId}')" style="flex-shrink:0; padding:5px 11px; border-radius:16px; font-size:11.5px; font-weight:bold; cursor:pointer; border:1px solid ${activeSowingFilter === 'ALL' ? '#00695C' : '#B2DFDB'}; background:${activeSowingFilter === 'ALL' ? '#00695C' : '#fff'}; color:${activeSowingFilter === 'ALL' ? '#fff' : '#00695C'};">
+          🌱 播種分すべて
+        </button>
+    `;
+    sowingGroups.forEach(grp => {
+      const isSelected = activeSowingFilter === grp.key;
+      const jsKey = escapeJsSingleFieldPhoto_(grp.key);
+      sowFilterHtml += `
+        <button type="button" onclick="setFieldPhotoFilterSowing('${jsKey}', '${jsPolyId}')" style="flex-shrink:0; padding:5px 11px; border-radius:16px; font-size:11.5px; font-weight:bold; cursor:pointer; border:1px solid ${isSelected ? '#00695C' : '#B2DFDB'}; background:${isSelected ? '#00695C' : '#E0F2F1'}; color:${isSelected ? '#fff' : '#004D40'};">
+          🌱 ${escapeHtmlFieldPhoto_(grp.label)} (${grp.count})
+        </button>
+      `;
+    });
+    if (sowingUnsetCount > 0) {
+      const isUnsetSel = activeSowingFilter === FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_;
+      sowFilterHtml += `
+        <button type="button" onclick="setFieldPhotoFilterSowing('${FIELD_PHOTO_SOWING_UNSET_FILTER_KEY_}', '${jsPolyId}')" style="flex-shrink:0; padding:5px 11px; border-radius:16px; font-size:11.5px; font-weight:bold; cursor:pointer; border:1px solid ${isUnsetSel ? '#546E7A' : '#cfd8dc'}; background:${isUnsetSel ? '#546E7A' : '#fff'}; color:${isUnsetSel ? '#fff' : '#555'};">
+          播種未設定 (${sowingUnsetCount})
+        </button>
+      `;
+    }
+    sowFilterHtml += `</div>`;
+    bodyHtml += sowFilterHtml;
+  }
+
   const renderPhotoCardHtml = (item) => {
     if (item.data && item.data.isPhotoAnalysis) {
       return window.buildSavedFieldPhotoAnalysisCardHtml_(item, polyId);
     }
 
     const isOwner = (item.author === currentUser || currentUser === 'システム');
-    const { urls, tags, photoTitle, memo } = extractFieldPhotoRecordMeta_(item);
+    const { urls, tags, photoTitle, memo, sowingLink } = extractFieldPhotoRecordMeta_(item);
 
     const isWork = (item.type === 'work') || (item.data && item.data.workName);
     const badgeType = isWork
@@ -7342,6 +8500,26 @@ window.renderFieldPhotosTable = (id) => {
       galleryHtml += `</div>`;
     }
 
+    let sowingBadgeHtml = '';
+    if (sowingLink) {
+      const photoDateStr = (item.data && item.data.photoDate) || item.date || '';
+      const daysAfterText = calcFieldPhotoDaysAfterSowing_(sowingLink.sowingDate, photoDateStr);
+      const jsSowKey = escapeJsSingleFieldPhoto_(sowingLink.key);
+      const isSowFiltered = activeSowingFilter === sowingLink.key;
+      const tapAttr = !selectMode
+        ? ` onclick="setFieldPhotoFilterSowing('${isSowFiltered ? 'ALL' : jsSowKey}', '${jsPolyId}')" title="${isSowFiltered ? '絞り込みを解除' : 'この播種分で絞り込む'}" style="cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:10px;"`
+        : ` style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:10px;"`;
+      sowingBadgeHtml = `
+        <div${tapAttr}>
+          <span style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:bold; padding:3px 10px; border-radius:12px; background:${isSowFiltered ? '#00695C' : '#E0F2F1'}; color:${isSowFiltered ? '#fff' : '#004D40'}; border:1px solid ${isSowFiltered ? '#004D40' : '#80CBC4'};">
+            🌱 ${escapeHtmlFieldPhoto_(sowingLink.label)}
+          </span>
+          ${daysAfterText ? `<span style="display:inline-flex; align-items:center; font-size:11px; font-weight:bold; padding:3px 8px; border-radius:10px; background:#00695C; color:#fff;">${escapeHtmlFieldPhoto_(daysAfterText)}</span>` : ''}
+          ${sowingLink.tag ? `<span style="display:inline-flex; align-items:center; font-size:10.5px; font-weight:bold; padding:2px 7px; border-radius:10px; background:#F1F8E9; color:#33691E; border:1px solid #C5E1A5;">TAG:${escapeHtmlFieldPhoto_(sowingLink.tag)}</span>` : ''}
+        </div>
+      `;
+    }
+
     let tagsHtml = '';
     if (tags.length > 0) {
       tagsHtml = `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">`;
@@ -7377,6 +8555,7 @@ window.renderFieldPhotosTable = (id) => {
         </div>
         ${titleHtml}
         ${galleryHtml}
+        ${sowingBadgeHtml}
         ${tagsHtml}
         ${memoHtml}
       </div>
@@ -7416,7 +8595,10 @@ window.renderFieldPhotosTable = (id) => {
   }
 
   const contentEl = document.getElementById('rightPanelContent');
-  if (contentEl) contentEl.innerHTML = `<div style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">${bodyHtml}</div>`;
+  if (contentEl) {
+    const pgAttr = selectMode ? '' : ` data-pg-screen="field_photo_list" data-pg-poly-id="${escapeHtmlFieldPhoto_(polyId)}"`;
+    contentEl.innerHTML = `<div${pgAttr} style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">${bodyHtml}</div>`;
+  }
 
   const footerEl = document.getElementById('rightPanelFooter');
   if (footerEl) {
@@ -7448,6 +8630,9 @@ window.renderFieldPhotosTable = (id) => {
         </div>
       `;
     }
+  }
+  if (!selectMode && typeof savePhotoGrowthDraftNow_ === 'function') {
+    savePhotoGrowthDraftNow_({ clearBlobs: true, allowPendingOpen: true });
   }
 };
 
@@ -7489,6 +8674,7 @@ window.renameFieldPhotoTag = async (oldTag) => {
     window.fieldPhotoSelectedTags = nextSel;
   }
   window.renderFieldPhotoTagSelector();
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
 window.deleteFieldPhotoTag = async (tag) => {
@@ -7499,6 +8685,7 @@ window.deleteFieldPhotoTag = async (tag) => {
     window.fieldPhotoSelectedTags = window.fieldPhotoSelectedTags.filter(t => t !== tag);
   }
   window.renderFieldPhotoTagSelector();
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
 window.renderFieldPhotoTagSelector = () => {
@@ -7554,6 +8741,7 @@ window.toggleFieldPhotoTag = (tag) => {
   if (idx >= 0) window.fieldPhotoSelectedTags.splice(idx, 1);
   else window.fieldPhotoSelectedTags.push(tag);
   window.renderFieldPhotoTagSelector();
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
 window.addCustomFieldPhotoTag = () => {
@@ -7568,6 +8756,208 @@ window.addCustomFieldPhotoTag = () => {
   saveFieldPhotoCustomTag_(val);
   input.value = '';
   window.renderFieldPhotoTagSelector();
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
+};
+
+window.renderFieldPhotoSowingSelectedBadge_ = () => {
+  const wrap = document.getElementById('field_photo_sowing_selected_wrap');
+  if (!wrap) return;
+  const sel = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
+  if (!sel) {
+    wrap.innerHTML = '';
+    wrap.style.display = 'none';
+    return;
+  }
+  const photoDateVal = document.getElementById('field_photo_date_input')?.value || getTodayJstYmd_();
+  const daysText = calcFieldPhotoDaysAfterSowing_(sel.sowingDate, photoDateVal);
+  const pid = activePolyId ? escapeJsSingleFieldPhoto_(activePolyId) : '';
+  wrap.style.display = 'flex';
+  wrap.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; background:#E0F2F1; border:1.5px solid #26A69A; border-radius:10px; padding:8px 10px;">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;">
+        <span style="font-size:12.5px; font-weight:bold; color:#004D40;">🌱 ${escapeHtmlFieldPhoto_(sel.label)}</span>
+        ${sel.tag ? `<span style="font-size:10.5px; font-weight:bold; background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:8px; padding:1px 6px;">TAG:${escapeHtmlFieldPhoto_(sel.tag)}</span>` : ''}
+        ${daysText ? `<span style="font-size:11px; font-weight:bold; background:#00695C; color:#fff; border-radius:10px; padding:2px 8px;">${escapeHtmlFieldPhoto_(daysText)}</span>` : ''}
+      </div>
+      <button type="button" onclick="clearFieldPhotoSelectedSowing('${pid}')" style="flex-shrink:0; background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:12px; padding:3px 9px; font-size:11px; font-weight:bold; cursor:pointer;">× 解除</button>
+    </div>
+  `;
+};
+
+function buildFieldPhotoSowingChipHtml_(cand, idx, selectedKey, jsPolyId) {
+  const isOn = !!(selectedKey && cand.key === selectedKey);
+  const badgeHtml = cand.sourceBadge
+    ? `<span style="font-size:10px; font-weight:bold; padding:1px 5px; border-radius:8px; background:${isOn ? 'rgba(255,255,255,0.22)' : '#E0F2F1'}; color:${isOn ? '#fff' : '#00695C'};">${escapeHtmlFieldPhoto_(cand.sourceBadge)}</span>`
+    : '';
+  const tagNote = (cand.tag && cand.cropName)
+    ? `<span style="font-size:10px; opacity:0.85;">[${escapeHtmlFieldPhoto_(cand.tag)}]</span>`
+    : '';
+  return `
+    <button type="button" onclick="selectFieldPhotoSowingCandidateByIdx(${idx}, '${jsPolyId}')" style="padding:6px 10px; border-radius:16px; font-size:12px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; gap:5px; border:1px solid ${isOn ? '#00695C' : '#B2DFDB'}; background:${isOn ? '#00695C' : '#fff'}; color:${isOn ? '#fff' : '#004D40'}; box-shadow:${isOn ? '0 2px 4px rgba(0,105,92,0.25)' : 'none'}; max-width:100%; text-align:left;">
+      <span>${isOn ? '✓' : '🌱'}</span>
+      <span>${escapeHtmlFieldPhoto_(cand.label)}</span>
+      ${tagNote}
+      ${badgeHtml}
+    </button>
+  `;
+}
+
+function buildFieldPhotoSowingOrgListHtml_(orgCandidates, selectedKey, jsPolyId) {
+  const q = String(window.fieldPhotoSowingSearchText || '').trim().toLowerCase();
+  const filtered = q
+    ? orgCandidates.filter(c => {
+        const hay = `${c.sowingDate} ${c.label} ${c.cropName} ${c.variety} ${c.tag} ${c.sourceBadge}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : orgCandidates;
+  if (!filtered.length) {
+    return '<div style="font-size:11px; color:#777; padding:4px 2px;">一致する播種記録がありません。</div>';
+  }
+  const shown = filtered.slice(0, 40);
+  let chips = '';
+  shown.forEach(c => {
+    const idx = window._fieldPhotoSowingCandidateList.length;
+    window._fieldPhotoSowingCandidateList.push(c);
+    chips += buildFieldPhotoSowingChipHtml_(c, idx, selectedKey, jsPolyId);
+  });
+  const moreHtml = filtered.length > shown.length
+    ? `<div style="width:100%; font-size:11px; color:#666; margin-top:2px;">他 ${filtered.length - shown.length} 件（検索で絞り込めます）</div>`
+    : '';
+  return chips + moreHtml;
+}
+
+window.renderFieldPhotoSowingSelector = (polyId) => {
+  const pid = String(polyId || activePolyId || '');
+  const jsPolyId = escapeJsSingleFieldPhoto_(pid);
+  window.renderFieldPhotoSowingSelectedBadge_();
+  const wrap = document.getElementById('field_photo_sowing_candidates_wrap');
+  if (!wrap) return;
+
+  const { fieldCandidates, orgCandidates } = collectFieldPhotoSowingCandidates_(pid);
+  const selected = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
+  const selectedKey = selected ? selected.key : '';
+  window._fieldPhotoSowingCandidateList = [];
+
+  let html = '';
+  if (fieldCandidates.length > 0) {
+    html += `<div style="font-size:11px; font-weight:bold; color:#00695C; margin-bottom:5px;">📍 この圃場の播種候補</div>`;
+    html += `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">`;
+    fieldCandidates.forEach(c => {
+      const idx = window._fieldPhotoSowingCandidateList.length;
+      window._fieldPhotoSowingCandidateList.push(c);
+      html += buildFieldPhotoSowingChipHtml_(c, idx, selectedKey, jsPolyId);
+    });
+    html += `</div>`;
+  } else {
+    html += `<div style="font-size:11px; color:#607D8B; margin-bottom:6px;">この圃場の播種作業・栽培歴がまだありません。下の播種記録または手入力から紐付けできます。</div>`;
+  }
+
+  const cache = window._fieldPhotoSowingRecordsCache;
+  const isLoading = !!(cache && cache.inFlight && !cache.loadedAt);
+  if (isLoading) {
+    html += `<div style="font-size:11px; color:#00695C; margin-bottom:6px;">⏳ 育苗・播種記録を読み込み中...</div>`;
+  }
+
+  if (orgCandidates.length > 0) {
+    if (fieldCandidates.length === 0 && !window.fieldPhotoSowingPickerExpanded) {
+      const previewList = orgCandidates.slice(0, 6);
+      html += `<div style="font-size:11px; font-weight:bold; color:#455A64; margin-bottom:5px;">🌱 最近の育苗・播種記録</div>`;
+      html += `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;">`;
+      previewList.forEach(c => {
+        const idx = window._fieldPhotoSowingCandidateList.length;
+        window._fieldPhotoSowingCandidateList.push(c);
+        html += buildFieldPhotoSowingChipHtml_(c, idx, selectedKey, jsPolyId);
+      });
+      html += `</div>`;
+      if (orgCandidates.length > previewList.length) {
+        html += `<button type="button" onclick="toggleFieldPhotoSowingOrgPicker('${jsPolyId}')" style="background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; margin-bottom:6px;">📋 育苗・播種記録をもっと見る (${orgCandidates.length}件)</button>`;
+      }
+    } else if (!window.fieldPhotoSowingPickerExpanded) {
+      html += `<button type="button" onclick="toggleFieldPhotoSowingOrgPicker('${jsPolyId}')" style="background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; margin-bottom:6px;">📋 育苗・播種記録から選ぶ (${orgCandidates.length}件)</button>`;
+    } else {
+      html += `
+        <div style="background:#fff; border:1px solid #B2DFDB; border-radius:8px; padding:8px; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+            <span style="font-size:11px; font-weight:bold; color:#00695C;">📋 育苗・播種記録 (${orgCandidates.length}件)</span>
+            <button type="button" onclick="toggleFieldPhotoSowingOrgPicker('${jsPolyId}')" style="background:#E0F2F1; color:#00695C; border:none; border-radius:10px; padding:2px 8px; font-size:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+          </div>
+          <input type="text" id="field_photo_sowing_search_input" class="form-input" value="${escapeHtmlFieldPhoto_(window.fieldPhotoSowingSearchText || '')}" placeholder="作物・品種・TAG・日付で検索..." oninput="onFieldPhotoSowingSearchInput(this.value, '${jsPolyId}')" style="margin-bottom:6px; padding:6px 9px; font-size:12px; border:1px solid #B2DFDB; border-radius:6px;">
+          <div id="field_photo_sowing_org_list_wrap" style="display:flex; flex-wrap:wrap; gap:6px; max-height:170px; overflow-y:auto;">
+            ${buildFieldPhotoSowingOrgListHtml_(orgCandidates, selectedKey, jsPolyId)}
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  wrap.innerHTML = html;
+};
+
+window.selectFieldPhotoSowingCandidateByIdx = (idx, polyId) => {
+  const list = Array.isArray(window._fieldPhotoSowingCandidateList) ? window._fieldPhotoSowingCandidateList : [];
+  const raw = list[Number(idx)];
+  const norm = normalizeFieldPhotoSowingLink_(raw);
+  if (!norm) return;
+  const cur = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
+  if (cur && cur.key === norm.key) {
+    window.fieldPhotoSelectedSowing = null;
+  } else {
+    window.fieldPhotoSelectedSowing = norm;
+  }
+  window.renderFieldPhotoSowingSelector(polyId);
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
+};
+
+window.clearFieldPhotoSelectedSowing = (polyId) => {
+  window.fieldPhotoSelectedSowing = null;
+  window.renderFieldPhotoSowingSelector(polyId);
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
+};
+
+window.toggleFieldPhotoSowingOrgPicker = (polyId) => {
+  window.fieldPhotoSowingPickerExpanded = !window.fieldPhotoSowingPickerExpanded;
+  window.renderFieldPhotoSowingSelector(polyId);
+};
+
+window.onFieldPhotoSowingSearchInput = (val, polyId) => {
+  window.fieldPhotoSowingSearchText = String(val || '');
+  const pid = String(polyId || activePolyId || '');
+  const listWrap = document.getElementById('field_photo_sowing_org_list_wrap');
+  if (!listWrap) {
+    window.renderFieldPhotoSowingSelector(pid);
+    return;
+  }
+  const { fieldCandidates, orgCandidates } = collectFieldPhotoSowingCandidates_(pid);
+  const selected = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
+  const selectedKey = selected ? selected.key : '';
+  window._fieldPhotoSowingCandidateList = fieldCandidates.slice();
+  listWrap.innerHTML = buildFieldPhotoSowingOrgListHtml_(orgCandidates, selectedKey, escapeJsSingleFieldPhoto_(pid));
+};
+
+window.applyManualFieldPhotoSowing = (polyId) => {
+  const pid = String(polyId || activePolyId || '');
+  const dateEl = document.getElementById('field_photo_sowing_manual_date');
+  const noteEl = document.getElementById('field_photo_sowing_manual_note');
+  const rawDate = dateEl ? dateEl.value : '';
+  const ymd = rpCalParseYmd_(rawDate);
+  if (!ymd) {
+    customAlert('播種日を選択してください。');
+    if (dateEl) dateEl.focus();
+    return;
+  }
+  const noteVal = noteEl ? noteEl.value.trim() : '';
+  const norm = normalizeFieldPhotoSowingLink_({
+    sowingDate: ymd,
+    cropName: noteVal,
+    source: 'manual'
+  });
+  if (!norm) return;
+  window.fieldPhotoSelectedSowing = norm;
+  saveFieldPhotoManualSowing_(norm, pid);
+  if (dateEl) dateEl.value = '';
+  if (noteEl) noteEl.value = '';
+  window.renderFieldPhotoSowingSelector(pid);
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
 window.renderFieldPhotoAddForm = (id, editRecordId) => {
@@ -7578,10 +8968,14 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     return;
   }
   activePolyId = polyId;
+  window._fieldPhotoFormGen = (window._fieldPhotoFormGen || 0) + 1;
   clearFieldPhotoPendingFiles_();
   window.fieldPhotoSelectMode = false;
   window.fieldPhotoSelectedItems = [];
   window.fieldPhotoAnalysisState = null;
+  if (typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    window.prefetchFieldPhotoFingerprints_([polyId]);
+  }
 
   const isEdit = !!editRecordId;
   const targetRec = isEdit && Array.isArray(p.photos)
@@ -7596,6 +8990,25 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     ? [...targetRec.data.photoTags]
     : [];
   window.fieldPhotoTagEditMode = false;
+  window.fieldPhotoSelectedSowing = (isEdit && targetRec && targetRec.data && targetRec.data.sowingLink)
+    ? normalizeFieldPhotoSowingLink_(targetRec.data.sowingLink)
+    : null;
+  window.fieldPhotoSowingPickerExpanded = false;
+  window.fieldPhotoSowingSearchText = '';
+
+  const cropDatalistHtml = (() => {
+    const rawCrops = (typeof pdlCrops !== 'undefined' && Array.isArray(pdlCrops)) ? pdlCrops : [];
+    const seen = new Set();
+    const opts = [];
+    rawCrops.forEach(c => {
+      const name = typeof c === 'string' ? c.trim() : String((c && c.name) || '').trim();
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        opts.push(`<option value="${escapeHtmlFieldPhoto_(name)}">`);
+      }
+    });
+    return `<datalist id="field_photo_sowing_crop_datalist">${opts.join('')}</datalist>`;
+  })();
 
   const titleEl = document.getElementById('rightPanelTitle');
   if (titleEl) {
@@ -7648,6 +9061,26 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
         </div>
       </div>
 
+      <!-- 🌱 いつ播種した分か（播種分の紐付け） -->
+      <div style="margin-bottom:16px; background:#F4FBF9; border:1px solid #B2DFDB; border-radius:10px; padding:11px 12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+          <label class="form-label" style="color:#00695C; font-size:14px; font-weight:bold; margin:0;">
+            🌱 いつ播種した分か <span style="color:#607D8B; font-size:11px; font-weight:normal;">(任意・タグ紐付け)</span>
+          </label>
+        </div>
+        <div id="field_photo_sowing_selected_wrap" style="display:none; margin-bottom:8px;"></div>
+        <div id="field_photo_sowing_candidates_wrap"></div>
+        <div style="margin-top:6px; padding-top:8px; border-top:1px dashed #B2DFDB;">
+          <div style="font-size:11px; font-weight:bold; color:#00695C; margin-bottom:5px;">＋ 播種日を手入力して設定</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <input type="date" id="field_photo_sowing_manual_date" class="form-input" style="flex:1; min-width:130px; margin-bottom:0; padding:7px 8px; font-size:12.5px; border:1px solid #B2DFDB; border-radius:8px; background:#fff;">
+            <input type="text" id="field_photo_sowing_manual_note" list="field_photo_sowing_crop_datalist" class="form-input" placeholder="作物・品種・メモ（任意）" style="flex:1.2; min-width:130px; margin-bottom:0; padding:7px 9px; font-size:12.5px; border:1px solid #B2DFDB; border-radius:8px; background:#fff;" onkeydown="if(event.key==='Enter'){event.preventDefault();applyManualFieldPhotoSowing('${escapeJsSingleFieldPhoto_(polyId)}');}">
+            <button type="button" onclick="applyManualFieldPhotoSowing('${escapeJsSingleFieldPhoto_(polyId)}')" style="background:#00695C; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 設定</button>
+          </div>
+          ${cropDatalistHtml}
+        </div>
+      </div>
+
       <!-- 写真選択ボタン -->
       <label class="form-label" style="margin-top:0; color:#2E7D32; font-size:14px; font-weight:bold;">
         📷 写真を選択 / 撮影 <span style="color:#d32f2f; font-size:11px;">(必須)</span>
@@ -7655,13 +9088,15 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       <div style="display:flex; gap:10px; margin-bottom:8px;">
         <label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
           📸 カメラ
-          <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleFieldPhotoInput(this)">
+          <input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
         </label>
         <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
           🖼️ フォルダ
-          <input type="file" accept="image/*" multiple style="display:none;" onchange="handleFieldPhotoInput(this)">
+          <input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
         </label>
       </div>
+
+      <div id="field_photo_dedup_notice"></div>
 
       <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
         💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます
@@ -7683,7 +9118,7 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
         <div style="display:flex; gap:10px; margin-bottom:10px;">
           <div style="flex:1;">
             <label class="form-label" style="font-size:11px; margin-bottom:3px; color:#555;">📅 撮影日</label>
-            <input type="date" id="field_photo_date_input" class="form-input" value="${escapeHtmlFieldPhoto_(defaultDateVal)}" style="margin-bottom:0; font-size:13px; padding:8px;">
+            <input type="date" id="field_photo_date_input" class="form-input" value="${escapeHtmlFieldPhoto_(defaultDateVal)}" onchange="if(typeof renderFieldPhotoSowingSelectedBadge_==='function') renderFieldPhotoSowingSelectedBadge_();" style="margin-bottom:0; font-size:13px; padding:8px;">
           </div>
           <div style="flex:1;">
             <label class="form-label" style="font-size:11px; margin-bottom:3px; color:#555;">⏰ 撮影時刻</label>
@@ -7698,11 +9133,27 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
   `;
 
   const contentEl = document.getElementById('rightPanelContent');
-  if (contentEl) contentEl.innerHTML = `<div style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">${html}</div>`;
+  if (contentEl) contentEl.innerHTML = `<div data-pg-screen="field_photo_form" data-pg-poly-id="${escapeHtmlFieldPhoto_(polyId)}" style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">${html}</div>`;
 
   window.renderFieldPhotoTagSelector();
+  window.renderFieldPhotoSowingSelector(polyId);
   window.renderFieldPhotoPreviews();
   if (typeof captureFieldPhotoFormBaseline_ === 'function') captureFieldPhotoFormBaseline_();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true });
+
+  const sowingFetchGen = window._fieldPhotoFormGen;
+  loadFieldPhotoSowingRecords_(false).then(() => {
+    if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && document.getElementById('field_photo_sowing_candidates_wrap')) {
+      window.renderFieldPhotoSowingSelector(polyId);
+    }
+  });
+  if (typeof window.refreshFieldMenuCultivationSchedules_ === 'function') {
+    window.refreshFieldMenuCultivationSchedules_(polyId, false).then(() => {
+      if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && document.getElementById('field_photo_sowing_candidates_wrap')) {
+        window.renderFieldPhotoSowingSelector(polyId);
+      }
+    }).catch(() => {});
+  }
 
   const footerEl = document.getElementById('rightPanelFooter');
   if (footerEl) {
@@ -7725,23 +9176,86 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
   }
 };
 
-window.handleFieldPhotoInput = (input) => {
+function appendFieldPhotoPendingItem_(f, fp) {
+  const previewUrl = URL.createObjectURL(f);
+  const resizePromise = fastResizeFieldPhoto_(f).catch(() => {
+    return typeof resizeImg === 'function' ? resizeImg(f) : '';
+  });
+  const item = {
+    file: f,
+    originalFile: f,
+    filename: f.name || ('photo_' + Date.now() + '.jpg'),
+    previewUrl: previewUrl,
+    resizePromise: resizePromise,
+    fingerprint: fp || null,
+    originalFingerprint: fp || null
+  };
+  if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(item, true);
+  window.fieldPhotoPendingFiles.push(item);
+}
+
+window.handleFieldPhotoInput = async (input) => {
   if (!input.files || input.files.length === 0) return;
-  for (const f of input.files) {
-    const previewUrl = URL.createObjectURL(f);
-    const resizePromise = fastResizeFieldPhoto_(f).catch(() => {
-      return typeof resizeImg === 'function' ? resizeImg(f) : '';
-    });
-    window.fieldPhotoPendingFiles.push({
-      file: f,
-      originalFile: f,
-      filename: f.name || ('photo_' + Date.now() + '.jpg'),
-      previewUrl: previewUrl,
-      resizePromise: resizePromise
-    });
-  }
+  const selectedFiles = Array.from(input.files);
+  const sourceMsg = input.getAttribute('data-pm-last-source-msg') || '';
+  try { input.removeAttribute('data-pm-last-source-msg'); } catch (e) { }
   input.value = "";
+
+  const formGen = window._fieldPhotoFormGen || 0;
+  const polyId = activePolyId ? String(activePolyId) : '';
+  const noticeEl = document.getElementById('field_photo_dedup_notice');
+
+  if (typeof window.filterDuplicateFieldPhotos_ !== 'function') {
+    selectedFiles.forEach(f => appendFieldPhotoPendingItem_(f, null));
+    renderFieldPhotoPreviews();
+    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+    if (sourceMsg) showFieldPhotoDedupToast_(selectedFiles.length, 0, sourceMsg);
+    return;
+  }
+
+  if (noticeEl) {
+    noticeEl.innerHTML = `<div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px;">🔍 同じ圃場に送信済みの写真がないか確認しています...</div>`;
+  }
+
+  const currentPendingFps = (Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles : [])
+    .map(it => it && (it.originalFingerprint || it.fingerprint))
+    .filter(Boolean);
+
+  let result = { accepted: selectedFiles.map(f => ({ file: f, fp: null })), skipped: [] };
+  try {
+    result = await window.filterDuplicateFieldPhotos_({
+      files: selectedFiles,
+      polyIds: polyId ? [polyId] : [],
+      currentPendingFps: currentPendingFps,
+      editingRecordId: window.fieldPhotoEditingRecordId || null,
+      keptUrls: Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls : []
+    });
+  } catch (e) {
+    if (noticeEl) noticeEl.innerHTML = '';
+  }
+
+  if ((window._fieldPhotoFormGen || 0) !== formGen || !document.getElementById('field_photos_preview_box')) {
+    return;
+  }
+
+  result.accepted.forEach(entry => {
+    appendFieldPhotoPendingItem_(entry.file, entry.fp);
+  });
   renderFieldPhotoPreviews();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+
+  if (result.skipped.length > 0) {
+    window.renderFieldPhotoDedupNotice_('field_photo_dedup_notice', result.skipped, (forceList) => {
+      (forceList || []).forEach(sk => {
+        if (sk && sk.file) appendFieldPhotoPendingItem_(sk.file, sk.fp || null);
+      });
+      renderFieldPhotoPreviews();
+      if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+    });
+  } else if (noticeEl) {
+    noticeEl.innerHTML = '';
+  }
+  showFieldPhotoDedupToast_(result.accepted.length, result.skipped.length, sourceMsg);
 };
 
 window.renderFieldPhotoPreviews = () => {
@@ -7794,6 +9308,7 @@ window.removeFieldPhotoKeptUrl = (idx) => {
   if (!Array.isArray(window.fieldPhotoKeptUrls)) return;
   window.fieldPhotoKeptUrls.splice(idx, 1);
   renderFieldPhotoPreviews();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_();
 };
 
 window.removeFieldPhotoPreview = (idx) => {
@@ -7803,6 +9318,7 @@ window.removeFieldPhotoPreview = (idx) => {
     try { URL.revokeObjectURL(removed.previewUrl); } catch (e) { }
   }
   renderFieldPhotoPreviews();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
 };
 
 function readFieldPhotoFormSnapshot_() {
@@ -7811,11 +9327,14 @@ function readFieldPhotoFormSnapshot_() {
   const dateEl = document.getElementById('field_photo_date_input');
   const timeEl = document.getElementById('field_photo_time_input');
   const customEl = document.getElementById('field_photo_custom_tag_input');
+  const sowDateEl = document.getElementById('field_photo_sowing_manual_date');
+  const sowNoteEl = document.getElementById('field_photo_sowing_manual_note');
   const tags = Array.isArray(window.fieldPhotoSelectedTags) ? window.fieldPhotoSelectedTags.slice().sort().join('\u0001') : '';
   const kept = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.join('\u0001') : '';
   const pending = Array.isArray(window.fieldPhotoPendingFiles)
     ? window.fieldPhotoPendingFiles.map(it => (it && (it.previewUrl || it.filename || '')) || '').join('\u0001')
     : '';
+  const normSow = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
   return {
     title: tagEl ? String(tagEl.value || '') : '',
     memo: memoEl ? String(memoEl.value || '') : '',
@@ -7823,6 +9342,9 @@ function readFieldPhotoFormSnapshot_() {
     time: timeEl ? String(timeEl.value || '') : '',
     tagInput: customEl ? String(customEl.value || '') : '',
     tags: tags,
+    sowing: normSow ? JSON.stringify(normSow) : '',
+    manualSowingDate: sowDateEl ? String(sowDateEl.value || '') : '',
+    manualSowingNote: sowNoteEl ? String(sowNoteEl.value || '') : '',
     kept: kept,
     pending: pending
   };
@@ -7840,6 +9362,8 @@ function isFieldPhotoFormDirty_() {
   const cur = readFieldPhotoFormSnapshot_();
   return cur.title !== base.title || cur.memo !== base.memo || cur.date !== base.date
     || cur.time !== base.time || cur.tagInput !== base.tagInput || cur.tags !== base.tags
+    || cur.sowing !== base.sowing || cur.manualSowingDate !== base.manualSowingDate
+    || cur.manualSowingNote !== base.manualSowingNote
     || cur.kept !== base.kept || cur.pending !== base.pending;
 }
 
@@ -7936,6 +9460,991 @@ window.captureFieldPhotoFormBaseline_ = captureFieldPhotoFormBaseline_;
     return typeof prev === 'function' ? prev() : false;
   };
 })();
+
+// ══════════════════════════════════════════════════════════════
+// 💾 写真追加・生育記録（看板現地写真）画面の状態自動保存・復元
+// ══════════════════════════════════════════════════════════════
+const PHOTO_GROWTH_DRAFT_LS_KEY_ = 'passionMap_photoGrowthDraft_v1';
+const PHOTO_GROWTH_DRAFT_IDB_NAME_ = 'passionMapPhotoGrowthDraftDB';
+const PHOTO_GROWTH_DRAFT_IDB_STORE_ = 'photos';
+const PHOTO_GROWTH_DRAFT_MAX_PHOTOS_ = 20;
+const PHOTO_GROWTH_DRAFT_TTL_DIRTY_MS_ = 7 * 24 * 60 * 60 * 1000;
+const PHOTO_GROWTH_DRAFT_TTL_CLEAN_FORM_MS_ = 12 * 60 * 60 * 1000;
+const PHOTO_GROWTH_DRAFT_TTL_LIST_MS_ = 6 * 60 * 60 * 1000;
+
+let _photoGrowthDraftDbPromise = null;
+let _photoGrowthDraftSaveTimer = null;
+let _photoGrowthDraftScrollTimer = null;
+let _photoGrowthDraftPendingSyncBlobs = false;
+let _photoGrowthDraftSeq = 0;
+let _photoGrowthDraftIdbQueue = Promise.resolve();
+let _photoGrowthDraftBlobGen = 0;
+
+function enqueuePhotoGrowthDraftIdb_(fn) {
+  _photoGrowthDraftIdbQueue = _photoGrowthDraftIdbQueue.then(fn, fn);
+  return _photoGrowthDraftIdbQueue;
+}
+
+function openPhotoGrowthDraftDb_() {
+  if (_photoGrowthDraftDbPromise) return _photoGrowthDraftDbPromise;
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  _photoGrowthDraftDbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PHOTO_GROWTH_DRAFT_IDB_NAME_, 1);
+      req.onupgradeneeded = (ev) => {
+        try {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains(PHOTO_GROWTH_DRAFT_IDB_STORE_)) {
+            db.createObjectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_, { keyPath: 'id' });
+          }
+        } catch (e) {
+          console.warn('photoGrowthDraft IDB upgrade failed:', e);
+        }
+      };
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => {
+        console.warn('photoGrowthDraft IDB open failed:', req.error);
+        _photoGrowthDraftDbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        resolve(null);
+      };
+    } catch (e) {
+      console.warn('photoGrowthDraft IDB open exception:', e);
+      _photoGrowthDraftDbPromise = null;
+      resolve(null);
+    }
+  });
+  return _photoGrowthDraftDbPromise;
+}
+
+async function readFileToStandaloneBlob_(fileOrBlob, fallbackType) {
+  if (!fileOrBlob) return null;
+  const mime = String((fileOrBlob && fileOrBlob.type) || fallbackType || 'image/jpeg');
+  try {
+    if (typeof fileOrBlob.arrayBuffer === 'function') {
+      const buf = await fileOrBlob.arrayBuffer();
+      return new Blob([buf], { type: mime });
+    }
+  } catch (e) { }
+  try {
+    const buf = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error || new Error('FileReader error'));
+      reader.readAsArrayBuffer(fileOrBlob);
+    });
+    if (buf) return new Blob([buf], { type: mime });
+  } catch (e) { }
+  return fileOrBlob;
+}
+
+async function putPhotoGrowthDraftBlob_(id, fileOrBlob, meta) {
+  if (!id || !fileOrBlob) return false;
+  try {
+    const standaloneBlob = await readFileToStandaloneBlob_(fileOrBlob, meta && meta.type);
+    if (!standaloneBlob) return false;
+    const db = await openPhotoGrowthDraftDb_();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(PHOTO_GROWTH_DRAFT_IDB_STORE_, 'readwrite');
+        const store = tx.objectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_);
+        store.put({
+          id: String(id),
+          filename: String((meta && meta.filename) || fileOrBlob.name || 'photo.jpg'),
+          type: String((meta && meta.type) || fileOrBlob.type || 'image/jpeg'),
+          lastModified: Number((meta && meta.lastModified) || fileOrBlob.lastModified || Date.now()) || Date.now(),
+          blob: standaloneBlob,
+          savedAt: Date.now()
+        });
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => {
+          console.warn('putPhotoGrowthDraftBlob_ tx error:', tx.error);
+          resolve(false);
+        };
+        tx.onabort = () => resolve(false);
+      } catch (e) {
+        console.warn('putPhotoGrowthDraftBlob_ failed:', e);
+        resolve(false);
+      }
+    });
+  } catch (e) {
+    console.warn('putPhotoGrowthDraftBlob_ exception:', e);
+    return false;
+  }
+}
+
+async function prunePhotoGrowthDraftBlobs_(keepIdsSet) {
+  try {
+    const db = await openPhotoGrowthDraftDb_();
+    if (!db) return;
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(PHOTO_GROWTH_DRAFT_IDB_STORE_, 'readwrite');
+        const store = tx.objectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          const keys = Array.isArray(keysReq.result) ? keysReq.result : [];
+          keys.forEach((k) => {
+            if (!keepIdsSet || !keepIdsSet.has(String(k))) {
+              try { store.delete(k); } catch (e) { }
+            }
+          });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (e) {
+        resolve();
+      }
+    });
+  } catch (e) {
+    console.warn('prunePhotoGrowthDraftBlobs_ failed:', e);
+  }
+}
+
+function clearPhotoGrowthDraftBlobs_() {
+  const opGen = ++_photoGrowthDraftBlobGen;
+  return enqueuePhotoGrowthDraftIdb_(async () => {
+    if (opGen !== _photoGrowthDraftBlobGen) return;
+    try {
+      const db = await openPhotoGrowthDraftDb_();
+      if (!db || opGen !== _photoGrowthDraftBlobGen) return;
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(PHOTO_GROWTH_DRAFT_IDB_STORE_, 'readwrite');
+          const store = tx.objectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_);
+          store.clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch (e) {
+          resolve();
+        }
+      });
+    } catch (e) {
+      console.warn('clearPhotoGrowthDraftBlobs_ failed:', e);
+    }
+  });
+}
+
+async function getPhotoGrowthDraftBlobs_(ids) {
+  const result = new Map();
+  const list = Array.isArray(ids) ? ids.filter(Boolean).map(String) : [];
+  if (!list.length) return result;
+  try {
+    const db = await openPhotoGrowthDraftDb_();
+    if (!db) return result;
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(PHOTO_GROWTH_DRAFT_IDB_STORE_, 'readonly');
+        const store = tx.objectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_);
+        list.forEach((id) => {
+          try {
+            const req = store.get(id);
+            req.onsuccess = () => {
+              const rec = req.result;
+              if (!rec || !rec.blob) return;
+              const fname = String(rec.filename || 'photo.jpg');
+              const mime = String(rec.type || rec.blob.type || 'image/jpeg');
+              const lm = Number(rec.lastModified) || Date.now();
+              let fileObj = null;
+              try {
+                fileObj = new File([rec.blob], fname, { type: mime, lastModified: lm });
+              } catch (eFile) {
+                try {
+                  rec.blob.name = fname;
+                  fileObj = rec.blob;
+                } catch (eBlob) { }
+              }
+              if (fileObj) result.set(id, fileObj);
+            };
+          } catch (e) { }
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (e) {
+        resolve();
+      }
+    });
+  } catch (e) {
+    console.warn('getPhotoGrowthDraftBlobs_ failed:', e);
+  }
+  return result;
+}
+
+function ensureDraftPhotoTag_(target, bumpVersion) {
+  if (!target || typeof target !== 'object') return '';
+  if (!target._draftPhotoId) {
+    _photoGrowthDraftSeq += 1;
+    target._draftPhotoId = `pgd_${Date.now()}_${_photoGrowthDraftSeq}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  if (!target._draftPhotoVersion) {
+    target._draftPhotoVersion = 1;
+  } else if (bumpVersion) {
+    target._draftPhotoVersion += 1;
+  }
+  return target._draftPhotoId;
+}
+
+function syncPhotoGrowthDraftBlobs_(kind) {
+  const opGen = ++_photoGrowthDraftBlobGen;
+  return enqueuePhotoGrowthDraftIdb_(async () => {
+    if (opGen !== _photoGrowthDraftBlobGen) return;
+    try {
+      const activeIds = new Set();
+      const tasks = [];
+      if (kind === 'field_photo_form') {
+        const list = Array.isArray(window.fieldPhotoPendingFiles)
+          ? window.fieldPhotoPendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_)
+          : [];
+        list.forEach((item, idx) => {
+          if (!item) return;
+          const f = item.file || (item instanceof Blob ? item : null);
+          if (!f) return;
+          const id = ensureDraftPhotoTag_(item, false);
+          activeIds.add(id);
+          if (item._draftPhotoPersistedVersion !== item._draftPhotoVersion) {
+            const ver = item._draftPhotoVersion;
+            const meta = {
+              filename: item.filename || f.name || `photo_${idx}.jpg`,
+              type: f.type || 'image/jpeg',
+              lastModified: f.lastModified || Date.now()
+            };
+            tasks.push(
+              putPhotoGrowthDraftBlob_(id, f, meta).then((ok) => {
+                if (ok) item._draftPhotoPersistedVersion = ver;
+              })
+            );
+          }
+        });
+      } else if (kind === 'growth_form') {
+        const list = (typeof pendingFiles !== 'undefined' && Array.isArray(pendingFiles))
+          ? pendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_)
+          : [];
+        list.forEach((f, idx) => {
+          if (!f) return;
+          const id = ensureDraftPhotoTag_(f, false);
+          activeIds.add(id);
+          if (f._draftPhotoPersistedVersion !== f._draftPhotoVersion) {
+            const ver = f._draftPhotoVersion;
+            const meta = {
+              filename: f.name || `photo_${idx}.jpg`,
+              type: f.type || 'image/jpeg',
+              lastModified: f.lastModified || Date.now()
+            };
+            tasks.push(
+              putPhotoGrowthDraftBlob_(id, f, meta).then((ok) => {
+                if (ok) f._draftPhotoPersistedVersion = ver;
+              })
+            );
+          }
+        });
+      }
+      if (tasks.length) {
+        await Promise.all(tasks);
+      }
+      if (opGen !== _photoGrowthDraftBlobGen) return;
+      await prunePhotoGrowthDraftBlobs_(activeIds);
+    } catch (e) {
+      console.warn('syncPhotoGrowthDraftBlobs_ failed:', e);
+    }
+  });
+}
+
+function detectActivePhotoGrowthScreen_(opts) {
+  const allowPendingOpen = !!(opts && opts.allowPendingOpen);
+  const panel = document.getElementById('rightPanel');
+  if (!panel) return null;
+  if (!allowPendingOpen && !panel.classList.contains('open')) return null;
+  const marker = document.querySelector('#rightPanelContent [data-pg-screen]');
+  if (!marker) return null;
+  const kind = marker.getAttribute('data-pg-screen') || '';
+  if (!kind) return null;
+  const polyId = marker.getAttribute('data-pg-poly-id') || (typeof activePolyId !== 'undefined' && activePolyId ? String(activePolyId) : '');
+  return { kind, polyId };
+}
+
+function captureGrowthFormSnapshot_() {
+  const getVal = (id) => {
+    const el = document.getElementById(id);
+    return el ? String(el.value || '') : '';
+  };
+  const getChecked = (id) => {
+    const el = document.getElementById(id);
+    return !!(el && el.checked);
+  };
+  const startEl = document.getElementById('rec_start_time');
+  return {
+    fields: {
+      rec_crop: getVal('rec_crop'),
+      rec_field_status: getVal('rec_field_status'),
+      rec_start_time: getVal('rec_start_time'),
+      rec_start_autofill: startEl ? String(startEl.getAttribute('data-autofill') || '') : '',
+      rec_start_source: startEl ? String(startEl.getAttribute('data-start-source') || '') : '',
+      rec_end_time: getVal('rec_end_time'),
+      sync_clockin: getChecked('sync_clockin'),
+      rec_mowing: getChecked('rec_mowing'),
+      rec_weeding: getChecked('rec_weeding'),
+      rec_drainage: getChecked('rec_drainage'),
+      rec_bug: getChecked('rec_bug'),
+      rec_disease: getChecked('rec_disease'),
+      rec_flower: getChecked('rec_flower'),
+      rec_harvest: getVal('rec_harvest'),
+      rec_survival: getVal('rec_survival'),
+      rec_leaf: getVal('rec_leaf'),
+      rec_harvest_size: getVal('rec_harvest_size'),
+      rec_harvest_amount: getVal('rec_harvest_amount'),
+      rec_ph: getVal('rec_ph'),
+      rec_notes: getVal('rec_notes')
+    },
+    existingUrlsInEdit: (typeof existingUrlsInEdit !== 'undefined' && Array.isArray(existingUrlsInEdit))
+      ? existingUrlsInEdit.slice()
+      : [],
+    pendingCount: (typeof pendingFiles !== 'undefined' && Array.isArray(pendingFiles))
+      ? pendingFiles.length
+      : 0
+  };
+}
+
+function captureGrowthFormBaseline_() {
+  if (!document.querySelector('#rightPanelContent [data-pg-screen="growth_form"]')) {
+    window._growthFormBaseline = null;
+    return;
+  }
+  window._growthFormBaseline = captureGrowthFormSnapshot_();
+}
+
+function isGrowthFormDirty_() {
+  if (!document.querySelector('#rightPanelContent [data-pg-screen="growth_form"]')) return false;
+  const base = window._growthFormBaseline;
+  if (!base) return false;
+  const cur = captureGrowthFormSnapshot_();
+  if (cur.pendingCount > 0) return true;
+  if (JSON.stringify(cur.existingUrlsInEdit) !== JSON.stringify(base.existingUrlsInEdit)) return true;
+  return JSON.stringify(cur.fields) !== JSON.stringify(base.fields);
+}
+
+function buildPhotoGrowthDraftPayload_(opts) {
+  const info = detectActivePhotoGrowthScreen_(opts);
+  if (!info || !info.polyId || typeof loadedPolygons === 'undefined' || !loadedPolygons[info.polyId]) {
+    return null;
+  }
+  const p = loadedPolygons[info.polyId];
+  const contentEl = document.getElementById('rightPanelContent');
+  const payload = {
+    version: 1,
+    kind: info.kind,
+    userId: String(localStorage.getItem('passionMapUserId') || ''),
+    polyId: String(info.polyId),
+    polyName: String(p.name || ''),
+    isMarker: !!p.isMarker,
+    savedAt: Date.now(),
+    scrollTop: contentEl ? (Number(contentEl.scrollTop) || 0) : 0,
+    dirty: false
+  };
+
+  if (info.kind === 'field_photo_form') {
+    const rawPending = Array.isArray(window.fieldPhotoPendingFiles)
+      ? window.fieldPhotoPendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_)
+      : [];
+    const pendingMeta = [];
+    rawPending.forEach((item, idx) => {
+      if (!item) return;
+      const f = item.file || (item instanceof Blob ? item : null);
+      if (!f) return;
+      const id = ensureDraftPhotoTag_(item, false);
+      pendingMeta.push({
+        id,
+        filename: String(item.filename || f.name || `photo_${idx}.jpg`),
+        type: String(f.type || 'image/jpeg'),
+        lastModified: Number(f.lastModified) || Date.now(),
+        fp: item.originalFingerprint || item.fingerprint || null
+      });
+    });
+    const titleEl = document.getElementById('field_photo_title_input');
+    const memoEl = document.getElementById('field_photo_memo_input');
+    const dateEl = document.getElementById('field_photo_date_input');
+    const timeEl = document.getElementById('field_photo_time_input');
+    const customTagEl = document.getElementById('field_photo_custom_tag_input');
+    const sowDateEl = document.getElementById('field_photo_sowing_manual_date');
+    const sowNoteEl = document.getElementById('field_photo_sowing_manual_note');
+    payload.editRecordId = window.fieldPhotoEditingRecordId ? String(window.fieldPhotoEditingRecordId) : null;
+    payload.fieldPhoto = {
+      title: titleEl ? String(titleEl.value || '') : '',
+      memo: memoEl ? String(memoEl.value || '') : '',
+      date: dateEl ? String(dateEl.value || '') : '',
+      time: timeEl ? String(timeEl.value || '') : '',
+      customTagInput: customTagEl ? String(customTagEl.value || '') : '',
+      selectedTags: Array.isArray(window.fieldPhotoSelectedTags) ? window.fieldPhotoSelectedTags.slice() : [],
+      selectedSowing: normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing),
+      manualSowingDate: sowDateEl ? String(sowDateEl.value || '') : '',
+      manualSowingNote: sowNoteEl ? String(sowNoteEl.value || '') : '',
+      keptUrls: Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.slice() : [],
+      pendingMeta: pendingMeta
+    };
+    payload.dirty = (typeof isFieldPhotoFormDirty_ === 'function' && isFieldPhotoFormDirty_()) || pendingMeta.length > 0;
+  } else if (info.kind === 'growth_form') {
+    const rawPending = (typeof pendingFiles !== 'undefined' && Array.isArray(pendingFiles))
+      ? pendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_)
+      : [];
+    const pendingMeta = [];
+    rawPending.forEach((f, idx) => {
+      if (!f) return;
+      const id = ensureDraftPhotoTag_(f, false);
+      pendingMeta.push({
+        id,
+        filename: String(f.name || `photo_${idx}.jpg`),
+        type: String(f.type || 'image/jpeg'),
+        lastModified: Number(f.lastModified) || Date.now(),
+        fp: f._originalFingerprint || f._photoFingerprint || null
+      });
+    });
+    const snap = captureGrowthFormSnapshot_();
+    payload.editRecordId = (typeof currentEditRecordId !== 'undefined' && currentEditRecordId)
+      ? String(currentEditRecordId)
+      : null;
+    payload.growth = {
+      selectedPolyIds: (typeof selectedPolyIds !== 'undefined' && Array.isArray(selectedPolyIds))
+        ? selectedPolyIds.map(String)
+        : [String(info.polyId)],
+      existingUrlsInEdit: snap.existingUrlsInEdit,
+      fields: snap.fields,
+      pendingMeta: pendingMeta
+    };
+    payload.dirty = isGrowthFormDirty_() || pendingMeta.length > 0;
+  } else if (info.kind === 'field_photo_list') {
+    payload.listFilterTag = String(window.fieldPhotoActiveFilterTag || 'ALL');
+    payload.dirty = false;
+  } else if (info.kind === 'growth_list') {
+    payload.dirty = false;
+  }
+
+  return payload;
+}
+
+function flushPhotoGrowthDraftSync_(opts) {
+  if (window._restoringPhotoGrowthDraft) return null;
+  const payload = buildPhotoGrowthDraftPayload_(opts);
+  if (!payload) return null;
+  try {
+    localStorage.setItem(PHOTO_GROWTH_DRAFT_LS_KEY_, JSON.stringify(payload));
+  } catch (e) {
+    console.warn('flushPhotoGrowthDraftSync_ failed:', e);
+  }
+  return payload;
+}
+
+function savePhotoGrowthDraftNow_(opts) {
+  opts = opts || {};
+  if (window._restoringPhotoGrowthDraft) return;
+  const payload = flushPhotoGrowthDraftSync_(opts);
+  if (!payload) return;
+  if (opts.clearBlobs) {
+    clearPhotoGrowthDraftBlobs_();
+  } else if (opts.syncBlobs) {
+    syncPhotoGrowthDraftBlobs_(payload.kind);
+  }
+}
+
+function schedulePhotoGrowthDraftSave_(opts) {
+  if (window._restoringPhotoGrowthDraft) return;
+  if (opts && opts.syncBlobs) _photoGrowthDraftPendingSyncBlobs = true;
+  if (_photoGrowthDraftSaveTimer) clearTimeout(_photoGrowthDraftSaveTimer);
+  _photoGrowthDraftSaveTimer = setTimeout(() => {
+    _photoGrowthDraftSaveTimer = null;
+    const syncBlobs = _photoGrowthDraftPendingSyncBlobs;
+    _photoGrowthDraftPendingSyncBlobs = false;
+    savePhotoGrowthDraftNow_({ syncBlobs });
+  }, 200);
+}
+
+function clearPhotoGrowthDraft_(opts) {
+  if (_photoGrowthDraftSaveTimer) {
+    clearTimeout(_photoGrowthDraftSaveTimer);
+    _photoGrowthDraftSaveTimer = null;
+  }
+  if (_photoGrowthDraftScrollTimer) {
+    clearTimeout(_photoGrowthDraftScrollTimer);
+    _photoGrowthDraftScrollTimer = null;
+  }
+  _photoGrowthDraftPendingSyncBlobs = false;
+  try {
+    localStorage.removeItem(PHOTO_GROWTH_DRAFT_LS_KEY_);
+  } catch (e) { }
+  if (!(opts && opts.keepBlobs)) {
+    clearPhotoGrowthDraftBlobs_();
+  }
+}
+
+function bindPhotoGrowthDraftListeners_() {
+  if (!window._photoGrowthDraftLifecycleBound) {
+    window._photoGrowthDraftLifecycleBound = true;
+    const flushOnAppHide_ = () => {
+      if (_photoGrowthDraftSaveTimer) {
+        clearTimeout(_photoGrowthDraftSaveTimer);
+        _photoGrowthDraftSaveTimer = null;
+      }
+      if (_photoGrowthDraftScrollTimer) {
+        clearTimeout(_photoGrowthDraftScrollTimer);
+        _photoGrowthDraftScrollTimer = null;
+      }
+      const payload = flushPhotoGrowthDraftSync_();
+      if (!payload) return;
+      if (payload.kind === 'field_photo_form' || payload.kind === 'growth_form') {
+        let hasUnsyncedBlob = !!_photoGrowthDraftPendingSyncBlobs;
+        if (!hasUnsyncedBlob) {
+          if (payload.kind === 'field_photo_form' && Array.isArray(window.fieldPhotoPendingFiles)) {
+            hasUnsyncedBlob = window.fieldPhotoPendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_).some((it) => {
+              return it && it._draftPhotoPersistedVersion !== it._draftPhotoVersion;
+            });
+          } else if (payload.kind === 'growth_form' && typeof pendingFiles !== 'undefined' && Array.isArray(pendingFiles)) {
+            hasUnsyncedBlob = pendingFiles.slice(0, PHOTO_GROWTH_DRAFT_MAX_PHOTOS_).some((f) => {
+              return f && f._draftPhotoPersistedVersion !== f._draftPhotoVersion;
+            });
+          }
+        }
+        if (hasUnsyncedBlob) {
+          _photoGrowthDraftPendingSyncBlobs = false;
+          syncPhotoGrowthDraftBlobs_(payload.kind);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnAppHide_();
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      flushOnAppHide_();
+    });
+    window.addEventListener('freeze', () => {
+      flushOnAppHide_();
+    });
+    window.addEventListener('beforeunload', () => {
+      flushOnAppHide_();
+    });
+  }
+  const contentEl = document.getElementById('rightPanelContent');
+  if (contentEl && !contentEl._photoGrowthDraftBound) {
+    contentEl._photoGrowthDraftBound = true;
+    contentEl.addEventListener('input', () => {
+      if (detectActivePhotoGrowthScreen_()) schedulePhotoGrowthDraftSave_();
+    });
+    contentEl.addEventListener('change', () => {
+      if (detectActivePhotoGrowthScreen_()) schedulePhotoGrowthDraftSave_();
+    });
+    contentEl.addEventListener('click', (ev) => {
+      const target = ev && ev.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (!target.closest('[data-pg-screen="field_photo_form"], [data-pg-screen="growth_form"]')) return;
+      if (target.closest('button, label, input')) {
+        setTimeout(() => {
+          if (detectActivePhotoGrowthScreen_()) schedulePhotoGrowthDraftSave_();
+        }, 30);
+      }
+    });
+    contentEl.addEventListener('scroll', () => {
+      if (!detectActivePhotoGrowthScreen_()) return;
+      if (_photoGrowthDraftScrollTimer) clearTimeout(_photoGrowthDraftScrollTimer);
+      _photoGrowthDraftScrollTimer = setTimeout(() => {
+        _photoGrowthDraftScrollTimer = null;
+        schedulePhotoGrowthDraftSave_();
+      }, 350);
+    }, { passive: true });
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bindPhotoGrowthDraftListeners_);
+} else {
+  bindPhotoGrowthDraftListeners_();
+}
+
+function isPhotoGrowthDraftExpired_(draft) {
+  if (!draft || !draft.savedAt) return true;
+  const age = Date.now() - Number(draft.savedAt);
+  if (isNaN(age) || age < 0) return false;
+  if (draft.kind === 'field_photo_list' || draft.kind === 'growth_list') {
+    return age > PHOTO_GROWTH_DRAFT_TTL_LIST_MS_;
+  }
+  const ttl = draft.dirty ? PHOTO_GROWTH_DRAFT_TTL_DIRTY_MS_ : PHOTO_GROWTH_DRAFT_TTL_CLEAN_FORM_MS_;
+  return age > ttl;
+}
+
+window.tryRestorePhotoGrowthDraft_ = async (opts) => {
+  opts = opts || {};
+  bindPhotoGrowthDraftListeners_();
+  if (window._photoGrowthDraftRestoredOnce) return false;
+
+  try {
+    const params = new URLSearchParams((window.location && window.location.search) || '');
+    if (params.has('op') || params.has('pm_share') || params.has('lat') || params.has('lng') || params.has('field') || params.has('share') || params.has('shared_photo_batch')) {
+      window._photoGrowthDraftRestoredOnce = true;
+      return false;
+    }
+  } catch (e) { }
+
+  const existingPanel = document.getElementById('rightPanel');
+  if (existingPanel && existingPanel.classList.contains('open')) {
+    window._photoGrowthDraftRestoredOnce = true;
+    return false;
+  }
+
+  let draft = null;
+  try {
+    const raw = localStorage.getItem(PHOTO_GROWTH_DRAFT_LS_KEY_);
+    if (!raw) {
+      window._photoGrowthDraftRestoredOnce = true;
+      return false;
+    }
+    draft = JSON.parse(raw);
+  } catch (e) {
+    clearPhotoGrowthDraft_();
+    window._photoGrowthDraftRestoredOnce = true;
+    return false;
+  }
+
+  if (!draft || draft.version !== 1 || !draft.kind || !draft.polyId) {
+    clearPhotoGrowthDraft_();
+    window._photoGrowthDraftRestoredOnce = true;
+    return false;
+  }
+
+  const currentUserId = String(localStorage.getItem('passionMapUserId') || '');
+  if (draft.userId && currentUserId && draft.userId !== currentUserId) {
+    window._photoGrowthDraftRestoredOnce = true;
+    return false;
+  }
+
+  if (isPhotoGrowthDraftExpired_(draft)) {
+    clearPhotoGrowthDraft_();
+    window._photoGrowthDraftRestoredOnce = true;
+    return false;
+  }
+
+  const polyId = String(draft.polyId);
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[polyId] : null;
+  if (!p) {
+    if (opts.fromNetwork) {
+      clearPhotoGrowthDraft_();
+      window._photoGrowthDraftRestoredOnce = true;
+    }
+    return false;
+  }
+
+  if (draft.editRecordId && !opts.fromNetwork && (draft.kind === 'field_photo_form' || draft.kind === 'growth_form')) {
+    const photos = Array.isArray(p.photos) ? p.photos : [];
+    const editIdStr = String(draft.editRecordId);
+    const hasEditTarget = draft.kind === 'field_photo_form'
+      ? photos.some(r => r && String(r.id) === editIdStr)
+      : photos.some(r => r && (String(r.id) === editIdStr || String(r.url) === editIdStr));
+    if (!hasEditTarget) {
+      return false;
+    }
+  }
+
+  window._photoGrowthDraftRestoredOnce = true;
+  window._restoringPhotoGrowthDraft = true;
+  window._skipFieldPhotoLeaveConfirm = true;
+  let restoredKind = '';
+  let missingCount = 0;
+
+  try {
+    const rp = document.getElementById('rightPanel');
+    const openRightPanel = () => {
+      if (rp) {
+        rp.style.display = 'flex';
+        rp.classList.add('open');
+      }
+    };
+    const restoreScroll = () => {
+      const st = Number(draft.scrollTop) || 0;
+      if (st > 0) {
+        requestAnimationFrame(() => {
+          const ce = document.getElementById('rightPanelContent');
+          if (ce) ce.scrollTop = st;
+        });
+      }
+    };
+
+    if (draft.kind === 'field_photo_form') {
+      restoredKind = 'field_photo_form';
+      const fp = draft.fieldPhoto || {};
+      const validEditId = (draft.editRecordId && Array.isArray(p.photos) && p.photos.some(r => r && String(r.id) === String(draft.editRecordId)))
+        ? String(draft.editRecordId)
+        : null;
+
+      if (typeof window.renderFieldPhotoAddForm === 'function') {
+        window.renderFieldPhotoAddForm(polyId, validEditId);
+      }
+      openRightPanel();
+
+      const setVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el && v != null) el.value = String(v);
+      };
+      setVal('field_photo_title_input', fp.title);
+      setVal('field_photo_memo_input', fp.memo);
+      setVal('field_photo_date_input', fp.date);
+      setVal('field_photo_time_input', fp.time);
+      setVal('field_photo_custom_tag_input', fp.customTagInput);
+      setVal('field_photo_sowing_manual_date', fp.manualSowingDate);
+      setVal('field_photo_sowing_manual_note', fp.manualSowingNote);
+
+      if (Array.isArray(fp.selectedTags)) {
+        window.fieldPhotoSelectedTags = fp.selectedTags.slice();
+      }
+      if ('selectedSowing' in fp) {
+        window.fieldPhotoSelectedSowing = normalizeFieldPhotoSowingLink_(fp.selectedSowing);
+      }
+      if (Array.isArray(fp.keptUrls)) {
+        window.fieldPhotoKeptUrls = fp.keptUrls.slice();
+      }
+      if (typeof window.renderFieldPhotoTagSelector === 'function') {
+        window.renderFieldPhotoTagSelector();
+      }
+      if (typeof window.renderFieldPhotoSowingSelector === 'function') {
+        window.renderFieldPhotoSowingSelector(polyId);
+      }
+
+      const pendingMeta = Array.isArray(fp.pendingMeta) ? fp.pendingMeta : [];
+      if (pendingMeta.length) {
+        const blobMap = await getPhotoGrowthDraftBlobs_(pendingMeta.map(m => m && m.id));
+        clearFieldPhotoPendingFiles_();
+        pendingMeta.forEach((meta, idx) => {
+          if (!meta || !meta.id) return;
+          const file = blobMap.get(String(meta.id));
+          if (!file) {
+            missingCount += 1;
+            return;
+          }
+          const previewUrl = URL.createObjectURL(file);
+          const resizePromise = fastResizeFieldPhoto_(file).catch(() => {
+            return typeof resizeImg === 'function' ? resizeImg(file) : '';
+          });
+          const itemObj = {
+            file: file,
+            originalFile: file,
+            filename: meta.filename || file.name || `photo_${idx}.jpg`,
+            previewUrl: previewUrl,
+            resizePromise: resizePromise,
+            fingerprint: meta.fp || null,
+            originalFingerprint: meta.fp || null,
+            _draftPhotoId: String(meta.id),
+            _draftPhotoVersion: 1,
+            _draftPhotoPersistedVersion: 1
+          };
+          window.fieldPhotoPendingFiles.push(itemObj);
+          if (!itemObj.originalFingerprint && typeof computeFieldPhotoFingerprint_ === 'function') {
+            computeFieldPhotoFingerprint_(file).then(fp => {
+              if (fp) { itemObj.fingerprint = fp; itemObj.originalFingerprint = fp; }
+            }).catch(() => { });
+          }
+        });
+      }
+      if (typeof window.renderFieldPhotoPreviews === 'function') {
+        window.renderFieldPhotoPreviews();
+      }
+      restoreScroll();
+
+      if (typeof window.showRecordSyncToast === 'function') {
+        window.showRecordSyncToast(
+          missingCount > 0
+            ? '🔄 前回の写真追加画面を復元しました（一部の写真は再選択してください）'
+            : '🔄 前回の写真追加画面を復元しました',
+          missingCount > 0 ? 'info' : 'ok'
+        );
+      }
+    } else if (draft.kind === 'growth_form') {
+      restoredKind = 'growth_form';
+      const gr = draft.growth || {};
+      const validEditId = (draft.editRecordId && Array.isArray(p.photos) && p.photos.some(r => r && (String(r.id) === String(draft.editRecordId) || String(r.url) === String(draft.editRecordId))))
+        ? String(draft.editRecordId)
+        : null;
+
+      activePolyId = polyId;
+      currentRecordType = 'growth';
+      currentFilterType = 'growth';
+      currentEditRecordId = validEditId;
+
+      if (typeof window.renderRecordForm === 'function') {
+        window.renderRecordForm();
+      }
+      openRightPanel();
+
+      if (Array.isArray(gr.selectedPolyIds) && gr.selectedPolyIds.length) {
+        const validPolys = gr.selectedPolyIds.map(String).filter(id => id && loadedPolygons[id]);
+        selectedPolyIds = validPolys.length ? validPolys : [String(polyId)];
+      } else {
+        selectedPolyIds = [String(polyId)];
+      }
+      if (typeof window.updateSelectedPolysDisplay === 'function') {
+        try { window.updateSelectedPolysDisplay(); } catch (e) { }
+      }
+
+      if (Array.isArray(gr.existingUrlsInEdit) && Array.isArray(existingUrlsInEdit)) {
+        gr.existingUrlsInEdit.forEach((u, idx) => {
+          if (u === null && idx < existingUrlsInEdit.length) {
+            existingUrlsInEdit[idx] = null;
+            const card = document.getElementById(`edit-photo-${idx}`);
+            if (card) card.style.display = 'none';
+          }
+        });
+      }
+
+      const fields = gr.fields || {};
+      const cropEl = document.getElementById('rec_crop');
+      if (cropEl && fields.rec_crop != null) {
+        const cropVal = String(fields.rec_crop);
+        if (cropVal && !Array.from(cropEl.options).some(opt => opt.value === cropVal)) {
+          const opt = document.createElement('option');
+          opt.value = cropVal;
+          opt.textContent = cropVal;
+          cropEl.appendChild(opt);
+        }
+        cropEl.value = cropVal;
+        if (typeof window.handleCropSelection === 'function') {
+          try { window.handleCropSelection(); } catch (e) { }
+        }
+      }
+
+      const startEl = document.getElementById('rec_start_time');
+      if (startEl && fields.rec_start_time != null) {
+        startEl.value = String(fields.rec_start_time);
+        if (fields.rec_start_autofill) startEl.setAttribute('data-autofill', String(fields.rec_start_autofill));
+        else startEl.removeAttribute('data-autofill');
+        if (fields.rec_start_source) startEl.setAttribute('data-start-source', String(fields.rec_start_source));
+        else startEl.removeAttribute('data-start-source');
+        if (typeof window.updateStartTimeHintUI === 'function') {
+          try { window.updateStartTimeHintUI(); } catch (e) { }
+        }
+      }
+
+      const endEl = document.getElementById('rec_end_time');
+      if (endEl && fields.rec_end_time != null) {
+        endEl.value = String(fields.rec_end_time);
+      }
+
+      ['sync_clockin', 'rec_mowing', 'rec_weeding', 'rec_drainage', 'rec_bug', 'rec_disease', 'rec_flower'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && typeof fields[id] === 'boolean') el.checked = fields[id];
+      });
+
+      ['rec_harvest', 'rec_survival', 'rec_leaf', 'rec_harvest_size', 'rec_harvest_amount', 'rec_ph', 'rec_field_status', 'rec_notes'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el || fields[id] == null) return;
+        const val = String(fields[id]);
+        if (id === 'rec_field_status' && val && el.tagName === 'SELECT' && !Array.from(el.options).some(opt => opt.value === val)) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = val;
+          el.appendChild(opt);
+        }
+        el.value = val;
+      });
+
+      const pendingMeta = Array.isArray(gr.pendingMeta) ? gr.pendingMeta : [];
+      if (pendingMeta.length) {
+        const blobMap = await getPhotoGrowthDraftBlobs_(pendingMeta.map(m => m && m.id));
+        const restoredFiles = [];
+        pendingMeta.forEach((meta) => {
+          if (!meta || !meta.id) return;
+          const file = blobMap.get(String(meta.id));
+          if (!file) {
+            missingCount += 1;
+            return;
+          }
+          file._draftPhotoId = String(meta.id);
+          file._draftPhotoVersion = 1;
+          file._draftPhotoPersistedVersion = 1;
+          if (meta.fp) {
+            file._photoFingerprint = meta.fp;
+            file._originalFingerprint = meta.fp;
+          } else if (typeof computeFieldPhotoFingerprint_ === 'function') {
+            computeFieldPhotoFingerprint_(file).then(fp => {
+              if (fp) { file._photoFingerprint = fp; file._originalFingerprint = fp; }
+            }).catch(() => { });
+          }
+          restoredFiles.push(file);
+        });
+        pendingFiles = restoredFiles;
+      } else {
+        pendingFiles = [];
+      }
+      if (typeof window.renderPendingPhotos === 'function') {
+        window.renderPendingPhotos();
+      }
+      restoreScroll();
+
+      if (typeof window.showRecordSyncToast === 'function') {
+        const label = p.isMarker ? '現地写真' : '生育記録';
+        window.showRecordSyncToast(
+          missingCount > 0
+            ? `🔄 前回の${label}画面を復元しました（一部の写真は再選択してください）`
+            : `🔄 前回の${label}画面を復元しました`,
+          missingCount > 0 ? 'info' : 'ok'
+        );
+      }
+    } else if (draft.kind === 'field_photo_list') {
+      restoredKind = 'field_photo_list';
+      activePolyId = polyId;
+      clearFieldPhotoPendingFiles_();
+      window.fieldPhotoActiveFilterTag = draft.listFilterTag || 'ALL';
+      window.fieldPhotoSelectMode = false;
+      window.fieldPhotoSelectedItems = [];
+      window.fieldPhotoAnalysisState = null;
+      if (typeof window.renderFieldPhotosTable === 'function') {
+        window.renderFieldPhotosTable(polyId);
+      }
+      openRightPanel();
+      if (typeof window.refreshPolygonPhotos === 'function') {
+        window.refreshPolygonPhotos(polyId);
+      }
+      restoreScroll();
+      if (typeof window.showRecordSyncToast === 'function') {
+        window.showRecordSyncToast('🔄 前回の写真一覧画面を復元しました', 'info');
+      }
+    } else if (draft.kind === 'growth_list') {
+      restoredKind = 'growth_list';
+      activePolyId = polyId;
+      currentFilterType = 'growth';
+      if (typeof window.renderHistoryList === 'function') {
+        window.renderHistoryList();
+      }
+      openRightPanel();
+      restoreScroll();
+      if (typeof window.showRecordSyncToast === 'function') {
+        const label = p.isMarker ? '現地写真一覧' : '生育記録一覧';
+        window.showRecordSyncToast(`🔄 前回の${label}画面を復元しました`, 'info');
+      }
+    } else {
+      clearPhotoGrowthDraft_();
+      return false;
+    }
+
+    return true;
+  } catch (e) {
+    console.warn('tryRestorePhotoGrowthDraft_ failed:', e);
+    return false;
+  } finally {
+    window._restoringPhotoGrowthDraft = false;
+    window._skipFieldPhotoLeaveConfirm = false;
+    if (restoredKind === 'field_photo_form' || restoredKind === 'growth_form') {
+      flushPhotoGrowthDraftSync_();
+    }
+  }
+};
+
+window.savePhotoGrowthDraftNow_ = savePhotoGrowthDraftNow_;
+window.clearPhotoGrowthDraft_ = clearPhotoGrowthDraft_;
+window.schedulePhotoGrowthDraftSave_ = schedulePhotoGrowthDraftSave_;
+window.captureGrowthFormBaseline_ = captureGrowthFormBaseline_;
+window.detectActivePhotoGrowthScreen_ = detectActivePhotoGrowthScreen_;
+window.ensureDraftPhotoTag_ = ensureDraftPhotoTag_;
 
 // ══════════════════════════════════════════════════════════════
 // 🎨 写真画像の編集モーダル（ペン・丸枠・矢印・直線・文字・回転・切り抜き）
@@ -8967,30 +11476,83 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
           if (item.previewUrl) {
             try { URL.revokeObjectURL(item.previewUrl); } catch (e) { }
           }
+          if (!item.originalFingerprint && item.fingerprint) {
+            item.originalFingerprint = item.fingerprint;
+          }
           item.file = editedFile;
           item.previewUrl = newPreviewUrl;
           item.resizePromise = newResizePromise;
+          if (typeof computeFieldPhotoFingerprint_ === 'function') {
+            computeFieldPhotoFingerprint_(editedFile).then(fp => {
+              if (fp) {
+                item.fingerprint = fp;
+                if (!item.originalFingerprint) item.originalFingerprint = fp;
+              }
+            }).catch(() => { });
+          }
+          if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(item, true);
         }
         renderFieldPhotoPreviews();
+        if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
       } else if (sourceType === 'kept') {
+        let keptOrigFp = null;
+        const removedKeptUrl = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls[idx] : '';
+        if (removedKeptUrl && window.fieldPhotoEditingRecordId && activePolyId && loadedPolygons[activePolyId] && Array.isArray(loadedPolygons[activePolyId].photos)) {
+          const rec = loadedPolygons[activePolyId].photos.find(r => r && String(r.id) === String(window.fieldPhotoEditingRecordId));
+          const oldFps = (rec && rec.data && Array.isArray(rec.data.photoFingerprints)) ? rec.data.photoFingerprints : [];
+          keptOrigFp = oldFps.find(fp => fp && fp.url === removedKeptUrl) || null;
+        }
         if (Array.isArray(window.fieldPhotoKeptUrls)) {
           window.fieldPhotoKeptUrls.splice(idx, 1);
         }
         if (!Array.isArray(window.fieldPhotoPendingFiles)) window.fieldPhotoPendingFiles = [];
-        window.fieldPhotoPendingFiles.push({
+        const newItem = {
           file: editedFile,
           originalFile: editedFile,
           filename: editedFile.name,
           previewUrl: newPreviewUrl,
-          resizePromise: newResizePromise
-        });
+          resizePromise: newResizePromise,
+          fingerprint: keptOrigFp ? Object.assign({}, keptOrigFp, { url: '' }) : null,
+          originalFingerprint: keptOrigFp ? Object.assign({}, keptOrigFp, { url: '' }) : null
+        };
+        if (typeof computeFieldPhotoFingerprint_ === 'function') {
+          computeFieldPhotoFingerprint_(editedFile).then(fp => {
+            if (fp) {
+              newItem.fingerprint = fp;
+              if (!newItem.originalFingerprint) newItem.originalFingerprint = fp;
+            }
+          }).catch(() => { });
+        }
+        if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(newItem, true);
+        window.fieldPhotoPendingFiles.push(newItem);
         renderFieldPhotoPreviews();
+        if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
       } else if (sourceType === 'legacyPending') {
         if (pendingFiles && pendingFiles[idx]) {
-          const origF = pendingFiles[idx]._originalFile || pendingFiles[idx];
+          const prevF = pendingFiles[idx];
+          const origF = prevF._originalFile || prevF;
           editedFile._originalFile = origF;
+          editedFile._originalFingerprint = prevF._originalFingerprint || prevF._photoFingerprint || null;
+          if (typeof computeFieldPhotoFingerprint_ === 'function') {
+            computeFieldPhotoFingerprint_(editedFile).then(fp => {
+              if (fp) {
+                editedFile._photoFingerprint = fp;
+                if (!editedFile._originalFingerprint) editedFile._originalFingerprint = fp;
+              }
+            }).catch(() => { });
+          }
+          if (prevF._draftPhotoId) {
+            editedFile._draftPhotoId = prevF._draftPhotoId;
+            editedFile._draftPhotoVersion = (Number(prevF._draftPhotoVersion) || 1) + 1;
+          } else if (typeof ensureDraftPhotoTag_ === 'function') {
+            ensureDraftPhotoTag_(editedFile, true);
+          }
           pendingFiles[idx] = editedFile;
           if (typeof renderPendingPhotos === 'function') renderPendingPhotos();
+          if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+            && typeof savePhotoGrowthDraftNow_ === 'function') {
+            savePhotoGrowthDraftNow_({ syncBlobs: true });
+          }
         }
       }
 
@@ -9043,6 +11605,19 @@ window.submitFieldPhotoRecord = async (id, opts) => {
     tags.push(unaddedTag);
     saveFieldPhotoCustomTag_(unaddedTag);
   }
+  let sowingLink = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
+  if (!sowingLink) {
+    const manualSowDate = rpCalParseYmd_(document.getElementById('field_photo_sowing_manual_date')?.value || '');
+    if (manualSowDate) {
+      const manualSowNote = document.getElementById('field_photo_sowing_manual_note')?.value.trim() || '';
+      sowingLink = normalizeFieldPhotoSowingLink_({
+        sowingDate: manualSowDate,
+        cropName: manualSowNote,
+        source: 'manual'
+      });
+      if (sowingLink) saveFieldPhotoManualSowing_(sowingLink, polyId);
+    }
+  }
 
   let preResizedList = null;
   if (launchAi) {
@@ -9077,13 +11652,34 @@ window.submitFieldPhotoRecord = async (id, opts) => {
     ? Object.assign({}, existingItem.data)
     : { isPhotoOnly: true };
 
+  const keptUrlSet = new Set(keptUrls.map(String));
+  const existingFps = (baseData && Array.isArray(baseData.photoFingerprints))
+    ? baseData.photoFingerprints.filter(fp => fp && (!fp.url || keptUrlSet.has(String(fp.url)))).map(cloneCleanPhotoFp_).filter(Boolean)
+    : [];
+  const newFps = await Promise.all(pendingItems.map(async (it) => {
+    const rawFp = it && (it.originalFingerprint || it.fingerprint);
+    if (rawFp) return cloneCleanPhotoFp_(rawFp);
+    const fObj = it && (it.originalFile || it.file || it);
+    if (fObj && typeof computeFieldPhotoFingerprint_ === 'function') {
+      return cloneCleanPhotoFp_(await computeFieldPhotoFingerprint_(fObj).catch(() => null));
+    }
+    return null;
+  }));
+  const cleanNewFps = newFps.filter(Boolean);
+
   const recordData = Object.assign(baseData, {
     photoTitle: photoTitle,
     notes: memo,
     photoDate: dateVal,
     photoTime: timeVal,
-    photoTags: tags
+    photoTags: tags,
+    sowingLink: sowingLink || null,
+    photoFingerprints: existingFps.concat(cleanNewFps)
   });
+
+  if (cleanNewFps.length && typeof window.recordSentPhotoFingerprints_ === 'function') {
+    window.recordSentPhotoFingerprints_([polyId], cleanNewFps, []);
+  }
 
   // 楽観的UI更新：押した瞬間に一覧（またはAI分析画面）へ切り替えてユーザーを待たせない
   pendingItems.forEach(it => { it.keepPreviewUrl = true; });
@@ -9122,6 +11718,7 @@ window.submitFieldPhotoRecord = async (id, opts) => {
         photoCount: (keptUrls.length + pendingItems.length) || 1,
         photoTitle: photoTitle,
         photoTags: tags,
+        sowingLink: sowingLink || null,
         preview: memo,
         thumbUrl: keptUrls[0] || '',
         workDate: dateVal,
@@ -9136,7 +11733,10 @@ window.submitFieldPhotoRecord = async (id, opts) => {
   window.fieldPhotoKeptUrls = [];
   window.fieldPhotoEditingRecordId = null;
   window.fieldPhotoSelectedTags = [];
+  window.fieldPhotoSelectedSowing = null;
   window.fieldPhotoActiveFilterTag = 'ALL';
+  window.fieldPhotoActiveFilterSowing = 'ALL';
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
 
   if (!launchAi) {
     renderFieldPhotosTable(polyId);
@@ -9193,6 +11793,9 @@ window.submitFieldPhotoRecord = async (id, opts) => {
         savedItem = editingId
           ? updatedItems.find(x => x && String(x.id) === String(editingId))
           : updatedItems[updatedItems.length - 1];
+        if (savedItem && savedItem.data && Array.isArray(savedItem.data.photoFingerprints) && typeof window.recordSentPhotoFingerprints_ === 'function') {
+          window.recordSentPhotoFingerprints_([polyId], savedItem.data.photoFingerprints, []);
+        }
         if (typeof window.updateActivityNoticeExtraRecordId_ === 'function') {
           try {
             const realId = (savedItem && savedItem.id) ? String(savedItem.id) : '';
@@ -9278,6 +11881,7 @@ window.submitFieldPhotoRecord = async (id, opts) => {
       author: currentUser || '',
       title: photoTitle,
       tags: tags.slice(),
+      sowingLink: sowingLink || null,
       memo: memo
     }));
     window.fieldPhotoSelectMode = false;
@@ -9320,6 +11924,9 @@ window.deleteFieldPhotoRecord = async (recordId, polyId) => {
       loadedPolygons[pid].photos = updatedPhotos;
     } else if (loadedPolygons[pid] && loadedPolygons[pid].photos) {
       loadedPolygons[pid].photos = loadedPolygons[pid].photos.filter(x => x.id !== recordId);
+    }
+    if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+      window.invalidateFieldPhotoFingerprints_([pid]);
     }
 
     if (typeof window.updateInitDataCacheWithLocalRecords_ === 'function') {
@@ -9517,14 +12124,23 @@ window.renderHistoryList = () => {
     });
   }
 
-  document.getElementById('rightPanelContent').innerHTML = h;
+  const isGrowthHistory = (currentRecordType === 'growth');
+  document.getElementById('rightPanelContent').innerHTML = isGrowthHistory
+    ? `<div data-pg-screen="growth_list" data-pg-poly-id="${escapeHtmlFieldPhoto_(activePolyId)}">${h}</div>`
+    : h;
   const btnColor = currentRecordType === 'work' ? '#FF9800' : '#4CAF50';
   const btnLabel = currentRecordType === 'work' ? '🚜 作業記録を追加' : '📷 新しい記録を追加';
   document.getElementById('rightPanelFooter').innerHTML = `<button onclick="directOpenForm('${activePolyId}', '${currentRecordType}')" style="background:${btnColor};color:white;width:100%;padding:15px;border-radius:8px;border:none;font-weight:bold;cursor:pointer;font-size:16px;">${btnLabel}</button>`;
   document.getElementById('rightPanel').classList.add('open');
+  if (isGrowthHistory) {
+    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ clearBlobs: true });
+  } else {
+    if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
+  }
 };
 
 window.openAllHistory = () => {
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
   document.getElementById('rightPanelTitle').innerText = "📖 全履歴一覧";
   let allRecs = [];
   for (let pid in loadedPolygons) {
@@ -9734,6 +12350,9 @@ window.deleteRecord = async (recordId) => {
     } else {
       loadedPolygons[activePolyId].photos = loadedPolygons[activePolyId].photos.filter(p => p.id !== recordId);
     }
+    if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+      window.invalidateFieldPhotoFingerprints_([activePolyId]);
+    }
 
     customAlert("記録を削除しました。");
     renderHistoryList(); // 履歴リストを再描画して元に戻す
@@ -9743,7 +12362,16 @@ window.deleteRecord = async (recordId) => {
     renderHistoryList(); // エラー時もリストを再描画して復帰させる
   }
 };
-window.removeExistingPhoto = async (idx) => { if (await customConfirm("削除しますか？")) { existingUrlsInEdit[idx] = null; document.getElementById(`edit-photo-${idx}`).style.display = 'none'; } };
+window.removeExistingPhoto = async (idx) => {
+  if (await customConfirm("削除しますか？")) {
+    existingUrlsInEdit[idx] = null;
+    document.getElementById(`edit-photo-${idx}`).style.display = 'none';
+    if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+      && typeof savePhotoGrowthDraftNow_ === 'function') {
+      savePhotoGrowthDraftNow_();
+    }
+  }
+};
 // 部品追加は機械別マスタ関数（addNewMachinePart）を使用
 window.selectedWorkCrops = [];
 
@@ -10157,6 +12785,10 @@ window.addNewCrop = async () => {
       window.selectedWorkCrops.push(name);
     }
     if (document.getElementById('rec_crop')) { document.getElementById('rec_crop').value = name; if (typeof handleCropSelection === 'function') handleCropSelection(); }
+    if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+      && typeof schedulePhotoGrowthDraftSave_ === 'function') {
+      schedulePhotoGrowthDraftSave_();
+    }
     if (typeof window.renderCropChips === 'function') window.renderCropChips();
     if (typeof window.renderCropFilterButtons === 'function') {
       window.renderCropFilterButtons(document.getElementById('rec_work_crop_filter')?.value || '');
@@ -10167,11 +12799,159 @@ window.addNewCrop = async () => {
   } catch (e) { if (typeof customAlert === 'function') customAlert(e.message || '失敗'); }
 };
 
-window.addPhotoFromInput = (input) => {
+function getCurrentRecordPhotoTargetPolyIds_() {
+  const isReportForm = !!document.getElementById('rep_select');
+  let rawIds = [];
+  if (isReportForm) {
+    if (typeof activePolyId !== 'undefined' && activePolyId) rawIds = [String(activePolyId)];
+  } else if (typeof selectedPolyIds !== 'undefined' && Array.isArray(selectedPolyIds) && selectedPolyIds.length) {
+    rawIds = selectedPolyIds.map(String);
+  } else if (typeof activePolyId !== 'undefined' && activePolyId) {
+    rawIds = [String(activePolyId)];
+  }
+  return Array.from(new Set(rawIds.filter(id => id && id !== '__global__')));
+}
+
+function appendPendingRecordPhotoFile_(f, fp) {
+  if (!f) return;
+  if (fp) {
+    try {
+      f._photoFingerprint = fp;
+      f._originalFingerprint = fp;
+    } catch (e) { }
+  }
+  if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(f, true);
+  pendingFiles.push(f);
+}
+
+window.recheckPendingPhotosForSelectedFields_ = async () => {
+  if (!Array.isArray(pendingFiles) || pendingFiles.length === 0) {
+    const nb = document.getElementById('record_photo_dedup_notice');
+    if (nb) nb.innerHTML = '';
+    return;
+  }
+  const polyIds = getCurrentRecordPhotoTargetPolyIds_();
+  if (!polyIds.length || typeof window.filterDuplicateFieldPhotos_ !== 'function') return;
+  const formGen = window._recordPhotoFormGen || 0;
+  const filesSnapshot = pendingFiles.slice();
+  const isReportForm = !!document.getElementById('rep_select');
+  const result = await window.filterDuplicateFieldPhotos_({
+    files: filesSnapshot,
+    polyIds: polyIds,
+    currentPendingFps: [],
+    editingRecordId: isReportForm ? null : (typeof currentEditRecordId !== 'undefined' ? currentEditRecordId : null),
+    keptUrls: isReportForm ? [] : ((typeof existingUrlsInEdit !== 'undefined' && Array.isArray(existingUrlsInEdit)) ? existingUrlsInEdit.filter(Boolean) : [])
+  });
+  if ((window._recordPhotoFormGen || 0) !== formGen || !document.getElementById('new_photos_preview')) return;
+  if (pendingFiles.length !== filesSnapshot.length || filesSnapshot.some((f, idx) => pendingFiles[idx] !== f)) return;
+
+  if (result.skipped.length > 0) {
+    pendingFiles = [];
+    result.accepted.forEach(entry => appendPendingRecordPhotoFile_(entry.file, entry.fp));
+    renderPendingPhotos();
+    if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+      && typeof savePhotoGrowthDraftNow_ === 'function') {
+      savePhotoGrowthDraftNow_({ syncBlobs: true });
+    }
+    window.renderFieldPhotoDedupNotice_('record_photo_dedup_notice', result.skipped, (forceList) => {
+      (forceList || []).forEach(sk => {
+        if (sk && sk.file) appendPendingRecordPhotoFile_(sk.file, sk.fp || null);
+      });
+      renderPendingPhotos();
+      if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+        && typeof savePhotoGrowthDraftNow_ === 'function') {
+        savePhotoGrowthDraftNow_({ syncBlobs: true });
+      }
+    });
+    showFieldPhotoDedupToast_(0, result.skipped.length, '');
+  }
+};
+
+window.onRecordTargetPolysChangedForPhotoDedup_ = () => {
+  const polyIds = getCurrentRecordPhotoTargetPolyIds_();
+  const key = polyIds.slice().sort().join(',');
+  if (window._lastRecordDedupPolyKey === key) return;
+  window._lastRecordDedupPolyKey = key;
+  if (polyIds.length && typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    window.prefetchFieldPhotoFingerprints_(polyIds);
+  }
+  if (Array.isArray(pendingFiles) && pendingFiles.length > 0 && document.getElementById('new_photos_preview')) {
+    window.recheckPendingPhotosForSelectedFields_().catch(() => { });
+  }
+};
+
+window.addPhotoFromInput = async (input) => {
   if (!input.files || input.files.length === 0) return;
-  for (let f of input.files) pendingFiles.push(f);
+  const selectedFiles = Array.from(input.files);
+  const sourceMsg = input.getAttribute('data-pm-last-source-msg') || '';
+  try { input.removeAttribute('data-pm-last-source-msg'); } catch (e) { }
   input.value = "";
+
+  const formGen = window._recordPhotoFormGen || 0;
+  const polyIds = getCurrentRecordPhotoTargetPolyIds_();
+  const noticeEl = document.getElementById('record_photo_dedup_notice');
+
+  if (typeof window.filterDuplicateFieldPhotos_ !== 'function') {
+    selectedFiles.forEach(f => appendPendingRecordPhotoFile_(f, null));
+    renderPendingPhotos();
+    if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+      && typeof savePhotoGrowthDraftNow_ === 'function') {
+      savePhotoGrowthDraftNow_({ syncBlobs: true });
+    }
+    if (sourceMsg) showFieldPhotoDedupToast_(selectedFiles.length, 0, sourceMsg);
+    return;
+  }
+
+  if (noticeEl && polyIds.length) {
+    noticeEl.innerHTML = `<div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px;">🔍 同じ圃場に送信済みの写真がないか確認しています...</div>`;
+  }
+
+  const currentPendingFps = (Array.isArray(pendingFiles) ? pendingFiles : [])
+    .map(f => f && (f._originalFingerprint || f._photoFingerprint))
+    .filter(Boolean);
+  const isReportForm = !!document.getElementById('rep_select');
+
+  let result = { accepted: selectedFiles.map(f => ({ file: f, fp: null })), skipped: [] };
+  try {
+    result = await window.filterDuplicateFieldPhotos_({
+      files: selectedFiles,
+      polyIds: polyIds,
+      currentPendingFps: currentPendingFps,
+      editingRecordId: isReportForm ? null : (typeof currentEditRecordId !== 'undefined' ? currentEditRecordId : null),
+      keptUrls: isReportForm ? [] : ((typeof existingUrlsInEdit !== 'undefined' && Array.isArray(existingUrlsInEdit)) ? existingUrlsInEdit.filter(Boolean) : [])
+    });
+  } catch (e) {
+    if (noticeEl) noticeEl.innerHTML = '';
+  }
+
+  if ((window._recordPhotoFormGen || 0) !== formGen || !document.getElementById('new_photos_preview')) {
+    return;
+  }
+
+  result.accepted.forEach(entry => {
+    appendPendingRecordPhotoFile_(entry.file, entry.fp);
+  });
   renderPendingPhotos();
+  if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+    && typeof savePhotoGrowthDraftNow_ === 'function') {
+    savePhotoGrowthDraftNow_({ syncBlobs: true });
+  }
+
+  if (result.skipped.length > 0) {
+    window.renderFieldPhotoDedupNotice_('record_photo_dedup_notice', result.skipped, (forceList) => {
+      (forceList || []).forEach(sk => {
+        if (sk && sk.file) appendPendingRecordPhotoFile_(sk.file, sk.fp || null);
+      });
+      renderPendingPhotos();
+      if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+        && typeof savePhotoGrowthDraftNow_ === 'function') {
+        savePhotoGrowthDraftNow_({ syncBlobs: true });
+      }
+    });
+  } else if (noticeEl) {
+    noticeEl.innerHTML = '';
+  }
+  showFieldPhotoDedupToast_(result.accepted.length, result.skipped.length, sourceMsg);
 };
 
 window.renderPendingPhotos = () => {
@@ -10189,7 +12969,14 @@ window.renderPendingPhotos = () => {
   container.innerHTML = html;
 };
 
-window.removePendingPhoto = (idx) => { pendingFiles.splice(idx, 1); renderPendingPhotos(); };
+window.removePendingPhoto = (idx) => {
+  pendingFiles.splice(idx, 1);
+  renderPendingPhotos();
+  if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+    && typeof savePhotoGrowthDraftNow_ === 'function') {
+    savePhotoGrowthDraftNow_({ syncBlobs: true });
+  }
+};
 
 window.setMapSelectingMode_ = (isSelecting) => {
   isMapSelecting = !!isSelecting;
@@ -10266,6 +13053,11 @@ window.applyMapSelect = () => {
   document.getElementById('mapSelectUI').style.display = 'none';
   updateMapSelectVisuals();
   updateSelectedPolysDisplay();
+  if (typeof detectActivePhotoGrowthScreen_ === 'function'
+    && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+    && typeof schedulePhotoGrowthDraftSave_ === 'function') {
+    schedulePhotoGrowthDraftSave_();
+  }
   if (typeof window.refreshIrrigationValveUI === 'function') window.refreshIrrigationValveUI();
   if (typeof window.refreshLastWorkFieldButton === 'function') window.refreshLastWorkFieldButton();
   if (window.isDeliveryWorkRecordActive_ && window.getWorkRecordStep_() === 'place' && selectedPolyIds.length > 0) {
@@ -10788,6 +13580,7 @@ window.updateSelectedPolysDisplay = () => {
   if (typeof window.refreshFieldLinkedDetailWorks_ === 'function') window.refreshFieldLinkedDetailWorks_();
   if (typeof window.refreshWorkCostHintUI_ === 'function') window.refreshWorkCostHintUI_();
   if (typeof window.refreshFieldRegisteredWorksUI_ === 'function') window.refreshFieldRegisteredWorksUI_();
+  if (typeof window.onRecordTargetPolysChangedForPhotoDedup_ === 'function') window.onRecordTargetPolysChangedForPhotoDedup_();
 };
 
 /** 圃場名／稼働状況／圃場条件に「周辺地」が含まれるか */
@@ -13074,6 +15867,9 @@ window.handleWorkDateChange = () => {
     if (typeof window.syncWorkRecordNextDayVehicleDates_ === 'function') {
       window.syncWorkRecordNextDayVehicleDates_(selectedDate);
     }
+    if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+      window.scheduleWorkTimeActivityRefresh_();
+    }
     return;
   }
 
@@ -13101,6 +15897,9 @@ window.handleWorkDateChange = () => {
   }
   if (typeof window.syncWorkRecordNextDayVehicleDates_ === 'function') {
     window.syncWorkRecordNextDayVehicleDates_(selectedDate);
+  }
+  if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+    window.scheduleWorkTimeActivityRefresh_();
   }
 };
 
@@ -19368,6 +22167,9 @@ window.calcTotalTime = () => {
   }
   if (typeof window.syncWorkFormLunchStartFromEnd_ === 'function') {
     window.syncWorkFormLunchStartFromEnd_();
+  }
+  if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+    window.scheduleWorkTimeActivityRefresh_();
   }
 };
 
@@ -35143,6 +37945,9 @@ window.setWorkRecordStep_ = (step, opts) => {
     if (typeof window.refreshWorkFormLunchSection_ === 'function') {
       try { window.refreshWorkFormLunchSection_(); } catch (e) { }
     }
+    if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+      try { window.scheduleWorkTimeActivityRefresh_({ immediate: true }); } catch (e) { }
+    }
   }
   if (s === 'work') {
     if (typeof window.renderNextWorkPredictions === 'function') {
@@ -35150,6 +37955,9 @@ window.setWorkRecordStep_ = (step, opts) => {
     }
     if (typeof window.refreshWorkNameSectionVisibility === 'function') {
       window.refreshWorkNameSectionVisibility();
+    }
+    if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+      try { window.scheduleWorkTimeActivityRefresh_({ immediate: true }); } catch (e) { }
     }
   }
   if (s === 'place' && typeof window.refreshFieldTargetUI === 'function') {
@@ -35285,6 +38093,8 @@ window.refreshWorkRecordStepUI_ = () => {
 window.renderRecordForm = () => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.renderRecordForm, [])) return;
   if (typeof closePersonalSchedule === 'function') closePersonalSchedule();
+  window._recordPhotoFormGen = (window._recordPhotoFormGen || 0) + 1;
+  window._lastRecordDedupPolyKey = '';
   window.selectedWorkCrops = [];
   window.selectedWorkCropFilterKeys = [];
   window._workRecordCropPickOpen = true;
@@ -35387,6 +38197,7 @@ window.renderRecordForm = () => {
     if (panel) panel.classList.add('open');
     const typeModal = document.getElementById('recordTypeSelectModal');
     if (typeModal) typeModal.style.display = 'none';
+    if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
 
     // 時間の初期セット（開始・終了欄へ直接入れる）
     setTimeout(() => {
@@ -35462,13 +38273,20 @@ window.renderRecordForm = () => {
           <label class="form-label" style="margin-top:15px;">📷 新しく写真を追加</label>
           <div style="display:flex; gap:10px; margin-bottom:10px;">
              <label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">
-                 📸 カメラ<input type="file" accept="image/*" capture="environment" style="display:none;" onchange="addPhotoFromInput(this)">
+                 📸 カメラ<input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)">
              </label>
              <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">
-                 🖼️ フォルダ<input type="file" accept="image/*" multiple style="display:none;" onchange="addPhotoFromInput(this)">
+                 🖼️ フォルダ<input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)">
              </label>
           </div>
+          <div id="record_photo_dedup_notice"></div>
           <div id="new_photos_preview" style="display:flex; gap:10px; overflow-x:auto; padding-bottom:5px; min-height:10px;"></div>`;
+  if (typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    const preIds = (Array.isArray(selectedPolyIds) && selectedPolyIds.length)
+      ? selectedPolyIds
+      : (activePolyId ? [activePolyId] : []);
+    if (preIds.length) window.prefetchFieldPhotoFingerprints_(preIds);
+  }
 
   let targetSection = '';
   const placeInfoText = (p && p.name !== "未選択")
@@ -35527,7 +38345,7 @@ window.renderRecordForm = () => {
   // 裏読み込みが遅い場合に備え、フォーム表示と同時に軽量APIを叩く
   if (typeof window.prefetchWorkTimeHints === 'function') {
     window.prefetchWorkTimeHints(todayStr, {
-      applyToForm: !isEdit && !gapPrefill,
+      applyToForm: !isEdit && !gapPrefill && !window._restoringPhotoGrowthDraft,
       onlyIfAutofill: false
     });
   }
@@ -35632,6 +38450,7 @@ window.renderRecordForm = () => {
               <label class="form-label" style="color:#F57F17; display:inline-flex; align-items:center; gap:4px; justify-content:center;">⏱️ 実作業時間</label>
               <div id="rec_total_time_display" style="padding:10px; background:#fff; border-radius:4px; font-weight:bold; color:#FF9800; border:1px solid #FFCC80;">--</div>
             </div>
+            <div id="work_time_activity_history_section" class="work-act-card" style="display:none;"></div>
             </div>
           `;
 
@@ -35666,6 +38485,7 @@ window.renderRecordForm = () => {
                   </div>
 
                   <div id="work_record_step_work" class="work-rec-step-panel" style="display:none;">
+                  <div id="work_step_activity_history_section" class="work-act-step-wrap" style="display:none;"></div>
                   <div id="next_work_prediction_section" style="display:none; background:linear-gradient(135deg, #e8f5e9 0%, #e3f2fd 100%); border:1px solid #a5d6a7; border-radius:10px; padding:12px; margin-bottom:12px; box-shadow:0 2px 6px rgba(46,125,50,0.08);"></div>
                   <div class="rec-zone rec-zone-task-bundle" style="background:#fff; border:2px solid #FFCC80; border-radius:12px; padding:0; margin-bottom:0; overflow:hidden;">
                   <div style="background:#FFF8E1; padding:10px 12px; font-size:13px; font-weight:bold; color:#E65100; border-bottom:1px solid #FFE082;">🌱📁🚜 作物 → カテゴリ → 作業名</div>
@@ -35892,13 +38712,16 @@ window.renderRecordForm = () => {
     }
   } catch (e) { }
 
-  document.getElementById('rightPanelContent').innerHTML = `<div style="background:white;padding:20px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.05);">${tempLoadBtn}${html}</div>`;
+  const pgAttr = (currentRecordType === 'growth' && activePolyId)
+    ? ` data-pg-screen="growth_form" data-pg-poly-id="${escapeHtmlFieldPhoto_(activePolyId)}"`
+    : '';
+  document.getElementById('rightPanelContent').innerHTML = `<div${pgAttr} style="background:white;padding:20px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.05);">${tempLoadBtn}${html}</div>`;
   window._nearbyFieldsAutoLoaded = false;
   window._nearbyFieldsAutoLoading = false;
   const btnColor = currentRecordType === 'work' ? '#FF9800' : '#4CAF50';
   document.getElementById('rightPanelFooter').innerHTML = `<div style="display:flex;gap:10px;"><button id="submitBtn" onclick="submitRecord()" style="background:${btnColor};color:white;width:100%;padding:15px;border-radius:8px;border:none;font-weight:bold;cursor:pointer;font-size:16px;">${isEdit ? '更新する' : '保存する'}</button><button onclick="saveTempRecord()" style="background:#00BCD4;color:white;padding:15px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;font-size:13px;white-space:nowrap;width:auto;flex-shrink:0;">一時保存</button><button onclick="actionManagePhotos('${activePolyId}', '${currentRecordType}')" style="background:#ccc;padding:15px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;font-size:15px;">戻る</button></div>`;
   // 開始時間ヒント・「前の終了に合わせる」ボタンを反映 ＆ 新規登録時は終了時間を開いたリアルタイム時間にセット
-  if (!isEdit && !gapPrefill) {
+  if (!isEdit && !gapPrefill && !window._restoringPhotoGrowthDraft) {
     const freshNow = new Date();
     const freshEndTime = `${String(freshNow.getHours()).padStart(2, '0')}:${String(freshNow.getMinutes()).padStart(2, '0')}`;
     const endEl = document.getElementById('rec_end_time');
@@ -35989,6 +38812,9 @@ window.renderRecordForm = () => {
     if (typeof window.refreshLinkedSpecialWorkBanner === 'function') window.refreshLinkedSpecialWorkBanner();
     // カテゴリ画面の予想候補を温める
     if (typeof window.renderNextWorkPredictions === 'function') window.renderNextWorkPredictions();
+    if (typeof window.scheduleWorkTimeActivityRefresh_ === 'function') {
+      try { window.scheduleWorkTimeActivityRefresh_({ immediate: true }); } catch (e) { }
+    }
     if (pendingNext && typeof window.applyPendingNextWorkNameOnly_ === 'function') {
       setTimeout(() => { try { window.applyPendingNextWorkNameOnly_({ silent: true }); } catch (e) { } }, 80);
       setTimeout(() => { try { window.applyPendingNextWorkNameOnly_({ silent: true }); } catch (e) { } }, 280);
@@ -36386,6 +39212,12 @@ window.renderRecordForm = () => {
       if (typeof window.refreshWorkRecordStepUI_ === 'function') window.refreshWorkRecordStepUI_();
     }, 150);
   }
+  if (currentRecordType === 'growth') {
+    if (typeof captureGrowthFormBaseline_ === 'function') captureGrowthFormBaseline_();
+    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true });
+  } else {
+    if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
+  }
 };
 
 function getTempWorkRecordUserId_() {
@@ -36717,6 +39549,10 @@ window.loadTempRecord = async () => {
   if (typeof window.refreshFieldTargetUI === 'function') window.refreshFieldTargetUI();
   if (typeof window.refreshIrrigationValveUI === 'function') window.refreshIrrigationValveUI();
   if (typeof window.updateSelectedPolysDisplay === 'function') window.updateSelectedPolysDisplay();
+  if (typeof detectActivePhotoGrowthScreen_ === 'function' && detectActivePhotoGrowthScreen_()?.kind === 'growth_form'
+    && typeof schedulePhotoGrowthDraftSave_ === 'function') {
+    schedulePhotoGrowthDraftSave_();
+  }
 
   // 復元後、一時保存データは送信完了まで残す（安全のため）
   if (typeof customAlert !== 'undefined') customAlert("✅ 一時保存データを復元しました！");
@@ -37862,6 +40698,9 @@ window.runRecordSyncJob_ = async (job) => {
           .filter(ph => ph && ph._pendingSync && ph.id !== job.localId && String(ph.id).indexOf('local_') === 0);
         loadedPolygons[polyId].photos = updated.concat(pendingLocals);
         if (typeof updatePolygonColor === 'function') updatePolygonColor(polyId);
+        if (savedItem && savedItem.data && Array.isArray(savedItem.data.photoFingerprints) && typeof window.recordSentPhotoFingerprints_ === 'function') {
+          window.recordSentPhotoFingerprints_([polyId], savedItem.data.photoFingerprints, []);
+        }
         if (typeof window.updateActivityNoticeExtraRecordId_ === 'function') {
           try {
             const updItem = updated.find(ph => ph && String(ph.id) === String(editId));
@@ -37936,6 +40775,9 @@ window.runRecordSyncJob_ = async (job) => {
     });
     const newItem = updatedItems[updatedItems.length - 1];
     window.replaceOptimisticRecordItem_(job.localId, newItem, serverTargetIds);
+    if (newItem && newItem.data && Array.isArray(newItem.data.photoFingerprints) && typeof window.recordSentPhotoFingerprints_ === 'function') {
+      window.recordSentPhotoFingerprints_(serverTargetIds, newItem.data.photoFingerprints, []);
+    }
     // activePoly がサーバー全配列返却の場合、他端末差分は後の getInitData で吸収
     if (job.activePolyId && loadedPolygons[job.activePolyId] && Array.isArray(updatedItems)) {
       const pendingLocals = (loadedPolygons[job.activePolyId].photos || [])
@@ -39774,6 +42616,47 @@ async function submitRecord() {
     }
 
     const keptUrls = existingUrlsInEdit.filter(u => u !== null);
+    if (typeof cloneCleanPhotoFp_ === 'function') {
+      const keptUrlSet = new Set(keptUrls.map(String));
+      let existingRecordFps = [];
+      if (currentEditRecordId) {
+        try {
+          const matchRec = (ph) => ph && (String(ph.id) === String(currentEditRecordId) || String(ph.url) === String(currentEditRecordId));
+          let prevRec = (activePolyId && loadedPolygons[activePolyId] && Array.isArray(loadedPolygons[activePolyId].photos))
+            ? loadedPolygons[activePolyId].photos.find(matchRec)
+            : null;
+          if (!prevRec && typeof loadedPolygons !== 'undefined') {
+            for (const pk of Object.keys(loadedPolygons)) {
+              const poly = loadedPolygons[pk];
+              if (poly && Array.isArray(poly.photos)) {
+                prevRec = poly.photos.find(matchRec);
+                if (prevRec) break;
+              }
+            }
+          }
+          if (prevRec && prevRec.data && Array.isArray(prevRec.data.photoFingerprints)) {
+            existingRecordFps = prevRec.data.photoFingerprints
+              .filter(fp => fp && (!fp.url || keptUrlSet.has(String(fp.url))))
+              .map(cloneCleanPhotoFp_)
+              .filter(Boolean);
+          }
+        } catch (ePrevFp) { }
+      }
+      const newRecordFps = [];
+      for (let fi = 0; fi < files.length; fi++) {
+        const f = files[fi];
+        let fp = f && (f._originalFingerprint || f._photoFingerprint);
+        if (!fp && f && typeof computeFieldPhotoFingerprint_ === 'function') {
+          fp = await computeFieldPhotoFingerprint_(f._originalFile || f).catch(() => null);
+        }
+        const clean = cloneCleanPhotoFp_(fp);
+        if (clean) newRecordFps.push(clean);
+      }
+      data.photoFingerprints = existingRecordFps.concat(newRecordFps);
+      if (newRecordFps.length && typeof window.recordSentPhotoFingerprints_ === 'function') {
+        window.recordSentPhotoFingerprints_(selectedPolyIds, newRecordFps, []);
+      }
+    }
     const fieldNames = selectedPolyIds
       .filter(id => loadedPolygons[id] && !loadedPolygons[id].isMarker)
       .map(id => loadedPolygons[id].name)
@@ -40013,6 +42896,9 @@ async function submitRecord() {
     pendingFiles = [];
     existingUrlsInEdit = [];
     currentEditRecordId = null;
+    if (recordTypeSnap === 'growth' && typeof clearPhotoGrowthDraft_ === 'function') {
+      clearPhotoGrowthDraft_();
+    }
     if (typeof window.updateInitDataCacheWithLocalRecords_ === 'function') {
       window.updateInitDataCacheWithLocalRecords_();
     }
@@ -41286,11 +44172,17 @@ window.submitGlobalShipping = async () => {
 
 window.directOpenReportForm = (id) => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.directOpenReportForm, [id])) return;
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
+  window._recordPhotoFormGen = (window._recordPhotoFormGen || 0) + 1;
+  window._lastRecordDedupPolyKey = '';
   activePolyId = id; const p = loadedPolygons[activePolyId];
+  if (id && typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    window.prefetchFieldPhotoFingerprints_([id]);
+  }
   document.getElementById('rightPanelTitle').innerText = `${p.name} - ⚠️ 問題報告`;
   const options = pdlPastReports[activePolyId] || [];
   let selectHtml = `<option value="">選択してください</option>`; options.forEach(opt => { selectHtml += `<option value="${opt}">${opt}</option>`; }); selectHtml += `<option value="その他">新しい問題を報告（自由記述）</option>`;
-  let photoUI = `<label class="form-label" style="margin-top:15px;">📷 現場の写真を追加</label><div style="display:flex; gap:10px; margin-bottom:10px;"><label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">📸 カメラ<input type="file" accept="image/*" capture="environment" style="display:none;" onchange="addPhotoFromInput(this)"></label><label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🖼️ フォルダ<input type="file" accept="image/*" multiple style="display:none;" onchange="addPhotoFromInput(this)"></label></div><div id="new_photos_preview" style="display:flex; gap:10px; overflow-x:auto; padding-bottom:5px; min-height:10px;"></div>`;
+  let photoUI = `<label class="form-label" style="margin-top:15px;">📷 現場の写真を追加</label><div style="display:flex; gap:10px; margin-bottom:10px;"><label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">📸 カメラ<input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)"></label><label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🖼️ フォルダ<input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)"></label></div><div id="record_photo_dedup_notice"></div><div id="new_photos_preview" style="display:flex; gap:10px; overflow-x:auto; padding-bottom:5px; min-height:10px;"></div>`;
   let html = `<label class="form-label">👤 報告者</label><input type="text" class="form-input" value="${currentUser}" readonly style="background:#f4f6f8; color:#666;"><label class="form-label">📝 問題の分類を選択</label><select id="rep_select" class="form-input">${selectHtml}</select><label class="form-label">📝 詳細・自由記述</label><textarea id="rep_text" class="form-input" rows="3" placeholder="※「その他」を選んでここに入力すると、次回以降この場所の選択肢に表示されます"></textarea>${photoUI}`;
   document.getElementById('rightPanelContent').innerHTML = `<div style="background:white;padding:20px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.05);">${html}</div>`;
   document.getElementById('rightPanelFooter').innerHTML = `<div style="display:flex;gap:10px;"><button id="submitBtn" onclick="submitReport()" style="background:#d32f2f;color:white;width:100%;padding:15px;border-radius:8px;border:none;font-weight:bold;cursor:pointer;font-size:16px;">報告を送信</button><button onclick="closeRightPanel()" style="background:#ccc;padding:15px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;font-size:15px;">キャンセル</button></div>`;
@@ -41305,9 +44197,23 @@ window.submitReport = async () => {
   else { if (!txt) { customAlert("「その他」を選んだ場合は、詳細を入力してください"); return; } finalText = txt; }
   const btn = document.getElementById('submitBtn'), p = loadedPolygons[activePolyId];
   btn.disabled = true; btn.innerText = "通信中...";
-  let photos = []; for (let f of pendingFiles) { const b64 = await resizeImg(f); photos.push({ filename: f.name, base64: b64 }); }
+  let photos = [];
+  const reportFps = [];
+  for (let f of pendingFiles) {
+    const b64 = await resizeImg(f);
+    photos.push({ filename: f.name, base64: b64 });
+    let fp = f._originalFingerprint || f._photoFingerprint || null;
+    if (!fp && typeof computeFieldPhotoFingerprint_ === 'function') {
+      fp = await computeFieldPhotoFingerprint_(f._originalFile || f).catch(() => null);
+    }
+    const clean = typeof cloneCleanPhotoFp_ === 'function' ? cloneCleanPhotoFp_(fp) : null;
+    if (clean) reportFps.push(clean);
+  }
   try {
-    await callGAS('saveReport', { id: activePolyId, name: p.name, author: currentUser, text: finalText, photos: photos });
+    await callGAS('saveReport', { id: activePolyId, name: p.name, author: currentUser, text: finalText, photos: photos, photoFingerprints: reportFps });
+    if (reportFps.length && typeof window.recordSentPhotoFingerprints_ === 'function') {
+      window.recordSentPhotoFingerprints_([activePolyId], reportFps, []);
+    }
     customAlert("問題を報告し、作業予定に追加しました！");
     const mainReason = finalText.split(' / ')[0].trim();
     if (!pdlPastReports[activePolyId]) pdlPastReports[activePolyId] = [];
@@ -41598,6 +44504,7 @@ function resizeImg(file) { return new Promise(res => { const r = new FileReader(
 // 🌟右パネルを閉じた時（作業終了時や地図の余白タップ時）に検索ピンも一緒に消し去る！
 function closeRightPanel() {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(closeRightPanel, [])) return;
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
   if (window.sharedLocationMarker) { window.sharedLocationMarker.setMap(null); window.sharedLocationMarker = null; }
   // マップ選択の黄ハイライト／畝オーバーレイが残らないよう必ず解除
   if (typeof window.resetWorkMapSelectionVisuals === 'function') {
@@ -41668,6 +44575,7 @@ window.cancelMachineLocSelect = () => {
 // ==========================================
 window.openMachineStatusUI = (signId) => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openMachineStatusUI, [signId])) return;
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
   const p = loadedPolygons[signId];
   document.getElementById('rightPanelTitle').innerText = `🚜 車両・農機状況`;
 
@@ -42388,6 +45296,7 @@ window.execEditMaterial = async (matId, signId) => {
 // ==========================================
 window.openRefuelUI = async (signId) => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.openRefuelUI, [signId])) return;
+  if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
   const p = loadedPolygons[signId];
   document.getElementById('rightPanelTitle').innerText = `⛽ ${p.name} - 給油管理`;
   const panelContent = document.getElementById('rightPanelContent');
@@ -60374,6 +63283,9 @@ window.deleteBulkWorkMemoHistoryEntry_ = async (batchId) => {
                   }
                 });
               }
+              if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+                window.invalidateFieldPhotoFingerprints_(t.polyId && t.polyId !== '__global__' ? [t.polyId] : []);
+              }
               continue;
             }
           }
@@ -60658,11 +63570,13 @@ window.pushPhotoActivityNotice_ = (opts) => {
   const polyName = String(opts.polyName || fallbackName).trim();
   const recordId = String(opts.recordId || '').trim();
   const photoTags = Array.isArray(opts.photoTags) ? opts.photoTags.map(String).filter(Boolean) : [];
+  const sowingLink = normalizeFieldPhotoSowingLink_(opts.sowingLink);
   const photoTitle = String(opts.photoTitle || '').trim();
   const memo = String(opts.preview || opts.notes || '').trim();
   const photoCount = Number(opts.photoCount) || 1;
   const previewParts = [];
   if (photoTitle) previewParts.push(photoTitle);
+  if (sowingLink) previewParts.push('🌱 ' + sowingLink.label);
   if (photoTags.length) previewParts.push(photoTags.map(t => '#' + t).join(' '));
   if (memo) previewParts.push(memo);
   const workDate = String(opts.workDate || window.getActivityNoticeTodayYmd_()).replace(/\//g, '-').slice(0, 10);
@@ -60904,10 +63818,12 @@ window.getActivityNoticeFeed_ = () => {
           if (!seenPhotoMapKeys.has(pKey) && (!recId || !seenPhotoRecordIds.has(recId))) {
             seenPhotoMapKeys.add(pKey);
             const photoTags = Array.isArray(d.photoTags) ? d.photoTags.map(String).filter(Boolean) : [];
+            const sowingLink = normalizeFieldPhotoSowingLink_(d.sowingLink);
             const photoTitle = String(d.photoTitle || d.title || '').trim();
             const memo = String(d.notes || d.memo || d.comment || (d.workName ? ('作業: ' + d.workName) : (d.crop ? ('作物: ' + d.crop) : ''))).trim();
             const previewParts = [];
             if (photoTitle) previewParts.push(photoTitle);
+            if (sowingLink) previewParts.push('🌱 ' + sowingLink.label);
             if (photoTags.length) previewParts.push(photoTags.map(t => '#' + t).join(' '));
             if (memo) previewParts.push(memo);
             const thumb = urls.find(u => u && String(u).indexOf('blob:') !== 0) || urls[0] || '';
@@ -62279,6 +65195,9 @@ window.deleteRecordFromMyPageSilent_ = async function (polyId, recordId, opts) {
       loadedPolygons[polyId].photos = loadedPolygons[polyId].photos.filter(ph =>
         !(ph && (ph.id === recordId || ph.url === recordId || (ph.data && ph.data.recordId === recordId)))
       );
+    }
+    if (deleted && typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+      window.invalidateFieldPhotoFingerprints_(polyId && polyId !== '__global__' ? [polyId] : []);
     }
   } else if (isLocalOnly) {
     deleted = true;
@@ -67902,6 +70821,16 @@ window.deleteQualification = async function (userName, index) {
       return;
     }
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
+    try {
+      if (typeof window.logPassionMapActivity === 'function') {
+        window.logPassionMapActivity('肥料量計算', p.name || '', p.location || '', {
+          source: 'client_nav',
+          category: 'nav',
+          fieldId: String(polyId),
+          fieldName: String(p.name || '')
+        });
+      }
+    } catch (e) {}
     window._fertCalcState = {
       polyId: String(polyId),
       fieldName: String(p.name || ''),
@@ -68777,6 +71706,729 @@ window.deleteQualification = async function (userName, index) {
         btnSave.textContent = '💾 点検記録を保存';
       }
     }
+  };
+})();
+
+// ============================================================================
+// 🕵️ 作業時間帯の情熱MAP履歴（操作・記録リコール）
+// ============================================================================
+(function initWorkTimeActivityHistory_() {
+  if (typeof window === 'undefined') return;
+
+  window._workTimeActivityState = window._workTimeActivityState || {
+    mode: 'exact',
+    collapsed: false,
+    step2Open: false,
+    cache: {},
+    reqGen: 0,
+    timer: null,
+    lastKey: '',
+    lastItems: [],
+    loading: false
+  };
+
+  function escActHtml_(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normActYmd_(val) {
+    var s = String(val || '').trim().replace(/\//g, '-');
+    var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!m) return '';
+    return m[1] + '-' + String(parseInt(m[2], 10)).padStart(2, '0') + '-' + String(parseInt(m[3], 10)).padStart(2, '0');
+  }
+
+  function normActHm_(val) {
+    var m = String(val || '').trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    var h = parseInt(m[1], 10);
+    var mi = parseInt(m[2], 10);
+    if (isNaN(h) || isNaN(mi) || h < 0 || h > 23 || mi < 0 || mi > 59) return '';
+    return String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
+  }
+
+  function addDaysActYmd_(ymd, delta) {
+    var m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    var dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10) + (delta || 0)));
+    return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+  }
+
+  function jstFromMs_(ms) {
+    if (!isFinite(ms)) return null;
+    var j = new Date(ms + 9 * 3600 * 1000);
+    return {
+      ms: ms,
+      ymd: j.getUTCFullYear() + '-' + String(j.getUTCMonth() + 1).padStart(2, '0') + '-' + String(j.getUTCDate()).padStart(2, '0'),
+      hm: String(j.getUTCHours()).padStart(2, '0') + ':' + String(j.getUTCMinutes()).padStart(2, '0')
+    };
+  }
+
+  function combineJstMs_(ymd, hm) {
+    var d = normActYmd_(ymd);
+    var t = normActHm_(hm);
+    if (!d || !t) return NaN;
+    return Date.parse(d + 'T' + t + ':00+09:00');
+  }
+
+  function computeWorkWindowBounds_(dateYmd, startHm, endHm) {
+    var d = normActYmd_(dateYmd);
+    var s = normActHm_(startHm);
+    var e = normActHm_(endHm);
+    if (!d || !s || !e) {
+      return { hasWindow: false, dateYmd: d, endDateYmd: d, startHm: s, endHm: e, winStartMs: NaN, winEndMs: NaN, isOvernight: false };
+    }
+    var startMs = combineJstMs_(d, s);
+    var endMs = combineJstMs_(d, e);
+    var isOvernight = false;
+    var endDateYmd = d;
+    if (isFinite(startMs) && isFinite(endMs)) {
+      if (endMs < startMs) {
+        endMs += 24 * 3600 * 1000;
+        isOvernight = true;
+        endDateYmd = addDaysActYmd_(d, 1) || d;
+      } else if (endMs === startMs) {
+        endMs = startMs + 59999;
+      }
+    }
+    return {
+      hasWindow: isFinite(startMs) && isFinite(endMs),
+      dateYmd: d,
+      endDateYmd: endDateYmd,
+      startHm: s,
+      endHm: e,
+      winStartMs: startMs,
+      winEndMs: endMs,
+      isOvernight: isOvernight
+    };
+  }
+
+  function itemMatchesTimeWindow_(item, winStartMs, winEndMs, marginMins) {
+    if (!item || !isFinite(item.ms) || !isFinite(winStartMs) || !isFinite(winEndMs)) return false;
+    var marginMs = (Number(marginMins) || 0) * 60000;
+    var lo = winStartMs - marginMs;
+    var hi = winEndMs + marginMs;
+    if (item.endMs && isFinite(item.endMs) && item.endMs > item.ms) {
+      return item.ms <= hi && item.endMs >= lo;
+    }
+    return item.ms >= lo && item.ms <= hi;
+  }
+
+  function getPolyCoordsList_(p) {
+    if (!p) return [];
+    var raw = p.coords || p.paths;
+    if (Array.isArray(raw) && raw.length) {
+      var ring = Array.isArray(raw[0]) && typeof raw[0][0] === 'object' ? raw[0] : raw;
+      return ring.map(function (pt) {
+        if (!pt) return null;
+        var lat = typeof pt.lat === 'function' ? pt.lat() : parseFloat(pt.lat != null ? pt.lat : pt[0]);
+        var lng = typeof pt.lng === 'function' ? pt.lng() : parseFloat(pt.lng != null ? pt.lng : pt[1]);
+        return (isFinite(lat) && isFinite(lng)) ? { lat: lat, lng: lng } : null;
+      }).filter(Boolean);
+    }
+    if (p.polygon && typeof p.polygon.getPath === 'function') {
+      try {
+        var path = p.polygon.getPath();
+        var pts = [];
+        path.forEach(function (pt) {
+          pts.push({ lat: pt.lat(), lng: pt.lng() });
+        });
+        return pts;
+      } catch (e) {}
+    }
+    return [];
+  }
+
+  function getPolyCenter_(p) {
+    if (!p) return null;
+    if (p.isMarker) {
+      var latM = p.lat != null ? parseFloat(p.lat) : (p.marker && p.marker.getPosition ? p.marker.getPosition().lat() : NaN);
+      var lngM = p.lng != null ? parseFloat(p.lng) : (p.marker && p.marker.getPosition ? p.marker.getPosition().lng() : NaN);
+      if (isFinite(latM) && isFinite(lngM)) return { lat: latM, lng: lngM };
+    }
+    var pts = getPolyCoordsList_(p);
+    if (!pts.length) return null;
+    var sumLat = 0, sumLng = 0;
+    for (var i = 0; i < pts.length; i++) {
+      sumLat += pts[i].lat;
+      sumLng += pts[i].lng;
+    }
+    return { lat: sumLat / pts.length, lng: sumLng / pts.length };
+  }
+
+  function pointInRing_(lat, lng, ring) {
+    if (!ring || ring.length < 3) return false;
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i].lat, yi = ring[i].lng;
+      var xj = ring[j].lat, yj = ring[j].lng;
+      var intersect = ((yi > lng) !== (yj > lng)) &&
+        (lat < (xj - xi) * (lng - yi) / ((yj - yi) || 1e-12) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function approxDistanceMeters_(lat1, lng1, lat2, lng2) {
+    var rad = Math.PI / 180;
+    var dLat = (lat2 - lat1) * 111320;
+    var dLng = (lng2 - lng1) * 111320 * Math.cos(((lat1 + lat2) * 0.5) * rad);
+    return Math.sqrt(dLat * dLat + dLng * dLng);
+  }
+
+  function buildGpsStayItems_(trackingPoints, polygonsMap) {
+    if (!Array.isArray(trackingPoints) || !trackingPoints.length || !polygonsMap) return [];
+    var polyEntries = Object.keys(polygonsMap).map(function (id) {
+      var p = polygonsMap[id];
+      if (!p || !p.name || String(id) === '__global__') return null;
+      return {
+        id: String(id),
+        poly: p,
+        ring: p.isMarker ? [] : getPolyCoordsList_(p),
+        center: getPolyCenter_(p)
+      };
+    }).filter(Boolean);
+    if (!polyEntries.length) return [];
+
+    function matchPointToPoly_(lat, lng) {
+      for (var i = 0; i < polyEntries.length; i++) {
+        var e = polyEntries[i];
+        if (!e.poly.isMarker && e.ring.length >= 3 && pointInRing_(lat, lng, e.ring)) {
+          return { id: e.id, poly: e.poly, dist: 0 };
+        }
+      }
+      var best = null;
+      var bestDist = 100;
+      for (var j = 0; j < polyEntries.length; j++) {
+        var c = polyEntries[j].center;
+        if (!c) continue;
+        var d = approxDistanceMeters_(lat, lng, c.lat, c.lng);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = { id: polyEntries[j].id, poly: polyEntries[j].poly, dist: d };
+        }
+      }
+      return best;
+    }
+
+    var sorted = trackingPoints.slice().sort(function (a, b) {
+      return (a.ms || 0) - (b.ms || 0);
+    });
+
+    var stays = [];
+    var cur = null;
+    for (var k = 0; k < sorted.length; k++) {
+      var pt = sorted[k];
+      if (!pt || !isFinite(pt.ms) || !isFinite(pt.lat) || !isFinite(pt.lng)) continue;
+      var hit = matchPointToPoly_(pt.lat, pt.lng);
+      if (!hit) {
+        if (cur) { stays.push(cur); cur = null; }
+        continue;
+      }
+      if (cur && cur.fieldKey === hit.id && (pt.ms - cur.lastMs) <= 15 * 60000) {
+        cur.lastMs = pt.ms;
+        cur.endHm = pt.hm || cur.endHm;
+        cur.count += 1;
+      } else {
+        if (cur) stays.push(cur);
+        cur = {
+          fieldKey: hit.id,
+          poly: hit.poly,
+          firstMs: pt.ms,
+          lastMs: pt.ms,
+          ymd: pt.ymd,
+          startHm: pt.hm,
+          endHm: pt.hm,
+          count: 1
+        };
+      }
+    }
+    if (cur) stays.push(cur);
+
+    return stays.map(function (st, idx) {
+      var isMarker = !!st.poly.isMarker;
+      var timeText = (st.startHm === st.endHm) ? (st.startHm + ' 付近滞在') : (st.startHm + '〜' + st.endHm + ' 滞在');
+      return {
+        id: 'gps_' + idx + '_' + st.fieldKey + '_' + st.firstMs,
+        at: new Date(st.firstMs).toISOString(),
+        ms: st.firstMs,
+        ymd: st.ymd,
+        hm: st.startHm,
+        endHm: st.endHm,
+        endMs: st.lastMs > st.firstMs ? st.lastMs : null,
+        category: 'gps',
+        icon: '📍',
+        label: '位置履歴',
+        title: st.poly.name + ' 付近',
+        detail: timeText + (st.count > 1 ? '（' + st.count + '点）' : ''),
+        fieldId: isMarker ? '' : st.fieldKey,
+        fieldName: isMarker ? '' : st.poly.name,
+        cropName: '',
+        workName: '',
+        photoCount: 0,
+        sourceTable: 'tracking_logs'
+      };
+    });
+  }
+
+  function normUserSimple_(name) {
+    return String(name || '').replace(/\s+/g, '').toLowerCase();
+  }
+
+  function userMatchesMe_(candidate, me) {
+    var a = normUserSimple_(candidate);
+    var b = normUserSimple_(me);
+    if (!a || !b) return false;
+    return a === b || (a.length >= 2 && b.length >= 2 && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0));
+  }
+
+  function collectFallbackLocalItems_(dateYmd, endYmd, meName, excludeId) {
+    var out = [];
+    if (typeof loadedPolygons !== 'undefined' && loadedPolygons) {
+      Object.keys(loadedPolygons).forEach(function (polyId) {
+        var p = loadedPolygons[polyId];
+        if (!p || !Array.isArray(p.photos)) return;
+        p.photos.forEach(function (ph, idx) {
+          if (!ph) return;
+          if (meName && ph.author && !userMatchesMe_(ph.author, meName)) return;
+          var recId = String(ph.id || ph.recordId || '');
+          if (excludeId && recId && recId === excludeId) return;
+          var phDate = normActYmd_(ph.date || (ph.data && ph.data.workDate));
+          if (!phDate || phDate < dateYmd || phDate > endYmd) return;
+          var d = ph.data || {};
+          var hm = normActHm_(d.startTime || d.photoTime || ph.time || '') || '00:00';
+          var endHm = normActHm_(d.endTime || '');
+          var ms = combineJstMs_(phDate, hm);
+          if (!isFinite(ms)) return;
+          var endMs = endHm ? combineJstMs_(phDate, endHm) : NaN;
+          if (isFinite(endMs) && endMs < ms) endMs += 24 * 3600 * 1000;
+          var rType = String(ph.type || (d.workName ? 'work' : 'growth'));
+          var labelMap = { work: '登録済み作業', growth: '生育記録', sign: '看板写真', report: '問題報告', memo: '圃場メモ', drawing: '畝CAD・図面' };
+          var iconMap = { work: '🚜', growth: '🌱', sign: '📷', report: '⚠️', memo: '📝', drawing: '📐' };
+          var photoCount = Array.isArray(ph.urls) ? ph.urls.filter(Boolean).length : (ph.url ? 1 : 0);
+          out.push({
+            id: 'local_ph_' + polyId + '_' + (recId || idx),
+            at: new Date(ms).toISOString(),
+            ms: ms,
+            ymd: phDate,
+            hm: hm,
+            endHm: endHm || '',
+            endMs: isFinite(endMs) && endMs > ms ? endMs : null,
+            category: rType,
+            icon: iconMap[rType] || '📋',
+            label: labelMap[rType] || '記録',
+            title: [p.name, d.workName || d.cropName].filter(Boolean).join(' / ') || (p.name || '記録'),
+            detail: String(d.comment || d.memo || d.progress || '').slice(0, 80),
+            fieldId: p.isMarker ? '' : String(polyId),
+            fieldName: p.isMarker ? '' : String(p.name || ''),
+            cropName: String(d.cropName || ''),
+            workName: String(d.workName || ''),
+            photoCount: photoCount,
+            sourceTable: 'field_records'
+          });
+        });
+      });
+    }
+    return out;
+  }
+
+  function readLocalBreadcrumbItems_(dateYmd, endYmd, meName) {
+    try {
+      var bridge = window.PassionMapSupabaseBridge;
+      if (!bridge || typeof bridge.getLocalActivityLog !== 'function') return [];
+      var list = bridge.getLocalActivityLog() || [];
+      var out = [];
+      list.forEach(function (it) {
+        if (!it || !it.at) return;
+        if (meName && it.actor && !userMatchesMe_(it.actor, meName)) return;
+        var ms = Date.parse(it.at);
+        var j = jstFromMs_(ms);
+        if (!j || j.ymd < dateYmd || j.ymd > endYmd) return;
+        var cat = String(it.category || 'nav');
+        var iconMap = {
+          nav: '👀',
+          map: '🗺️',
+          memo: '📝',
+          record: '✏️',
+          schedule: '📅',
+          cultivation: '🌱',
+          machine: '🚜',
+          estimate: '📄',
+          system: '⚙️'
+        };
+        out.push({
+          id: String(it.id || ('lbc_' + ms)),
+          at: it.at,
+          ms: ms,
+          ymd: j.ymd,
+          hm: j.hm,
+          endHm: '',
+          endMs: null,
+          category: cat,
+          icon: iconMap[cat] || '🧭',
+          label: String(it.action || '操作'),
+          title: String(it.target || it.action || '操作'),
+          detail: String(it.detail || (it.page ? (it.page + 'での操作') : '')),
+          fieldId: String(it.fieldId || ''),
+          fieldName: String(it.fieldName || ''),
+          cropName: String(it.cropName || ''),
+          workName: '',
+          photoCount: 0,
+          sourceTable: 'local_breadcrumb'
+        });
+      });
+      return out;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function mergeAndDedupeActivityItems_(serverItems, localBreadcrumbs, gpsItems, fallbackPolyItems) {
+    var merged = [];
+    var seenAudit = [];
+    (serverItems || []).forEach(function (it) {
+      if (!it) return;
+      merged.push(it);
+      if (it.sourceTable === 'audit_logs') {
+        seenAudit.push(it);
+      }
+    });
+
+    if (!serverItems || !serverItems.length) {
+      (fallbackPolyItems || []).forEach(function (it) {
+        if (it) merged.push(it);
+      });
+    }
+
+    (localBreadcrumbs || []).forEach(function (lb) {
+      if (!lb) return;
+      var dup = seenAudit.some(function (sa) {
+        if (sa.label !== lb.label || sa.title !== lb.title) return false;
+        return Math.abs((sa.ms || 0) - (lb.ms || 0)) <= 180000;
+      });
+      if (!dup) merged.push(lb);
+    });
+
+    (gpsItems || []).forEach(function (g) {
+      if (g) merged.push(g);
+    });
+
+    merged.sort(function (a, b) {
+      return (a.ms || 0) - (b.ms || 0);
+    });
+    return merged;
+  }
+
+  function resolveMatchingFieldPolyId_(fieldId, fieldName) {
+    if (typeof loadedPolygons === 'undefined' || !loadedPolygons) return '';
+    var fid = String(fieldId || '').trim();
+    if (fid && loadedPolygons[fid] && !loadedPolygons[fid].isMarker) {
+      return fid;
+    }
+    var fname = String(fieldName || '').trim();
+    if (fname) {
+      var keys = Object.keys(loadedPolygons);
+      for (var i = 0; i < keys.length; i++) {
+        var p = loadedPolygons[keys[i]];
+        if (p && !p.isMarker && String(p.name || '').trim() === fname) {
+          return String(keys[i]);
+        }
+      }
+    }
+    return '';
+  }
+
+  function buildTimelineItemsHtml_(list, winInfo, showMarginTag) {
+    return list.map(function (it) {
+      var timeDisp = it.endHm ? (it.hm + '〜' + it.endHm) : (it.hm || '--:--');
+      var marginTag = '';
+      var isMargin = false;
+      if (showMarginTag && winInfo && winInfo.hasWindow) {
+        var inExact = itemMatchesTimeWindow_(it, winInfo.winStartMs, winInfo.winEndMs, 0);
+        if (!inExact) {
+          isMargin = true;
+          var marginLabel = (it.ms < winInfo.winStartMs) ? '直前' : '直後';
+          marginTag = '<span class="work-act-margin-tag">' + marginLabel + '</span>';
+        }
+      }
+      var badgeCls = 'work-act-badge work-act-cat-' + escActHtml_(it.category || 'nav');
+      var photoBadge = it.photoCount > 0
+        ? '<span class="work-act-photo-badge">📷' + it.photoCount + '</span>'
+        : '';
+      var matchedPolyId = resolveMatchingFieldPolyId_(it.fieldId, it.fieldName);
+      var fieldBtn = '';
+      if (matchedPolyId) {
+        var already = (typeof selectedPolyIds !== 'undefined' && Array.isArray(selectedPolyIds))
+          && selectedPolyIds.map(String).indexOf(matchedPolyId) >= 0;
+        var polyName = (loadedPolygons[matchedPolyId] && loadedPolygons[matchedPolyId].name) || it.fieldName || '';
+        fieldBtn = already
+          ? '<span class="work-act-field-selected">✓ 圃場選択済</span>'
+          : '<button type="button" class="work-act-field-btn" onclick="selectFieldFromActivityHistory_(\'' + escActHtml_(matchedPolyId) + '\', \'' + escActHtml_(polyName) + '\')">📍 圃場に追加</button>';
+      }
+      return (
+        '<div class="work-act-item' + (isMargin ? ' is-margin' : '') + '">' +
+          '<div class="work-act-item-time">' +
+            '<span>' + escActHtml_(timeDisp) + '</span>' +
+            marginTag +
+          '</div>' +
+          '<div class="work-act-item-main">' +
+            '<div class="work-act-item-head">' +
+              '<span class="' + badgeCls + '">' + escActHtml_(it.icon || '🧭') + ' ' + escActHtml_(it.label || '') + '</span>' +
+              photoBadge +
+              fieldBtn +
+            '</div>' +
+            '<div class="work-act-item-title">' + escActHtml_(it.title || '') + '</div>' +
+            (it.detail ? '<div class="work-act-item-detail">' + escActHtml_(it.detail) + '</div>' : '') +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  function renderWorkTimeActivityUI_() {
+    var state = window._workTimeActivityState;
+    var step1Box = document.getElementById('work_time_activity_history_section');
+    var step2Box = document.getElementById('work_step_activity_history_section');
+    if (!step1Box && !step2Box) return;
+
+    var dateVal = document.getElementById('rec_work_date')?.value || '';
+    var startVal = document.getElementById('rec_start_time')?.value || '';
+    var endVal = document.getElementById('rec_end_time')?.value || '';
+    var winInfo = computeWorkWindowBounds_(dateVal, startVal, endVal);
+
+    if (!winInfo.dateYmd) {
+      if (step1Box) step1Box.style.display = 'none';
+      if (step2Box) step2Box.style.display = 'none';
+      return;
+    }
+
+    var allItems = Array.isArray(state.lastItems) ? state.lastItems : [];
+    var exactItems = winInfo.hasWindow
+      ? allItems.filter(function (it) { return itemMatchesTimeWindow_(it, winInfo.winStartMs, winInfo.winEndMs, 0); })
+      : [];
+    var bufferItems = winInfo.hasWindow
+      ? allItems.filter(function (it) { return itemMatchesTimeWindow_(it, winInfo.winStartMs, winInfo.winEndMs, 15); })
+      : [];
+
+    if (!winInfo.hasWindow && state.mode !== 'all') {
+      state.mode = 'all';
+    }
+    var activeList = state.mode === 'all'
+      ? allItems
+      : (state.mode === 'buffer15' ? bufferItems : exactItems);
+
+    var timeLabel = winInfo.hasWindow ? (winInfo.startHm + '〜' + winInfo.endHm) : '時間未入力';
+
+    if (step1Box) {
+      step1Box.style.display = 'block';
+      var bodyHtml = '';
+      if (!state.collapsed) {
+        var tabsHtml =
+          '<div class="work-act-tabs">' +
+            '<button type="button" class="work-act-tab' + (state.mode === 'exact' ? ' is-active' : '') + '" onclick="setWorkTimeActivityMode_(\'exact\')"' + (winInfo.hasWindow ? '' : ' disabled') + '>時間内 (' + exactItems.length + ')</button>' +
+            '<button type="button" class="work-act-tab' + (state.mode === 'buffer15' ? ' is-active' : '') + '" onclick="setWorkTimeActivityMode_(\'buffer15\')"' + (winInfo.hasWindow ? '' : ' disabled') + '>±15分 (' + bufferItems.length + ')</button>' +
+            '<button type="button" class="work-act-tab' + (state.mode === 'all' ? ' is-active' : '') + '" onclick="setWorkTimeActivityMode_(\'all\')">当日全体 (' + allItems.length + ')</button>' +
+          '</div>';
+
+        var contentHtml = '';
+        if (state.loading && !allItems.length) {
+          contentHtml = '<div class="work-act-empty">履歴を読み込み中...</div>';
+        } else if (activeList.length) {
+          contentHtml = '<div class="work-act-list">' + buildTimelineItemsHtml_(activeList, winInfo, state.mode === 'buffer15') + '</div>';
+        } else {
+          var switchBtns = '';
+          if (state.mode === 'exact' && bufferItems.length > 0) {
+            switchBtns += '<button type="button" class="work-act-quick-btn" onclick="setWorkTimeActivityMode_(\'buffer15\')">±15分の履歴（' + bufferItems.length + '件）を見る</button>';
+          }
+          if (state.mode !== 'all' && allItems.length > 0) {
+            switchBtns += '<button type="button" class="work-act-quick-btn" onclick="setWorkTimeActivityMode_(\'all\')">当日全体の履歴（' + allItems.length + '件）を見る</button>';
+          }
+          var emptyMsg = state.mode === 'all'
+            ? 'この日の自分の操作・記録履歴はまだありません。'
+            : 'この時間帯の操作・記録履歴はありません。';
+          contentHtml = '<div class="work-act-empty"><div>' + emptyMsg + '</div>' + (switchBtns ? '<div class="work-act-quick-row">' + switchBtns + '</div>' : '') + '</div>';
+        }
+        bodyHtml = tabsHtml + contentHtml;
+      }
+
+      step1Box.innerHTML =
+        '<div class="work-act-header">' +
+          '<div class="work-act-title-row">' +
+            '<span class="work-act-title">🕵️ この時間の情熱MAP履歴</span>' +
+            '<span class="work-act-time-pill">' + escActHtml_(timeLabel) + '</span>' +
+            '<span class="work-act-count-pill">' + activeList.length + '件</span>' +
+          '</div>' +
+          '<div class="work-act-controls">' +
+            '<button type="button" class="work-act-icon-btn" onclick="reloadWorkTimeActivityHistory_()" title="再読み込み">🔄</button>' +
+            '<button type="button" class="work-act-icon-btn" onclick="toggleWorkTimeActivityCollapsed_()" title="開閉">' + (state.collapsed ? '▾' : '▴') + '</button>' +
+          '</div>' +
+        '</div>' +
+        bodyHtml;
+    }
+
+    if (step2Box) {
+      var stepList = winInfo.hasWindow ? (exactItems.length ? exactItems : bufferItems) : allItems;
+      if (!stepList.length && !allItems.length) {
+        step2Box.style.display = 'none';
+      } else {
+        step2Box.style.display = 'block';
+        var stepTitle = winInfo.hasWindow
+          ? ('🕵️ ' + timeLabel + ' の自分の履歴（' + exactItems.length + '件' + (!exactItems.length && bufferItems.length ? '・前後' + bufferItems.length + '件' : '') + '）')
+          : ('🕵️ この日の自分の履歴（' + allItems.length + '件）');
+        var listToShow = stepList.length ? stepList : allItems;
+        step2Box.innerHTML =
+          '<button type="button" class="work-act-step-toggle" onclick="toggleWorkStepActivityOpen_()">' +
+            '<span>' + escActHtml_(stepTitle) + '</span>' +
+            '<span>' + (state.step2Open ? '▴ 閉じる' : '▾ 思い出す') + '</span>' +
+          '</button>' +
+          (state.step2Open
+            ? '<div class="work-act-step-body"><div class="work-act-list">' + buildTimelineItemsHtml_(listToShow, winInfo, winInfo.hasWindow && !exactItems.length) + '</div></div>'
+            : '');
+      }
+    }
+  }
+
+  window.refreshWorkTimeActivityHistory_ = async function (opts) {
+    opts = opts || {};
+    var state = window._workTimeActivityState;
+    var step1Box = document.getElementById('work_time_activity_history_section');
+    var step2Box = document.getElementById('work_step_activity_history_section');
+    if (!step1Box && !step2Box) return;
+
+    var dateVal = document.getElementById('rec_work_date')?.value || '';
+    var startVal = document.getElementById('rec_start_time')?.value || '';
+    var endVal = document.getElementById('rec_end_time')?.value || '';
+    var winInfo = computeWorkWindowBounds_(dateVal, startVal, endVal);
+    if (!winInfo.dateYmd) {
+      renderWorkTimeActivityUI_();
+      return;
+    }
+
+    var meName = (typeof currentUser !== 'undefined' && currentUser) ? String(currentUser) : (localStorage.getItem('passionMapUserName') || '');
+    var excludeId = (typeof currentEditRecordId !== 'undefined' && currentEditRecordId) ? String(currentEditRecordId) : '';
+    var cacheKey = [meName, winInfo.dateYmd, winInfo.endDateYmd, excludeId].join('|');
+    var cached = state.cache[cacheKey];
+    var nowMs = Date.now();
+
+    if (!opts.force && cached && (nowMs - cached.ts) < 30000) {
+      state.lastKey = cacheKey;
+      state.lastItems = cached.items;
+      state.loading = false;
+      renderWorkTimeActivityUI_();
+      return;
+    }
+
+    var localBc = readLocalBreadcrumbItems_(winInfo.dateYmd, winInfo.endDateYmd, meName);
+    var fallbackPoly = collectFallbackLocalItems_(winInfo.dateYmd, winInfo.endDateYmd, meName, excludeId);
+    if (state.lastKey !== cacheKey) {
+      state.lastItems = mergeAndDedupeActivityItems_([], localBc, [], fallbackPoly);
+    }
+    state.lastKey = cacheKey;
+    state.loading = true;
+    renderWorkTimeActivityUI_();
+
+    var myGen = ++state.reqGen;
+    try {
+      var res = null;
+      if (typeof callGAS === 'function') {
+        res = await callGAS('getMyActivityHistory', {
+          userName: meName,
+          dateYmd: winInfo.dateYmd,
+          endDateYmd: winInfo.endDateYmd,
+          excludeRecordId: excludeId
+        });
+      }
+      if (myGen !== state.reqGen) return;
+      var srvItems = (res && Array.isArray(res.items)) ? res.items : [];
+      var gpsPts = (res && Array.isArray(res.trackingPoints)) ? res.trackingPoints : [];
+      var gpsItems = buildGpsStayItems_(gpsPts, typeof loadedPolygons !== 'undefined' ? loadedPolygons : null);
+      var combined = mergeAndDedupeActivityItems_(srvItems, localBc, gpsItems, fallbackPoly);
+      state.cache[cacheKey] = { ts: Date.now(), items: combined };
+      state.lastItems = combined;
+    } catch (e) {
+      if (myGen !== state.reqGen) return;
+      state.lastItems = mergeAndDedupeActivityItems_([], localBc, [], fallbackPoly);
+    } finally {
+      if (myGen === state.reqGen) {
+        state.loading = false;
+        renderWorkTimeActivityUI_();
+      }
+    }
+  };
+
+  window.scheduleWorkTimeActivityRefresh_ = function (opts) {
+    opts = opts || {};
+    var state = window._workTimeActivityState;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (opts.immediate) {
+      window.refreshWorkTimeActivityHistory_(opts);
+      return;
+    }
+    renderWorkTimeActivityUI_();
+    state.timer = setTimeout(function () {
+      state.timer = null;
+      window.refreshWorkTimeActivityHistory_(opts);
+    }, 220);
+  };
+
+  window.setWorkTimeActivityMode_ = function (mode) {
+    if (mode !== 'exact' && mode !== 'buffer15' && mode !== 'all') return;
+    window._workTimeActivityState.mode = mode;
+    window._workTimeActivityState.collapsed = false;
+    renderWorkTimeActivityUI_();
+  };
+
+  window.toggleWorkTimeActivityCollapsed_ = function () {
+    window._workTimeActivityState.collapsed = !window._workTimeActivityState.collapsed;
+    renderWorkTimeActivityUI_();
+  };
+
+  window.toggleWorkStepActivityOpen_ = function () {
+    window._workTimeActivityState.step2Open = !window._workTimeActivityState.step2Open;
+    renderWorkTimeActivityUI_();
+  };
+
+  window.reloadWorkTimeActivityHistory_ = function () {
+    window.refreshWorkTimeActivityHistory_({ force: true });
+  };
+
+  window.selectFieldFromActivityHistory_ = function (fieldId, fieldName) {
+    var pid = resolveMatchingFieldPolyId_(fieldId, fieldName);
+    if (!pid) {
+      if (typeof customAlert === 'function') customAlert('該当する圃場が地図上に見つかりませんでした。');
+      return;
+    }
+    if (typeof selectedPolyIds === 'undefined' || !Array.isArray(selectedPolyIds)) {
+      selectedPolyIds = [];
+    }
+    selectedPolyIds = selectedPolyIds.map(String);
+    if (selectedPolyIds.indexOf(pid) < 0) {
+      selectedPolyIds.push(pid);
+    }
+    if (typeof window.updateSelectedPolysDisplay === 'function') window.updateSelectedPolysDisplay();
+    if (typeof window.refreshFieldTargetUI === 'function') window.refreshFieldTargetUI();
+    renderWorkTimeActivityUI_();
+    var dispName = (loadedPolygons[pid] && loadedPolygons[pid].name) || fieldName || pid;
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast('📍 「' + dispName + '」を作業圃場に追加しました', 'ok');
+    } else if (typeof customAlert === 'function') {
+      customAlert('📍 「' + dispName + '」を作業圃場に追加しました');
+    }
+  };
+
+  window._workTimeActivityHelpers_ = {
+    computeWorkWindowBounds: computeWorkWindowBounds_,
+    itemMatchesTimeWindow: itemMatchesTimeWindow_,
+    buildGpsStayItems: buildGpsStayItems_,
+    mergeAndDedupeActivityItems: mergeAndDedupeActivityItems_
   };
 })();
 

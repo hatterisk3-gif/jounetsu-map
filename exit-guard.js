@@ -76,4 +76,52 @@
     event.preventDefault();
     event.returnValue = '';
   });
+
+  function performLogout() {
+    window.__pmLoggingOut = true;
+    window.__pmSuppressExitGuard = true;
+    try {
+      if (window._workerCacheLoginRetryTimer) {
+        clearTimeout(window._workerCacheLoginRetryTimer);
+        window._workerCacheLoginRetryTimer = null;
+      }
+      if (window._adminCacheLoginRetryTimer) {
+        clearTimeout(window._adminCacheLoginRetryTimer);
+        window._adminCacheLoginRetryTimer = null;
+      }
+      if (window._scheduleCacheLoginRetryTimer) {
+        clearTimeout(window._scheduleCacheLoginRetryTimer);
+        window._scheduleCacheLoginRetryTimer = null;
+      }
+    } catch (e) {}
+    try {
+      if (typeof window.clearPhotoGrowthDraft_ === 'function') window.clearPhotoGrowthDraft_();
+    } catch (e) {}
+    try {
+      if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.clearSession === 'function') {
+        window.PassionMapSupabaseBridge.clearSession();
+      }
+    } catch (e) {}
+    try { localStorage.clear(); } catch (e) {}
+    try { sessionStorage.clear(); } catch (e) {}
+    ['loginId', 'loginPw', 'loginUserId', 'loginPassword'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const loginScreen = document.getElementById('loginScreen');
+    if (loginScreen) {
+      loginScreen.style.display = 'flex';
+      try { document.documentElement.classList.remove('worker-has-session'); } catch (e) {}
+    }
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('logout', String(Date.now()));
+      url.hash = '';
+      window.location.replace(url.pathname + url.search);
+    } catch (e) {
+      window.location.reload();
+    }
+  }
+
+  window.passionMapPerformLogout = performLogout;
 })();

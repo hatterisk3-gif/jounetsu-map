@@ -639,12 +639,15 @@ function drawFields() {
     fieldPolys[f.id] = poly;
     const center = fieldCenter(f);
     if (center && active) {
+      const labelText = (typeof window.formatMapFieldLabelWithArea_ === "function")
+        ? window.formatMapFieldLabelWithArea_(f.name, fieldAreaA(f), coords)
+        : (f.name || "");
       fieldLabels[f.id] = new google.maps.Marker({
         position: center,
         map: map,
         clickable: false,
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
-        label: { text: f.name || "", color: "#fff", fontSize: "11px", fontWeight: "bold" }
+        label: { text: labelText, color: "#fff", fontSize: "11px", fontWeight: "bold", className: "polygon-label" }
       });
     }
   });

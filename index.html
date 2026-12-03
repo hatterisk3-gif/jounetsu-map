@@ -238,6 +238,63 @@
 
         .share-box { background: #333; padding: 20px; border-radius: 8px; margin-top: 20px; text-align: center; border: 1px solid #444; }
         .share-input { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #555; border-radius: 4px; box-sizing: border-box; background: #222; color: #fff; }
+        .draft-resume-card {
+            background: linear-gradient(135deg, #1b3a2b 0%, #163042 100%);
+            border: 1px solid #4caf50;
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-bottom: 14px;
+            text-align: left;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+        }
+        .draft-resume-title {
+            font-size: 13px;
+            font-weight: bold;
+            color: #a5d6a7;
+            margin-bottom: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .draft-resume-meta {
+            font-size: 12px;
+            color: #e0f2f1;
+            margin-bottom: 10px;
+            line-height: 1.45;
+            word-break: break-word;
+        }
+        .draft-resume-actions {
+            display: flex;
+            gap: 8px;
+        }
+        .draft-resume-go {
+            flex: 1;
+            padding: 10px 12px;
+            border-radius: 7px;
+            border: none;
+            background: #43a047;
+            color: #fff;
+            font-size: 13px;
+            font-weight: bold;
+            text-decoration: none;
+            text-align: center;
+            cursor: pointer;
+            box-sizing: border-box;
+        }
+        .draft-resume-go:active { opacity: 0.8; }
+        .draft-resume-discard {
+            padding: 10px 12px;
+            border-radius: 7px;
+            border: 1px solid #546e7a;
+            background: rgba(255, 255, 255, 0.08);
+            color: #cfd8dc;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .draft-resume-discard:active { opacity: 0.75; }
     </style>
   <script src="swipe-back.js?v=1788600000549" defer></script>
 </head>
@@ -249,6 +306,8 @@
         </div>
 
         <h1>情熱MAP 総合案内所 (v1.60)</h1>
+
+        <div id="photoGrowthDraftResumeCard" class="draft-resume-card" style="display:none;"></div>
 
         <a href="worker.html" class="btn btn-worker">🌿 作業員用 MAP を開く</a>
         <a href="admin.html" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
@@ -263,6 +322,7 @@
             <a href="アイデア.html" class="btn" style="background-color:#5e35b1;">💡 アイデアボードを開く</a>
             <a href="think.html" class="btn" style="background-color:#2563eb;">🧠 思考ボードを開く</a>
             <a href="battle-portal.html" class="btn" style="background-color:#E65100;">⚔️ バトルポータル</a>
+            <a href="management.html" id="btnManagementPortal" class="btn" style="display:none; background-color:#1e293b; border:1px solid #d97706;">🏛️ 経営ダッシュボード（経営者専用）</a>
             <a href="javascript:location.replace('index2.html')" class="btn btn-portal2">🚪 プロポータルを開く</a>
         </div>
         <div style="margin-top:16px; font-size:12px;"><a href="privacy.html" style="color:#9e9e9e; text-decoration:underline;">プライバシーポリシー</a></div>
@@ -349,9 +409,9 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000554"></script>
+    <script src="api-client.js?v=1788600000562"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000554"></script>
+    <script src="supabase-bridge.js?v=1788600000562"></script>
   <script>
       const PORTAL_ORG_ID = 'default';
 
@@ -879,17 +939,132 @@
         }
       }
 
+      const PHOTO_GROWTH_DRAFT_LS_KEY_ = 'passionMap_photoGrowthDraft_v1';
+      const PHOTO_GROWTH_DRAFT_IDB_NAME_ = 'passionMapPhotoGrowthDraftDB';
+      const PHOTO_GROWTH_DRAFT_IDB_STORE_ = 'photos';
+      const PHOTO_GROWTH_DRAFT_TTL_DIRTY_MS_ = 7 * 24 * 60 * 60 * 1000;
+      const PHOTO_GROWTH_DRAFT_TTL_CLEAN_FORM_MS_ = 12 * 60 * 60 * 1000;
+
+      function clearPhotoGrowthDraftFromPortal_() {
+        try { localStorage.removeItem(PHOTO_GROWTH_DRAFT_LS_KEY_); } catch (e) {}
+        try {
+          if (typeof indexedDB !== 'undefined') {
+            const req = indexedDB.open(PHOTO_GROWTH_DRAFT_IDB_NAME_, 1);
+            req.onupgradeneeded = function (ev) {
+              try {
+                const db = ev.target.result;
+                if (!db.objectStoreNames.contains(PHOTO_GROWTH_DRAFT_IDB_STORE_)) {
+                  db.createObjectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_, { keyPath: 'id' });
+                }
+              } catch (e) {}
+            };
+            req.onsuccess = function () {
+              const db = req.result;
+              if (!db) return;
+              try {
+                if (db.objectStoreNames.contains(PHOTO_GROWTH_DRAFT_IDB_STORE_)) {
+                  const tx = db.transaction(PHOTO_GROWTH_DRAFT_IDB_STORE_, 'readwrite');
+                  tx.objectStore(PHOTO_GROWTH_DRAFT_IDB_STORE_).clear();
+                  tx.oncomplete = function () { try { db.close(); } catch (e) {} };
+                  tx.onerror = function () { try { db.close(); } catch (e) {} };
+                } else {
+                  db.close();
+                }
+              } catch (e) {
+                try { db.close(); } catch (e2) {}
+              }
+            };
+          }
+        } catch (e) {}
+      }
+
+      function discardPhotoGrowthDraftFromPortal_() {
+        clearPhotoGrowthDraftFromPortal_();
+        renderPhotoGrowthDraftResumeBanner_();
+      }
+
+      function renderPhotoGrowthDraftResumeBanner_() {
+        const card = document.getElementById('photoGrowthDraftResumeCard');
+        if (!card) return;
+        let draft = null;
+        try {
+          const raw = localStorage.getItem(PHOTO_GROWTH_DRAFT_LS_KEY_);
+          if (raw) draft = JSON.parse(raw);
+        } catch (e) {
+          clearPhotoGrowthDraftFromPortal_();
+          card.style.display = 'none';
+          card.innerHTML = '';
+          return;
+        }
+        if (!draft || draft.version !== 1 || !draft.polyId || (draft.kind !== 'field_photo_form' && draft.kind !== 'growth_form')) {
+          card.style.display = 'none';
+          card.innerHTML = '';
+          return;
+        }
+        const currentUserId = String(localStorage.getItem('passionMapUserId') || '');
+        if (draft.userId && currentUserId && String(draft.userId) !== currentUserId) {
+          card.style.display = 'none';
+          card.innerHTML = '';
+          return;
+        }
+        const savedAtNum = Number(draft.savedAt);
+        const age = Date.now() - savedAtNum;
+        const ttl = draft.dirty ? PHOTO_GROWTH_DRAFT_TTL_DIRTY_MS_ : PHOTO_GROWTH_DRAFT_TTL_CLEAN_FORM_MS_;
+        if (!savedAtNum || isNaN(age) || age > ttl) {
+          clearPhotoGrowthDraftFromPortal_();
+          card.style.display = 'none';
+          card.innerHTML = '';
+          return;
+        }
+
+        const isEdit = !!draft.editRecordId;
+        let kindLabel = '';
+        let photoCount = 0;
+        if (draft.kind === 'field_photo_form') {
+          kindLabel = isEdit ? '✏️ 写真編集の途中' : '📷 写真追加の入力途中';
+          const fp = draft.fieldPhoto || {};
+          photoCount = Array.isArray(fp.pendingMeta) ? fp.pendingMeta.length : 0;
+        } else {
+          if (isEdit) {
+            kindLabel = draft.isMarker ? '✏️ 現地写真編集の途中' : '✏️ 生育記録編集の途中';
+          } else {
+            kindLabel = draft.isMarker ? '📷 現地写真の入力途中' : '🌱 生育記録の入力途中';
+          }
+          const gr = draft.growth || {};
+          photoCount = Array.isArray(gr.pendingMeta) ? gr.pendingMeta.length : 0;
+        }
+
+        const dt = new Date(savedAtNum);
+        const timeStr = !isNaN(dt.getTime())
+          ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+          : '';
+        const placeName = String(draft.polyName || '圃場');
+        const photoBadge = photoCount > 0 ? ` ・ 📷 ${photoCount}枚` : '';
+
+        card.innerHTML = `
+          <div class="draft-resume-title">
+            <span>${escapeHtml(kindLabel)}</span>
+            <span style="font-size:11px; font-weight:normal; color:#80cbc4;">${escapeHtml(timeStr)}</span>
+          </div>
+          <div class="draft-resume-meta">📍 ${escapeHtml(placeName)}${escapeHtml(photoBadge)}</div>
+          <div class="draft-resume-actions">
+            <a href="worker.html" class="draft-resume-go">続きを再開する</a>
+            <button type="button" class="draft-resume-discard" onclick="discardPhotoGrowthDraftFromPortal_()">破棄</button>
+          </div>
+        `;
+        card.style.display = 'block';
+      }
+
       function logoutFromIndex() {
         try {
-          localStorage.removeItem('passionMapUserId');
-          localStorage.removeItem('passionMapUserPw');
-          localStorage.removeItem('passionMapUserName');
-          localStorage.removeItem('passionMapUserRole');
-          localStorage.removeItem('pMapAdminId');
-          localStorage.removeItem('pMapAdminPw');
-          localStorage.removeItem('pMapAdminName');
-          localStorage.removeItem('passionMapSupabaseSession');
+          [
+            'passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole',
+            'passionMapUserDept', 'passionMapUserLocation', 'passionMapOrgId',
+            'pMapAdminId', 'pMapAdminPw', 'pMapAdminName', 'pMapAdminOrgId', 'pMapAdminInitData',
+            'spreadsheetId', 'passionMapSupabaseSession', 'passionMapInitData'
+          ].forEach(function (key) { localStorage.removeItem(key); });
         } catch (e) {}
+        clearPhotoGrowthDraftFromPortal_();
         try {
           if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.clearSession === 'function') {
             window.PassionMapSupabaseBridge.clearSession();
@@ -919,6 +1094,12 @@
             btnAuth.style.color = '#a5d6a7';
           }
         }
+        const btnMgmt = document.getElementById('btnManagementPortal');
+        const userRole = localStorage.getItem('passionMapUserRole') || '';
+        if (btnMgmt) {
+          btnMgmt.style.display = (userId && userRole === '管理者') ? 'block' : 'none';
+        }
+        renderPhotoGrowthDraftResumeBanner_();
       }
 
       async function submitLogin() {
@@ -970,7 +1151,11 @@
 
       document.addEventListener('DOMContentLoaded', function() {
         updateLoginDisplay();
+        renderPhotoGrowthDraftResumeBanner_();
         handlePortalLineCallback_();
+      });
+      window.addEventListener('pageshow', function() {
+        renderPhotoGrowthDraftResumeBanner_();
       });
       updateLoginDisplay();
     </script>
