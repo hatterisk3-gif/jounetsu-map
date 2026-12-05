@@ -2028,6 +2028,10 @@ function renderInitData(data, opts) {
     }
   }
   window.pdlMaintenanceContents = data.pdl.maintenanceContents || [];
+  window.pdlFieldMaintenanceMaster = (data.pdl && data.pdl.fieldMaintenanceMaster
+    && typeof data.pdl.fieldMaintenanceMaster === 'object')
+    ? data.pdl.fieldMaintenanceMaster
+    : (window.DEFAULT_FIELD_MAINT_MASTER_ || { '露地': [], 'ハウス': [] });
   pdlWorkCategories = data.pdl.workCategories || [];
   pdlMachineTypes = data.pdl.machineTypes || ["トラクター", "ドローン"];
   pdlMachineGroups = data.pdl.machineGroups || ["圃場", "出荷"];
@@ -12087,6 +12091,11 @@ window.renderHistoryList = () => {
                         ${body}
                       </div>`;
       }
+      if (item.data.fieldMaintenance && Array.isArray(item.data.fieldMaintenance.items) && item.data.fieldMaintenance.items.length) {
+        const fmCat = String(item.data.fieldMaintenance.category || '').trim();
+        const fmItems = item.data.fieldMaintenance.items.map((x) => String(x || '').trim()).filter(Boolean).join('、');
+        ch += `<div style="font-size:12px;color:#5D4037;margin-bottom:5px;background:#EFEBE9;padding:4px;border-radius:4px;border:1px solid #D7CCC8;">🏗️ 圃場整備${fmCat ? '（' + fmCat + '）' : ''}: ${fmItems}</div>`;
+      }
     } else if (item.type !== 'work' && item.data) {
       ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
       let tags = [];
@@ -12275,6 +12284,11 @@ window.openAllHistory = () => {
                           <b>[整備記録]</b> 対象: ${item.data.maintenanceTool}<br>
                           ${body}
                         </div>`;
+      }
+      if (item.data.fieldMaintenance && Array.isArray(item.data.fieldMaintenance.items) && item.data.fieldMaintenance.items.length) {
+        const fmCat = String(item.data.fieldMaintenance.category || '').trim();
+        const fmItems = item.data.fieldMaintenance.items.map((x) => String(x || '').trim()).filter(Boolean).join('、');
+        ch += `<div style="font-size:12px;color:#5D4037;margin-bottom:5px;background:#EFEBE9;padding:4px;border-radius:4px;border:1px solid #D7CCC8;">🏗️ 圃場整備${fmCat ? '（' + fmCat + '）' : ''}: ${fmItems}</div>`;
       }
     } else if (item.type !== 'work' && item.data) {
       ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
@@ -16524,8 +16538,211 @@ window.refreshRidgePolygonSection_ = () => {
           ${rows}`;
 };
 
+window.FIELD_MAINT_CATEGORIES_ = ['露地', 'ハウス'];
+window.DEFAULT_FIELD_MAINT_MASTER_ = {
+  '露地': ['排水溝清掃', '畔・畦畔補修', '農道補修', '圃場まわり草刈り'],
+  'ハウス': ['フィルム点検・補修', 'サイド換気調整', 'ハウス内清掃', '配管・バルブ点検']
+};
+
+window.normalizeFieldMaintCategory_ = (condition) => {
+  const s = String(condition || '').trim();
+  if (/ハウス|施設|温室|雨よけ|トンネル/.test(s)) return 'ハウス';
+  if (/露地/.test(s)) return '露地';
+  return '';
+};
+
+window.getFieldMaintenanceMasterMap_ = () => {
+  const src = (window.pdlFieldMaintenanceMaster && typeof window.pdlFieldMaintenanceMaster === 'object')
+    ? window.pdlFieldMaintenanceMaster
+    : window.DEFAULT_FIELD_MAINT_MASTER_;
+  const out = {};
+  (window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス']).forEach((cat) => {
+    const list = Array.isArray(src[cat]) ? src[cat].map((x) => String(x || '').trim()).filter(Boolean) : [];
+    const seed = (window.DEFAULT_FIELD_MAINT_MASTER_ && window.DEFAULT_FIELD_MAINT_MASTER_[cat]) || [];
+    out[cat] = list.length ? Array.from(new Set(list)) : seed.slice();
+  });
+  return out;
+};
+
+window.detectSelectedFieldMaintCategory_ = () => {
+  const polys = (typeof window.getSelectedFieldPolysForWork_ === 'function')
+    ? window.getSelectedFieldPolysForWork_()
+    : [];
+  const cats = [];
+  polys.forEach((p) => {
+    const c = window.normalizeFieldMaintCategory_(p && p.condition);
+    if (c && cats.indexOf(c) < 0) cats.push(c);
+  });
+  if (cats.length === 1) return cats[0];
+  if (window._fieldMaintActiveCategory && cats.indexOf(window._fieldMaintActiveCategory) >= 0) {
+    return window._fieldMaintActiveCategory;
+  }
+  return cats[0] || window._fieldMaintActiveCategory || '露地';
+};
+
+window.workShowsFieldMaintenance_ = () => {
+  const wName = (document.getElementById('rec_work_name')?.value || '').trim();
+  if (!wName) return false;
+  const cat = (document.getElementById('rec_work_category')?.value || '').trim();
+  if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(cat)) return false;
+  const flags = (typeof window.getEffectiveWorkRecordUiFlags_ === 'function')
+    ? window.getEffectiveWorkRecordUiFlags_(wName)
+    : ((typeof window.getWorkExtraUiFlags_ === 'function') ? window.getWorkExtraUiFlags_(wName) : null);
+  return !!(flags && flags.showFieldMaintenance);
+};
+
+window.collectSelectedFieldMaintenanceItems_ = () => {
+  const box = document.getElementById('field_maintenance_section');
+  if (!box || box.style.display === 'none') return { category: '', items: [] };
+  const category = String(box.getAttribute('data-fm-category') || window._fieldMaintActiveCategory || '').trim();
+  if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+  if (category) {
+    if (!window._fieldMaintChecked[category]) window._fieldMaintChecked[category] = {};
+    Array.from(box.querySelectorAll('input[name="field_maint_item"]')).forEach((el) => {
+      window._fieldMaintChecked[category][String(el.value || '')] = !!el.checked;
+    });
+  }
+  // いま表示中カテゴリを優先。空なら他カテゴリでチェック済みのものも拾う
+  const fromActive = Object.keys(window._fieldMaintChecked[category] || {})
+    .filter((name) => window._fieldMaintChecked[category][name])
+    .map((name) => String(name || '').trim())
+    .filter(Boolean);
+  if (fromActive.length) return { category, items: fromActive };
+  const cats = window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス'];
+  for (let i = 0; i < cats.length; i++) {
+    const cat = cats[i];
+    const items = Object.keys(window._fieldMaintChecked[cat] || {})
+      .filter((name) => window._fieldMaintChecked[cat][name])
+      .map((name) => String(name || '').trim())
+      .filter(Boolean);
+    if (items.length) return { category: cat, items };
+  }
+  return { category, items: [] };
+};
+
+window.setFieldMaintActiveCategory_ = (cat) => {
+  const next = String(cat || '').trim() || '露地';
+  // 切替前のチェックを保存
+  const box = document.getElementById('field_maintenance_section');
+  if (box) {
+    const prevCat = String(box.getAttribute('data-fm-category') || window._fieldMaintActiveCategory || '').trim();
+    if (prevCat) {
+      if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+      if (!window._fieldMaintChecked[prevCat]) window._fieldMaintChecked[prevCat] = {};
+      Array.from(box.querySelectorAll('input[name="field_maint_item"]')).forEach((el) => {
+        window._fieldMaintChecked[prevCat][String(el.value || '')] = !!el.checked;
+      });
+    }
+  }
+  window._fieldMaintActiveCategory = next;
+  if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
+};
+
+window.onFieldMaintItemToggle_ = (el) => {
+  if (!el) return;
+  const box = document.getElementById('field_maintenance_section');
+  const cat = String((box && box.getAttribute('data-fm-category')) || window._fieldMaintActiveCategory || '').trim();
+  if (!cat) return;
+  if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+  if (!window._fieldMaintChecked[cat]) window._fieldMaintChecked[cat] = {};
+  window._fieldMaintChecked[cat][String(el.value || '')] = !!el.checked;
+};
+
+window.addFieldMaintenanceMasterItem_ = async () => {
+  const category = window._fieldMaintActiveCategory
+    || (typeof window.detectSelectedFieldMaintCategory_ === 'function' ? window.detectSelectedFieldMaintCategory_() : '露地');
+  const promptFn = (typeof customPrompt === 'function') ? customPrompt : (msg, def) => Promise.resolve(window.prompt(msg, def || ''));
+  const name = String(await promptFn(`「${category}」に追加する整備内容`, '') || '').trim();
+  if (!name) return;
+  if (name.length > 80) {
+    if (typeof customAlert === 'function') customAlert('整備内容は80文字以内で入力してください');
+    return;
+  }
+  try {
+    const res = await callGAS('addFieldMaintenanceItem', { category, name });
+    if (res && res.success === false) throw new Error(res.message || '追加に失敗しました');
+    const map = window.getFieldMaintenanceMasterMap_();
+    const list = Array.isArray(res && res.items) ? res.items : ((map[category] || []).concat([name]));
+    map[category] = Array.from(new Set(list.map((x) => String(x || '').trim()).filter(Boolean)));
+    window.pdlFieldMaintenanceMaster = map;
+    if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+    if (!window._fieldMaintChecked[category]) window._fieldMaintChecked[category] = {};
+    window._fieldMaintChecked[category][name] = true;
+    if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
+    if (typeof customAlert === 'function') customAlert(`✅ 「${category}」に「${name}」を追加しました`);
+  } catch (e) {
+    if (typeof customAlert === 'function') customAlert('追加に失敗しました: ' + (e && e.message ? e.message : e));
+  }
+};
+
+window.refreshFieldMaintenanceSection_ = () => {
+  const box = document.getElementById('field_maintenance_section');
+  if (!box) return;
+  if (!window.workShowsFieldMaintenance_()) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    box.removeAttribute('data-fm-category');
+    return;
+  }
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const master = window.getFieldMaintenanceMasterMap_();
+  const polys = (typeof window.getSelectedFieldPolysForWork_ === 'function')
+    ? window.getSelectedFieldPolysForWork_()
+    : [];
+  const detectedCats = [];
+  polys.forEach((p) => {
+    const c = window.normalizeFieldMaintCategory_(p && p.condition);
+    if (c && detectedCats.indexOf(c) < 0) detectedCats.push(c);
+  });
+  const activeCat = window.detectSelectedFieldMaintCategory_();
+  window._fieldMaintActiveCategory = activeCat;
+  box.setAttribute('data-fm-category', activeCat);
+  box.style.display = 'block';
+
+  if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+  // 現在のチェック状態を保持
+  Array.from(box.querySelectorAll('input[name="field_maint_item"]')).forEach((el) => {
+    const cat = String(box.getAttribute('data-fm-category') || activeCat);
+    if (!window._fieldMaintChecked[cat]) window._fieldMaintChecked[cat] = {};
+    window._fieldMaintChecked[cat][String(el.value || '')] = !!el.checked;
+  });
+
+  const tabs = (window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス']).map((cat) => {
+    const on = cat === activeCat;
+    const hint = detectedCats.indexOf(cat) >= 0 ? ' · 選択圃場' : '';
+    return `<button type="button" onclick="setFieldMaintActiveCategory_('${esc(cat)}')" style="flex:1; padding:8px 6px; border-radius:8px; border:2px solid ${on ? '#6D4C41' : '#D7CCC8'}; background:${on ? '#6D4C41' : '#fff'}; color:${on ? '#fff' : '#5D4037'}; font-weight:bold; font-size:12px; cursor:pointer;">${esc(cat)}${hint}</button>`;
+  }).join('');
+
+  const checkedMap = window._fieldMaintChecked[activeCat] || {};
+  const items = master[activeCat] || [];
+  const chips = items.length
+    ? items.map((name) => {
+      const checked = !!checkedMap[name];
+      return `<label style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #D7CCC8; border-radius:999px; padding:6px 10px; font-size:12px; color:#4E342E; cursor:pointer;">
+          <input type="checkbox" name="field_maint_item" value="${esc(name)}" ${checked ? 'checked' : ''} onchange="window.onFieldMaintItemToggle_(this)">
+          ${esc(name)}
+        </label>`;
+    }).join('')
+    : '<div style="font-size:12px; color:#8D6E63;">まだ整備内容がありません。「＋ 追加」から登録できます。</div>';
+
+  const fieldHint = polys.length
+    ? `選択圃場: ${polys.map((p) => String(p.name || '')).filter(Boolean).slice(0, 3).join('、')}${polys.length > 3 ? ' 他' : ''}`
+    : '圃場未選択（露地／ハウスを切り替えて整備内容を選べます）';
+
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <label class="form-label" style="color:#5D4037; margin:0;">🏗️ 圃場整備</label>
+      <button type="button" onclick="addFieldMaintenanceMasterItem_()" style="background:#8D6E63; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">＋ 追加</button>
+    </div>
+    <div style="font-size:11px; color:#6D4C41; margin-bottom:8px; line-height:1.4;">${esc(fieldHint)}。カテゴリごとに整備内容マスタを保持します。</div>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">${tabs}</div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px;">${chips}</div>
+  `;
+};
+
 window.refreshRidgeProgressUI = () => {
   if (typeof window.refreshRidgePolygonSection_ === 'function') window.refreshRidgePolygonSection_();
+  if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
   const box = document.getElementById('ridge_progress_section');
   if (!box) return;
   const catEl = document.getElementById('rec_work_category');
@@ -19825,6 +20042,7 @@ window.inferWorkRecordUiFlags_ = (workName, category) => {
     showMaintenance: (typeof window.looksLikeMaintenanceText_ === 'function')
       ? !!window.looksLikeMaintenanceText_(n)
       : /整備|修理|点検|清掃|保全|交換/.test(n),
+    showFieldMaintenance: /圃場整備|ハウス整備|施設整備|排水|畔|畦畔/.test(n),
     showPreInspection: n.indexOf('始動前点検') >= 0,
     showPeriodicInspection: n.indexOf('定期点検') >= 0,
     showFuelInspection: n.indexOf('給油時点検') >= 0,
@@ -19839,7 +20057,7 @@ window.getWorkExtraUiFlags_ = (workName) => {
   const formCat = String(document.getElementById('rec_work_category')?.value || '').trim();
   // 準備／片づけは「対象作業」の紐づけ専用。対象作業の詳細・機械・資材フラグは出さない
   if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(formCat)) {
-    return { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    return { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   }
   const w = (typeof window.findWorkMasterByName_ === 'function')
     ? (window.findWorkMasterByName_(mainName) || window.findWorkMasterByName_(combined))
@@ -19862,6 +20080,7 @@ window.getWorkExtraUiFlags_ = (workName) => {
     showFuel: pick(w && w.showFuel, inferred.showFuel),
     showRidgePolygon: pick(w && w.showRidgePolygon, inferred.showRidgePolygon),
     showMaintenance: pick(w && w.showMaintenance, inferred.showMaintenance),
+    showFieldMaintenance: pick(w && w.showFieldMaintenance, inferred.showFieldMaintenance),
     showPreInspection: pick(w && w.showPreInspection, inferred.showPreInspection),
     showPeriodicInspection: pick(w && w.showPeriodicInspection, inferred.showPeriodicInspection),
     showFuelInspection: pick(w && w.showFuelInspection, inferred.showFuelInspection),
@@ -19886,6 +20105,7 @@ window.buildWorkRecordUiFlagsHtml_ = (prefix, flags) => {
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
             ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを農業CADで登録できます')}
             ${row('show_maintenance', !!f.showMaintenance, '🔧 整備UIを出す', '整備対象・症状・整備内容の入力欄を出します（カテゴリ保全/整備だけでは出ません）')}
+            ${row('show_field_maintenance', !!f.showFieldMaintenance, '🏗️ 圃場整備UIを出す', '露地・ハウスごとの整備内容マスタから選んで記録できます')}
             ${row('show_pre_inspection', !!f.showPreInspection, '🌅 始動前点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の始動前点検の確認・記録ができます')}
             ${row('show_periodic_inspection', !!f.showPeriodicInspection, '🗓️ 定期点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の定期点検の確認・記録ができます')}
             ${row('show_fuel_inspection', !!f.showFuelInspection, '⛽ 給油時点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の給油時点検の確認・記録ができます')}
@@ -19918,6 +20138,7 @@ window.collectWorkRecordUiFlagsFromForm_ = (prefix) => {
     showFuel: readOr('show_fuel', !!baseline.showFuel),
     showRidgePolygon: readOr('show_ridge_polygon', !!baseline.showRidgePolygon),
     showMaintenance: readOr('show_maintenance', !!baseline.showMaintenance),
+    showFieldMaintenance: readOr('show_field_maintenance', !!baseline.showFieldMaintenance),
     showPreInspection: readOr('show_pre_inspection', !!baseline.showPreInspection),
     showPeriodicInspection: readOr('show_periodic_inspection', !!baseline.showPeriodicInspection),
     showFuelInspection: readOr('show_fuel_inspection', !!baseline.showFuelInspection),
@@ -20462,7 +20683,7 @@ window.getRegisteredWorkUiFlags_ = (draftOrHost) => {
 window.getEffectiveWorkRecordUiFlags_ = (workName) => {
   const base = (typeof window.getWorkExtraUiFlags_ === 'function')
     ? window.getWorkExtraUiFlags_(workName)
-    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   if (!base || !base.showWorkRegistration) return base;
   const rw = window._workRecordRegisteredWork;
   const rwWork = String((rw && rw.workName) || '').trim();
@@ -20478,6 +20699,7 @@ window.getEffectiveWorkRecordUiFlags_ = (workName) => {
     showFuel: !!(base.showFuel || sub.showFuel),
     showRidgePolygon: !!(base.showRidgePolygon || sub.showRidgePolygon),
     showMaintenance: !!(base.showMaintenance || sub.showMaintenance),
+    showFieldMaintenance: !!(base.showFieldMaintenance || sub.showFieldMaintenance),
     showPreInspection: !!(base.showPreInspection || sub.showPreInspection),
     showPeriodicInspection: !!(base.showPeriodicInspection || sub.showPeriodicInspection),
     showFuelInspection: !!(base.showFuelInspection || sub.showFuelInspection),
@@ -25243,7 +25465,7 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
   document.body.appendChild(modal);
   window._workExtraFlagsTouched = (mode === 'edit');
   const bindFlagTouch = () => {
-    ['wn_edit_show_field', 'wn_edit_show_machine', 'wn_edit_show_fuel', 'wn_edit_show_ridge_polygon', 'wn_edit_show_maintenance', 'wn_edit_show_pre_inspection', 'wn_edit_show_periodic_inspection', 'wn_edit_show_fuel_inspection', 'wn_edit_show_member', 'wn_edit_show_work_registration'].forEach(id => {
+    ['wn_edit_show_field', 'wn_edit_show_machine', 'wn_edit_show_fuel', 'wn_edit_show_ridge_polygon', 'wn_edit_show_maintenance', 'wn_edit_show_field_maintenance', 'wn_edit_show_pre_inspection', 'wn_edit_show_periodic_inspection', 'wn_edit_show_fuel_inspection', 'wn_edit_show_member', 'wn_edit_show_work_registration'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', () => { window._workExtraFlagsTouched = true; });
     });
@@ -25259,6 +25481,7 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
     const fuel = document.getElementById('wn_edit_show_fuel');
     const ridge = document.getElementById('wn_edit_show_ridge_polygon');
     const maint = document.getElementById('wn_edit_show_maintenance');
+    const fieldMaint = document.getElementById('wn_edit_show_field_maintenance');
     const preInsp = document.getElementById('wn_edit_show_pre_inspection');
     const perInsp = document.getElementById('wn_edit_show_periodic_inspection');
     const fuelInsp = document.getElementById('wn_edit_show_fuel_inspection');
@@ -25268,6 +25491,7 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
     if (fuel) fuel.checked = !!inferred.showFuel;
     if (ridge) ridge.checked = !!inferred.showRidgePolygon;
     if (maint) maint.checked = !!inferred.showMaintenance;
+    if (fieldMaint) fieldMaint.checked = !!inferred.showFieldMaintenance;
     if (preInsp) preInsp.checked = !!inferred.showPreInspection;
     if (perInsp) perInsp.checked = !!inferred.showPeriodicInspection;
     if (fuelInsp) fuelInsp.checked = !!inferred.showFuelInspection;
@@ -29891,6 +30115,7 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
     if (fuelChosen) featureBadges.push(`<span style="font-size:10px; color:#C2185B; background:#FCE4EC; border:1px solid #F8BBD0; padding:1px 5px; border-radius:4px;">⛽ ${esc(fuelChosen)}</span>`);
     else if (cwFlags.showFuel) featureBadges.push('<span style="font-size:10px; color:#C2185B; background:#FCE4EC; border:1px solid #F8BBD0; padding:1px 5px; border-radius:4px;">⛽ 給油マスタ</span>');
     if (cwFlags.showMaintenance) featureBadges.push('<span style="font-size:10px; color:#E65100; background:#FFF3E0; border:1px solid #FFE0B2; padding:1px 5px; border-radius:4px;">🔧 整備UI</span>');
+    if (cwFlags.showFieldMaintenance) featureBadges.push('<span style="font-size:10px; color:#5D4037; background:#EFEBE9; border:1px solid #D7CCC8; padding:1px 5px; border-radius:4px;">🏗️ 圃場整備</span>');
     if (cwFlags.showRidgePolygon) featureBadges.push('<span style="font-size:10px; color:#00695C; background:#E0F7FA; border:1px solid #80DEEA; padding:1px 5px; border-radius:4px;">🛤️ 畝ポリゴン</span>');
     const featureBadgesHtml = featureBadges.join('');
 
@@ -30039,7 +30264,7 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
       : null;
     if (regCwFlags && baseCwFlags) {
       curFlags = Object.assign({}, baseCwFlags);
-      ['showMachine', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showField', 'showMaterial', 'showTool', 'showPesticide', 'isDelivery'].forEach(k => {
+      ['showMachine', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showField', 'showMaterial', 'showTool', 'showPesticide', 'isDelivery'].forEach(k => {
         if (regCwFlags[k]) curFlags[k] = true;
       });
     } else {
@@ -38400,6 +38625,7 @@ window.renderRecordForm = () => {
     // 畝UIはカテゴリ×圃場選択に応じて動的表示（placeholder）
     let ridgeUI = p.isMarker ? '' : `<div id="ridge_progress_section" style="display:none; margin-bottom:15px;"></div>`;
     let ridgePolyUI = `<div id="ridge_polygon_section" style="display:none; background:#e0f7fa; border:1px solid #80deea; border-radius:8px; padding:12px; margin-bottom:15px;"></div>`;
+    let fieldMaintUI = `<div id="field_maintenance_section" style="display:none; background:#EFEBE9; border:1px solid #D7CCC8; border-radius:8px; padding:12px; margin-bottom:15px;"></div>`;
     let irrigationUI = p.isMarker ? '' : `<div id="irrigation_valve_section" style="display:none; margin-bottom:15px;"></div><div id="drainage_valve_section" style="display:none; margin-bottom:15px;"></div><div id="irrigation_pump_section" style="display:none; margin-bottom:15px;"></div>`;
 
     let availableWorks = pdlWorkMaster || [];
@@ -38670,6 +38896,7 @@ window.renderRecordForm = () => {
                   </div>
                   ${ridgeUI}
                   ${ridgePolyUI}
+                  ${fieldMaintUI}
                   ${irrigationUI}
                   <div id="work_fuel_record_section" style="display:none; background:#fce4ec; border:1px solid #f48fb1; border-radius:8px; padding:12px; margin-bottom:15px;"></div>
                   <div id="work_harvest_qty_section" class="lot-section" style="display:none; background:#e8f5e9; border:1px solid #a5d6a7; border-radius:8px; padding:12px; margin-bottom:15px;"></div>
@@ -42289,6 +42516,14 @@ async function submitRecord() {
         ridgeCount: firstRidge.ridgeCount || 0,
         ridgeProgress: ridgeProgress,
         comment: document.getElementById('rec_work_comment') ? document.getElementById('rec_work_comment').value.trim() : "",
+        fieldMaintenance: (() => {
+          if (!(mainWorkFlagsForSave && mainWorkFlagsForSave.showFieldMaintenance)) return null;
+          const picked = (typeof window.collectSelectedFieldMaintenanceItems_ === 'function')
+            ? window.collectSelectedFieldMaintenanceItems_()
+            : { category: '', items: [] };
+          if (!picked || !Array.isArray(picked.items) || !picked.items.length) return null;
+          return { category: String(picked.category || '').trim(), items: picked.items.slice() };
+        })(),
         concurrentWorks: Array.isArray(window.recordConcurrentWorks)
           ? window.recordConcurrentWorks.map(cw => ({
             id: cw.id,
@@ -51078,7 +51313,7 @@ window.calcSingleWorkUiFlags_ = (workName, category, draftBase) => {
     : (pdlWorkMaster || []).find(x => x && String(x.name || '').trim() === wName);
   const inferred = (typeof window.inferWorkRecordUiFlags_ === 'function')
     ? window.inferWorkRecordUiFlags_(wName, cat)
-    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   const isMachineryCat = cat.includes('農機');
   const isDelivery = (typeof window.bulkWorkMemoIsDelivery_ === 'function')
     ? window.bulkWorkMemoIsDelivery_({ workName: wName, category: cat })
@@ -51105,6 +51340,7 @@ window.calcSingleWorkUiFlags_ = (workName, category, draftBase) => {
     showFuel: pick(w && w.showFuel, inferred.showFuel),
     showRidgePolygon: pick(w && w.showRidgePolygon, inferred.showRidgePolygon),
     showMaintenance: pick(w && w.showMaintenance, inferred.showMaintenance),
+    showFieldMaintenance: pick(w && w.showFieldMaintenance, inferred.showFieldMaintenance),
     showPreInspection: pick(w && w.showPreInspection, inferred.showPreInspection),
     showPeriodicInspection: pick(w && w.showPeriodicInspection, inferred.showPeriodicInspection),
     showFuelInspection: pick(w && w.showFuelInspection, inferred.showFuelInspection),
@@ -51130,6 +51366,7 @@ window.getBulkWorkMemoUiFlags_ = (draft) => {
     if (extraFlags.showFuel) combined.showFuel = true;
     if (extraFlags.showRidgePolygon) combined.showRidgePolygon = true;
     if (extraFlags.showMaintenance) combined.showMaintenance = true;
+    if (extraFlags.showFieldMaintenance) combined.showFieldMaintenance = true;
     if (extraFlags.showPreInspection) combined.showPreInspection = true;
     if (extraFlags.showPeriodicInspection) combined.showPeriodicInspection = true;
     if (extraFlags.showFuelInspection) combined.showFuelInspection = true;

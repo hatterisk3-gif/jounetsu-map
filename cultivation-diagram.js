@@ -1797,7 +1797,7 @@
       '      </div>',
       '      <div class="cd-rule-grid" style="margin-top:8px;">',
       '        <div><label class="cd-label">つるの色</label><div class="cd-swatch-row">' + vineSwatches + '</div></div>',
-      '        <div><label class="cd-label">摘心マーク色</label><div class="cd-swatch-row">' + pinchSwatches + '</div></div>',
+      '        <div><label class="cd-label">クリップ色</label><div class="cd-swatch-row">' + pinchSwatches + '</div></div>',
       '      </div>',
       '    </div>',
       '    <div class="cd-section">',

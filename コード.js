@@ -1777,6 +1777,7 @@ function getInitData(opts) {
             showFuel: uiFlags.showFuel,
             showRidgePolygon: uiFlags.showRidgePolygon,
             showMaintenance: uiFlags.showMaintenance,
+            showFieldMaintenance: uiFlags.showFieldMaintenance,
             showPreInspection: uiFlags.showPreInspection,
             showPeriodicInspection: uiFlags.showPeriodicInspection,
             showFuelInspection: uiFlags.showFuelInspection
@@ -3927,6 +3928,7 @@ function mergeWorkMasterObjects_(keepObj, origObj, incoming, originalName) {
     showFuel: orWorkMasterFlag_(keepObj.showFuel, origObj && origObj.showFuel, incoming.showFuel),
     showRidgePolygon: orWorkMasterFlag_(keepObj.showRidgePolygon, origObj && origObj.showRidgePolygon, incoming.showRidgePolygon),
     showMaintenance: orWorkMasterFlag_(keepObj.showMaintenance, origObj && origObj.showMaintenance, incoming.showMaintenance),
+    showFieldMaintenance: orWorkMasterFlag_(keepObj.showFieldMaintenance, origObj && origObj.showFieldMaintenance, incoming.showFieldMaintenance),
     showPreInspection: orWorkMasterFlag_(keepObj.showPreInspection, origObj && origObj.showPreInspection, incoming.showPreInspection),
     showPeriodicInspection: orWorkMasterFlag_(keepObj.showPeriodicInspection, origObj && origObj.showPeriodicInspection, incoming.showPeriodicInspection),
     showFuelInspection: orWorkMasterFlag_(keepObj.showFuelInspection, origObj && origObj.showFuelInspection, incoming.showFuelInspection)
@@ -3966,6 +3968,7 @@ function workMasterObjectFromRow_(headers, row) {
     showFuel: uiFlags.showFuel,
     showRidgePolygon: uiFlags.showRidgePolygon,
     showMaintenance: uiFlags.showMaintenance,
+    showFieldMaintenance: uiFlags.showFieldMaintenance,
     showPreInspection: uiFlags.showPreInspection,
     showPeriodicInspection: uiFlags.showPeriodicInspection,
     showFuelInspection: uiFlags.showFuelInspection
@@ -4021,6 +4024,7 @@ const WORK_UI_FLAG_HEADERS_ = {
   showFuel: ['給油マスタを出す', '給油を出す'],
   showRidgePolygon: ['畝ポリゴン登録を出す', '畝ポリゴンを出す'],
   showMaintenance: ['整備UIを出す', '整備・修理を出す', '整備を出す'],
+  showFieldMaintenance: ['圃場整備UIを出す', '圃場整備を出す'],
   showPreInspection: ['始動前点検UIを出す', '始動前点検を出す'],
   showPeriodicInspection: ['定期点検UIを出す', '定期点検を出す'],
   showFuelInspection: ['給油時点検UIを出す', '給油時点検を出す']
@@ -4054,7 +4058,7 @@ function formatWorkUiFlagValue_(v) {
 }
 
 function readWorkMasterUiFlagsFromRow_(headers, row) {
-  const out = { showMachine: null, showMaterial: null, showPesticide: null, showField: null, showFuel: null, showRidgePolygon: null, showMaintenance: null, showPreInspection: null, showPeriodicInspection: null, showFuelInspection: null };
+  const out = { showMachine: null, showMaterial: null, showPesticide: null, showField: null, showFuel: null, showRidgePolygon: null, showMaintenance: null, showFieldMaintenance: null, showPreInspection: null, showPeriodicInspection: null, showFuelInspection: null };
   Object.keys(WORK_UI_FLAG_HEADERS_).forEach(function (k) {
     const idx = findHeaderIndexByNames_(headers, WORK_UI_FLAG_HEADERS_[k]);
     out[k] = idx >= 0 ? parseWorkUiFlagValue_(row[idx]) : null;
@@ -4188,6 +4192,7 @@ function readWorkMasterList_(sheet) {
       showFuel: uiFlags.showFuel,
       showRidgePolygon: uiFlags.showRidgePolygon,
       showMaintenance: uiFlags.showMaintenance,
+      showFieldMaintenance: uiFlags.showFieldMaintenance,
       showPreInspection: uiFlags.showPreInspection,
       showPeriodicInspection: uiFlags.showPeriodicInspection,
       showFuelInspection: uiFlags.showFuelInspection
@@ -4277,6 +4282,8 @@ function buildWorkMasterColumnMap_(value) {
     '整備UIを出す': Object.prototype.hasOwnProperty.call(value || {}, 'showMaintenance') ? formatWorkUiFlagValue_(value.showMaintenance) : undefined,
     '整備・修理を出す': Object.prototype.hasOwnProperty.call(value || {}, 'showMaintenance') ? formatWorkUiFlagValue_(value.showMaintenance) : undefined,
     '整備を出す': Object.prototype.hasOwnProperty.call(value || {}, 'showMaintenance') ? formatWorkUiFlagValue_(value.showMaintenance) : undefined,
+    '圃場整備UIを出す': Object.prototype.hasOwnProperty.call(value || {}, 'showFieldMaintenance') ? formatWorkUiFlagValue_(value.showFieldMaintenance) : undefined,
+    '圃場整備を出す': Object.prototype.hasOwnProperty.call(value || {}, 'showFieldMaintenance') ? formatWorkUiFlagValue_(value.showFieldMaintenance) : undefined,
     '始動前点検UIを出す': Object.prototype.hasOwnProperty.call(value || {}, 'showPreInspection') ? formatWorkUiFlagValue_(value.showPreInspection) : undefined,
     '始動前点検を出す': Object.prototype.hasOwnProperty.call(value || {}, 'showPreInspection') ? formatWorkUiFlagValue_(value.showPreInspection) : undefined,
     '定期点検UIを出す': Object.prototype.hasOwnProperty.call(value || {}, 'showPeriodicInspection') ? formatWorkUiFlagValue_(value.showPeriodicInspection) : undefined,

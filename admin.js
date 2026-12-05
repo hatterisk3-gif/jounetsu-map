@@ -7812,6 +7812,7 @@ function inferWorkRecordUiFlags_(workName, category) {
             && (c.includes('圃場') || c.includes('整備') || c.includes('保全') || !c),
         showFuel: isFuel,
         showRidgePolygon: n.indexOf('畝立') >= 0,
+        showFieldMaintenance: /圃場整備|ハウス整備|施設整備|排水|畔|畦畔/.test(n),
         showPreInspection: n.indexOf('始動前点検') >= 0,
         showPeriodicInspection: n.indexOf('定期点検') >= 0,
         showFuelInspection: n.indexOf('給油時点検') >= 0,
@@ -7835,6 +7836,7 @@ function resolveWorkRecordUiFlags_(work) {
         showField: pick(w.showField, inferred.showField),
         showFuel: pick(w.showFuel, inferred.showFuel),
         showRidgePolygon: pick(w.showRidgePolygon, inferred.showRidgePolygon),
+        showFieldMaintenance: pick(w.showFieldMaintenance, inferred.showFieldMaintenance),
         showPreInspection: pick(w.showPreInspection, inferred.showPreInspection),
         showPeriodicInspection: pick(w.showPeriodicInspection, inferred.showPeriodicInspection),
         showFuelInspection: pick(w.showFuelInspection, inferred.showFuelInspection),
@@ -7858,6 +7860,7 @@ function buildWorkRecordUiFlagsHtml_(prefix, flags) {
             ${row('show_machine', !!f.showMachine, '🚜 農機マスタを出す', '使用した機械を選べます')}
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
             ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを農業CADで登録できます')}
+            ${row('show_field_maintenance', !!f.showFieldMaintenance, '🏗️ 圃場整備UIを出す', '露地・ハウスごとの整備内容マスタから選んで記録できます')}
             ${row('show_pre_inspection', !!f.showPreInspection, '🌅 始動前点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の始動前点検の確認・記録ができます')}
             ${row('show_periodic_inspection', !!f.showPeriodicInspection, '🗓️ 定期点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の定期点検の確認・記録ができます')}
             ${row('show_fuel_inspection', !!f.showFuelInspection, '⛽ 給油時点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の給油時点検の確認・記録ができます')}
@@ -7892,6 +7895,7 @@ function collectWorkRecordUiFlagsFromForm_(prefix) {
         showPesticide: matPestOn ? readOr('show_pesticide', !!baseline.showPesticide) : false,
         showFuel: readOr('show_fuel', !!baseline.showFuel),
         showRidgePolygon: readOr('show_ridge_polygon', !!baseline.showRidgePolygon),
+        showFieldMaintenance: readOr('show_field_maintenance', !!baseline.showFieldMaintenance),
         showPreInspection: readOr('show_pre_inspection', !!baseline.showPreInspection),
         showPeriodicInspection: readOr('show_periodic_inspection', !!baseline.showPeriodicInspection),
         showFuelInspection: readOr('show_fuel_inspection', !!baseline.showFuelInspection),
@@ -7910,6 +7914,7 @@ window.syncAdminWorkUiFlagDefaults_ = (prefix) => {
     const m = document.getElementById(prefix + '_show_machine');
     const fuel = document.getElementById(prefix + '_show_fuel');
     const ridge = document.getElementById(prefix + '_show_ridge_polygon');
+    const fieldMaint = document.getElementById(prefix + '_show_field_maintenance');
     const preInsp = document.getElementById(prefix + '_show_pre_inspection');
     const perInsp = document.getElementById(prefix + '_show_periodic_inspection');
     const fuelInsp = document.getElementById(prefix + '_show_fuel_inspection');
@@ -7918,6 +7923,7 @@ window.syncAdminWorkUiFlagDefaults_ = (prefix) => {
     if (m) m.checked = !!inferred.showMachine;
     if (fuel) fuel.checked = !!inferred.showFuel;
     if (ridge) ridge.checked = !!inferred.showRidgePolygon;
+    if (fieldMaint) fieldMaint.checked = !!inferred.showFieldMaintenance;
     if (preInsp) preInsp.checked = !!inferred.showPreInspection;
     if (perInsp) perInsp.checked = !!inferred.showPeriodicInspection;
     if (fuelInsp) fuelInsp.checked = !!inferred.showFuelInspection;

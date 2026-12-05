@@ -3506,6 +3506,7 @@
           showFuel: d.showFuel != null ? d.showFuel : null,
           showRidgePolygon: d.showRidgePolygon != null ? d.showRidgePolygon : null,
           showMaintenance: d.showMaintenance != null ? d.showMaintenance : null,
+          showFieldMaintenance: d.showFieldMaintenance != null ? d.showFieldMaintenance : null,
           showPreInspection: d.showPreInspection != null ? d.showPreInspection : null,
           showPeriodicInspection: d.showPeriodicInspection != null ? d.showPeriodicInspection : null,
           showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
@@ -3570,6 +3571,25 @@
       });
       (byType.maintenance_content || []).forEach(function (m) {
         pushMaint_(m.name || (m.data && m.data.name));
+      });
+
+      var fieldMaintenanceMaster = { '露地': [], 'ハウス': [] };
+      var fieldMaintDefaults = {
+        '露地': ['排水溝清掃', '畔・畦畔補修', '農道補修', '圃場まわり草刈り'],
+        'ハウス': ['フィルム点検・補修', 'サイド換気調整', 'ハウス内清掃', '配管・バルブ点検']
+      };
+      (byType.field_maintenance || []).forEach(function (m) {
+        var d = m.data || {};
+        var cat = String(d.fieldCategory || d.category || '').trim();
+        if (cat.indexOf('ハウス') >= 0 || cat.indexOf('施設') >= 0) cat = 'ハウス';
+        else if (cat.indexOf('露地') >= 0) cat = '露地';
+        else cat = '';
+        if (!cat || !fieldMaintenanceMaster[cat]) return;
+        var nm = String(m.name || d.name || '').trim();
+        if (nm && fieldMaintenanceMaster[cat].indexOf(nm) < 0) fieldMaintenanceMaster[cat].push(nm);
+      });
+      Object.keys(fieldMaintDefaults).forEach(function (cat) {
+        if (!fieldMaintenanceMaster[cat].length) fieldMaintenanceMaster[cat] = fieldMaintDefaults[cat].slice();
       });
 
       var inspections = (byType.inspection_item || []).map(mapInspectionMasterRow_).filter(function (x) {
@@ -3809,6 +3829,7 @@
           containerNames: containerNames,
           contentUnits: contentUnits,
           maintenanceContents: maintenanceContents,
+          fieldMaintenanceMaster: fieldMaintenanceMaster,
           crops: crops,
           signLinks: signLinks,
           machines: machines,
@@ -12896,6 +12917,54 @@
       return { success: true, message: exists ? '既に登録されています' : '整備内容を追加しました', items: items };
     });
 
+    registerAction('addFieldMaintenanceItem', async function (params) {
+      var name = String((params && (params.name || params.content)) || '').trim();
+      var category = String((params && (params.category || params.fieldCategory)) || '').trim();
+      if (category.indexOf('ハウス') >= 0 || category.indexOf('施設') >= 0) category = 'ハウス';
+      else category = '露地';
+      if (!name) return { success: false, message: '整備内容を入力してください' };
+      if (name.length > 80) return { success: false, message: '整備内容は80文字以内で入力してください' };
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(
+        'org_masters',
+        'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=eq.field_maintenance&is_active=eq.true&order=sort_order.asc'
+      );
+      var items = [];
+      rows.forEach(function (r) {
+        var d = r.data || {};
+        var cat = String(d.fieldCategory || d.category || '').trim();
+        if (cat.indexOf('ハウス') >= 0 || cat.indexOf('施設') >= 0) cat = 'ハウス';
+        else if (cat.indexOf('露地') >= 0) cat = '露地';
+        else cat = '';
+        if (cat !== category) return;
+        var nm = String(r.name || d.name || '').trim();
+        if (nm && items.indexOf(nm) < 0) items.push(nm);
+      });
+      var exists = items.indexOf(name) >= 0;
+      if (!exists) {
+        var legacyId = 'field_maint_' + category + '_' + name;
+        await restFetch('rest/v1/org_masters', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            org_id: orgId,
+            master_type: 'field_maintenance',
+            legacy_id: legacyId,
+            name: name,
+            sort_order: items.length + 1,
+            is_active: true,
+            data: { name: name, fieldCategory: category, category: category }
+          })
+        });
+        items.push(name);
+      }
+      return {
+        success: true,
+        message: exists ? '既に登録されています' : '圃場整備内容を追加しました',
+        category: category,
+        items: items
+      };
+    });
+
     registerAction('saveRefuelRecord', async function (p) {
       p = p || {};
       var orgId = await resolveCurrentOrgId_();
@@ -15302,6 +15371,7 @@
         showFuel: d.showFuel != null ? d.showFuel : null,
         showRidgePolygon: d.showRidgePolygon != null ? d.showRidgePolygon : null,
         showMaintenance: d.showMaintenance != null ? d.showMaintenance : null,
+        showFieldMaintenance: d.showFieldMaintenance != null ? d.showFieldMaintenance : null,
         showPreInspection: d.showPreInspection != null ? d.showPreInspection : null,
         showPeriodicInspection: d.showPeriodicInspection != null ? d.showPeriodicInspection : null,
         showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
@@ -15325,7 +15395,7 @@
         aliases: aliasStr ? aliasStr.split(/[,、\n]/).map(function (s) { return s.trim(); }).filter(Boolean) : []
       });
       if (Object.prototype.hasOwnProperty.call(val, 'cropDetails')) next.cropDetails = val.cropDetails || null;
-      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
+      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
         if (Object.prototype.hasOwnProperty.call(val, fk)) {
           next[fk] = val[fk] === true ? true : (val[fk] === false ? false : null);
         }
@@ -15775,6 +15845,7 @@
             showFuel: orFlag(kObj.showFuel, oObj && oObj.showFuel, incM.showFuel),
             showRidgePolygon: orFlag(kObj.showRidgePolygon, oObj && oObj.showRidgePolygon, incM.showRidgePolygon),
             showMaintenance: orFlag(kObj.showMaintenance, oObj && oObj.showMaintenance, incM.showMaintenance),
+            showFieldMaintenance: orFlag(kObj.showFieldMaintenance, oObj && oObj.showFieldMaintenance, incM.showFieldMaintenance),
             showPreInspection: orFlag(kObj.showPreInspection, oObj && oObj.showPreInspection, incM.showPreInspection),
             showPeriodicInspection: orFlag(kObj.showPeriodicInspection, oObj && oObj.showPeriodicInspection, incM.showPeriodicInspection),
             showFuelInspection: orFlag(kObj.showFuelInspection, oObj && oObj.showFuelInspection, incM.showFuelInspection),
