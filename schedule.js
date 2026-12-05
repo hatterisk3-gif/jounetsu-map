@@ -7828,7 +7828,7 @@ function startScheduleOptimisticBoot_() {
 startScheduleOptimisticBoot_();
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js?v=schedule-share3', { scope: '/schedule' });
+  navigator.serviceWorker.register('/sw.js?v=schedule-share5', { scope: '/schedule' });
 }
 window.updatePlanRatio = function (planId, index, value) {
   const plan = cpPlans.find(p => p.id === planId);

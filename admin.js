@@ -679,6 +679,29 @@ function normalizeMapLinkText_(text) {
     return '';
 }
 
+function looksLikeMapLocationShare_(raw) {
+    if (typeof window.looksLikeMapLocationShare_ === 'function' && window.looksLikeMapLocationShare_ !== looksLikeMapLocationShare_) {
+        try { return !!window.looksLikeMapLocationShare_(raw); } catch (e) { }
+    }
+    const s = String(raw || '').trim();
+    if (!s) return false;
+    if (/[?&](?:p|s)=[A-Za-z0-9\-_]+/.test(s)) return true;
+    if (/[?&](?:lat|lng)=(-?\d+\.?\d*)/i.test(s)) return true;
+    if (/豚糞/.test(s) && /(-?\d+\.\d+)/.test(s)) return true;
+    if (/https?:\/\/\S*(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|google\.[^\s\/]+\/maps|maps\.apple\.com|map\.yahoo\.co\.jp)/i.test(s)) return true;
+    if (/(?:^|\s)(?:maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(s)) return true;
+    if (/@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.test(s)) return true;
+    if (/\d+°\d+'[\d.]+"[NS]/i.test(s)) return true;
+    const m = s.match(/(?:^|[^\d\-])(-?\d{1,2}\.\d{3,})\s*[,，]\s*(-?\d{1,3}\.\d{3,})(?:[^\d]|$)/);
+    if (m) {
+        const lat = parseFloat(m[1]);
+        const lng = parseFloat(m[2]);
+        if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return true;
+    }
+    return false;
+}
+window.looksLikeMapLocationShare_ = looksLikeMapLocationShare_;
+
 async function applySharedTextMapDeepLink(sharedText, opts) {
     opts = opts || {};
     const flyOnly = !!opts.flyOnly;
@@ -780,10 +803,28 @@ function applyPendingMapDeepLink() {
     const link = pendingMapDeepLink;
     const hasCoords = link.lat != null && link.lng != null;
     const hasField = !!link.fieldId;
-    const hasShared = !!link.sharedText;
+    let hasShared = !!link.sharedText;
     const rawStartMode = String(link.startDraw || '').trim();
     const shouldAutoStartDraw = rawStartMode && (rawStartMode === '1' || rawStartMode === 'true' || rawStartMode === 'draw');
     const shouldAutoStartOtherReg = rawStartMode && ['marker', 'marker_child', 'marker_parent', 'location', 'viewpoint'].includes(rawStartMode);
+
+    // 通常メッセージは住所処理せず、作業画面のメッセージ受信へ渡す
+    if (hasShared && !hasCoords && !hasField && !looksLikeMapLocationShare_(link.sharedText)) {
+        clearMapDeepLinkFromUrl();
+        pendingMapDeepLink = null;
+        try {
+            const params = new URLSearchParams();
+            params.set('text', String(link.sharedText || '').trim());
+            window.location.replace('worker.html?' + params.toString());
+        } catch (e) {
+            window.location.replace('worker.html');
+        }
+        return;
+    }
+    if (hasShared && !looksLikeMapLocationShare_(link.sharedText) && !hasCoords) {
+        hasShared = false;
+    }
+
     if (!hasCoords && !hasField && !hasShared && !link.openCad && !shouldAutoStartDraw && !shouldAutoStartOtherReg) return;
 
     clearMapDeepLinkFromUrl();

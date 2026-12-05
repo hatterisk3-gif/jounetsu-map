@@ -25,7 +25,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000562">
+  <link rel="stylesheet" href="worker.css?v=1788600000563">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000503">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
@@ -905,11 +905,11 @@
   <script src="vehicle-dispatch.js?v=1788600000528"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
-  <script src="worker.js?v=1788600000562"></script>
+  <script src="worker.js?v=1788600000563"></script>
   <script src="inventory.js?v=1788600000530"></script>
-  <script src="photo-manual.js?v=1788600000554"></script>
+  <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1794695000000"></script>
-  <script src="release-notes.js?v=1788600000562"></script>
+  <script src="release-notes.js?v=1788600000563"></script>
   <script src="tracking.js?v=1788600000562"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -919,7 +919,7 @@
           if (scope.indexOf('/worker.html') !== -1) return reg.unregister();
         }));
       }).catch(function () { }).then(function () {
-        return navigator.serviceWorker.register('/sw.js?v=worker3-share3', { scope: '/worker' });
+        return navigator.serviceWorker.register('/sw.js?v=worker3-share5', { scope: '/worker' });
       }).catch(function () { });
     }
     // 起動オーバーレイが残ってログインできないときの保険

@@ -57,6 +57,18 @@ function isBlobLike_(val) {
   return val && typeof val === 'object' && typeof val.size === 'number' && typeof val.slice === 'function';
 }
 
+function isImageShareFile_(val) {
+  if (!isBlobLike_(val) || !(val.size > 0)) return false;
+  const type = String(val.type || '').toLowerCase();
+  if (type.indexOf('image/') === 0) return true;
+  // type 欠落時は拡張子で判定（text/plain は写真扱いしない）
+  if (!type) {
+    const name = String(val.name || '').toLowerCase();
+    return /\.(jpe?g|png|gif|webp|heic|heif|bmp)$/i.test(name);
+  }
+  return false;
+}
+
 function collectSharedFiles_(formData) {
   const files = [];
   const seen = new Set();
@@ -65,18 +77,55 @@ function collectSharedFiles_(formData) {
   const namedPhotos = formData.getAll('photos') || [];
   for (let i = 0; i < namedPhotos.length; i++) {
     const item = namedPhotos[i];
-    if (isBlobLike_(item) && item.size > 0 && !seen.has(item)) {
+    if (isImageShareFile_(item) && !seen.has(item)) {
       seen.add(item);
       files.push(item);
     }
   }
   for (const [, value] of formData.entries()) {
-    if (isBlobLike_(value) && value.size > 0 && !seen.has(value)) {
+    if (isImageShareFile_(value) && !seen.has(value)) {
       seen.add(value);
       files.push(value);
     }
   }
   return files;
+}
+
+async function extractTextPlainExtras_(formData) {
+  const extras = [];
+  if (!formData) return extras;
+  for (const [, value] of formData.entries()) {
+    if (!isBlobLike_(value) || !(value.size > 0)) continue;
+    const type = String(value.type || '').toLowerCase();
+    const name = String(value.name || '').toLowerCase();
+    const isText = type === 'text/plain' || type === 'text/*' || (!type && /\.txt$/i.test(name));
+    if (!isText) continue;
+    try {
+      const body = String(await value.text()).trim();
+      if (body) extras.push(body);
+    } catch (e) { }
+  }
+  return extras;
+}
+
+// LINEの場所共有・地図URL・座標だけを「住所」扱いする（通常メッセージは含めない）
+function looksLikeMapLocationShare_(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (/[?&](?:p|s)=[A-Za-z0-9\-_]+/.test(s)) return true;
+  if (/[?&](?:lat|lng)=(-?\d+\.?\d*)/i.test(s)) return true;
+  if (/豚糞/.test(s) && /(-?\d+\.\d+)/.test(s)) return true;
+  if (/https?:\/\/\S*(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|google\.[^\s\/]+\/maps|maps\.apple\.com|map\.yahoo\.co\.jp)/i.test(s)) return true;
+  if (/(?:^|\s)(?:maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(s)) return true;
+  if (/@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.test(s)) return true;
+  if (/\d+°\d+'[\d.]+"[NS]/i.test(s)) return true;
+  const m = s.match(/(?:^|[^\d\-])(-?\d{1,2}\.\d{3,})\s*[,，]\s*(-?\d{1,3}\.\d{3,})(?:[^\d]|$)/);
+  if (m) {
+    const lat = parseFloat(m[1]);
+    const lng = parseFloat(m[2]);
+    if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return true;
+  }
+  return false;
 }
 
 self.addEventListener('fetch', function (event) {
@@ -120,10 +169,27 @@ self.addEventListener('fetch', function (event) {
     try {
       const formData = await req.formData();
       const title = String(formData.get('title') || '').trim();
-      const text = String(formData.get('text') || '').trim();
+      let text = String(formData.get('text') || '').trim();
       const urlStr = String(formData.get('url') || '').trim();
       const files = collectSharedFiles_(formData);
+      // LINEなどがメッセージを text/plain ファイルで送る場合を本文に吸収
+      const textFileBodies = await extractTextPlainExtras_(formData);
+      if (textFileBodies.length) {
+        const merged = textFileBodies.join('\n').trim();
+        if (merged && text.indexOf(merged) < 0) text = [text, merged].filter(Boolean).join('\n').trim();
+      }
       const sharedNote = [title, text, urlStr].filter(Boolean).join('\n').trim();
+      const isLocationShare = !files.length && !!sharedNote && looksLikeMapLocationShare_(sharedNote);
+
+      // 住所・地図URLだけは地図ディープリンクへ。写真・通常メッセージは受信バッチへ。
+      if (isLocationShare) {
+        const params = new URLSearchParams();
+        if (title) params.set('title', title);
+        if (text) params.set('text', text);
+        if (urlStr) params.set('url', urlStr);
+        params.set('share_kind', 'location');
+        return Response.redirect(targetPath + '?' + params.toString(), 303);
+      }
 
       if (files.length > 0 || sharedNote) {
         const batchId = 'sb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
@@ -146,12 +212,7 @@ self.addEventListener('fetch', function (event) {
         return Response.redirect(targetPath + '?shared_photo_batch=' + encodeURIComponent(batchId), 303);
       }
 
-      const params = new URLSearchParams();
-      if (title) params.set('title', title);
-      if (text) params.set('text', text);
-      if (urlStr) params.set('url', urlStr);
-      const qs = params.toString();
-      return Response.redirect(targetPath + (qs ? ('?' + qs) : ''), 303);
+      return Response.redirect(targetPath, 303);
     } catch (err) {
       return Response.redirect(targetPath, 303);
     }

@@ -1072,11 +1072,14 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   justify-content: center;
   gap: 8px;
   width: 100%;
+  /* バッジ(top:-6px)が上に飛び出す分の余白 */
+  padding-top: 8px;
   pointer-events: none;
 }
 
 .worker-top-bar .map-action-btn {
   pointer-events: auto;
+  position: relative;
   width: auto;
   height: 34px;
   min-width: 0;
@@ -1088,6 +1091,8 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   gap: 4px;
   line-height: 1;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  /* 未読バッジを切り取らない */
+  overflow: visible;
 }
 
 .worker-top-chip-emoji {
@@ -1099,6 +1104,31 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   font-size: 12px;
   font-weight: bold;
   line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* お知らせ・更新情報の未読バッジ（数字が見切れないよう確保） */
+.worker-top-bar #activityNoticeBadge,
+.worker-top-bar [data-release-notes-badge] {
+  z-index: 3;
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  background: #d32f2f;
+  color: #fff;
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-weight: bold;
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
 }
 
 .worker-top-bar #btnWeather {
@@ -1169,6 +1199,7 @@ body.bulk-work-memo-map-picking .worker-top-bar {
   .worker-top-bar {
     flex-wrap: nowrap;
     gap: 6px;
+    padding-top: 8px;
   }
 
   .worker-top-bar .map-action-btn {
@@ -1178,7 +1209,8 @@ body.bulk-work-memo-map-picking .worker-top-bar {
     min-height: 32px;
     padding: 0 4px;
     justify-content: center;
-    overflow: hidden;
+    /* 未読バッジ(absolute/top:-6px)を切らない */
+    overflow: visible;
   }
 
   .worker-top-chip-emoji {

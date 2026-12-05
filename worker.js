@@ -46815,11 +46815,34 @@ try {
     return true;
   };
 
+  const looksLikeMapLocationShare_ = (raw) => {
+    if (typeof window.looksLikeMapLocationShare_ === 'function') {
+      try { return !!window.looksLikeMapLocationShare_(raw); } catch (e) { }
+    }
+    const s = String(raw || '').trim();
+    if (!s) return false;
+    if (/[?&](?:p|s)=[A-Za-z0-9\-_]+/.test(s)) return true;
+    if (/[?&](?:lat|lng)=(-?\d+\.?\d*)/i.test(s)) return true;
+    if (/豚糞/.test(s) && /(-?\d+\.\d+)/.test(s)) return true;
+    if (/https?:\/\/\S*(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|google\.[^\s\/]+\/maps|maps\.apple\.com|map\.yahoo\.co\.jp)/i.test(s)) return true;
+    if (/(?:^|\s)(?:maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(s)) return true;
+    if (/@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.test(s)) return true;
+    if (/\d+°\d+'[\d.]+"[NS]/i.test(s)) return true;
+    const m = s.match(/(?:^|[^\d\-])(-?\d{1,2}\.\d{3,})\s*[,，]\s*(-?\d{1,3}\.\d{3,})(?:[^\d]|$)/);
+    if (m) {
+      const la = parseFloat(m[1]);
+      const ln = parseFloat(m[2]);
+      if (!isNaN(la) && !isNaN(ln) && la >= -90 && la <= 90 && ln >= -180 && ln <= 180) return true;
+    }
+    return false;
+  };
+
   window.consumePigManureDeepLink_ = async function () {
     if (window._pigManureDeepLinkConsumed) return;
     let params;
     try { params = new URLSearchParams(window.location.search); } catch (e) { return; }
     const sharedText = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join(' ');
+    const shareKind = String(params.get('share_kind') || '').trim();
 
     // 暗号化トークン ?p=... （共有文中の URL からも拾う）
     let payload = null;
@@ -46840,7 +46863,8 @@ try {
     const name = String((payload && payload.name) || params.get('name') || '');
     const units = String((payload && payload.units != null) ? payload.units : (params.get('units') || ''));
     const hasDirect = !isNaN(lat) && !isNaN(lng);
-    const hasShare = !!sharedText;
+    // 通常メッセージは住所扱いしない（写真インボックス側へ残す）
+    const hasShare = !!sharedText && (shareKind === 'location' || looksLikeMapLocationShare_(sharedText));
     const hasPig = pig === '1' || pig === 'true' || !!(payload && payload.t === 'pig');
     const hasToken = !!payload;
     if (!hasDirect && !hasShare && !hasPig && !hasToken) return;

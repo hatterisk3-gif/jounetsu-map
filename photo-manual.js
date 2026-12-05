@@ -347,6 +347,55 @@
     return parts.join('\n').trim();
   }
 
+  // LINEの場所共有・地図URL・座標だけを「住所」扱い（通常メッセージは除外）
+  function looksLikeMapLocationShare_(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return false;
+    if (/[?&](?:p|s)=[A-Za-z0-9\-_]+/.test(s)) return true;
+    if (/[?&](?:lat|lng)=(-?\d+\.?\d*)/i.test(s)) return true;
+    if (/豚糞/.test(s) && /(-?\d+\.\d+)/.test(s)) return true;
+    if (/https?:\/\/\S*(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|google\.[^\s\/]+\/maps|maps\.apple\.com|map\.yahoo\.co\.jp)/i.test(s)) return true;
+    if (/(?:^|\s)(?:maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(s)) return true;
+    if (/@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.test(s)) return true;
+    if (/\d+°\d+'[\d.]+"[NS]/i.test(s)) return true;
+    var m = s.match(/(?:^|[^\d\-])(-?\d{1,2}\.\d{3,})\s*[,，]\s*(-?\d{1,3}\.\d{3,})(?:[^\d]|$)/);
+    if (m) {
+      var lat = parseFloat(m[1]);
+      var lng = parseFloat(m[2]);
+      if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return true;
+    }
+    return false;
+  }
+
+  function handOffLocationShare_(sharedText) {
+    var body = String(sharedText || '').trim();
+    if (!body) return false;
+    try {
+      var u = new URL(global.location.href);
+      u.searchParams.set('text', body);
+      u.searchParams.set('share_kind', 'location');
+      ['title', 'url', 'shared_photo_batch'].forEach(function (key) { u.searchParams.delete(key); });
+      global.history.replaceState(null, '', u.toString());
+    } catch (e) {}
+    try { global._pigManureDeepLinkConsumed = false; } catch (e2) {}
+    if (typeof global.consumePigManureDeepLink_ === 'function') {
+      global.consumePigManureDeepLink_();
+      return true;
+    }
+    if (typeof global.applyPendingMapDeepLink === 'function') {
+      try {
+        if (typeof global.parseMapDeepLinkFromSearch === 'function') {
+          global.pendingMapDeepLink = global.parseMapDeepLinkFromSearch(global.location.search);
+        }
+      } catch (e3) {}
+      global.applyPendingMapDeepLink();
+      return true;
+    }
+    return false;
+  }
+
+  global.looksLikeMapLocationShare_ = looksLikeMapLocationShare_;
+
   function isTextInboxItem_(it) {
     return !String((it && it.url) || '').trim();
   }
@@ -740,6 +789,14 @@
     if (!batch || state.shareModal.open) return;
     var sharedText = composeSharedText_(batch);
     var files = Array.isArray(batch.files) ? batch.files : [];
+
+    // 住所・地図URLのみ（写真なし）→ メッセージ保存せず地図へ渡す
+    if (!files.length && sharedText && looksLikeMapLocationShare_(sharedText)) {
+      handOffLocationShare_(sharedText);
+      await deleteShareBatch_(batch.id);
+      return;
+    }
+
     if (sharedText && !batch.textSaved) {
       var saved = await absorbSharedText_(sharedText, {
         source: batch.source || 'share_text',
@@ -795,9 +852,20 @@
         return String(v || '').trim();
       }).filter(Boolean).join('\n').trim();
       if (queryText) {
+        var shareKind = String(sp.get('share_kind') || '').trim();
+        // 住所共有は地図側に任せる（メッセージとして保存しない）
+        if (shareKind === 'location' || looksLikeMapLocationShare_(queryText)) {
+          if (typeof global.consumePigManureDeepLink_ === 'function') {
+            try { global._pigManureDeepLinkConsumed = false; } catch (eLoc) {}
+            global.consumePigManureDeepLink_();
+          } else if (typeof global.applyPendingMapDeepLink === 'function') {
+            global.applyPendingMapDeepLink();
+          }
+          return;
+        }
         try {
           var cleaned = new URL(global.location.href);
-          ['title', 'text', 'url'].forEach(function (key) { cleaned.searchParams.delete(key); });
+          ['title', 'text', 'url', 'share_kind'].forEach(function (key) { cleaned.searchParams.delete(key); });
           global.history.replaceState(null, '', cleaned.toString());
         } catch (e) {}
         var querySaved = await absorbSharedText_(queryText, {

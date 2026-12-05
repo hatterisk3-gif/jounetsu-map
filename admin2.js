@@ -3082,8 +3082,20 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 // 📱【パターンB】これまでの共有テキスト（LINEから直接共有など）の場合
                 const sharedText = [urlParams.get('title'), urlParams.get('text'), urlParams.get('url')].filter(Boolean).join(' ');
+                const shareKind = String(urlParams.get('share_kind') || '').trim();
+                const looksLikeLoc = (typeof window.looksLikeMapLocationShare_ === 'function')
+                    ? window.looksLikeMapLocationShare_(sharedText)
+                    : /(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|google\.[^\s\/]+\/maps|maps\.apple\.com|@-?\d+\.\d+\s*,\s*-?\d+\.\d+)/i.test(sharedText || '');
 
-                if (sharedText) {
+                if (sharedText && !(shareKind === 'location' || looksLikeLoc)) {
+                    // 通常メッセージは住所扱いせず作業画面の受信へ
+                    window.history.replaceState(null, null, window.location.pathname);
+                    try {
+                        window.location.replace('worker.html?text=' + encodeURIComponent(sharedText));
+                    } catch (e) {
+                        window.location.replace('worker.html');
+                    }
+                } else if (sharedText) {
                     // 🌟🌟ここでも魔法を使う：URLから短縮URLの痕跡（?text=...）を消し去る！🌟🌟
                     window.history.replaceState(null, null, window.location.pathname);
 
