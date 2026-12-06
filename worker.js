@@ -1200,6 +1200,11 @@ window.syncLivePdlIntoInitCache_ = () => {
       if (Array.isArray(window.pdlMaintenanceContents)) p.maintenanceContents = window.pdlMaintenanceContents;
     } catch (e) { }
     try {
+      if (window.pdlFieldMaintenanceMaster && typeof window.pdlFieldMaintenanceMaster === 'object') {
+        p.fieldMaintenanceMaster = window.pdlFieldMaintenanceMaster;
+      }
+    } catch (e) { }
+    try {
       if (Array.isArray(window.pdlDeliveryDestinations)) p.deliveryDestinations = window.pdlDeliveryDestinations;
     } catch (e) { }
     return window.savePassionMapInitCache_(cache);
@@ -12091,10 +12096,8 @@ window.renderHistoryList = () => {
                         ${body}
                       </div>`;
       }
-      if (item.data.fieldMaintenance && Array.isArray(item.data.fieldMaintenance.items) && item.data.fieldMaintenance.items.length) {
-        const fmCat = String(item.data.fieldMaintenance.category || '').trim();
-        const fmItems = item.data.fieldMaintenance.items.map((x) => String(x || '').trim()).filter(Boolean).join('、');
-        ch += `<div style="font-size:12px;color:#5D4037;margin-bottom:5px;background:#EFEBE9;padding:4px;border-radius:4px;border:1px solid #D7CCC8;">🏗️ 圃場整備${fmCat ? '（' + fmCat + '）' : ''}: ${fmItems}</div>`;
+      if (item.data.fieldMaintenance && typeof window.formatFieldMaintenanceHistoryHtml_ === 'function') {
+        ch += window.formatFieldMaintenanceHistoryHtml_(item.data.fieldMaintenance);
       }
     } else if (item.type !== 'work' && item.data) {
       ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
@@ -12285,10 +12288,8 @@ window.openAllHistory = () => {
                           ${body}
                         </div>`;
       }
-      if (item.data.fieldMaintenance && Array.isArray(item.data.fieldMaintenance.items) && item.data.fieldMaintenance.items.length) {
-        const fmCat = String(item.data.fieldMaintenance.category || '').trim();
-        const fmItems = item.data.fieldMaintenance.items.map((x) => String(x || '').trim()).filter(Boolean).join('、');
-        ch += `<div style="font-size:12px;color:#5D4037;margin-bottom:5px;background:#EFEBE9;padding:4px;border-radius:4px;border:1px solid #D7CCC8;">🏗️ 圃場整備${fmCat ? '（' + fmCat + '）' : ''}: ${fmItems}</div>`;
+      if (item.data.fieldMaintenance && typeof window.formatFieldMaintenanceHistoryHtml_ === 'function') {
+        ch += window.formatFieldMaintenanceHistoryHtml_(item.data.fieldMaintenance);
       }
     } else if (item.type !== 'work' && item.data) {
       ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
@@ -16551,6 +16552,28 @@ window.normalizeFieldMaintCategory_ = (condition) => {
   return '';
 };
 
+window.normalizeFieldMaintenanceValue_ = (fm) => {
+  if (!fm || typeof fm !== 'object') return null;
+  const rawItems = Array.isArray(fm.items) ? fm.items : [];
+  const items = Array.from(new Set(rawItems.map((x) => String(x || '').trim()).filter(Boolean)));
+  if (!items.length) return null;
+  const category = window.normalizeFieldMaintCategory_(fm.category || fm.fieldCategory || '');
+  return { category, items };
+};
+
+window.formatFieldMaintenanceHistoryHtml_ = (fm, opts) => {
+  const norm = window.normalizeFieldMaintenanceValue_(fm);
+  if (!norm) return '';
+  opts = opts || {};
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const catText = norm.category ? `（${esc(norm.category)}）` : '';
+  const itemsText = norm.items.map((x) => esc(x)).join('、');
+  if (opts.compact) {
+    return `<div style="font-size:11px; color:#5D4037; background:#EFEBE9; border:1px solid #D7CCC8; border-radius:4px; padding:3px 6px; margin-top:3px; margin-bottom:3px; line-height:1.4;">🏗️ 圃場整備${catText}: ${itemsText}</div>`;
+  }
+  return `<div style="font-size:12px; color:#5D4037; margin-bottom:5px; background:#EFEBE9; padding:4px 6px; border-radius:4px; border:1px solid #D7CCC8; line-height:1.4;">🏗️ 圃場整備${catText}: ${itemsText}</div>`;
+};
+
 window.getFieldMaintenanceMasterMap_ = () => {
   const src = (window.pdlFieldMaintenanceMaster && typeof window.pdlFieldMaintenanceMaster === 'object')
     ? window.pdlFieldMaintenanceMaster
@@ -16564,20 +16587,48 @@ window.getFieldMaintenanceMasterMap_ = () => {
   return out;
 };
 
+window.detectFieldMaintCategoryFromPolys_ = (polys, manualCategory, fallbackCategory) => {
+  const detectedCats = [];
+  (Array.isArray(polys) ? polys : []).forEach((p) => {
+    const c = window.normalizeFieldMaintCategory_(p && p.condition);
+    if (c && detectedCats.indexOf(c) < 0) detectedCats.push(c);
+  });
+  const manual = window.normalizeFieldMaintCategory_(manualCategory);
+  if (manual) return { activeCat: manual, detectedCats };
+  const fb = window.normalizeFieldMaintCategory_(fallbackCategory);
+  const activeCat = detectedCats[0] || fb || '露地';
+  return { activeCat, detectedCats };
+};
+
 window.detectSelectedFieldMaintCategory_ = () => {
   const polys = (typeof window.getSelectedFieldPolysForWork_ === 'function')
     ? window.getSelectedFieldPolysForWork_()
     : [];
-  const cats = [];
-  polys.forEach((p) => {
-    const c = window.normalizeFieldMaintCategory_(p && p.condition);
-    if (c && cats.indexOf(c) < 0) cats.push(c);
+  return window.detectFieldMaintCategoryFromPolys_(
+    polys,
+    window._fieldMaintManualCategory,
+    window._fieldMaintActiveCategory
+  ).activeCat;
+};
+
+window.resetFieldMaintenanceFormState_ = () => {
+  window._fieldMaintChecked = {};
+  window._fieldMaintActiveCategory = '';
+  window._fieldMaintManualCategory = '';
+  window._fieldMaintLastPolyKey = null;
+};
+
+window.hydrateFieldMaintenanceFormState_ = (fm) => {
+  window.resetFieldMaintenanceFormState_();
+  const norm = window.normalizeFieldMaintenanceValue_(fm);
+  if (!norm) return;
+  const cat = norm.category || '露地';
+  window._fieldMaintActiveCategory = cat;
+  window._fieldMaintManualCategory = cat;
+  window._fieldMaintChecked[cat] = {};
+  norm.items.forEach((name) => {
+    window._fieldMaintChecked[cat][name] = true;
   });
-  if (cats.length === 1) return cats[0];
-  if (window._fieldMaintActiveCategory && cats.indexOf(window._fieldMaintActiveCategory) >= 0) {
-    return window._fieldMaintActiveCategory;
-  }
-  return cats[0] || window._fieldMaintActiveCategory || '露地';
 };
 
 window.workShowsFieldMaintenance_ = () => {
@@ -16602,7 +16653,6 @@ window.collectSelectedFieldMaintenanceItems_ = () => {
       window._fieldMaintChecked[category][String(el.value || '')] = !!el.checked;
     });
   }
-  // いま表示中カテゴリを優先。空なら他カテゴリでチェック済みのものも拾う
   const fromActive = Object.keys(window._fieldMaintChecked[category] || {})
     .filter((name) => window._fieldMaintChecked[category][name])
     .map((name) => String(name || '').trim())
@@ -16621,8 +16671,7 @@ window.collectSelectedFieldMaintenanceItems_ = () => {
 };
 
 window.setFieldMaintActiveCategory_ = (cat) => {
-  const next = String(cat || '').trim() || '露地';
-  // 切替前のチェックを保存
+  const next = window.normalizeFieldMaintCategory_(cat) || '露地';
   const box = document.getElementById('field_maintenance_section');
   if (box) {
     const prevCat = String(box.getAttribute('data-fm-category') || window._fieldMaintActiveCategory || '').trim();
@@ -16635,6 +16684,7 @@ window.setFieldMaintActiveCategory_ = (cat) => {
     }
   }
   window._fieldMaintActiveCategory = next;
+  window._fieldMaintManualCategory = next;
   if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
 };
 
@@ -16646,10 +16696,32 @@ window.onFieldMaintItemToggle_ = (el) => {
   if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
   if (!window._fieldMaintChecked[cat]) window._fieldMaintChecked[cat] = {};
   window._fieldMaintChecked[cat][String(el.value || '')] = !!el.checked;
+  if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
 };
 
-window.addFieldMaintenanceMasterItem_ = async () => {
-  const category = window._fieldMaintActiveCategory
+window.applyFieldMaintMasterResponse_ = (res, category, fallbackList) => {
+  const map = window.getFieldMaintenanceMasterMap_();
+  if (res && res.master && typeof res.master === 'object') {
+    (window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス']).forEach((c) => {
+      if (Array.isArray(res.master[c])) {
+        map[c] = Array.from(new Set(res.master[c].map((x) => String(x || '').trim()).filter(Boolean)));
+      }
+    });
+  } else if (category) {
+    const list = Array.isArray(res && res.items) ? res.items : (fallbackList || map[category] || []);
+    map[category] = Array.from(new Set(list.map((x) => String(x || '').trim()).filter(Boolean)));
+  }
+  window.pdlFieldMaintenanceMaster = map;
+  if (typeof window.syncLivePdlIntoInitCache_ === 'function') {
+    try { window.syncLivePdlIntoInitCache_(); } catch (e) { }
+  }
+  return map;
+};
+
+window.addFieldMaintenanceMasterItem_ = async (targetCategory, opts) => {
+  opts = opts || {};
+  const category = window.normalizeFieldMaintCategory_(targetCategory)
+    || window._fieldMaintActiveCategory
     || (typeof window.detectSelectedFieldMaintCategory_ === 'function' ? window.detectSelectedFieldMaintCategory_() : '露地');
   const promptFn = (typeof customPrompt === 'function') ? customPrompt : (msg, def) => Promise.resolve(window.prompt(msg, def || ''));
   const name = String(await promptFn(`「${category}」に追加する整備内容`, '') || '').trim();
@@ -16661,18 +16733,163 @@ window.addFieldMaintenanceMasterItem_ = async () => {
   try {
     const res = await callGAS('addFieldMaintenanceItem', { category, name });
     if (res && res.success === false) throw new Error(res.message || '追加に失敗しました');
-    const map = window.getFieldMaintenanceMasterMap_();
-    const list = Array.isArray(res && res.items) ? res.items : ((map[category] || []).concat([name]));
-    map[category] = Array.from(new Set(list.map((x) => String(x || '').trim()).filter(Boolean)));
-    window.pdlFieldMaintenanceMaster = map;
-    if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
-    if (!window._fieldMaintChecked[category]) window._fieldMaintChecked[category] = {};
-    window._fieldMaintChecked[category][name] = true;
-    if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
-    if (typeof customAlert === 'function') customAlert(`✅ 「${category}」に「${name}」を追加しました`);
+    const current = window.getFieldMaintenanceMasterMap_();
+    const map = window.applyFieldMaintMasterResponse_(res, category, (current[category] || []).concat([name]));
+    if (typeof opts.onAdded === 'function') {
+      opts.onAdded(category, name, map);
+    } else {
+      if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+      if (!window._fieldMaintChecked[category]) window._fieldMaintChecked[category] = {};
+      window._fieldMaintChecked[category][name] = true;
+      window._fieldMaintActiveCategory = category;
+      window._fieldMaintManualCategory = category;
+      if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
+    }
+    if (!opts.silent && typeof customAlert === 'function') {
+      customAlert(`✅ 「${category}」に「${name}」を追加しました`);
+    }
   } catch (e) {
     if (typeof customAlert === 'function') customAlert('追加に失敗しました: ' + (e && e.message ? e.message : e));
   }
+};
+
+window.renameFieldMaintCheckedState_ = (cat, oldName, newName) => {
+  const renameMap = (checkedObj) => {
+    if (!checkedObj || typeof checkedObj !== 'object' || !checkedObj[cat]) return;
+    if (Object.prototype.hasOwnProperty.call(checkedObj[cat], oldName)) {
+      const was = !!checkedObj[cat][oldName];
+      delete checkedObj[cat][oldName];
+      if (was && newName) checkedObj[cat][newName] = true;
+    }
+  };
+  renameMap(window._fieldMaintChecked);
+  const renameDraft = (host) => {
+    if (!host || typeof host !== 'object') return;
+    renameMap(host._fieldMaintChecked);
+    if (host.fieldMaintenance && Array.isArray(host.fieldMaintenance.items) && host.fieldMaintenance.category === cat) {
+      host.fieldMaintenance.items = newName
+        ? host.fieldMaintenance.items.map((x) => (x === oldName ? newName : x))
+        : host.fieldMaintenance.items.filter((x) => x !== oldName);
+      host.fieldMaintenance = window.normalizeFieldMaintenanceValue_(host.fieldMaintenance);
+    }
+  };
+  if (window._bulkWorkMemoManualAddDraft) {
+    renameDraft(window._bulkWorkMemoManualAddDraft);
+    renameDraft(window._bulkWorkMemoManualAddDraft._concurrentDraft);
+  }
+  (window._bulkWorkMemoDrafts || []).forEach((d) => {
+    renameDraft(d);
+    renameDraft(d && d._concurrentDraft);
+  });
+};
+
+window.openFieldMaintenanceMasterManageModal_ = (category, onChanged) => {
+  const cat = window.normalizeFieldMaintCategory_(category) || '露地';
+  if (typeof window.showMaintenanceMasterManageModal !== 'function') return;
+  const master = window.getFieldMaintenanceMasterMap_();
+  const items = (master[cat] || []).slice();
+  const notify = () => {
+    if (typeof onChanged === 'function') onChanged(cat);
+    else if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
+  };
+  window.showMaintenanceMasterManageModal({
+    title: `圃場整備マスタ管理（${cat}）`,
+    items: items,
+    onAdd: () => {
+      window.addFieldMaintenanceMasterItem_(cat, {
+        silent: true,
+        onAdded: () => {
+          notify();
+          window.openFieldMaintenanceMasterManageModal_(cat, onChanged);
+        }
+      });
+    },
+    onEdit: async (oldName) => {
+      const promptFn = (typeof customPrompt === 'function') ? customPrompt : (msg, def) => Promise.resolve(window.prompt(msg, def || ''));
+      const newName = String(await promptFn(`「${oldName}」を新しい名称に変更:`, oldName) || '').trim();
+      if (!newName || newName === oldName) return;
+      if (newName.length > 80) {
+        if (typeof customAlert === 'function') customAlert('整備内容は80文字以内で入力してください');
+        return;
+      }
+      try {
+        const res = await callGAS('updateFieldMaintenanceItem', { category: cat, oldName, newName });
+        if (res && res.success === false) throw new Error(res.message || '更新に失敗しました');
+        window.applyFieldMaintMasterResponse_(res, cat);
+        window.renameFieldMaintCheckedState_(cat, oldName, newName);
+        notify();
+        window.openFieldMaintenanceMasterManageModal_(cat, onChanged);
+      } catch (e) {
+        if (typeof customAlert === 'function') customAlert('更新に失敗しました: ' + (e && e.message ? e.message : e));
+      }
+    },
+    onDelete: async (targetName) => {
+      const confirmFn = (typeof customConfirm === 'function') ? customConfirm : (msg) => Promise.resolve(window.confirm(msg));
+      const ok = await confirmFn(`「${cat}」から「${targetName}」を削除しますか？\n（組織共通のマスタから削除されます）`);
+      if (!ok) return;
+      try {
+        const res = await callGAS('deleteFieldMaintenanceItem', { category: cat, name: targetName });
+        if (res && res.success === false) throw new Error(res.message || '削除に失敗しました');
+        window.applyFieldMaintMasterResponse_(res, cat);
+        window.renameFieldMaintCheckedState_(cat, targetName, '');
+        notify();
+        window.openFieldMaintenanceMasterManageModal_(cat, onChanged);
+      } catch (e) {
+        if (typeof customAlert === 'function') customAlert('削除に失敗しました: ' + (e && e.message ? e.message : e));
+      }
+    }
+  });
+};
+
+window.buildFieldMaintenancePanelBodyHtml_ = (opts) => {
+  opts = opts || {};
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const activeCat = opts.activeCat || '露地';
+  const detectedCats = Array.isArray(opts.detectedCats) ? opts.detectedCats : [];
+  const checkedByCat = opts.checkedByCat || {};
+  const master = opts.master || window.getFieldMaintenanceMasterMap_();
+  const polys = Array.isArray(opts.polys) ? opts.polys : [];
+  const inputName = opts.inputName || 'field_maint_item';
+
+  const tabs = (window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス']).map((cat) => {
+    const on = cat === activeCat;
+    const hint = detectedCats.indexOf(cat) >= 0 ? ' · 選択圃場' : '';
+    const checkedCnt = Object.keys(checkedByCat[cat] || {}).filter((k) => checkedByCat[cat][k]).length;
+    const cntBadge = checkedCnt > 0 ? ` (${checkedCnt})` : '';
+    return `<button type="button" onclick="${opts.onTabClick(cat)}" style="flex:1; padding:8px 6px; border-radius:8px; border:2px solid ${on ? '#6D4C41' : '#D7CCC8'}; background:${on ? '#6D4C41' : '#fff'}; color:${on ? '#fff' : '#5D4037'}; font-weight:bold; font-size:12px; cursor:pointer;">${esc(cat)}${esc(hint)}${esc(cntBadge)}</button>`;
+  }).join('');
+
+  const checkedMap = checkedByCat[activeCat] || {};
+  const items = master[activeCat] || [];
+  const chips = items.length
+    ? items.map((name) => {
+      const checked = !!checkedMap[name];
+      return `<label style="display:inline-flex; align-items:center; gap:6px; background:${checked ? '#D7CCC8' : '#fff'}; border:${checked ? '2px solid #5D4037' : '1px solid #D7CCC8'}; border-radius:999px; padding:6px 11px; font-size:12px; font-weight:${checked ? 'bold' : 'normal'}; color:${checked ? '#3E2723' : '#4E342E'}; cursor:pointer; box-sizing:border-box;">
+          <input type="checkbox" name="${esc(inputName)}" value="${esc(name)}" ${checked ? 'checked' : ''} onchange="${opts.onToggle(name)}" style="margin:0; accent-color:#5D4037;">
+          <span>${esc(name)}</span>
+        </label>`;
+    }).join('')
+    : '<div style="font-size:12px; color:#8D6E63;">まだ整備内容がありません。「＋ 追加」から登録できます。</div>';
+
+  const fieldHint = polys.length
+    ? `選択圃場: ${polys.map((p) => {
+      const c = window.normalizeFieldMaintCategory_(p && p.condition);
+      return `${String(p.name || '')}${c ? `(${c})` : ''}`;
+    }).filter(Boolean).slice(0, 3).join('、')}${polys.length > 3 ? ' 他' : ''}`
+    : '圃場未選択（露地／ハウスを切り替えて整備内容を選べます）';
+
+  return `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+      <label class="form-label" style="color:#5D4037; margin:0;">🏗️ 圃場整備（複数選択可）</label>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <button type="button" onclick="${opts.onAddClick}" style="background:#8D6E63; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:12px; font-weight:bold; cursor:pointer;">＋ 追加</button>
+        <button type="button" onclick="${opts.onManageClick}" style="background:#fff; color:#5D4037; border:1px solid #BCAAA4; border-radius:6px; padding:5px 8px; font-size:11px; font-weight:bold; cursor:pointer;">⚙️ 管理</button>
+      </div>
+    </div>
+    <div style="font-size:11px; color:#6D4C41; margin-bottom:8px; line-height:1.4;">${esc(fieldHint)}。選んだ圃場の条件から露地・ハウスを自動推定します。</div>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">${tabs}</div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px;">${chips}</div>
+  `;
 };
 
 window.refreshFieldMaintenanceSection_ = () => {
@@ -16684,60 +16901,49 @@ window.refreshFieldMaintenanceSection_ = () => {
     box.removeAttribute('data-fm-category');
     return;
   }
-  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
+  const prevCat = String(box.getAttribute('data-fm-category') || '').trim();
+  if (prevCat && box.style.display !== 'none') {
+    if (!window._fieldMaintChecked[prevCat]) window._fieldMaintChecked[prevCat] = {};
+    Array.from(box.querySelectorAll('input[name="field_maint_item"]')).forEach((el) => {
+      window._fieldMaintChecked[prevCat][String(el.value || '')] = !!el.checked;
+    });
+  }
+
   const master = window.getFieldMaintenanceMasterMap_();
   const polys = (typeof window.getSelectedFieldPolysForWork_ === 'function')
     ? window.getSelectedFieldPolysForWork_()
     : [];
-  const detectedCats = [];
-  polys.forEach((p) => {
-    const c = window.normalizeFieldMaintCategory_(p && p.condition);
-    if (c && detectedCats.indexOf(c) < 0) detectedCats.push(c);
-  });
-  const activeCat = window.detectSelectedFieldMaintCategory_();
+  const polyKey = polys.map((p) => String((p && (p.id || p.name)) || '')).filter(Boolean).sort().join('|');
+  if (window._fieldMaintLastPolyKey === null || window._fieldMaintLastPolyKey === undefined) {
+    window._fieldMaintLastPolyKey = polyKey;
+  } else if (window._fieldMaintLastPolyKey !== polyKey) {
+    window._fieldMaintLastPolyKey = polyKey;
+    window._fieldMaintManualCategory = '';
+  }
+
+  const { activeCat, detectedCats } = window.detectFieldMaintCategoryFromPolys_(
+    polys,
+    window._fieldMaintManualCategory,
+    window._fieldMaintActiveCategory
+  );
   window._fieldMaintActiveCategory = activeCat;
   box.setAttribute('data-fm-category', activeCat);
   box.style.display = 'block';
 
-  if (!window._fieldMaintChecked) window._fieldMaintChecked = {};
-  // 現在のチェック状態を保持
-  Array.from(box.querySelectorAll('input[name="field_maint_item"]')).forEach((el) => {
-    const cat = String(box.getAttribute('data-fm-category') || activeCat);
-    if (!window._fieldMaintChecked[cat]) window._fieldMaintChecked[cat] = {};
-    window._fieldMaintChecked[cat][String(el.value || '')] = !!el.checked;
+  const safeCatEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  box.innerHTML = window.buildFieldMaintenancePanelBodyHtml_({
+    activeCat: activeCat,
+    detectedCats: detectedCats,
+    checkedByCat: window._fieldMaintChecked,
+    master: master,
+    polys: polys,
+    inputName: 'field_maint_item',
+    onTabClick: (cat) => `setFieldMaintActiveCategory_('${safeCatEsc(cat)}')`,
+    onToggle: () => `window.onFieldMaintItemToggle_(this)`,
+    onAddClick: `addFieldMaintenanceMasterItem_('${safeCatEsc(activeCat)}')`,
+    onManageClick: `openFieldMaintenanceMasterManageModal_('${safeCatEsc(activeCat)}')`
   });
-
-  const tabs = (window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス']).map((cat) => {
-    const on = cat === activeCat;
-    const hint = detectedCats.indexOf(cat) >= 0 ? ' · 選択圃場' : '';
-    return `<button type="button" onclick="setFieldMaintActiveCategory_('${esc(cat)}')" style="flex:1; padding:8px 6px; border-radius:8px; border:2px solid ${on ? '#6D4C41' : '#D7CCC8'}; background:${on ? '#6D4C41' : '#fff'}; color:${on ? '#fff' : '#5D4037'}; font-weight:bold; font-size:12px; cursor:pointer;">${esc(cat)}${hint}</button>`;
-  }).join('');
-
-  const checkedMap = window._fieldMaintChecked[activeCat] || {};
-  const items = master[activeCat] || [];
-  const chips = items.length
-    ? items.map((name) => {
-      const checked = !!checkedMap[name];
-      return `<label style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #D7CCC8; border-radius:999px; padding:6px 10px; font-size:12px; color:#4E342E; cursor:pointer;">
-          <input type="checkbox" name="field_maint_item" value="${esc(name)}" ${checked ? 'checked' : ''} onchange="window.onFieldMaintItemToggle_(this)">
-          ${esc(name)}
-        </label>`;
-    }).join('')
-    : '<div style="font-size:12px; color:#8D6E63;">まだ整備内容がありません。「＋ 追加」から登録できます。</div>';
-
-  const fieldHint = polys.length
-    ? `選択圃場: ${polys.map((p) => String(p.name || '')).filter(Boolean).slice(0, 3).join('、')}${polys.length > 3 ? ' 他' : ''}`
-    : '圃場未選択（露地／ハウスを切り替えて整備内容を選べます）';
-
-  box.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-      <label class="form-label" style="color:#5D4037; margin:0;">🏗️ 圃場整備</label>
-      <button type="button" onclick="addFieldMaintenanceMasterItem_()" style="background:#8D6E63; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">＋ 追加</button>
-    </div>
-    <div style="font-size:11px; color:#6D4C41; margin-bottom:8px; line-height:1.4;">${esc(fieldHint)}。カテゴリごとに整備内容マスタを保持します。</div>
-    <div style="display:flex; gap:6px; margin-bottom:10px;">${tabs}</div>
-    <div style="display:flex; flex-wrap:wrap; gap:8px;">${chips}</div>
-  `;
 };
 
 window.refreshRidgeProgressUI = () => {
@@ -21089,6 +21295,9 @@ window.onWorkRecordRegisteredWorkChanged_ = () => {
   if (typeof window.refreshRidgePolygonSection_ === 'function') {
     try { window.refreshRidgePolygonSection_(); } catch (e) { }
   }
+  if (typeof window.refreshFieldMaintenanceSection_ === 'function') {
+    try { window.refreshFieldMaintenanceSection_(); } catch (e) { }
+  }
   if (typeof window.refreshFieldTargetUI === 'function') {
     try { window.refreshFieldTargetUI(); } catch (e) { }
   }
@@ -22109,6 +22318,7 @@ window.handleCombinedWorkChange = () => {
   if (typeof window.renderUsedItems === 'function') window.renderUsedItems(combined);
   if (typeof window.renderUsedPesticidesSection === 'function') window.renderUsedPesticidesSection();
   if (typeof window.refreshDeliveryPlaceSection_ === 'function') window.refreshDeliveryPlaceSection_();
+  if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
 };
 
 
@@ -27594,7 +27804,19 @@ window.createConcurrentWorkEntry_ = (draft) => ({
   fuelAmount: (draft && window.bulkWorkMemoHostIsFuel_(draft) && draft.fuelAmount != null) ? draft.fuelAmount : '',
   fuelMeter: (draft && window.bulkWorkMemoHostIsFuel_(draft) && draft.fuelMeter != null) ? draft.fuelMeter : '',
   fuelDate: (draft && window.bulkWorkMemoHostIsFuel_(draft)) ? String(draft.fuelDate || '').trim() : '',
-  _fuelKind: (draft && window.bulkWorkMemoHostIsFuel_(draft)) ? String(draft._fuelKind || '').trim() : ''
+  _fuelKind: (draft && window.bulkWorkMemoHostIsFuel_(draft)) ? String(draft._fuelKind || '').trim() : '',
+  fieldMaintenance: (() => {
+    const pf = (typeof window.calcSingleWorkUiFlags_ === 'function')
+      ? window.calcSingleWorkUiFlags_(draft && draft.workName, draft && (draft.category || draft.listFilterCategory), draft)
+      : null;
+    const rf = (pf && pf.showWorkRegistration && draft && draft.registeredWork && typeof window.getRegisteredWorkUiFlags_ === 'function')
+      ? window.getRegisteredWorkUiFlags_(draft)
+      : null;
+    if (!((pf && pf.showFieldMaintenance) || (rf && rf.showFieldMaintenance))) return null;
+    return (typeof window.normalizeFieldMaintenanceValue_ === 'function')
+      ? window.normalizeFieldMaintenanceValue_(draft && draft.fieldMaintenance)
+      : null;
+  })()
 });
 
 window.formatConcurrentWorkSummary_ = (entry) => {
@@ -27627,6 +27849,12 @@ window.formatConcurrentWorkSummary_ = (entry) => {
   const fuelTxt = String(entry.fuelTargetName || entry.fuelTargetId || '').trim()
     ? ` ／ ⛽ ${String(entry.fuelTargetName || entry.fuelTargetId).trim()}`
     : '';
+  const fmNorm = (typeof window.normalizeFieldMaintenanceValue_ === 'function')
+    ? window.normalizeFieldMaintenanceValue_(entry.fieldMaintenance)
+    : null;
+  const fmTxt = fmNorm
+    ? ` ／ 🏗️ ${fmNorm.category ? fmNorm.category + ':' : ''}${fmNorm.items.join('、')}`
+    : '';
   const mins = (entry.minutes != null && !isNaN(Number(entry.minutes)) && Number(entry.minutes) > 0)
     ? `（${Math.round(Number(entry.minutes))}分）`
     : '';
@@ -27636,7 +27864,7 @@ window.formatConcurrentWorkSummary_ = (entry) => {
   if (isMeta) {
     const target = prepTarget || String(entry.workName || '').trim() || '（対象未選択）';
     const tCat = prepTargetCat ? `／対象カテゴリ:${prepTargetCat}` : '';
-    return `[${cat}] ${crops} / 対象:${target}${tCat}${details}${machines}${members}${regWorkTxt}${fuelTxt}${mins}`;
+    return `[${cat}] ${crops} / 対象:${target}${tCat}${details}${machines}${members}${regWorkTxt}${fuelTxt}${fmTxt}${mins}`;
   }
   const catLabel = cat ? `[${cat}] ` : '';
   const wName = String(entry.workName || '').trim()
@@ -27644,7 +27872,7 @@ window.formatConcurrentWorkSummary_ = (entry) => {
     || String(entry.rawHint || '').trim()
     || '（未選択）';
   const memoTag = entry._fromMemo && !entry.workName ? '📝' : '';
-  return `${memoTag}${catLabel}${crops} / ${wName}${details}${machines}${members}${regWorkTxt}${fuelTxt}${mins}`;
+  return `${memoTag}${catLabel}${crops} / ${wName}${details}${machines}${members}${regWorkTxt}${fuelTxt}${fmTxt}${mins}`;
 };
 
 /** ログインユーザーの所属拠点（名簿）。複数は「・」「,」「、」区切り */
@@ -29194,6 +29422,7 @@ window.ensureBulkConcurrentDraft_ = (d) => {
       _equipNumber: '',
       prepTargetWork: '',
       prepTargetCategory: '',
+      fieldMaintenance: null,
       minutes: null,
       minutesMode: 'fixed'
     };
@@ -29225,6 +29454,7 @@ window.clearBulkConcurrentDraft_ = (d) => {
     _equipNumber: '',
     prepTargetWork: '',
     prepTargetCategory: '',
+    fieldMaintenance: null,
     minutes: null,
     minutesMode: 'fixed'
   };
@@ -29375,7 +29605,10 @@ window.editBulkConcurrentWork_ = (uid, cwId) => {
     fuelDate: String(entry.fuelDate || '').trim(),
     _fuelKind: String(entry._fuelKind || '').trim(),
     _fuelPickOpen: true,
-    _fuelGuessed: !!String(entry.fuelTargetId || '').trim()
+    _fuelGuessed: !!String(entry.fuelTargetId || '').trim(),
+    fieldMaintenance: (entry.fieldMaintenance && typeof window.normalizeFieldMaintenanceValue_ === 'function')
+      ? window.normalizeFieldMaintenanceValue_(entry.fieldMaintenance)
+      : null
   };
   row._concurrentPanelOpen = true;
   if (typeof window.ensureMobileVehiclesLoaded_ === 'function') {
@@ -30302,6 +30535,9 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
     }
     concurrentFuelHtml = `<div style="margin-bottom:8px;">${window.buildBulkWorkMemoFuelHtml_(draft, uid, { scope: 'cw' })}</div>`;
   }
+  const concurrentFieldMaintHtml = (curFlags && curFlags.showFieldMaintenance && typeof window.buildBulkWorkMemoFieldMaintenanceHtml_ === 'function')
+    ? `<div style="margin-bottom:8px;">${window.buildBulkWorkMemoFieldMaintenanceHtml_(draft, uid, { scope: 'cw', parentRow: d })}</div>`
+    : '';
   const concurrentExtraBlocks = [];
   if (curFlags && curFlags.showRidgePolygon) {
     concurrentExtraBlocks.push(`
@@ -30330,6 +30566,7 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
             ${concurrentFieldHtml}
             ${concurrentMemberHtml}
             ${concurrentFuelHtml}
+            ${concurrentFieldMaintHtml}
             ${curWorkNotice}
             ${minsStep}
             <div style="display:flex; gap:8px;">
@@ -38338,6 +38575,9 @@ window.renderRecordForm = () => {
   window._workRecordMemberLoc = null;
   window._workRecordAlsoSaveForMembers = false;
   window._workRecordRegisteredWork = null;
+  if (typeof window.resetFieldMaintenanceFormState_ === 'function') {
+    window.resetFieldMaintenanceFormState_();
+  }
   window._workRecordStep = (typeof currentEditRecordId !== 'undefined' && currentEditRecordId) ? 'details' : 'time';
   if (!(typeof currentEditRecordId !== 'undefined' && currentEditRecordId)) {
     if (!window._pendingWorkRecordTimeMode) window._workRecordTimeMode = window._workRecordTimeMode || 'work';
@@ -39120,6 +39360,9 @@ window.renderRecordForm = () => {
       const syncClockElWork = document.getElementById('sync_clockin');
       if (syncClockElWork) syncClockElWork.checked = false;
       setTimeout(() => {
+        if (d.fieldMaintenance && typeof window.hydrateFieldMaintenanceFormState_ === 'function') {
+          window.hydrateFieldMaintenanceFormState_(d.fieldMaintenance);
+        }
         if (d.ridgeProgress && Array.isArray(d.ridgeProgress) && d.ridgeProgress.length) {
           window.setExtraRecordOpen_('ridge', true);
         }
@@ -39572,7 +39815,10 @@ window.saveTempRecord = async (opts) => {
     workRecordAlsoSaveForMembers: !!window._workRecordAlsoSaveForMembers,
     registeredWork: (typeof window.serializeRegisteredWorkForSave_ === 'function')
       ? window.serializeRegisteredWorkForSave_(window._workRecordRegisteredWork)
-      : (window._workRecordRegisteredWork || null)
+      : (window._workRecordRegisteredWork || null),
+    fieldMaintenance: (typeof window.collectSelectedFieldMaintenanceItems_ === 'function' && typeof window.normalizeFieldMaintenanceValue_ === 'function')
+      ? window.normalizeFieldMaintenanceValue_(window.collectSelectedFieldMaintenanceItems_())
+      : null
   };
   // まず端末に保存して即座に完了表示（クラウド待ちでボタンが無反応に見えないようにする）
   try {
@@ -39693,6 +39939,9 @@ window.loadTempRecord = async () => {
   window._workRecordRegisteredWork = (parsed.registeredWork && typeof window.normalizeRegisteredWorkObj_ === 'function')
     ? window.normalizeRegisteredWorkObj_(parsed.registeredWork)
     : null;
+  if (parsed.fieldMaintenance && typeof window.hydrateFieldMaintenanceFormState_ === 'function') {
+    window.hydrateFieldMaintenanceFormState_(parsed.fieldMaintenance);
+  }
 
   // 作業名・チップを優先復元（カテゴリ／作物フィルタ込み）
   const chipName = parsed.selectedChipName
@@ -39768,6 +40017,10 @@ window.loadTempRecord = async () => {
     }
     if (parsed.registeredWork && typeof window.onWorkRecordRegisteredWorkChanged_ === 'function') {
       window.onWorkRecordRegisteredWorkChanged_();
+    }
+    if (parsed.fieldMaintenance && typeof window.hydrateFieldMaintenanceFormState_ === 'function') {
+      window.hydrateFieldMaintenanceFormState_(parsed.fieldMaintenance);
+      if (typeof window.refreshFieldMaintenanceSection_ === 'function') window.refreshFieldMaintenanceSection_();
     }
     if (typeof calcTotalTime === 'function') calcTotalTime();
   }, 80);
@@ -42556,7 +42809,10 @@ async function submitRecord() {
             fuelTargetName: String(cw.fuelTargetName || '').trim(),
             fuelAmount: cw.fuelAmount != null ? cw.fuelAmount : '',
             fuelMeter: cw.fuelMeter != null ? cw.fuelMeter : '',
-            fuelDate: String(cw.fuelDate || '').trim()
+            fuelDate: String(cw.fuelDate || '').trim(),
+            fieldMaintenance: (typeof window.normalizeFieldMaintenanceValue_ === 'function')
+              ? window.normalizeFieldMaintenanceValue_(cw.fieldMaintenance)
+              : null
           }))
           : []
       };
@@ -49317,25 +49573,35 @@ window.openBulkWorkMemoModal_ = () => {
     tempRestoreHtml = `<button type="button" id="bulk_work_memo_temp_restore_btn" onclick="restoreBulkWorkMemoTemp_()" style="width:100%; background:#E0F7FA; color:#00838F; border:1px solid #00BCD4; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer; margin-bottom:10px; line-height:1.4;">📂 一時保存データを復元する<br><span style="font-size:11px; font-weight:normal;">${esc(ymd ? `作業日 ${ymd}` : '作業日未設定')} ／ ${n}件${savedAt ? ` ／ ${esc(savedAt)}` : ''}</span></button>`;
   }
   window.fillAppModalHtml_(`
-    <div style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('📋 メモから一括入力', '')}
-      ${tempRestoreHtml}
-      <label class="form-label" style="margin:0 0 4px;">📅 作業日</label>
-      <input type="date" id="bulk_work_memo_date" class="form-input" value="${esc(keepDate)}" onchange="window._bulkWorkMemoDate=this.value; var h=document.getElementById('bulk_work_memo_date_hint'); if(h) h.textContent='※先頭が「〇時まで」など開始未指定のとき、この日の最終作業終了があればそれを、なければ 8:00 を開始にします'; if(window.prefetchWorkTimeHints) window.prefetchWorkTimeHints(this.value,{applyToForm:false}).catch(function(){});" style="margin-bottom:6px;">
-      <div id="bulk_work_memo_date_hint" style="font-size:11px; color:#666; margin:-2px 0 10px; line-height:1.35;">※メモに「9/7」「9月7日」などがあれば作業日を自動で合わせます。先頭が「〇時まで」のときは、この日の最終作業終了があればそれを、なければ <b>8:00</b> から開始します</div>
-      <label class="form-label" style="margin:0 0 4px;">📝 作業メモ</label>
-      <textarea id="bulk_work_memo_text" class="form-input" rows="12" placeholder="${sample.replace(/"/g, '&quot;')}" oninput="if(window.applyBulkWorkMemoDateFromText_) window.applyBulkWorkMemoDateFromText_(this.value, {prefetch:false})" style="margin-bottom:12px; font-size:13px; line-height:1.45; resize:vertical;">${esc(keepMemo)}</textarea>
-      <button type="button" id="bulk_work_memo_parse_btn" onclick="parseAndReviewBulkWorkMemo_()" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer; margin-bottom:8px;">✂️ 時間ごとに分けて確認</button>
-      <div id="bulk_work_memo_parse_progress" style="display:none; margin:-2px 0 8px; padding:8px 10px; border:1px solid #FFE0B2; background:#FFF8E1; border-radius:8px; box-sizing:border-box;">
-        <div id="bulk_work_memo_parse_progress_label" style="font-size:12px; font-weight:bold; color:#E65100; margin-bottom:6px; line-height:1.4;">読み込み中…</div>
-        <div style="height:8px; background:#FFE0B2; border-radius:999px; overflow:hidden;">
-          <div id="bulk_work_memo_parse_progress_fill" style="height:100%; width:0%; background:#FF9800; border-radius:999px; transition:width 0.25s linear;"></div>
+    <div class="bulk-modal-shell bulk-modal-shell--input" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('📋 メモから一括入力', '')}
+      </div>
+      <div class="bulk-modal-scroll">
+        ${tempRestoreHtml}
+        <div class="bulk-input-date-row">
+          <div class="bulk-input-date-field">
+            <label class="form-label" style="margin:0 0 4px;">📅 作業日</label>
+            <input type="date" id="bulk_work_memo_date" class="form-input" value="${esc(keepDate)}" onchange="window._bulkWorkMemoDate=this.value; var h=document.getElementById('bulk_work_memo_date_hint'); if(h) h.textContent='※先頭が「〇時まで」など開始未指定のとき、この日の最終作業終了があればそれを、なければ 8:00 を開始にします'; if(window.prefetchWorkTimeHints) window.prefetchWorkTimeHints(this.value,{applyToForm:false}).catch(function(){});" style="margin-bottom:6px;">
+          </div>
+          <div id="bulk_work_memo_date_hint" class="bulk-input-date-hint" style="font-size:11px; color:#666; margin:-2px 0 10px; line-height:1.35;">※メモに「9/7」「9月7日」などがあれば作業日を自動で合わせます。先頭が「〇時まで」のときは、この日の最終作業終了があればそれを、なければ <b>8:00</b> から開始します</div>
+        </div>
+        <label class="form-label" style="margin:0 0 4px;">📝 作業メモ</label>
+        <textarea id="bulk_work_memo_text" class="form-input bulk-input-textarea" rows="12" placeholder="${sample.replace(/"/g, '&quot;')}" oninput="if(window.applyBulkWorkMemoDateFromText_) window.applyBulkWorkMemoDateFromText_(this.value, {prefetch:false})" style="margin-bottom:12px; font-size:13px; line-height:1.45; resize:vertical;">${esc(keepMemo)}</textarea>
+        <div id="bulk_work_memo_parse_progress" style="display:none; margin:-2px 0 8px; padding:8px 10px; border:1px solid #FFE0B2; background:#FFF8E1; border-radius:8px; box-sizing:border-box;">
+          <div id="bulk_work_memo_parse_progress_label" style="font-size:12px; font-weight:bold; color:#E65100; margin-bottom:6px; line-height:1.4;">読み込み中…</div>
+          <div style="height:8px; background:#FFE0B2; border-radius:999px; overflow:hidden;">
+            <div id="bulk_work_memo_parse_progress_fill" style="height:100%; width:0%; background:#FF9800; border-radius:999px; transition:width 0.25s linear;"></div>
+          </div>
         </div>
       </div>
-      <button type="button" onclick="closeBulkWorkMemoModal_()" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer;">キャンセル</button>
+      <div class="bulk-modal-footer bulk-modal-footer--two">
+        <button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer;">キャンセル</button>
+        <button type="button" id="bulk_work_memo_parse_btn" onclick="parseAndReviewBulkWorkMemo_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✂️ 時間ごとに分けて確認</button>
+      </div>
     </div>`);
   modalEl.style.display = 'flex';
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'input' });
   try { modalEl.onclick = null; } catch (e) { }
   // 設定日の最終作業終了を先読み（「〇時まで」の開始補完用）
   try {
@@ -49367,15 +49633,41 @@ window.isBulkWorkMemoModalOpen_ = () => {
   return true;
 };
 
-window.setBulkWorkMemoModalClass_ = (mode) => {
+window.setBulkWorkMemoModalClass_ = (mode, opts) => {
+  opts = opts || {};
   const modalEl = document.getElementById('modal');
   if (!modalEl) return;
   const uidPicking = !!String(window._bulkWorkMemoMapSelectUid || '').trim()
     || !!String(window._bulkWorkMemoDeliverySelectUid || '').trim();
   const effective = (mode === 'map-picking' || (mode === 'open' && uidPicking)) ? 'map-picking' : mode;
-  modalEl.classList.remove('bulk-work-memo-open', 'bulk-work-memo-map-picking', 'pm-sheet-flex-open');
+  modalEl.classList.remove(
+    'bulk-work-memo-open',
+    'bulk-work-memo-map-picking',
+    'pm-sheet-flex-open',
+    'bulk-work-memo-wide',
+    'bulk-work-memo-wide--input',
+    'bulk-work-memo-wide--review',
+    'bulk-work-memo-wide--review-1',
+    'bulk-work-memo-wide--review-2',
+    'bulk-work-memo-wide--manual',
+    'bulk-work-memo-wide--confirm',
+    'bulk-work-memo-wide--saved',
+    'bulk-work-memo-wide--history',
+    'bulk-work-memo-wide--history-detail'
+  );
   document.body.classList.remove('bulk-work-memo-map-picking');
-  if (effective === 'open') modalEl.classList.add('bulk-work-memo-open');
+  if (effective === 'open') {
+    modalEl.classList.add('bulk-work-memo-open');
+    if (opts.wide) {
+      modalEl.classList.add('pm-sheet-flex-open', 'bulk-work-memo-wide');
+      if (typeof opts.wide === 'string') {
+        modalEl.classList.add('bulk-work-memo-wide--' + opts.wide);
+      }
+      if (opts.extraClass) {
+        String(opts.extraClass).split(/\s+/).filter(Boolean).forEach(cls => modalEl.classList.add(cls));
+      }
+    }
+  }
   if (effective === 'map-picking') {
     modalEl.classList.add('bulk-work-memo-open', 'bulk-work-memo-map-picking');
     document.body.classList.add('bulk-work-memo-map-picking');
@@ -51053,9 +51345,9 @@ window.removeBulkWorkMemoPoly_ = (uid, polyId) => {
   window.renderBulkWorkMemoReviewModal_({ scrollUid: uid, keepScroll: true });
 };
 
-/** 一括入力チップ：2列グリッドで幅を揃える（文字長でガタつかない） */
+/** 一括入力チップ：グリッドで幅を揃える（モバイル2列・PCワイド時CSS変数で拡張） */
 window.bulkChipGridWrapStyle_ = (extra) =>
-  `display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`;
+  `display:grid; grid-template-columns:repeat(var(--bulk-chip-cols, 2), minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`;
 
 window.bulk_equalChipBtnStyle_ = (opts) => {
   const o = opts || {};
@@ -51827,6 +52119,201 @@ window.buildBulkWorkMemoRidgePolygonHtml_ = (d, uid) => {
   return `<div id="bulk_ridge_${esc(uid)}" style="margin:8px 0; background:#E0F7FA; border:2px solid #80DEEA; border-radius:10px; padding:10px;">
     <div style="font-size:11px; font-weight:bold; color:#00695C;">🛤️ 畝ポリゴン登録</div>
     ${rows}
+  </div>`;
+};
+
+window.findBulkWorkMemoDraftForFieldMaint_ = (uid) => {
+  if (window._bulkWorkMemoManualAddDraft && window._bulkWorkMemoManualAddDraft._uid === uid) {
+    return window._bulkWorkMemoManualAddDraft;
+  }
+  return (window._bulkWorkMemoDrafts || []).find((x) => x && x._uid === uid) || null;
+};
+
+window.resolveBulkFieldMaintHost_ = (uid, scope) => {
+  const row = window.findBulkWorkMemoDraftForFieldMaint_(uid);
+  if (!row) return { row: null, host: null };
+  if (scope === 'cw') {
+    const cwDraft = (typeof window.ensureBulkConcurrentDraft_ === 'function')
+      ? window.ensureBulkConcurrentDraft_(row)
+      : row._concurrentDraft;
+    return { row, host: cwDraft || null };
+  }
+  return { row, host: row };
+};
+
+window.syncHostFieldMaintPayload_ = (host) => {
+  if (!host) return null;
+  const checkedByCat = (host._fieldMaintChecked && typeof host._fieldMaintChecked === 'object')
+    ? host._fieldMaintChecked
+    : {};
+  const activeCat = window.normalizeFieldMaintCategory_(host._fieldMaintActiveCategory) || '露地';
+  const collectCat = (cat) => Object.keys(checkedByCat[cat] || {})
+    .filter((k) => checkedByCat[cat][k])
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  let pickedCat = activeCat;
+  let items = collectCat(activeCat);
+  if (!items.length) {
+    const cats = window.FIELD_MAINT_CATEGORIES_ || ['露地', 'ハウス'];
+    for (let i = 0; i < cats.length; i++) {
+      const alt = collectCat(cats[i]);
+      if (alt.length) {
+        pickedCat = cats[i];
+        items = alt;
+        break;
+      }
+    }
+  }
+  host.fieldMaintenance = items.length ? { category: pickedCat, items: Array.from(new Set(items)) } : null;
+  return host.fieldMaintenance;
+};
+
+window.syncBulkFieldMaintHostState_ = (host, parentRow) => {
+  if (!host) return { activeCat: '露地', detectedCats: [], polys: [] };
+  const refRow = parentRow || host;
+  const polyIds = (typeof window.getBulkWorkMemoPolyIds_ === 'function')
+    ? window.getBulkWorkMemoPolyIds_(refRow)
+    : [];
+  const polys = polyIds.map((id) => (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[id] : null)
+    .filter((p) => p && !p.isMarker);
+
+  if (!host._fieldMaintChecked || typeof host._fieldMaintChecked !== 'object') {
+    host._fieldMaintChecked = {};
+    const norm = window.normalizeFieldMaintenanceValue_(host.fieldMaintenance);
+    if (norm) {
+      const initCat = norm.category || '露地';
+      host._fieldMaintChecked[initCat] = {};
+      norm.items.forEach((nm) => { host._fieldMaintChecked[initCat][nm] = true; });
+      if (!host._fieldMaintManualCategory) host._fieldMaintManualCategory = initCat;
+      if (!host._fieldMaintActiveCategory) host._fieldMaintActiveCategory = initCat;
+    }
+  }
+
+  const polyKey = polys.map((p) => String((p && (p.id || p.name)) || '')).filter(Boolean).sort().join('|');
+  if (host._fieldMaintLastPolyKey === null || host._fieldMaintLastPolyKey === undefined) {
+    host._fieldMaintLastPolyKey = polyKey;
+  } else if (host._fieldMaintLastPolyKey !== polyKey) {
+    host._fieldMaintLastPolyKey = polyKey;
+    host._fieldMaintManualCategory = '';
+  }
+
+  const res = window.detectFieldMaintCategoryFromPolys_(polys, host._fieldMaintManualCategory, host._fieldMaintActiveCategory);
+  host._fieldMaintActiveCategory = res.activeCat;
+  window.syncHostFieldMaintPayload_(host);
+  return { activeCat: res.activeCat, detectedCats: res.detectedCats, polys };
+};
+
+window.bulkWorkMemoShowsFieldMaintenance_ = (d) => {
+  if (!d) return false;
+  if (typeof window.bulkWorkMemoIsRestDraft_ === 'function' && window.bulkWorkMemoIsRestDraft_(d)) return false;
+  const cat = String(d.category || d.listFilterCategory || '').trim();
+  if (cat && typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(cat)) return false;
+  const mainFlags = (typeof window.calcSingleWorkUiFlags_ === 'function')
+    ? window.calcSingleWorkUiFlags_(d.workName, cat, d)
+    : null;
+  if (mainFlags && mainFlags.showFieldMaintenance) return true;
+  if (mainFlags && mainFlags.showWorkRegistration && d.registeredWork && d.registeredWork.workName
+    && typeof window.getRegisteredWorkUiFlags_ === 'function') {
+    const rf = window.getRegisteredWorkUiFlags_(d);
+    if (rf && rf.showFieldMaintenance) return true;
+  }
+  return false;
+};
+
+window.rerenderBulkFieldMaintUi_ = (uid, scope) => {
+  if (scope === 'cw') {
+    if (window._bulkWorkMemoManualAddDraft && window._bulkWorkMemoManualAddDraft._uid === uid
+      && typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
+      window.rerenderBulkWorkMemoCardUi_(uid);
+      return;
+    }
+    if (typeof window.rerenderBulkConcurrentCard_ === 'function') {
+      window.rerenderBulkConcurrentCard_(uid);
+      return;
+    }
+  }
+  if (typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
+    window.rerenderBulkWorkMemoCardUi_(uid);
+  }
+};
+
+window.setBulkFieldMaintCategory_ = (uid, cat, scope) => {
+  const { row, host } = window.resolveBulkFieldMaintHost_(uid, scope);
+  if (!host) return;
+  const next = window.normalizeFieldMaintCategory_(cat) || '露地';
+  host._fieldMaintManualCategory = next;
+  host._fieldMaintActiveCategory = next;
+  window.syncBulkFieldMaintHostState_(host, row);
+  window.rerenderBulkFieldMaintUi_(uid, scope);
+};
+
+window.toggleBulkFieldMaintItem_ = (uid, itemName, checked, scope) => {
+  const { row, host } = window.resolveBulkFieldMaintHost_(uid, scope);
+  if (!host) return;
+  const state = window.syncBulkFieldMaintHostState_(host, row);
+  const cat = state.activeCat || '露地';
+  if (!host._fieldMaintChecked) host._fieldMaintChecked = {};
+  if (!host._fieldMaintChecked[cat]) host._fieldMaintChecked[cat] = {};
+  host._fieldMaintChecked[cat][String(itemName || '')] = !!checked;
+  window.syncHostFieldMaintPayload_(host);
+  window.rerenderBulkFieldMaintUi_(uid, scope);
+};
+
+window.addBulkFieldMaintItem_ = (uid, scope) => {
+  const { row, host } = window.resolveBulkFieldMaintHost_(uid, scope);
+  if (!host) return;
+  const state = window.syncBulkFieldMaintHostState_(host, row);
+  const cat = state.activeCat || '露地';
+  if (typeof window.addFieldMaintenanceMasterItem_ !== 'function') return;
+  window.addFieldMaintenanceMasterItem_(cat, {
+    onAdded: (addedCat, addedName) => {
+      if (!host._fieldMaintChecked) host._fieldMaintChecked = {};
+      if (!host._fieldMaintChecked[addedCat]) host._fieldMaintChecked[addedCat] = {};
+      host._fieldMaintChecked[addedCat][addedName] = true;
+      host._fieldMaintActiveCategory = addedCat;
+      host._fieldMaintManualCategory = addedCat;
+      window.syncHostFieldMaintPayload_(host);
+      window.rerenderBulkFieldMaintUi_(uid, scope);
+    }
+  });
+};
+
+window.manageBulkFieldMaintItems_ = (uid, scope) => {
+  const { row, host } = window.resolveBulkFieldMaintHost_(uid, scope);
+  if (!host) return;
+  const state = window.syncBulkFieldMaintHostState_(host, row);
+  const cat = state.activeCat || '露地';
+  if (typeof window.openFieldMaintenanceMasterManageModal_ !== 'function') return;
+  window.openFieldMaintenanceMasterManageModal_(cat, () => {
+    window.syncHostFieldMaintPayload_(host);
+    window.rerenderBulkFieldMaintUi_(uid, scope);
+  });
+};
+
+window.buildBulkWorkMemoFieldMaintenanceHtml_ = (d, uid, opts) => {
+  opts = opts || {};
+  const scope = opts.scope === 'cw' ? 'cw' : 'main';
+  if (scope === 'main' && !window.bulkWorkMemoShowsFieldMaintenance_(d)) return '';
+  if (!d) return '';
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const safeEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const parentRow = opts.parentRow || d;
+  const state = window.syncBulkFieldMaintHostState_(d, parentRow);
+  const master = window.getFieldMaintenanceMasterMap_();
+  const bodyHtml = window.buildFieldMaintenancePanelBodyHtml_({
+    activeCat: state.activeCat,
+    detectedCats: state.detectedCats,
+    checkedByCat: d._fieldMaintChecked || {},
+    master: master,
+    polys: state.polys,
+    inputName: `bulk_fm_${scope}_${uid}`,
+    onTabClick: (cat) => `setBulkFieldMaintCategory_('${safeEsc(uid)}','${safeEsc(cat)}','${scope}')`,
+    onToggle: (name) => `toggleBulkFieldMaintItem_('${safeEsc(uid)}','${safeEsc(name)}', this.checked, '${scope}')`,
+    onAddClick: `addBulkFieldMaintItem_('${safeEsc(uid)}','${scope}')`,
+    onManageClick: `manageBulkFieldMaintItems_('${safeEsc(uid)}','${scope}')`
+  });
+  return `<div id="bulk_field_maint_${scope}_${esc(uid)}" style="margin:8px 0; background:#EFEBE9; border:2px solid #D7CCC8; border-radius:10px; padding:10px 12px; box-sizing:border-box;">
+    ${bodyHtml}
   </div>`;
 };
 
@@ -56062,9 +56549,9 @@ window.buildBulkWorkMemoKindSwitchHtml_ = (d, uid) => {
   const restStyle = isRest
     ? 'border:2px solid #E65100; background:#FFF8E1; color:#E65100; box-shadow:0 2px 6px rgba(230,81,0,0.2);'
     : 'border:2px solid #e0e0e0; background:#fff; color:#888;';
-  return `<div style="margin-bottom:10px;">
-    <div style="font-size:10px; font-weight:bold; color:#555; margin-bottom:6px;">登録種別</div>
-    <div style="display:flex; gap:8px;">
+  return `<div class="bulk-kind-switch" style="margin-bottom:10px;">
+    <div class="bulk-kind-switch-label" style="font-size:10px; font-weight:bold; color:#555; margin-bottom:6px;">登録種別</div>
+    <div class="bulk-kind-switch-btns" style="display:flex; gap:8px;">
       <button type="button" onclick="setBulkWorkMemoDraftAsWork_('${esc(uid)}')" style="flex:1; padding:10px 8px; border-radius:10px; font-size:13px; font-weight:bold; cursor:pointer; ${workStyle}">🚜 作業</button>
       <button type="button" onclick="setBulkWorkMemoDraftAsRest_('${esc(uid)}')" style="flex:1; padding:10px 8px; border-radius:10px; font-size:13px; font-weight:bold; cursor:pointer; ${restStyle}">☕ 休憩</button>
     </div>
@@ -56956,7 +57443,7 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
         });
       const chipGrid = (typeof window.bulkChipGridWrapStyle_ === 'function')
         ? window.bulkChipGridWrapStyle_
-        : ((extra) => `display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`);
+        : ((extra) => `display:grid; grid-template-columns:repeat(var(--bulk-chip-cols, 2), minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`);
       const detailChips = details.map(name => {
         const on = selectedDetails.indexOf(name) >= 0;
         const safe = String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -56979,7 +57466,7 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
       const safeWork = String(d.workName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       const chipGrid = (typeof window.bulkChipGridWrapStyle_ === 'function')
         ? window.bulkChipGridWrapStyle_
-        : ((extra) => `display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`);
+        : ((extra) => `display:grid; grid-template-columns:repeat(var(--bulk-chip-cols, 2), minmax(0, 1fr)); gap:8px; margin-bottom:4px;${extra ? ' ' + extra : ''}`);
       html += `<div style="margin:8px 0; padding:10px 12px; border:1px dashed #BDBDBD; border-radius:10px; background:#F5F5F5; box-sizing:border-box;">
         <div style="font-size:10px; color:#5E35B1; font-weight:bold; margin-bottom:6px;">📋 詳細作業設定</div>
         <div style="${chipGrid()}">
@@ -57204,6 +57691,9 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
     }
     if (typeof window.buildBulkWorkMemoRidgePolygonHtml_ === 'function') {
       html += window.buildBulkWorkMemoRidgePolygonHtml_(d, uid);
+    }
+    if (typeof window.buildBulkWorkMemoFieldMaintenanceHtml_ === 'function') {
+      html += window.buildBulkWorkMemoFieldMaintenanceHtml_(d, uid, { scope: 'main', parentRow: d });
     }
     if (flags.showPreInspection && typeof window.buildBulkWorkMemoInspectionHtml_ === 'function') {
       html += window.buildBulkWorkMemoInspectionHtml_(d, uid, '始動前点検');
@@ -58950,8 +59440,8 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
         : '';
       if (d._metaJustAdded) d._metaJustAdded = false;
       return `
-      <div id="bulk_card_${esc(uid)}" style="background:${cardBg}; border:1px solid ${cardBorder}; ${leftBar} border-radius:10px; padding:12px; margin-bottom:${marginBottom}; ${highlight}">
-        <div style="position:sticky; top:-18px; z-index:5; background:${cardBg}; margin:-12px -12px 10px -12px; padding:10px 12px 8px; border-top-left-radius:9px; border-top-right-radius:9px; border-bottom:1px solid ${cardBorder}; box-shadow:0 2px 4px rgba(0,0,0,0.06);">
+      <div id="bulk_card_${esc(uid)}" class="bulk-review-card${inMetaGroup ? ' bulk-review-card--meta' : ''}" style="background:${cardBg}; border:1px solid ${cardBorder}; ${leftBar} border-radius:10px; padding:12px; margin-bottom:${marginBottom}; ${highlight}">
+        <div class="bulk-card-sticky-head" style="background:${cardBg}; margin:-12px -12px 10px -12px; padding:10px 12px 8px; border-top-left-radius:9px; border-top-right-radius:9px; border-bottom:1px solid ${cardBorder}; box-shadow:0 2px 4px rgba(0,0,0,0.06);">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <label style="font-size:12px; font-weight:bold; color:#555; display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex:1; min-width:0; cursor:pointer;">
               <input type="checkbox" ${d.included !== false ? 'checked' : ''} onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','included', this.checked)">
@@ -58962,21 +59452,23 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
           ${rawMemoBox}
         </div>
         ${sameTimeNote}
-        <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <div style="flex:1;">
-            <label style="font-size:10px; color:#888;">開始</label>
-            <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.startTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '開始')" id="bulk_start_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','startTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+        <div class="bulk-card-time-row">
+          <div class="bulk-card-time-inputs" style="display:flex; gap:8px; margin-bottom:8px;">
+            <div style="flex:1;">
+              <label style="font-size:10px; color:#888;">開始</label>
+              <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.startTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '開始')" id="bulk_start_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','startTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+            </div>
+            <div style="flex:1;">
+              <label style="font-size:10px; color:#888;">終了</label>
+              <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.endTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '終了')" id="bulk_end_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','endTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+            </div>
           </div>
-          <div style="flex:1;">
-            <label style="font-size:10px; color:#888;">終了</label>
-            <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.endTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '終了')" id="bulk_end_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','endTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
-          </div>
+          <button type="button" id="bulk_time_adjust_toggle_${esc(uid)}" class="bulk-time-adjust-toggle" onclick="toggleBulkWorkMemoTimeAdjust_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:0 0 8px; padding:8px 10px; border-radius:8px; border:1px solid #CE93D8; background:${timeAdjustOpen ? '#F3E5F5' : '#fff'}; color:#6A1B9A; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
+            ${timeAdjustOpen ? '▼ 時間の調整を閉じる' : '▶ 時間の調整'}
+          </button>
         </div>
-        <button type="button" id="bulk_time_adjust_toggle_${esc(uid)}" onclick="toggleBulkWorkMemoTimeAdjust_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:0 0 8px; padding:8px 10px; border-radius:8px; border:1px solid #CE93D8; background:${timeAdjustOpen ? '#F3E5F5' : '#fff'}; color:#6A1B9A; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
-          ${timeAdjustOpen ? '▼ 時間の調整を閉じる' : '▶ 時間の調整'}
-        </button>
         <div id="bulk_time_adjust_panel_${esc(uid)}" style="display:${timeAdjustOpen ? 'block' : 'none'}; margin:0 0 10px; padding:8px 0 0;">
-          <div style="display:flex; flex-direction:column; gap:6px;">
+          <div class="bulk-time-adjust-actions" style="display:flex; flex-direction:column; gap:6px;">
             <button type="button" id="bulk_match_prev_${esc(uid)}" onclick="matchBulkWorkMemoStartToPrevEnd_('${esc(uid)}')" style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:pointer; border:1px solid #A5D6A7; background:#E8F5E9; color:#2E7D32; line-height:1.3;">${prevEndBtnLabel}</button>
             <button type="button" id="bulk_match_next_${esc(uid)}" onclick="matchBulkWorkMemoEndToNextStart_('${esc(uid)}')" ${hasNextStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasNextStart ? 'pointer' : 'not-allowed'}; border:1px solid #CE93D8; background:${hasNextStart ? '#F3E5F5' : '#f5f5f5'}; color:${hasNextStart ? '#6A1B9A' : '#999'}; line-height:1.3; opacity:${hasNextStart ? '1' : '0.7'};">${nextStartBtnLabel}</button>
             <button type="button" id="bulk_match_end_start_${esc(uid)}" onclick="matchBulkWorkMemoEndToStart_('${esc(uid)}')" ${hasStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasStart ? 'pointer' : 'not-allowed'}; border:1px solid #90CAF9; background:${hasStart ? '#E3F2FD' : '#f5f5f5'}; color:${hasStart ? '#1565C0' : '#999'}; line-height:1.3; opacity:${hasStart ? '1' : '0.7'};">▶️ この開始時間に合わせる</button>
@@ -59005,8 +59497,8 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
     } catch (cardErr) {
       console.error('bulk work memo card render failed', cardErr, d);
       const errMsg = cardErr && cardErr.message ? String(cardErr.message) : '';
-      return `<div id="bulk_card_${esc(uid)}" style="background:#fff8e1; border:1px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:10px;">
-        <div style="position:sticky; top:-18px; z-index:5; background:#fff8e1; margin:-12px -12px 10px -12px; padding:10px 12px 8px; border-top-left-radius:9px; border-top-right-radius:9px; border-bottom:1px solid #FFB74D; box-shadow:0 2px 4px rgba(0,0,0,0.06);">
+      return `<div id="bulk_card_${esc(uid)}" class="bulk-review-card" style="background:#fff8e1; border:1px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:10px;">
+        <div class="bulk-card-sticky-head" style="background:#fff8e1; margin:-12px -12px 10px -12px; padding:10px 12px 8px; border-top-left-radius:9px; border-top-right-radius:9px; border-bottom:1px solid #FFB74D; box-shadow:0 2px 4px rgba(0,0,0,0.06);">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <label style="font-size:12px; font-weight:bold; color:#E65100; display:flex; align-items:center; gap:6px; flex:1; min-width:0; cursor:pointer;">
               <input type="checkbox" ${d && d.included !== false ? 'checked' : ''} onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','included', this.checked)">
@@ -59047,31 +59539,44 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
       const header = (typeof window.buildBulkWorkMemoMetaGroupHeaderHtml_ === 'function')
         ? window.buildBulkWorkMemoMetaGroupHeaderHtml_(part, part.startIndex)
         : '';
-      return `<div style="margin-bottom:14px; border:2px solid #8E24AA; border-radius:12px; background:#F3E5F5; box-shadow:0 2px 8px rgba(106,27,154,0.12);">
+      return `<div class="bulk-meta-group" style="margin-bottom:14px; border:2px solid #8E24AA; border-radius:12px; background:#F3E5F5; box-shadow:0 2px 8px rgba(106,27,154,0.12);">
         ${header}
-        <div style="padding:10px 10px 4px;">${inner}</div>
+        <div class="bulk-meta-group-items" data-item-count="${groupSize}" style="padding:10px 10px 4px;">${inner}</div>
       </div>`;
     }
     return buildOneCardHtml_(part.items[0], part.startIndex, null);
   }).join('');
 
+  const reviewExtra = drafts.length <= 1
+    ? 'bulk-work-memo-wide--review-1'
+    : (drafts.length === 2 ? 'bulk-work-memo-wide--review-2' : '');
   window.fillAppModalHtml_(`
-    <div id="bulk_work_memo_review_scroll" style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('📋 一括入力の確認', `作業日 <b>${esc(ymd)}</b> ／ ${drafts.length}件。各行で<b>🚜作業／☕休憩</b>を切り替えられます。`)}
-      <div style="margin-bottom:12px;">${cards}</div>
-      <div id="bulk_work_memo_time_gaps">${(() => { try { return window.buildBulkWorkMemoTimeGapsHtml_(drafts); } catch (e) { return ''; } })()}</div>
-      ${Object.keys(conflictByUid).length ? `<div style="background:#ffebee; border:1px solid #ef9a9a; color:#c62828; border-radius:8px; padding:10px 12px; margin-bottom:10px; font-size:12px; line-height:1.45;">
-        <div style="font-weight:bold; margin-bottom:8px;">同じ時間に、すでにあなたの作業／休憩があります。時間を変えるか、既存を削除して上書きできます。</div>
-        <button type="button" onclick="overwriteBulkWorkMemoConflicts_('')" style="width:100%; box-sizing:border-box; background:#C62828; color:#fff; border:none; border-radius:8px; padding:11px; font-size:13px; font-weight:bold; cursor:pointer;">🗑 重なっている既存をすべて削除して上書き</button>
-      </div>` : ''}
-      <button type="button" id="bulk_work_memo_temp_save_btn" onclick="saveBulkWorkMemoTemp_()" style="width:100%; background:#00BCD4; color:#fff; border:none; border-radius:8px; padding:13px; font-weight:bold; font-size:14px; cursor:pointer; margin-bottom:8px;">💾 一時保存</button>
-      <button type="button" id="bulk_work_memo_save_btn" onclick="openBulkWorkMemoConfirmSave_()" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer; margin-bottom:8px;">✅ チェックした作業を一括保存</button>
-      <button type="button" onclick="redoBulkWorkMemoFromReview_()" style="width:100%; background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer; margin-bottom:8px;">← メモをやり直す</button>
-      <button type="button" onclick="closeBulkWorkMemoModal_()" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+    <div class="bulk-modal-shell bulk-modal-shell--review" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('📋 一括入力の確認', `作業日 <b>${esc(ymd)}</b> ／ ${drafts.length}件。各行で<b>🚜作業／☕休憩</b>を切り替えられます。`)}
+      </div>
+      <div id="bulk_work_memo_review_scroll" class="bulk-modal-scroll">
+        <div class="bulk-review-cards" data-card-count="${partitions.length}" style="margin-bottom:12px;">${cards}</div>
+        <div id="bulk_work_memo_time_gaps">${(() => { try { return window.buildBulkWorkMemoTimeGapsHtml_(drafts); } catch (e) { return ''; } })()}</div>
+        ${Object.keys(conflictByUid).length ? `<div class="bulk-review-conflict-banner" style="background:#ffebee; border:1px solid #ef9a9a; color:#c62828; border-radius:8px; padding:10px 12px; margin-bottom:4px; font-size:12px; line-height:1.45;">
+          <div style="font-weight:bold; margin-bottom:8px;">同じ時間に、すでにあなたの作業／休憩があります。時間を変えるか、既存を削除して上書きできます。</div>
+          <button type="button" onclick="overwriteBulkWorkMemoConflicts_('')" style="width:100%; box-sizing:border-box; background:#C62828; color:#fff; border:none; border-radius:8px; padding:11px; font-size:13px; font-weight:bold; cursor:pointer;">🗑 重なっている既存をすべて削除して上書き</button>
+        </div>` : ''}
+      </div>
+      <div class="bulk-modal-footer bulk-modal-footer--review">
+        <div class="bulk-footer-group-secondary">
+          <button type="button" onclick="redoBulkWorkMemoFromReview_()" class="bulk-footer-btn bulk-footer-btn--outline-warn" style="width:100%; background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">← メモをやり直す</button>
+          <button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+        </div>
+        <div class="bulk-footer-group-primary">
+          <button type="button" id="bulk_work_memo_temp_save_btn" onclick="saveBulkWorkMemoTemp_()" class="bulk-footer-btn bulk-footer-btn--info" style="width:100%; background:#00BCD4; color:#fff; border:none; border-radius:8px; padding:13px; font-weight:bold; font-size:14px; cursor:pointer;">💾 一時保存</button>
+          <button type="button" id="bulk_work_memo_save_btn" onclick="openBulkWorkMemoConfirmSave_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ チェックした作業を一括保存</button>
+        </div>
+      </div>
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'review', extraClass: reviewExtra });
   try { modalEl.onclick = null; } catch (e) { }
 
   window.restoreBulkWorkMemoReviewScroll_ = (savedScroll) => {
@@ -60260,7 +60765,7 @@ window.renderBulkAssetMoveModal_ = () => {
     }).join('');
     return `<div style="margin-bottom:14px;">
       <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:8px;">${kindLabel[kind] || kind}</div>
-      ${rows}
+      <div class="bulk-asset-move-grid">${rows}</div>
     </div>`;
   }).join('');
   const addPicker = addKind ? (() => {
@@ -60307,9 +60812,10 @@ window.renderBulkAssetMoveModal_ = () => {
     modal.id = 'bulk_asset_move_modal';
     document.body.appendChild(modal);
   }
+  modal.className = 'bulk-asset-move-overlay';
   modal.style.cssText = 'position:fixed; inset:0; z-index:100050; background:rgba(0,0,0,0.45); display:flex; align-items:flex-end; justify-content:center; padding:0;';
   modal.innerHTML = `
-    <div style="width:100%; max-width:520px; max-height:85vh; background:#f7f7f7; border-radius:16px 16px 0 0; display:flex; flex-direction:column; box-shadow:0 -4px 24px rgba(0,0,0,0.2);">
+    <div class="bulk-asset-move-sheet" style="width:100%; max-width:520px; max-height:85vh; background:#f7f7f7; border-radius:16px 16px 0 0; display:flex; flex-direction:column; box-shadow:0 -4px 24px rgba(0,0,0,0.2);">
       <div style="padding:14px 16px; background:#1565C0; color:#fff; border-radius:16px 16px 0 0; display:flex; justify-content:space-between; align-items:center;">
         <div style="font-weight:bold; font-size:16px;">🚚 移動物の置き場所</div>
         <button type="button" onclick="closeBulkAssetMoveModal_()" style="background:transparent; border:none; color:#fff; font-size:22px; cursor:pointer; line-height:1;">×</button>
@@ -61149,13 +61655,16 @@ window.buildBulkWorkMemoConfirmRowHtml_ = (d, index) => {
   const regWorkHtml = (!isRest && d.registeredWork && typeof window.formatRegisteredWorkBadgeHtml_ === 'function')
     ? window.formatRegisteredWorkBadgeHtml_(d.registeredWork, { compact: true })
     : '';
+  const fieldMaintHtml = (!isRest && typeof window.formatFieldMaintenanceHistoryHtml_ === 'function')
+    ? window.formatFieldMaintenanceHistoryHtml_(d.fieldMaintenance, { compact: true })
+    : '';
   return `
     <div style="padding:10px 12px; border:1px solid ${isMetaRow ? '#CE93D8' : '#e0e0e0'}; border-radius:8px; margin-bottom:8px; background:${isMetaRow ? '#Faf5fc' : '#fafafa'};">
       <div style="font-size:13px; font-weight:bold; color:#333; line-height:1.35;">${index + 1}. ${esc(titleName)}${badge}</div>
       ${metaNote}
       <div style="font-size:12px; color:#555; margin-top:4px;">🕒 ${esc(start)}〜${esc(end)}</div>
       <div style="font-size:11px; color:#666; margin-top:3px;">🌱 ${esc(crops)}　📍 ${esc(fieldNames)}</div>
-      ${regWorkHtml}${maint}${machines}${vehicles}${members}${fuelNote}${concurrent}
+      ${regWorkHtml}${maint}${fieldMaintHtml}${machines}${vehicles}${members}${fuelNote}${concurrent}
     </div>`;
 };
 
@@ -61265,7 +61774,7 @@ window.buildBulkWorkMemoTimeGapsHtml_ = (drafts) => {
   return `<div style="background:#FFF8E1; border:2px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:12px;">
     <div style="font-size:12px; font-weight:bold; color:#E65100; margin-bottom:8px;">📭 未登録の時間帯（${gaps.length}か所）</div>
     <div style="font-size:11px; color:#666; line-height:1.35; margin-bottom:8px;">作業と作業の間に空白があります。必要なら作業記録や休憩・昼休憩として追加できます（なくても保存できます）。</div>
-    ${rows}
+    <div class="bulk-time-gaps-grid">${rows}</div>
   </div>`;
 };
 
@@ -61939,44 +62448,52 @@ window.renderBulkWorkMemoManualAddModal_ = () => {
   const commentSummary = (!commentOpen && hasComment) ? 'コメントあり' : '';
   const prevManualScroll = document.getElementById('bulk_work_memo_manual_add_scroll')?.scrollTop || 0;
   window.fillAppModalHtml_(`
-    <div id="bulk_work_memo_manual_add_scroll" style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('➕ 作業を追加', `作業日 <b>${esc(ymd)}</b> に追加する行を入力してください。`)}
-      <div style="display:flex; gap:8px; margin-bottom:8px;">
-        <div style="flex:1;">
-          <label style="font-size:10px; color:#888;">開始</label>
-          <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.startTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '開始')" id="bulk_start_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','startTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+    <div class="bulk-modal-shell bulk-modal-shell--manual" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('➕ 作業を追加', `作業日 <b>${esc(ymd)}</b> に追加する行を入力してください。`)}
+      </div>
+      <div id="bulk_work_memo_manual_add_scroll" class="bulk-modal-scroll">
+        <div class="bulk-card-time-row">
+          <div class="bulk-card-time-inputs" style="display:flex; gap:8px; margin-bottom:8px;">
+            <div style="flex:1;">
+              <label style="font-size:10px; color:#888;">開始</label>
+              <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.startTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '開始')" id="bulk_start_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','startTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+            </div>
+            <div style="flex:1;">
+              <label style="font-size:10px; color:#888;">終了</label>
+              <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.endTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '終了')" id="bulk_end_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','endTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+            </div>
+          </div>
+          <button type="button" id="bulk_time_adjust_toggle_${esc(uid)}" class="bulk-time-adjust-toggle" onclick="toggleBulkWorkMemoTimeAdjust_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:0 0 10px; padding:8px 10px; border-radius:8px; border:1px solid #CE93D8; background:${timeAdjustOpen ? '#F3E5F5' : '#fff'}; color:#6A1B9A; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
+            ${timeAdjustOpen ? '▼ 時間の調整を閉じる' : '▶ 時間の調整'}
+          </button>
         </div>
-        <div style="flex:1;">
-          <label style="font-size:10px; color:#888;">終了</label>
-          <input type="text" class="form-input app-time-input" readonly inputmode="none" value="${esc(d.endTime)}" onclick="if(window.openAppTimePicker) window.openAppTimePicker(this.id, '終了')" id="bulk_end_${esc(uid)}" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','endTime', this.value)" style="margin:0; text-align:center; font-weight:bold;">
+        <div id="bulk_time_adjust_panel_${esc(uid)}" style="display:${timeAdjustOpen ? 'block' : 'none'}; margin:0 0 10px; padding:8px 0 0;">
+          <div class="bulk-time-adjust-actions" style="display:flex; flex-direction:column; gap:6px;">
+            <button type="button" id="bulk_match_prev_${esc(uid)}" onclick="matchBulkWorkMemoStartToPrevEnd_('${esc(uid)}')" style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:pointer; border:1px solid #A5D6A7; background:#E8F5E9; color:#2E7D32; line-height:1.3;">${prevEndBtnLabel}</button>
+            <button type="button" id="bulk_match_next_${esc(uid)}" onclick="matchBulkWorkMemoEndToNextStart_('${esc(uid)}')" ${hasNextStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasNextStart ? 'pointer' : 'not-allowed'}; border:1px solid #CE93D8; background:${hasNextStart ? '#F3E5F5' : '#f5f5f5'}; color:${hasNextStart ? '#6A1B9A' : '#999'}; line-height:1.3; opacity:${hasNextStart ? '1' : '0.7'};">${nextStartBtnLabel}</button>
+            <button type="button" id="bulk_match_end_start_${esc(uid)}" onclick="matchBulkWorkMemoEndToStart_('${esc(uid)}')" ${hasStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasStart ? 'pointer' : 'not-allowed'}; border:1px solid #90CAF9; background:${hasStart ? '#E3F2FD' : '#f5f5f5'}; color:${hasStart ? '#1565C0' : '#999'}; line-height:1.3; opacity:${hasStart ? '1' : '0.7'};">▶️ この開始時間に合わせる</button>
+          </div>
+        </div>
+        ${kindSwitch}
+        ${restBody}${workCore}
+        <button type="button" id="bulk_comment_toggle_${esc(uid)}" onclick="toggleBulkWorkMemoComment_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:10px 0 0; padding:8px 10px; border-radius:8px; border:1px solid #B0BEC5; background:${commentOpen ? '#ECEFF1' : '#fff'}; color:#37474F; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
+          ${commentOpen ? '▼ コメントを閉じる' : '▶ コメント'}
+          ${commentSummary ? `<div style="font-size:11px; font-weight:normal; color:#607D8B; margin-top:3px;">${esc(commentSummary)}</div>` : ''}
+        </button>
+        <div id="bulk_comment_panel_${esc(uid)}" style="display:${commentOpen ? 'block' : 'none'}; margin:8px 0 4px; padding-top:8px; border-top:1px dashed #CFD8DC;">
+          <label style="font-size:10px; color:#555; font-weight:bold; display:block;">💬 コメント（任意）</label>
+          <textarea id="bulk_comment_${esc(uid)}" class="form-input" rows="2" placeholder="補足メモなど" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','comment', this.value)" oninput="updateBulkWorkMemoDraftField_('${esc(uid)}','comment', this.value)" style="margin:4px 0 0; font-size:12px; line-height:1.4; resize:vertical; min-height:52px;">${esc(d.comment || '')}</textarea>
         </div>
       </div>
-      <button type="button" id="bulk_time_adjust_toggle_${esc(uid)}" onclick="toggleBulkWorkMemoTimeAdjust_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:0 0 10px; padding:8px 10px; border-radius:8px; border:1px solid #CE93D8; background:${timeAdjustOpen ? '#F3E5F5' : '#fff'}; color:#6A1B9A; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
-        ${timeAdjustOpen ? '▼ 時間の調整を閉じる' : '▶ 時間の調整'}
-      </button>
-      <div id="bulk_time_adjust_panel_${esc(uid)}" style="display:${timeAdjustOpen ? 'block' : 'none'}; margin:0 0 10px; padding:8px 0 0;">
-        <div style="display:flex; flex-direction:column; gap:6px;">
-          <button type="button" id="bulk_match_prev_${esc(uid)}" onclick="matchBulkWorkMemoStartToPrevEnd_('${esc(uid)}')" style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:pointer; border:1px solid #A5D6A7; background:#E8F5E9; color:#2E7D32; line-height:1.3;">${prevEndBtnLabel}</button>
-          <button type="button" id="bulk_match_next_${esc(uid)}" onclick="matchBulkWorkMemoEndToNextStart_('${esc(uid)}')" ${hasNextStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasNextStart ? 'pointer' : 'not-allowed'}; border:1px solid #CE93D8; background:${hasNextStart ? '#F3E5F5' : '#f5f5f5'}; color:${hasNextStart ? '#6A1B9A' : '#999'}; line-height:1.3; opacity:${hasNextStart ? '1' : '0.7'};">${nextStartBtnLabel}</button>
-          <button type="button" id="bulk_match_end_start_${esc(uid)}" onclick="matchBulkWorkMemoEndToStart_('${esc(uid)}')" ${hasStart ? '' : 'disabled'} style="width:100%; box-sizing:border-box; padding:7px 8px; border-radius:8px; font-size:11px; font-weight:bold; cursor:${hasStart ? 'pointer' : 'not-allowed'}; border:1px solid #90CAF9; background:${hasStart ? '#E3F2FD' : '#f5f5f5'}; color:${hasStart ? '#1565C0' : '#999'}; line-height:1.3; opacity:${hasStart ? '1' : '0.7'};">▶️ この開始時間に合わせる</button>
-        </div>
+      <div class="bulk-modal-footer bulk-modal-footer--two">
+        <button type="button" onclick="cancelBulkWorkMemoManualAdd_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#fff; color:#666; border:1px solid #ccc; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
+        <button type="button" onclick="confirmBulkWorkMemoManualAdd_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ 追加して確認画面に戻る</button>
       </div>
-      ${kindSwitch}
-      ${restBody}${workCore}
-      <button type="button" id="bulk_comment_toggle_${esc(uid)}" onclick="toggleBulkWorkMemoComment_('${esc(uid)}')" style="width:100%; box-sizing:border-box; margin:10px 0 0; padding:8px 10px; border-radius:8px; border:1px solid #B0BEC5; background:${commentOpen ? '#ECEFF1' : '#fff'}; color:#37474F; font-weight:bold; font-size:12px; cursor:pointer; text-align:left; line-height:1.35;">
-        ${commentOpen ? '▼ コメントを閉じる' : '▶ コメント'}
-        ${commentSummary ? `<div style="font-size:11px; font-weight:normal; color:#607D8B; margin-top:3px;">${esc(commentSummary)}</div>` : ''}
-      </button>
-      <div id="bulk_comment_panel_${esc(uid)}" style="display:${commentOpen ? 'block' : 'none'}; margin:8px 0 12px; padding-top:8px; border-top:1px dashed #CFD8DC;">
-        <label style="font-size:10px; color:#555; font-weight:bold; display:block;">💬 コメント（任意）</label>
-        <textarea id="bulk_comment_${esc(uid)}" class="form-input" rows="2" placeholder="補足メモなど" onchange="updateBulkWorkMemoDraftField_('${esc(uid)}','comment', this.value)" oninput="updateBulkWorkMemoDraftField_('${esc(uid)}','comment', this.value)" style="margin:4px 0 0; font-size:12px; line-height:1.4; resize:vertical; min-height:52px;">${esc(d.comment || '')}</textarea>
-      </div>
-      <button type="button" onclick="confirmBulkWorkMemoManualAdd_()" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer; margin-bottom:8px;">✅ 追加して確認画面に戻る</button>
-      <button type="button" onclick="cancelBulkWorkMemoManualAdd_()" style="width:100%; background:#fff; color:#666; border:1px solid #ccc; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'manual' });
   const nextManualScrollEl = document.getElementById('bulk_work_memo_manual_add_scroll');
   if (nextManualScrollEl && prevManualScroll > 0) {
     nextManualScrollEl.scrollTop = prevManualScroll;
@@ -62202,28 +62719,44 @@ window.renderBulkWorkMemoConfirmModal_ = (keepLunchState) => {
     ? `<div style="font-size:11px; color:#E65100; margin-top:8px; line-height:1.35;">📭 未登録の時間帯が ${gapsOnConfirm.length} か所あります。戻って作業や休憩を追加するか、このまま登録できます。</div>`
     : '';
   window.fillAppModalHtml_(`
-    <div id="bulk_work_memo_confirm_scroll" style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('✅ 登録内容の確認', `${drafts.length}件をこの内容で登録します。作業日を確認してから登録してください。`)}
-      <div style="background:#FFF8E1; border:2px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:12px;">
-        <label class="form-label" style="margin:0 0 6px; color:#E65100;">📅 作業日</label>
-        <input type="date" id="bulk_work_memo_confirm_date" class="form-input" value="${esc(ymd)}" onchange="window._bulkWorkMemoDate=this.value; if(typeof window.renderBulkWorkMemoConfirmModal_==='function') window.renderBulkWorkMemoConfirmModal_()" style="margin:0; font-size:15px; font-weight:bold;">
-        <div style="font-size:11px; color:#666; margin-top:6px; line-height:1.4;">上記の日付で、チェックした ${drafts.length}件すべてが登録されます。</div>
-        ${clockInBlock}
-        ${lunchLine}
-        ${gapHint}
-        ${clockOutHint}
-        ${typeof window.buildBulkWorkMemoConfirmNextDayTruckHtml_ === 'function' ? window.buildBulkWorkMemoConfirmNextDayTruckHtml_(drafts, ymd) : ''}
+    <div class="bulk-modal-shell bulk-modal-shell--confirm" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('✅ 登録内容の確認', `${drafts.length}件をこの内容で登録します。作業日を確認してから登録してください。`)}
       </div>
-      <div style="font-size:11px; font-weight:bold; color:#555; margin-bottom:6px;">登録予定の作業</div>
-      <div style="margin-bottom:12px;">${rows}</div>
-      <button type="button" onclick="openBulkWorkMemoManualAddForm_({ returnTo: 'confirm' })" style="width:100%; background:#fff; color:#1565C0; border:2px dashed #90CAF9; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer; margin-bottom:12px;">➕ 作業を追加</button>
-      <button type="button" id="bulk_work_memo_register_btn" onclick="executeBulkWorkMemoRegistration_()" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer; margin-bottom:8px;">✅ この内容で登録する</button>
-      <button type="button" onclick="renderBulkWorkMemoReviewModal_()" style="width:100%; background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer; margin-bottom:8px;">← 戻って修正</button>
-      <button type="button" onclick="closeBulkWorkMemoModal_()" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
+      <div id="bulk_work_memo_confirm_scroll" class="bulk-modal-scroll">
+        <div class="bulk-confirm-layout">
+          <div class="bulk-confirm-summary-col">
+            <div style="background:#FFF8E1; border:2px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:12px;">
+              <label class="form-label" style="margin:0 0 6px; color:#E65100;">📅 作業日</label>
+              <input type="date" id="bulk_work_memo_confirm_date" class="form-input" value="${esc(ymd)}" onchange="window._bulkWorkMemoDate=this.value; if(typeof window.renderBulkWorkMemoConfirmModal_==='function') window.renderBulkWorkMemoConfirmModal_()" style="margin:0; font-size:15px; font-weight:bold;">
+              <div style="font-size:11px; color:#666; margin-top:6px; line-height:1.4;">上記の日付で、チェックした ${drafts.length}件すべてが登録されます。</div>
+              ${clockInBlock}
+              ${lunchLine}
+              ${gapHint}
+              ${clockOutHint}
+              ${typeof window.buildBulkWorkMemoConfirmNextDayTruckHtml_ === 'function' ? window.buildBulkWorkMemoConfirmNextDayTruckHtml_(drafts, ymd) : ''}
+            </div>
+          </div>
+          <div class="bulk-confirm-list-col">
+            <div style="font-size:11px; font-weight:bold; color:#555; margin-bottom:6px;">登録予定の作業</div>
+            <div class="bulk-confirm-rows" style="margin-bottom:12px;">${rows}</div>
+            <button type="button" onclick="openBulkWorkMemoManualAddForm_({ returnTo: 'confirm' })" style="width:100%; background:#fff; color:#1565C0; border:2px dashed #90CAF9; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer; margin-bottom:4px;">➕ 作業を追加</button>
+          </div>
+        </div>
+      </div>
+      <div class="bulk-modal-footer bulk-modal-footer--confirm">
+        <div class="bulk-footer-group-secondary">
+          <button type="button" onclick="renderBulkWorkMemoReviewModal_()" class="bulk-footer-btn bulk-footer-btn--outline-warn" style="width:100%; background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">← 戻って修正</button>
+          <button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
+        </div>
+        <div class="bulk-footer-group-primary">
+          <button type="button" id="bulk_work_memo_register_btn" onclick="executeBulkWorkMemoRegistration_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ この内容で登録する</button>
+        </div>
+      </div>
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'confirm' });
   try { modalEl.onclick = null; } catch (e) { }
 
   // サーバー側にその日出勤がある場合もチェック欄を消す（端末に無いとき用）
@@ -62437,6 +62970,13 @@ window.executeBulkWorkMemoRegistration_ = async () => {
           }
           return window.serializeRegisteredWorkForSave_(d.registeredWork);
         })(),
+        fieldMaintenance: (() => {
+          if (isRestSave) return null;
+          if (typeof window.bulkWorkMemoShowsFieldMaintenance_ === 'function' && !window.bulkWorkMemoShowsFieldMaintenance_(d)) return null;
+          return (typeof window.normalizeFieldMaintenanceValue_ === 'function')
+            ? window.normalizeFieldMaintenanceValue_(d.fieldMaintenance)
+            : null;
+        })(),
         concurrentWorks: Array.isArray(d.concurrentWorks)
           ? d.concurrentWorks.filter(cw => cw && String(cw.workName || '').trim()).map(cw => ({
             id: cw.id,
@@ -62474,7 +63014,10 @@ window.executeBulkWorkMemoRegistration_ = async () => {
             fuelTargetName: String(cw.fuelTargetName || '').trim(),
             fuelAmount: cw.fuelAmount != null ? cw.fuelAmount : '',
             fuelMeter: cw.fuelMeter != null ? cw.fuelMeter : '',
-            fuelDate: String(cw.fuelDate || '').trim()
+            fuelDate: String(cw.fuelDate || '').trim(),
+            fieldMaintenance: (typeof window.normalizeFieldMaintenanceValue_ === 'function')
+              ? window.normalizeFieldMaintenanceValue_(cw.fieldMaintenance)
+              : null
           }))
           : [],
         mainWorkMinutes: (d.mainWorkMinutes != null && !isNaN(Number(d.mainWorkMinutes)) && Number(d.mainWorkMinutes) > 0)
@@ -62828,16 +63371,20 @@ window.showBulkWorkMemoSavedModal_ = (savedItems, attendanceOpts) => {
       </div>`
     : '';
   window.fillAppModalHtml_(`
-    <div style="background:#fff; width:100%; max-width:420px; max-height:88vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('✅ 登録完了', workDate ? `作業日 <b>${esc(workDate)}</b> ／ ${items.length}件を登録しました。` : `${items.length}件を登録しました。`)}
-      ${linkHtml}
-      ${dateFixHtml}
-      ${clockOutHtml}
-      ${att.clockOutTime ? '' : '<button type="button" onclick="closeBulkWorkMemoModal_()" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer;">閉じる</button>'}
+    <div class="bulk-modal-shell bulk-modal-shell--saved" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('✅ 登録完了', workDate ? `作業日 <b>${esc(workDate)}</b> ／ ${items.length}件を登録しました。` : `${items.length}件を登録しました。`)}
+      </div>
+      <div class="bulk-modal-scroll">
+        ${linkHtml}
+        ${dateFixHtml}
+        ${clockOutHtml}
+      </div>
+      ${att.clockOutTime ? '' : `<div class="bulk-modal-footer bulk-modal-footer--two"><button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer;">閉じる</button></div>`}
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'saved' });
   try { modalEl.onclick = null; } catch (e) { }
   const clockOutBtn = document.getElementById('bulk_work_memo_clockout_btn');
   if (clockOutBtn) {
@@ -64473,15 +65020,21 @@ window.openBulkWorkMemoHistoryModal_ = () => {
     }).join('')
     : `<div style="padding:16px; text-align:center; color:#888; font-size:13px; line-height:1.5;">まだ一括入力の履歴がありません。<br>これから登録した一括入力がここに残ります。</div>`;
   window.fillAppModalHtml_(`
-    <div style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('📜 一括入力履歴', '登録した一括分ごとに、日付の変更と削除ができます。', { forceClose: true })}
-      <div style="margin-bottom:12px;">${rows}</div>
-      <button type="button" onclick="openBulkWorkMemoModal_()" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer; margin-bottom:8px;">← 一括入力に戻る</button>
-      <button type="button" onclick="closeBulkWorkMemoModal_({force:true})" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+    <div class="bulk-modal-shell bulk-modal-shell--history" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('📜 一括入力履歴', '登録した一括分ごとに、日付の変更と削除ができます。', { forceClose: true })}
+      </div>
+      <div class="bulk-modal-scroll">
+        <div class="bulk-history-grid">${rows}</div>
+      </div>
+      <div class="bulk-modal-footer bulk-modal-footer--two">
+        <button type="button" onclick="closeBulkWorkMemoModal_({force:true})" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+        <button type="button" onclick="openBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; cursor:pointer;">← 一括入力に戻る</button>
+      </div>
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'history' });
   try { modalEl.onclick = null; } catch (e) { }
 };
 
@@ -64517,22 +65070,32 @@ window.openBulkWorkMemoHistoryDetail_ = (batchId) => {
   const safeId = String(batchId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   window._bulkWorkMemoHistoryEditBatchId = String(batchId || '');
   window.fillAppModalHtml_(`
-    <div style="background:#fff; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; border-radius:12px; padding:18px; box-shadow:0 8px 24px rgba(0,0,0,0.28); box-sizing:border-box; margin:auto;" onclick="event.stopPropagation()">
-      ${window.buildBulkWorkMemoModalHeaderHtml_('📅 一括入力の日付変更', 'この一括で登録した作業・昼休憩の日付をまとめて変更します。', { forceClose: true })}
-      <div style="background:#FFF8E1; border:2px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:12px;">
-        <label class="form-label" style="margin:0 0 6px; color:#E65100;">新しい作業日</label>
-        <input type="date" id="bulk_work_memo_history_date" class="form-input" value="${esc(curDate)}" style="margin:0; font-size:15px; font-weight:bold;">
-        <div style="font-size:11px; color:#666; margin-top:6px; line-height:1.4;">現在: <b>${esc(curDate)}</b> ／ ${items.length}件${lunchNote}</div>
+    <div class="bulk-modal-shell bulk-modal-shell--history-detail" onclick="event.stopPropagation()">
+      <div class="bulk-modal-header">
+        ${window.buildBulkWorkMemoModalHeaderHtml_('📅 一括入力の日付変更', 'この一括で登録した作業・昼休憩の日付をまとめて変更します。', { forceClose: true })}
       </div>
-      <div style="margin-bottom:12px;">${itemRows || '<div style="color:#888; font-size:12px;">対象の作業が見つかりませんでした。</div>'}</div>
-      <button type="button" id="bulk_work_memo_history_apply_btn" onclick="applyBulkWorkMemoHistoryDateChange_('${safeId}')" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer; margin-bottom:8px;">✅ この日付にまとめて変更</button>
-      <button type="button" onclick="deleteBulkWorkMemoHistoryEntry_('${safeId}')" style="width:100%; background:#C62828; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer; margin-bottom:8px;">🗑️ この一括入力を削除</button>
-      <button type="button" onclick="openBulkWorkMemoHistoryModal_()" style="width:100%; background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer; margin-bottom:8px;">← 履歴一覧へ</button>
-      <button type="button" onclick="closeBulkWorkMemoModal_()" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+      <div class="bulk-modal-scroll">
+        <div style="background:#FFF8E1; border:2px solid #FFB74D; border-radius:10px; padding:12px; margin-bottom:12px;">
+          <label class="form-label" style="margin:0 0 6px; color:#E65100;">新しい作業日</label>
+          <input type="date" id="bulk_work_memo_history_date" class="form-input" value="${esc(curDate)}" style="margin:0; font-size:15px; font-weight:bold;">
+          <div style="font-size:11px; color:#666; margin-top:6px; line-height:1.4;">現在: <b>${esc(curDate)}</b> ／ ${items.length}件${lunchNote}</div>
+        </div>
+        <div class="bulk-history-detail-grid">${itemRows || '<div style="color:#888; font-size:12px;">対象の作業が見つかりませんでした。</div>'}</div>
+      </div>
+      <div class="bulk-modal-footer bulk-modal-footer--history-detail">
+        <div class="bulk-footer-group-secondary">
+          <button type="button" onclick="openBulkWorkMemoHistoryModal_()" class="bulk-footer-btn bulk-footer-btn--outline-info" style="width:100%; background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">← 履歴一覧へ</button>
+          <button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
+        </div>
+        <div class="bulk-footer-group-primary">
+          <button type="button" onclick="deleteBulkWorkMemoHistoryEntry_('${safeId}')" class="bulk-footer-btn bulk-footer-btn--danger" style="width:100%; background:#C62828; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">🗑️ この一括入力を削除</button>
+          <button type="button" id="bulk_work_memo_history_apply_btn" onclick="applyBulkWorkMemoHistoryDateChange_('${safeId}')" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ この日付にまとめて変更</button>
+        </div>
+      </div>
     </div>`);
   modalEl.style.display = 'flex';
   window._bulkWorkMemoActive = true;
-  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open');
+  if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('open', { wide: 'history-detail' });
   try { modalEl.onclick = null; } catch (e) { }
 };
 
@@ -65707,6 +66270,7 @@ window.mergeMyWorkRecordsWithAnalysis_ = function (localRecords, serverRecords, 
         progressStatus: row.progress || '',
         workMembers: Array.isArray(row.workMembers) ? row.workMembers : [],
         registeredWork: (row.registeredWork && typeof row.registeredWork === 'object') ? row.registeredWork : null,
+        fieldMaintenance: (row.fieldMaintenance && typeof row.fieldMaintenance === 'object') ? row.fieldMaintenance : null,
         sharedFromAuthor: String(row.sharedFromAuthor || '').trim()
       },
       polyId: polyId,
@@ -66316,6 +66880,7 @@ window.renderMyWorkRecordCardHtml = function (rec) {
                 ${progressBadge}
             </div>
             ${d.detailedWorks ? `<div style="font-size:11px; color:#1a73e8; margin-bottom:3px;">✅ 詳細: ${d.detailedWorks}</div>` : ''}
+            ${(d.fieldMaintenance && typeof window.formatFieldMaintenanceHistoryHtml_ === 'function') ? window.formatFieldMaintenanceHistoryHtml_(d.fieldMaintenance, { compact: true }) : ''}
             ${(d.registeredWork && typeof window.formatRegisteredWorkBadgeHtml_ === 'function') ? window.formatRegisteredWorkBadgeHtml_(d.registeredWork, { compact: true }) : ''}
             ${(Array.isArray(d.workMembers) && d.workMembers.length) ? `<div style="font-size:11px; color:#0D47A1; margin-bottom:3px;">👥 メンバー: ${d.workMembers.map(m => m && (m.name || m.id)).filter(Boolean).join('、')}${d.sharedFromAuthor ? `（${d.sharedFromAuthor}さんの記録から同時登録）` : ''}</div>` : ''}
             ${d.comment || d.notes ? `<div style="font-size:11px; color:#555; background:#f5f5f5; padding:4px 6px; border-radius:4px; margin-top:4px; white-space:pre-wrap;">${d.comment || d.notes}</div>` : ''}
@@ -66387,6 +66952,7 @@ window.renderMyPageWorkDateSelectListHtml_ = function (records) {
             <span style="display:block; font-size:15px; font-weight:bold; color:#222; margin-bottom:4px;">🚜 ${esc(d.workName || '作業')}${(typeof window.renderProgressStatusBadgeHtml === 'function') ? window.renderProgressStatusBadgeHtml(rec, { showDelegate: true }) : ''}</span>
             <span style="display:block; font-size:12px; color:#555; line-height:1.4;">${String(d.category || '').trim() ? `📁 ${esc(String(d.category || '').trim())} ／ ` : ''}${field ? `📍 ${esc(field)}` : '📍 全体・共通'}${crop ? ` ／ 🌱 ${esc(crop)}` : ''}</span>
             ${d.detailedWorks ? `<span style="display:block; font-size:12px; color:#1a73e8; margin-top:4px; line-height:1.4;">✅ ${esc(d.detailedWorks)}</span>` : ''}
+            ${(d.fieldMaintenance && typeof window.formatFieldMaintenanceHistoryHtml_ === 'function') ? window.formatFieldMaintenanceHistoryHtml_(d.fieldMaintenance, { compact: true }) : ''}
             ${(d.comment || d.notes) ? `<span style="display:block; font-size:12px; color:#555; background:#f5f5f5; padding:4px 6px; border-radius:4px; margin-top:4px; white-space:pre-wrap;">${esc(d.comment || d.notes)}</span>` : ''}
           </button>
         </div>

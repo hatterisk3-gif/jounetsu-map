@@ -8025,6 +8025,10 @@ window.updateRowCalculations = function (planId) {
   if (unitInputEl) unitInputEl.innerText = unit;
   const qtyLabelEl = document.getElementById('qtyLabel_' + planId);
   if (qtyLabelEl) qtyLabelEl.textContent = qtyLabel;
+  const cardPSpaceEl = document.getElementById('cardPSpace_' + planId);
+  if (cardPSpaceEl) cardPSpaceEl.textContent = plan.pSpace || '-';
+  const cardPSpaceBadgeEl = document.getElementById('cardPSpaceCustomBadge_' + planId);
+  if (cardPSpaceBadgeEl) cardPSpaceBadgeEl.style.display = plan.pSpaceCustom ? 'inline-block' : 'none';
 
   if (typeof updateVarietyCardFieldsDisplay === 'function') {
     updateVarietyCardFieldsDisplay(planId);

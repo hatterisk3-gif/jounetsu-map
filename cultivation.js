@@ -2197,6 +2197,7 @@ function applyCultivationMasterData() {
         calcCp();
         // 拠点が既に選ばれていれば産地を同期
         onCpLocationChange();
+        if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
     }
 }
 
@@ -2353,6 +2354,7 @@ function onCpLocationChange() {
     fillCpTagAbbreviationInputs();
     if (typeof updateCpDefaultPlanName === 'function') updateCpDefaultPlanName();
     if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
+    if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
 }
 
 function fillCpTagAbbreviationInputs() {
@@ -4267,7 +4269,7 @@ function syncCpParamsToExistingPlans(options) {
 
         if (holes != null) plan.holes = holes;
         if (rows != null) plan.rows = rows;
-        if (pSpace != null) plan.pSpace = pSpace;
+        if (pSpace != null && (!plan.pSpaceCustom || opts.forceOverwriteSpacing)) plan.pSpace = pSpace;
         if (rSpace != null) plan.rSpace = rSpace;
         if (yieldPerPlant != null) plan.yieldPerPlant = yieldPerPlant;
         if (itemsPerPack != null) plan.itemsPerPack = itemsPerPack;
@@ -4331,6 +4333,7 @@ function calcCp() {
     // 既存カードへパラメーターを同期（面積モードなら枚数も再計算）
     syncCpParamsToExistingPlans();
     updateCpCellsText();
+    if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
 }
 
 function populateDefaultCpSelects() {
@@ -5621,6 +5624,10 @@ function renderCpPlanRow(plan, options) {
             播種:<span id="calcTrays_${plan.id}">0</span><span id="unitTrays_${plan.id}">${qtyWord}</span>
             ／ 収穫:<span id="calcYield_${plan.id}">0</span>
           </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:9px; color:#555;">
+            <span>株間: <b id="cardPSpace_${plan.id}">${plan.pSpace || '-'}</b>cm <span id="cardPSpaceCustomBadge_${plan.id}" style="display:${plan.pSpaceCustom ? 'inline-block' : 'none'}; background:#FFF3E0; color:#E65100; border:1px solid #FFB74D; border-radius:3px; padding:0 3px; font-size:8px; font-weight:bold;">個別</span></span>
+            <button type="button" onclick="if(typeof openCpBottomTab==='function') openCpBottomTab('solar');" title="拠点の日射量から作型別の推奨株間を確認・反映" style="background:#FFF8E1; border:1px solid #FFD54F; color:#E65100; border-radius:3px; padding:1px 5px; font-size:9px; font-weight:bold; cursor:pointer;">☀️日射推奨</button>
+          </div>
           <div id="ratios_${plan.id}" style="display:flex; gap: 3px; flex-wrap: wrap;"></div>
         </div>
     `;
@@ -5766,6 +5773,7 @@ function copyCpPlanRow(sourcePlanId) {
         holes: src.holes,
         rows: src.rows,
         pSpace: src.pSpace,
+        pSpaceCustom: !!src.pSpaceCustom,
         rSpace: src.rSpace,
         yieldPerPlant: src.yieldPerPlant,
         itemsPerPack: src.itemsPerPack,
@@ -7093,6 +7101,9 @@ function updateCpCellsText(planId, forceRatioRebuild) {
         }
         if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
         if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
+        if (window.PassionMapSolarSpacing && typeof window.PassionMapSolarSpacing.scheduleCalendarRefresh === 'function') {
+            window.PassionMapSolarSpacing.scheduleCalendarRefresh();
+        }
     }
 }
 
@@ -8932,6 +8943,7 @@ async function saveCultivationPlan(options) {
                     holes: plan.holes,
                     rows: plan.rows,
                     pSpace: plan.pSpace,
+                    pSpaceCustom: !!plan.pSpaceCustom,
                     rSpace: plan.rSpace,
                     yieldRate: plan.yieldRate,
                     seedlingSuccess: plan.seedlingSuccess,
@@ -12021,6 +12033,9 @@ function openCpStep(step, options) {
         }
     }
     if (typeof refreshCpStepNextButtons === 'function') refreshCpStepNextButtons();
+    if (!isSimple && n === 2 && window.PassionMapSolarSpacing) {
+        window.PassionMapSolarSpacing.onStep2Open();
+    }
 }
 window.openCpStep = openCpStep;
 
@@ -12216,8 +12231,8 @@ if (document.readyState === 'loading') {
 setTimeout(initCpStepsAccordion, 500);
 setTimeout(initCpStepsAccordion, 2000);
 
-/** 下部ドックタブ（グラフ・作業・原価）。同じタブ再クリックで閉じる */
-const CP_BOTTOM_TAB_KEYS = ['harvest', 'work', 'cost'];
+/** 下部ドックタブ（グラフ・作業・原価・日射株間）。同じタブ再クリックで閉じる */
+const CP_BOTTOM_TAB_KEYS = ['harvest', 'work', 'cost', 'solar'];
 
 function openCpBottomTab(key) {
     const k = String(key || '').trim();
@@ -12254,6 +12269,9 @@ function openCpBottomTab(key) {
         } else if (typeof refreshCpCostSummaryBar_ === 'function') {
             refreshCpCostSummaryBar_();
         }
+    }
+    if (anyOpen && k === 'solar' && window.PassionMapSolarSpacing) {
+        window.PassionMapSolarSpacing.refreshCalendarPanel();
     }
 }
 window.openCpBottomTab = openCpBottomTab;
@@ -17737,4 +17755,7 @@ function selectCultivationMode(mode) {
     openCultivationPlanModal(opts);
 }
 window.selectCultivationMode = selectCultivationMode;
+window.getCpMasterData_ = () => cpMasterData;
+window.getCpPlans_ = () => cpPlans;
+window.CP_CROP_DEFAULT_BENCHMARKS = CROP_DEFAULT_BENCHMARKS;
 

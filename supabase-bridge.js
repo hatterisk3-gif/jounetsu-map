@@ -2035,6 +2035,76 @@
     { id: 'ridge_make', name: '畝立て', order: 7 }
   ];
 
+  var DEFAULT_FIELD_MAINT_MASTER_ = {
+    '露地': ['排水溝清掃', '畔・畦畔補修', '農道補修', '圃場まわり草刈り'],
+    'ハウス': ['フィルム点検・補修', 'サイド換気調整', 'ハウス内清掃', '配管・バルブ点検']
+  };
+
+  function normalizeFieldMaintCat_(raw, fallback) {
+    var s = String(raw || '').trim();
+    if (/ハウス|施設|温室|雨よけ|トンネル/.test(s)) return 'ハウス';
+    if (/露地/.test(s)) return '露地';
+    return fallback || '';
+  }
+
+  function buildFieldMaintenanceMapFromRows_(rows) {
+    var master = { '露地': [], 'ハウス': [] };
+    (rows || []).forEach(function (m) {
+      if (!m || m.is_active === false) return;
+      var d = m.data || {};
+      var cat = normalizeFieldMaintCat_(d.fieldCategory || d.category || '');
+      if (!cat || !master[cat]) return;
+      var nm = String(m.name || d.name || '').trim();
+      if (nm && master[cat].indexOf(nm) < 0) master[cat].push(nm);
+    });
+    Object.keys(DEFAULT_FIELD_MAINT_MASTER_).forEach(function (cat) {
+      if (!master[cat].length) master[cat] = DEFAULT_FIELD_MAINT_MASTER_[cat].slice();
+    });
+    return master;
+  }
+
+  async function loadAllFieldMaintenanceRows_(orgId) {
+    return await restSelectAll_(
+      'org_masters',
+      'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=eq.field_maintenance&order=sort_order.asc,created_at.asc'
+    );
+  }
+
+  function filterFieldMaintRowsByCategory_(rows, category) {
+    return (rows || []).filter(function (r) {
+      var d = (r && r.data) || {};
+      return normalizeFieldMaintCat_(d.fieldCategory || d.category || '') === category;
+    });
+  }
+
+  async function ensureFieldMaintenanceCategorySeeded_(orgId, category) {
+    var allRows = await loadAllFieldMaintenanceRows_(orgId);
+    var catRows = filterFieldMaintRowsByCategory_(allRows, category);
+    if (!catRows.length) {
+      var seeds = DEFAULT_FIELD_MAINT_MASTER_[category] || [];
+      if (seeds.length) {
+        var insertRows = seeds.map(function (nm, idx) {
+          return {
+            org_id: orgId,
+            master_type: 'field_maintenance',
+            legacy_id: 'field_maint_' + category + '_' + nm,
+            name: nm,
+            sort_order: idx + 1,
+            is_active: true,
+            data: { name: nm, fieldCategory: category, category: category }
+          };
+        });
+        await restFetch('rest/v1/org_masters', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(insertRows)
+        });
+        allRows = await loadAllFieldMaintenanceRows_(orgId);
+      }
+    }
+    return allRows;
+  }
+
   function joinNoukiModels_(model, model2) {
     var a = String(model || '').trim();
     var b = String(model2 || '').trim();
@@ -3573,24 +3643,7 @@
         pushMaint_(m.name || (m.data && m.data.name));
       });
 
-      var fieldMaintenanceMaster = { '露地': [], 'ハウス': [] };
-      var fieldMaintDefaults = {
-        '露地': ['排水溝清掃', '畔・畦畔補修', '農道補修', '圃場まわり草刈り'],
-        'ハウス': ['フィルム点検・補修', 'サイド換気調整', 'ハウス内清掃', '配管・バルブ点検']
-      };
-      (byType.field_maintenance || []).forEach(function (m) {
-        var d = m.data || {};
-        var cat = String(d.fieldCategory || d.category || '').trim();
-        if (cat.indexOf('ハウス') >= 0 || cat.indexOf('施設') >= 0) cat = 'ハウス';
-        else if (cat.indexOf('露地') >= 0) cat = '露地';
-        else cat = '';
-        if (!cat || !fieldMaintenanceMaster[cat]) return;
-        var nm = String(m.name || d.name || '').trim();
-        if (nm && fieldMaintenanceMaster[cat].indexOf(nm) < 0) fieldMaintenanceMaster[cat].push(nm);
-      });
-      Object.keys(fieldMaintDefaults).forEach(function (cat) {
-        if (!fieldMaintenanceMaster[cat].length) fieldMaintenanceMaster[cat] = fieldMaintDefaults[cat].slice();
-      });
+      var fieldMaintenanceMaster = buildFieldMaintenanceMapFromRows_(byType.field_maintenance || []);
 
       var inspections = (byType.inspection_item || []).map(mapInspectionMasterRow_).filter(function (x) {
         return !!(x.machineType && x.item);
@@ -6235,7 +6288,8 @@
             minutes: mins, progress: r.progress || '', recordId: String((r.payload && r.payload.origRecordId) || r.legacy_id || r.id),
             workMembers: Array.isArray(d.workMembers) ? d.workMembers : [],
             sharedFromAuthor: String(d.sharedFromAuthor || '').trim(),
-            registeredWork: (d.registeredWork && typeof d.registeredWork === 'object') ? d.registeredWork : null
+            registeredWork: (d.registeredWork && typeof d.registeredWork === 'object') ? d.registeredWork : null,
+            fieldMaintenance: (d.fieldMaintenance && typeof d.fieldMaintenance === 'object') ? d.fieldMaintenance : null
           });
         }
       });
@@ -9928,29 +9982,103 @@
       var orgId = await resolveCurrentOrgId_();
       var fetched = await Promise.all([
         restSelectAll_('cultivation_presets', 'org_id=eq.' + encodeURIComponent(orgId) + '&order=created_at.asc'),
-        restSelectAll_('fields', 'org_id=eq.' + encodeURIComponent(orgId) + '&entity_type=eq.field'),
-        restSelectAll_('org_masters', 'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=in.(location,crop,field_setting)&is_active=eq.true&order=sort_order.asc'),
+        restSelectAll_('fields', 'org_id=eq.' + encodeURIComponent(orgId) + '&select=id,legacy_id,entity_type,name,location_name,area_sqm,field_condition,soil_type,coords,sign_functions,meta'),
+        restSelectAll_('org_masters', 'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=in.(location,crop,field_setting,viewpoint)&is_active=eq.true&order=sort_order.asc'),
         readCroptypeList_(orgId)
       ]);
-      var master = { crops: {}, holes: [], rows: [], pSpace: [], rSpace: [], yields: [], areas: [], fields: [], yieldPerSeedling: [], itemsPerPack: [], presets: {} };
-      master.fields = fetched[1].map(function (f) {
+      var master = { crops: {}, cropSpecs: {}, holes: [], rows: [], pSpace: [], rSpace: [], yields: [], areas: [], fields: [], yieldPerSeedling: [], itemsPerPack: [], presets: {} };
+      master.fields = fetched[1].filter(function (f) {
+        return f && f.entity_type === 'field';
+      }).map(function (f) {
         return { id: String(f.legacy_id || f.id), name: f.name || '', area: Number(f.area_sqm) || 0, condition: f.field_condition || '', soilType: f.soil_type || '' };
       });
-      var locDetails = [], cropTagAbbr = {}, conditions = [], climates = [];
+
+      // 拠点座標の解決（優先1: 拠点ピン -> 優先2: 視野地点 -> 優先3: 圃場重心）
+      var locCoordsMap = {};
+      var fieldSumsByLoc = {};
+      fetched[1].forEach(function (f) {
+        if (!f) return;
+        var coords = parseJsonMaybe_(f.coords, []);
+        if (!Array.isArray(coords) || !coords.length) return;
+        if (f.entity_type === 'sign') {
+          var sMeta = (f.meta && typeof f.meta === 'object') ? f.meta : {};
+          var sFn = String(sMeta.signFunction || (Array.isArray(f.sign_functions) && f.sign_functions[0]) || '').trim();
+          if (sFn !== '拠点') return;
+          var pt = coords[0];
+          var lat = pt ? Number(pt.lat) : NaN;
+          var lng = pt ? Number(pt.lng) : NaN;
+          if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return;
+          var rec = { lat: lat, lng: lng, coordSource: 'pin' };
+          var n1 = String(f.name || '').trim();
+          var n2 = String(f.location_name || '').trim();
+          if (n1 && !locCoordsMap[n1]) locCoordsMap[n1] = rec;
+          if (n2 && !locCoordsMap[n2]) locCoordsMap[n2] = rec;
+        } else if (f.entity_type === 'field') {
+          var locN = String(f.location_name || '').trim();
+          if (!locN) return;
+          var latSum = 0, lngSum = 0, cnt = 0;
+          coords.forEach(function (c) {
+            var clat = c ? Number(c.lat) : NaN;
+            var clng = c ? Number(c.lng) : NaN;
+            if (isFinite(clat) && isFinite(clng) && (clat !== 0 || clng !== 0)) {
+              latSum += clat;
+              lngSum += clng;
+              cnt++;
+            }
+          });
+          if (cnt > 0) {
+            if (!fieldSumsByLoc[locN]) fieldSumsByLoc[locN] = { lat: 0, lng: 0, n: 0 };
+            fieldSumsByLoc[locN].lat += latSum / cnt;
+            fieldSumsByLoc[locN].lng += lngSum / cnt;
+            fieldSumsByLoc[locN].n += 1;
+          }
+        }
+      });
+
+      var locDetails = [], cropTagAbbr = {}, cropSpecs = {}, conditions = [], climates = [];
       fetched[2].forEach(function (m) {
         var d = m.data || {};
         if (m.master_type === 'location') {
           locDetails.push({ name: m.name, prefecture: d.prefecture || '', city: d.city || '', climate: d.climate || '', tagAbbreviation: d.tagAbbr || d.tagAbbreviation || '' });
-        } else if (m.master_type === 'crop' && d.tagAbbreviation) {
-          cropTagAbbr[m.name] = String(d.tagAbbreviation).trim();
+        } else if (m.master_type === 'crop') {
+          if (d.tagAbbreviation) cropTagAbbr[m.name] = String(d.tagAbbreviation).trim();
+          var spec = {};
+          if (Number(d.pSpace) > 0) spec.pSpace = Number(d.pSpace);
+          if (Number(d.rSpace) > 0) spec.rSpace = Number(d.rSpace);
+          if (Number(d.rows) > 0) spec.rows = Number(d.rows);
+          if (Number(d.density) > 0) spec.density = Number(d.density);
+          if (Object.keys(spec).length) cropSpecs[m.name] = spec;
         } else if (m.master_type === 'field_setting') {
           if (d.condition && conditions.indexOf(d.condition) < 0) conditions.push(d.condition);
           if (d.climate && climates.indexOf(d.climate) < 0) climates.push(d.climate);
+        } else if (m.master_type === 'viewpoint') {
+          var vLoc = String(d.location || '').trim();
+          var vLat = Number(d.lat);
+          var vLng = Number(d.lng);
+          if (vLoc && !locCoordsMap[vLoc] && isFinite(vLat) && isFinite(vLng) && (vLat !== 0 || vLng !== 0)) {
+            locCoordsMap[vLoc] = { lat: vLat, lng: vLng, coordSource: 'viewpoint' };
+          }
         }
+      });
+      Object.keys(fieldSumsByLoc).forEach(function (locN) {
+        if (!locCoordsMap[locN] && fieldSumsByLoc[locN].n > 0) {
+          locCoordsMap[locN] = {
+            lat: fieldSumsByLoc[locN].lat / fieldSumsByLoc[locN].n,
+            lng: fieldSumsByLoc[locN].lng / fieldSumsByLoc[locN].n,
+            coordSource: 'field'
+          };
+        }
+      });
+      locDetails.forEach(function (l) {
+        var c = locCoordsMap[String(l.name || '').trim()] || null;
+        l.lat = c ? c.lat : null;
+        l.lng = c ? c.lng : null;
+        l.coordSource = c ? c.coordSource : '';
       });
       master.locations = locDetails.map(function (l) { return l.name; });
       master.locationDetails = locDetails;
       master.cropTagAbbreviations = cropTagAbbr;
+      master.cropSpecs = cropSpecs;
       master.conditions = conditions.length ? conditions : ['露地', 'ハウス'];
       master.climates = climates.length ? climates : ['暖地', '温暖地', '一般地', '高冷地'];
       var pushUniq = function (arr, v) { if (v !== '' && v != null && arr.indexOf(v) < 0) arr.push(v); };
@@ -12919,49 +13047,154 @@
 
     registerAction('addFieldMaintenanceItem', async function (params) {
       var name = String((params && (params.name || params.content)) || '').trim();
-      var category = String((params && (params.category || params.fieldCategory)) || '').trim();
-      if (category.indexOf('ハウス') >= 0 || category.indexOf('施設') >= 0) category = 'ハウス';
-      else category = '露地';
+      var category = normalizeFieldMaintCat_(params && (params.category || params.fieldCategory), '露地');
       if (!name) return { success: false, message: '整備内容を入力してください' };
       if (name.length > 80) return { success: false, message: '整備内容は80文字以内で入力してください' };
       var orgId = await resolveCurrentOrgId_();
-      var rows = await restSelectAll_(
-        'org_masters',
-        'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=eq.field_maintenance&is_active=eq.true&order=sort_order.asc'
-      );
-      var items = [];
-      rows.forEach(function (r) {
-        var d = r.data || {};
-        var cat = String(d.fieldCategory || d.category || '').trim();
-        if (cat.indexOf('ハウス') >= 0 || cat.indexOf('施設') >= 0) cat = 'ハウス';
-        else if (cat.indexOf('露地') >= 0) cat = '露地';
-        else cat = '';
-        if (cat !== category) return;
-        var nm = String(r.name || d.name || '').trim();
-        if (nm && items.indexOf(nm) < 0) items.push(nm);
+      var allRows = await ensureFieldMaintenanceCategorySeeded_(orgId, category);
+      var catRows = filterFieldMaintRowsByCategory_(allRows, category);
+      var activeHit = catRows.find(function (r) {
+        return r.is_active !== false && String(r.name || (r.data && r.data.name) || '').trim() === name;
       });
-      var exists = items.indexOf(name) >= 0;
+      var exists = !!activeHit;
       if (!exists) {
         var legacyId = 'field_maint_' + category + '_' + name;
-        await restFetch('rest/v1/org_masters', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-          body: JSON.stringify({
-            org_id: orgId,
-            master_type: 'field_maintenance',
-            legacy_id: legacyId,
-            name: name,
-            sort_order: items.length + 1,
-            is_active: true,
-            data: { name: name, fieldCategory: category, category: category }
-          })
+        var maxSort = catRows.reduce(function (mx, r) {
+          var s = Number(r.sort_order) || 0;
+          return s > mx ? s : mx;
+        }, 0);
+        var inactiveHit = catRows.find(function (r) {
+          return r.is_active === false && (
+            String(r.name || (r.data && r.data.name) || '').trim() === name ||
+            String(r.legacy_id || '') === legacyId
+          );
         });
-        items.push(name);
+        if (inactiveHit) {
+          await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(inactiveHit.id), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              name: name,
+              legacy_id: legacyId,
+              sort_order: maxSort + 1,
+              is_active: true,
+              data: { name: name, fieldCategory: category, category: category }
+            })
+          });
+        } else {
+          await restFetch('rest/v1/org_masters', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              org_id: orgId,
+              master_type: 'field_maintenance',
+              legacy_id: legacyId,
+              name: name,
+              sort_order: maxSort + 1,
+              is_active: true,
+              data: { name: name, fieldCategory: category, category: category }
+            })
+          });
+        }
+        allRows = await loadAllFieldMaintenanceRows_(orgId);
       }
+      var master = buildFieldMaintenanceMapFromRows_(allRows);
       return {
         success: true,
         message: exists ? '既に登録されています' : '圃場整備内容を追加しました',
         category: category,
-        items: items
+        items: master[category] || [],
+        master: master
+      };
+    });
+
+    registerAction('updateFieldMaintenanceItem', async function (params) {
+      var category = normalizeFieldMaintCat_(params && (params.category || params.fieldCategory), '露地');
+      var oldName = String((params && (params.oldName || params.originalName)) || '').trim();
+      var newName = String((params && (params.newName || params.name)) || '').trim();
+      if (!oldName) return { success: false, message: '更新対象の項目が指定されていません' };
+      if (!newName) return { success: false, message: '整備内容を入力してください' };
+      if (newName.length > 80) return { success: false, message: '整備内容は80文字以内で入力してください' };
+      var orgId = await resolveCurrentOrgId_();
+      var allRows = await ensureFieldMaintenanceCategorySeeded_(orgId, category);
+      var catRows = filterFieldMaintRowsByCategory_(allRows, category);
+      var targetRow = catRows.find(function (r) {
+        return r.is_active !== false && String(r.name || (r.data && r.data.name) || '').trim() === oldName;
+      });
+      if (!targetRow) return { success: false, message: '対象の整備内容が見つかりません' };
+      if (oldName === newName) {
+        var sameMaster = buildFieldMaintenanceMapFromRows_(allRows);
+        return {
+          success: true,
+          message: '変更はありません',
+          category: category,
+          items: sameMaster[category] || [],
+          master: sameMaster
+        };
+      }
+      var dupActive = catRows.find(function (r) {
+        return r.is_active !== false && String(r.id) !== String(targetRow.id)
+          && String(r.name || (r.data && r.data.name) || '').trim() === newName;
+      });
+      if (dupActive) {
+        return { success: false, message: '同じ名称が既に登録されています' };
+      }
+      var newLegacyId = 'field_maint_' + category + '_' + newName;
+      var inactiveConflict = catRows.find(function (r) {
+        return r.is_active === false && String(r.id) !== String(targetRow.id)
+          && String(r.legacy_id || '') === newLegacyId;
+      });
+      if (inactiveConflict) {
+        await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(inactiveConflict.id), {
+          method: 'DELETE',
+          headers: { Prefer: 'return=minimal' }
+        });
+      }
+      await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(targetRow.id), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          name: newName,
+          legacy_id: newLegacyId,
+          data: { name: newName, fieldCategory: category, category: category }
+        })
+      });
+      allRows = await loadAllFieldMaintenanceRows_(orgId);
+      var master = buildFieldMaintenanceMapFromRows_(allRows);
+      return {
+        success: true,
+        message: '圃場整備内容を更新しました',
+        category: category,
+        items: master[category] || [],
+        master: master
+      };
+    });
+
+    registerAction('deleteFieldMaintenanceItem', async function (params) {
+      var category = normalizeFieldMaintCat_(params && (params.category || params.fieldCategory), '露地');
+      var name = String((params && (params.name || params.targetName)) || '').trim();
+      if (!name) return { success: false, message: '削除対象が指定されていません' };
+      var orgId = await resolveCurrentOrgId_();
+      var allRows = await ensureFieldMaintenanceCategorySeeded_(orgId, category);
+      var catRows = filterFieldMaintRowsByCategory_(allRows, category);
+      var targetRows = catRows.filter(function (r) {
+        return r.is_active !== false && String(r.name || (r.data && r.data.name) || '').trim() === name;
+      });
+      for (var i = 0; i < targetRows.length; i++) {
+        await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(targetRows[i].id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ is_active: false })
+        });
+      }
+      allRows = await loadAllFieldMaintenanceRows_(orgId);
+      var master = buildFieldMaintenanceMapFromRows_(allRows);
+      return {
+        success: true,
+        message: '圃場整備内容を削除しました',
+        category: category,
+        items: master[category] || [],
+        master: master
       };
     });
 

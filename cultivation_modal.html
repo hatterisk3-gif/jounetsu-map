@@ -642,7 +642,7 @@
                       <div class="cp-field-input-area">
                         <div class="cp-field-row">
                           <select id="cpFieldCondition" class="cp-control"
-                            onchange="checkCroptypeDB(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar()">
+                            onchange="checkCroptypeDB(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar(); if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged()">
                             <option value="露地">露地</option>
                             <option value="ハウス">ハウス</option>
                           </select>
@@ -817,6 +817,7 @@
                       </div>
                     </div>
                   </div>
+                  <div id="cpSolarSpacingCard" class="cp-solar-card"></div>
                 </div>
 
                 <div class="cp-param-group">
@@ -1866,7 +1867,7 @@
 
       .cp-bottom-tabs {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 4px;
         padding: 4px 0 0;
       }
@@ -1912,6 +1913,305 @@
       .cp-bottom-tab--cost.is-active {
         color: #e65100;
         box-shadow: 0 -2px 0 #FF9800 inset;
+      }
+
+      .cp-bottom-tab--solar.is-active {
+        color: #E65100;
+        box-shadow: 0 -2px 0 #FFB300 inset;
+      }
+
+      /* ☀️ 日射量・推奨株間カード & パネル */
+      #cpSolarSpacingCard.cp-solar-card {
+        margin-top: 12px;
+        padding: 12px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #FFFDF5 0%, #FFF8E1 100%);
+        border: 1px solid #FFE082;
+        box-shadow: 0 1px 4px rgba(255, 160, 0, 0.08);
+        font-size: 12px;
+        color: #333;
+        box-sizing: border-box;
+      }
+
+      .cp-solar-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+
+      .cp-solar-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .cp-solar-title {
+        font-size: 13px;
+        font-weight: bold;
+        color: #E65100;
+      }
+
+      .cp-solar-loc-tag {
+        font-size: 11px;
+        font-weight: bold;
+        color: #1565C0;
+        background: #E3F2FD;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+
+      .cp-solar-badge {
+        font-size: 10px;
+        font-weight: bold;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: #ECEFF1;
+        color: #455A64;
+      }
+
+      .cp-solar-badge--pin { background: #E8F5E9; color: #2E7D32; border: 1px solid #A5D6A7; }
+      .cp-solar-badge--viewpoint { background: #E3F2FD; color: #1565C0; border: 1px solid #90CAF9; }
+      .cp-solar-badge--field { background: #F3E5F5; color: #6A1B9A; border: 1px solid #CE93D8; }
+      .cp-solar-badge--prefecture { background: #FFF3E0; color: #E65100; border: 1px solid #FFCC80; }
+      .cp-solar-badge--ok { background: #E8F5E9; color: #2E7D32; }
+      .cp-solar-badge--warn { background: #FFF3E0; color: #E65100; }
+
+      .cp-solar-empty, .cp-solar-loading, .cp-solar-warn {
+        padding: 10px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .cp-solar-empty { background: #fff; border: 1px dashed #FFCC80; color: #666; }
+      .cp-solar-loading { background: #fff; border: 1px solid #FFE082; color: #E65100; font-weight: bold; }
+      .cp-solar-warn { background: #FFF3E0; border: 1px solid #FFB74D; color: #BF360C; }
+
+      .cp-solar-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      .cp-solar-ctrl-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .cp-solar-ctrl-label {
+        font-size: 11px;
+        font-weight: bold;
+        color: #5D4037;
+        flex-shrink: 0;
+      }
+
+      .cp-solar-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .cp-solar-chip {
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid #FFCC80;
+        background: #fff;
+        color: #6D4C41;
+        font-size: 11px;
+        font-weight: bold;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .cp-solar-chip.is-active {
+        background: #FB8C00;
+        color: #fff;
+        border-color: #EF6C00;
+      }
+
+      .cp-solar-ctrl-grid, .cp-solar-adv-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+        gap: 8px;
+      }
+
+      .cp-solar-mini-field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        font-size: 11px;
+        color: #555;
+        font-weight: bold;
+      }
+
+      .cp-solar-input {
+        width: 100%;
+        min-width: 0;
+        padding: 4px 6px;
+        font-size: 12px;
+        border: 1px solid #FFD54F;
+        border-radius: 5px;
+        background: #fff;
+        box-sizing: border-box;
+      }
+
+      .cp-solar-result-box {
+        background: #fff;
+        border: 1px solid #FFE082;
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+
+      .cp-solar-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+        align-items: center;
+      }
+
+      .cp-solar-metric-lbl { font-size: 11px; color: #795548; font-weight: bold; }
+      .cp-solar-metric-val { font-size: 14px; color: #333; margin-top: 2px; }
+      .cp-solar-metric-sub { font-size: 11px; color: #666; margin-top: 2px; }
+
+      .cp-solar-rec-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: #FFFDE7;
+        border: 1px solid #FFE082;
+      }
+
+      .cp-solar-rec-main {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .cp-solar-rec-label { font-size: 11px; font-weight: bold; color: #5D4037; }
+      .cp-solar-rec-num { font-size: 22px; font-weight: bold; color: #E65100; line-height: 1.1; }
+      .cp-solar-rec-num small { font-size: 12px; margin-left: 2px; }
+
+      .cp-solar-delta {
+        font-size: 11px;
+        font-weight: bold;
+        padding: 1px 6px;
+        border-radius: 4px;
+      }
+
+      .cp-solar-delta.is-wide { background: #E3F2FD; color: #1565C0; }
+      .cp-solar-delta.is-narrow { background: #E8F5E9; color: #2E7D32; }
+      .cp-solar-delta.is-std { background: #F5F5F5; color: #555; }
+
+      .cp-solar-match-tag { font-size: 10px; font-weight: bold; color: #2E7D32; background: #E8F5E9; padding: 1px 6px; border-radius: 4px; }
+      .cp-solar-cur-tag { font-size: 10px; color: #666; }
+      .cp-solar-custom-tag { font-size: 9px; font-weight: bold; background: #FFF3E0; color: #E65100; border: 1px solid #FFB74D; padding: 0 4px; border-radius: 4px; }
+
+      .cp-solar-rec-reason { font-size: 11px; color: #555; line-height: 1.4; }
+      .cp-solar-rec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+
+      .cp-solar-apply-btn {
+        background: linear-gradient(135deg, #FB8C00 0%, #F57C00 100%);
+        color: #fff;
+        border: none;
+        border-radius: 6px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: bold;
+        cursor: pointer;
+        box-shadow: 0 1px 3px rgba(245, 124, 0, 0.3);
+      }
+
+      .cp-solar-apply-btn:hover { filter: brightness(1.05); }
+
+      .cp-solar-toast {
+        font-size: 11px;
+        font-weight: bold;
+        color: #2E7D32;
+        background: #E8F5E9;
+        padding: 2px 8px;
+        border-radius: 4px;
+      }
+
+      .cp-solar-bars {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px dashed #FFE082;
+      }
+
+      .cp-solar-bar-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        opacity: 0.45;
+      }
+
+      .cp-solar-bar-col.is-active { opacity: 1; }
+      .cp-solar-bar-val { font-size: 9px; color: #666; font-variant-numeric: tabular-nums; }
+      .cp-solar-bar-track {
+        width: 100%;
+        max-width: 24px;
+        height: 40px;
+        background: #F5F5F5;
+        border-radius: 3px;
+        display: flex;
+        align-items: flex-end;
+        overflow: hidden;
+      }
+      .cp-solar-bar-fill { width: 100%; background: #B0BEC5; border-radius: 3px 3px 0 0; }
+      .cp-solar-bar-col.is-active .cp-solar-bar-fill { background: linear-gradient(180deg, #FFB300 0%, #FB8C00 100%); }
+      .cp-solar-bar-lbl { font-size: 10px; font-weight: bold; color: #555; }
+      .cp-solar-bar-col.is-active .cp-solar-bar-lbl { color: #E65100; }
+
+      .cp-solar-adv {
+        margin-top: 8px;
+        font-size: 11px;
+        color: #5D4037;
+      }
+      .cp-solar-adv summary { cursor: pointer; font-weight: bold; padding: 3px 0; }
+      .cp-solar-adv[open] .cp-solar-adv-grid { margin-top: 6px; }
+      .cp-solar-formula { margin-top: 6px; font-size: 10px; color: #795548; background: #fff; padding: 4px 8px; border-radius: 4px; border: 1px solid #FFE0B2; }
+
+      .cp-solar-cal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 6px;
+        font-size: 11px;
+      }
+      .cp-solar-cal-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #444; }
+      .cp-solar-table-wrap { overflow-x: auto; border: 1px solid #FFE0B2; border-radius: 6px; background: #fff; }
+      .cp-solar-table { width: 100%; border-collapse: collapse; font-size: 11px; min-width: 480px; }
+      .cp-solar-table th { background: #FFF8E1; color: #5D4037; font-weight: bold; text-align: left; padding: 5px 7px; border-bottom: 1px solid #FFE082; white-space: nowrap; }
+      .cp-solar-table td { padding: 5px 7px; border-bottom: 1px solid #F5F5F5; vertical-align: middle; }
+      .cp-solar-row-btn {
+        background: #FB8C00; color: #fff; border: none; border-radius: 4px;
+        padding: 3px 8px; font-size: 11px; font-weight: bold; cursor: pointer;
+      }
+      .cp-solar-row-btn:disabled { background: #CFD8DC; color: #546E7A; cursor: default; }
+      .cp-solar-row-reset {
+        background: #fff; color: #555; border: 1px solid #CFD8DC; border-radius: 4px;
+        padding: 3px 6px; font-size: 10px; cursor: pointer;
+      }
+
+      @media (max-width: 600px) {
+        .cp-solar-bar-val { font-size: 8px; }
+        .cp-solar-rec-num { font-size: 19px; }
       }
 
       .cp-bottom-panels {
@@ -2435,6 +2735,9 @@
           <button type="button" role="tab" id="cpBottomTabCost" class="cp-bottom-tab cp-bottom-tab--cost"
             aria-selected="false" aria-controls="cpBottomPanelCost" data-bottom="cost"
             onclick="openCpBottomTab('cost')">💰 原価</button>
+          <button type="button" role="tab" id="cpBottomTabSolar" class="cp-bottom-tab cp-bottom-tab--solar"
+            aria-selected="false" aria-controls="cpBottomPanelSolar" data-bottom="solar"
+            onclick="openCpBottomTab('solar')">☀️ 日射・株間</button>
         </div>
         <div id="cpBottomPanels" class="cp-bottom-panels">
           <div class="cp-bottom-panels-clip">
@@ -2525,6 +2828,13 @@
               </div>
               <div id="cpCostSummaryEmpty" style="font-size:11px; color:#888; padding:8px 0;">
                 原価タブを開くと、選択中の作物の原価・売上予測を表示します</div>
+            </div>
+            <div id="cpBottomPanelSolar" class="cp-bottom-panel" role="tabpanel" aria-labelledby="cpBottomTabSolar"
+              hidden>
+              <div id="cpSolarCalPanel" style="padding:0; background:transparent; border:none;">
+                <div style="font-size:11px; color:#888; padding:8px 0;">
+                  日射・株間タブを開くと、拠点の日射量に基づく作型別の推奨株間を表示します</div>
+              </div>
             </div>
           </div>
         </div>
