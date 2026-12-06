@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000572">
   <script type="importmap">
     {
       "imports": {
@@ -65,6 +66,8 @@
         title="天気">☁️</button>
       <button type="button" id="btnRainRadar" class="sched-top-btn" onclick="toggleMainMapRainRadar()"
         title="雨雲レーダー" style="color:#0277bd; background:#e1f5fe; border:1px solid #81d4fa;">🌧️ 雨雲</button>
+      <button type="button" id="btnFindHub" class="sched-top-btn sched-top-btn-find" onclick="toggleScheduleFindHubLayer()"
+        title="Find Hub 位置表示">📡 Find<span id="findHubCountBadge" class="sched-top-badge" style="display:none;">0</span></button>
       <button type="button" id="btnAttendanceTop" class="sched-top-btn sched-top-btn-att" onclick="openAttendanceCalendar()"
         title="出勤暦">🗓️ 出勤暦</button>
       <button type="button" id="btnWorkAssignTop" class="sched-top-btn sched-top-btn-assign" onclick="openWorkAssignPlanner()"
@@ -1390,7 +1393,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000571';
+    const cacheBust = '1788600000572';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1517,6 +1520,7 @@
       .then(() => appendScript('map-filter.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('schedule.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('schedule.js')))
       .then(() => appendScript('rain-radar.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('find-hub.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('cad.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cad.js')))
       .then(() => appendScript('cad-planting.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cad-planting.js')))
       .then(() => appendScript('day-planner.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('day-planner.js')))

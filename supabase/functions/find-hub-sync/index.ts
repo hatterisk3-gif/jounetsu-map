@@ -1,0 +1,641 @@
+/**
+ * find-hub-sync: Google Find Hub 等からの位置同期 Webhook & 管理 API (Supabase Edge Function)
+ *
+ * 1. 管理操作（Supabase ユーザー JWT 認証 + owner/admin 権限）
+ *    - status      : Webhook 設定状態（tokenHash 非返却）
+ *    - rotateToken : 同期トークン（pmfh_...）の発行 / 再発行
+ *    - setEnabled  : Webhook 受信の有効 / 無効切替
+ *
+ * 2. 外部座標受信 Webhook（X-Find-Token: pmfh_... または Authorization: Bearer pmfh_...）
+ *    - 一括 ({ source, devices: [...] }) / 単体 ({ deviceId, deviceName, lat, lng, ... })
+ *      / OwnTracks 互換 ({ _type: "location", tid, lat, lon, acc, batt, tst }) を受理
+ *    - org_settings (setting_key = 'find_hub_trackers') を更新し、
+ *      紐付け済み vehicle / machine の lat, lng もベストエフォートで同期する。
+ */
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { buildCorsHeaders } from "../_shared/cors.ts";
+
+const TRACKERS_KEY = "find_hub_trackers";
+const WEBHOOK_KEY = "find_hub_webhook_config";
+const MAX_DEVICES_PER_REQ = 100;
+const MAX_TRACKERS_PER_ORG = 200;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+interface Membership {
+  org_id: string;
+  role: string;
+  display_name: string | null;
+}
+
+interface WebhookConfig {
+  tokenHash: string;
+  tokenPrefix: string;
+  webhookEnabled: boolean;
+  lastWebhookAt: string;
+  lastWebhookSource: string;
+  lastWebhookCount: number;
+}
+
+interface TrackerItem {
+  id: string;
+  findDeviceId: string;
+  findDeviceName: string;
+  assetType: "vehicle" | "machine" | "tool" | "material" | "unlinked";
+  assetId: string;
+  assetName: string;
+  shareUrl: string;
+  lat: number | null;
+  lng: number | null;
+  accuracy: number | null;
+  battery: number | null;
+  semanticLocation: string;
+  lastSeenAt: string;
+  lastSyncedAt: string;
+  source: string;
+  memo: string;
+  enabled: boolean;
+  updatedBy: string;
+}
+
+function withFindCorsHeaders(req: Request): Record<string, string> {
+  const base = buildCorsHeaders(req);
+  const existing = String(base["Access-Control-Allow-Headers"] || "");
+  if (!existing.toLowerCase().includes("x-find-token")) {
+    base["Access-Control-Allow-Headers"] = existing
+      ? `${existing}, x-find-token`
+      : "authorization, x-client-info, apikey, content-type, x-find-token";
+  }
+  return base;
+}
+
+function handlePreflight(req: Request): Response | null {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: withFindCorsHeaders(req) });
+  }
+  return null;
+}
+
+function corsJson(req: Request, body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...withFindCorsHeaders(req),
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+function requireEnv(name: string): string {
+  const val = Deno.env.get(name)?.trim() || "";
+  if (!val) throw new Error(`Missing required environment variable: ${name}`);
+  return val;
+}
+
+function toHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return toHex(new Uint8Array(digest));
+}
+
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function generateFindToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return "pmfh_" + toHex(bytes);
+}
+
+function cleanStr(v: unknown, maxLen: number): string {
+  return String(v == null ? "" : v).trim().slice(0, maxLen);
+}
+
+function parseFiniteNum(v: unknown): number | null {
+  if (v === "" || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isValidCoords(lat: number | null, lng: number | null): boolean {
+  if (lat == null || lng == null) return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}
+
+function normalizeAssetType(v: unknown): TrackerItem["assetType"] {
+  const s = cleanStr(v, 20).toLowerCase();
+  if (s === "vehicle" || s === "machine" || s === "tool" || s === "material") {
+    return s;
+  }
+  return "unlinked";
+}
+
+function cleanTrackerItem(raw: unknown): TrackerItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const id = cleanStr(r.id, 60);
+  if (!id) return null;
+  const lat = parseFiniteNum(r.lat);
+  const lng = parseFiniteNum(r.lng);
+  const valid = isValidCoords(lat, lng);
+  const acc = parseFiniteNum(r.accuracy);
+  const batt = parseFiniteNum(r.battery);
+  return {
+    id,
+    findDeviceId: cleanStr(r.findDeviceId, 120),
+    findDeviceName: cleanStr(r.findDeviceName, 120),
+    assetType: normalizeAssetType(r.assetType),
+    assetId: cleanStr(r.assetId, 80),
+    assetName: cleanStr(r.assetName, 120),
+    shareUrl: cleanStr(r.shareUrl, 500),
+    lat: valid ? lat : null,
+    lng: valid ? lng : null,
+    accuracy: acc != null && acc >= 0 && acc <= 100000 ? Math.round(acc * 10) / 10 : null,
+    battery: batt != null && batt >= 0 && batt <= 100 ? Math.round(batt) : null,
+    semanticLocation: cleanStr(r.semanticLocation, 120),
+    lastSeenAt: cleanStr(r.lastSeenAt, 60),
+    lastSyncedAt: cleanStr(r.lastSyncedAt, 60),
+    source: cleanStr(r.source, 40),
+    memo: cleanStr(r.memo, 500),
+    enabled: r.enabled !== false,
+    updatedBy: cleanStr(r.updatedBy, 60),
+  };
+}
+
+function normalizeWebhookConfig(raw: unknown): WebhookConfig {
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    tokenHash: cleanStr(src.tokenHash, 128),
+    tokenPrefix: cleanStr(src.tokenPrefix, 24),
+    webhookEnabled: src.webhookEnabled === true,
+    lastWebhookAt: cleanStr(src.lastWebhookAt, 60),
+    lastWebhookSource: cleanStr(src.lastWebhookSource, 60),
+    lastWebhookCount: Math.max(0, Math.floor(Number(src.lastWebhookCount) || 0)),
+  };
+}
+
+function toPublicWebhookMeta(cfg: WebhookConfig) {
+  return {
+    hasToken: !!cfg.tokenHash,
+    tokenPrefix: cfg.tokenPrefix,
+    webhookEnabled: cfg.webhookEnabled,
+    lastWebhookAt: cfg.lastWebhookAt,
+    lastWebhookSource: cfg.lastWebhookSource,
+    lastWebhookCount: cfg.lastWebhookCount,
+  };
+}
+
+async function resolveCaller(req: Request, jwtToken: string) {
+  const supabaseUrl = requireEnv("SUPABASE_URL");
+  const anonKey = requireEnv("SUPABASE_ANON_KEY");
+  const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY");
+
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: `Bearer ${jwtToken}` } },
+  });
+  const { data: userData, error: userErr } = await userClient.auth.getUser(jwtToken);
+  if (userErr || !userData?.user) {
+    throw new HttpError(401, "認証セッションが無効です");
+  }
+
+  const admin = createClient(supabaseUrl, serviceKey);
+  const { data: memberships, error: memErr } = await admin
+    .from("org_members")
+    .select("org_id, role, display_name")
+    .eq("auth_user_id", userData.user.id)
+    .eq("is_active", true);
+  if (memErr) throw new HttpError(500, "組織メンバー情報の取得に失敗しました");
+  if (!memberships || memberships.length === 0) {
+    throw new HttpError(403, "有効な所属組織が見つかりません");
+  }
+
+  return { admin, memberships: memberships as Membership[] };
+}
+
+function pickMembership(memberships: Membership[], requestedOrgId: string): Membership | null {
+  if (requestedOrgId) return memberships.find((m) => m.org_id === requestedOrgId) || null;
+  return memberships[0] || null;
+}
+
+async function readSetting(admin: SupabaseClient, orgId: string, key: string): Promise<unknown> {
+  const { data, error } = await admin
+    .from("org_settings")
+    .select("value")
+    .eq("org_id", orgId)
+    .eq("setting_key", key)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return data?.[0]?.value ?? null;
+}
+
+async function writeSetting(
+  admin: SupabaseClient,
+  orgId: string,
+  key: string,
+  value: unknown,
+  updatedBy: string,
+): Promise<void> {
+  const { error } = await admin
+    .from("org_settings")
+    .upsert(
+      {
+        org_id: orgId,
+        setting_key: key,
+        value,
+        updated_by: updatedBy,
+      },
+      { onConflict: "org_id,setting_key" },
+    );
+  if (error) throw new Error(error.message);
+}
+
+async function handleAdminAction(req: Request, jwtToken: string, body: Record<string, unknown>) {
+  const action = cleanStr(body.action, 40);
+  const params = (body.params && typeof body.params === "object")
+    ? (body.params as Record<string, unknown>)
+    : {};
+  const requestedOrgId = cleanStr(params.orgId, 60);
+
+  const { admin, memberships } = await resolveCaller(req, jwtToken);
+  const membership = pickMembership(memberships, requestedOrgId);
+  if (!membership) throw new HttpError(403, "指定された組織へのアクセス権がありません");
+  if (membership.role !== "owner" && membership.role !== "admin") {
+    throw new HttpError(403, "管理者またはオーナー権限が必要です");
+  }
+
+  const orgId = membership.org_id;
+  const actor = cleanStr(membership.display_name, 60) || "admin";
+  const current = normalizeWebhookConfig(await readSetting(admin, orgId, WEBHOOK_KEY));
+
+  if (action === "status") {
+    return corsJson(req, { ok: true, ...toPublicWebhookMeta(current) });
+  }
+
+  if (action === "rotateToken") {
+    const token = generateFindToken();
+    const tokenHash = await sha256Hex(token);
+    const tokenPrefix = token.slice(0, 12);
+    const next: WebhookConfig = {
+      ...current,
+      tokenHash,
+      tokenPrefix,
+      webhookEnabled: true,
+    };
+    await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
+    return corsJson(req, {
+      ok: true,
+      token,
+      ...toPublicWebhookMeta(next),
+    });
+  }
+
+  if (action === "setEnabled") {
+    const next: WebhookConfig = {
+      ...current,
+      webhookEnabled: params.enabled === true,
+    };
+    await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
+    return corsJson(req, { ok: true, ...toPublicWebhookMeta(next) });
+  }
+
+  throw new HttpError(400, "不明なアクションです");
+}
+
+function normalizeIsoTimestamp(raw: unknown, fallbackIso: string): string {
+  if (raw == null || raw === "") return fallbackIso;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? fallbackIso : d.toISOString();
+  }
+  const s = cleanStr(raw, 60);
+  if (!s) return fallbackIso;
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    const ms = n < 1e12 ? n * 1000 : n;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? fallbackIso : d.toISOString();
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+interface IncomingDevice {
+  findDeviceId: string;
+  findDeviceName: string;
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  battery: number | null;
+  lastSeenAt: string;
+  semanticLocation: string;
+  shareUrl: string;
+  source: string;
+}
+
+function parseIncomingPayload(body: Record<string, unknown>, nowIso: string): {
+  source: string;
+  devices: IncomingDevice[];
+  skipped: number;
+} {
+  const topSource = cleanStr(body.source, 40) || "webhook";
+  let rawList: unknown[] = [];
+  let defaultSource = topSource;
+
+  if (Array.isArray(body.devices)) {
+    rawList = body.devices;
+  } else if (body._type === "location") {
+    defaultSource = cleanStr(body.source, 40) || "owntracks";
+    rawList = [{
+      deviceId: body.tid ?? body.topic ?? body.deviceId,
+      deviceName: body.name ?? body.deviceName ?? body.tid,
+      lat: body.lat,
+      lng: body.lon ?? body.lng ?? body.longitude,
+      accuracy: body.acc ?? body.accuracy,
+      battery: body.batt ?? body.battery,
+      lastSeenAt: body.tst != null ? Number(body.tst) : body.lastSeenAt,
+      semanticLocation: body.inregions && Array.isArray(body.inregions) ? body.inregions[0] : "",
+      source: defaultSource,
+    }];
+  } else {
+    rawList = [body];
+  }
+
+  const devices: IncomingDevice[] = [];
+  let skipped = 0;
+  const limit = Math.min(rawList.length, MAX_DEVICES_PER_REQ);
+  if (rawList.length > MAX_DEVICES_PER_REQ) {
+    skipped += rawList.length - MAX_DEVICES_PER_REQ;
+  }
+
+  for (let i = 0; i < limit; i++) {
+    const entry = rawList[i];
+    if (!entry || typeof entry !== "object") {
+      skipped++;
+      continue;
+    }
+    const r = entry as Record<string, unknown>;
+    const lat = parseFiniteNum(r.lat ?? r.latitude);
+    const lng = parseFiniteNum(r.lng ?? r.lon ?? r.longitude);
+    if (!isValidCoords(lat, lng)) {
+      skipped++;
+      continue;
+    }
+    const findDeviceId = cleanStr(r.deviceId ?? r.findDeviceId ?? r.id ?? r.tid, 120);
+    const findDeviceName = cleanStr(r.deviceName ?? r.findDeviceName ?? r.name, 120);
+    if (!findDeviceId && !findDeviceName) {
+      skipped++;
+      continue;
+    }
+    const acc = parseFiniteNum(r.accuracy ?? r.acc);
+    const batt = parseFiniteNum(r.battery ?? r.batt ?? r.batteryLevel);
+    devices.push({
+      findDeviceId,
+      findDeviceName,
+      lat: lat as number,
+      lng: lng as number,
+      accuracy: acc != null && acc >= 0 && acc <= 100000 ? Math.round(acc * 10) / 10 : null,
+      battery: batt != null && batt >= 0 && batt <= 100 ? Math.round(batt) : null,
+      lastSeenAt: normalizeIsoTimestamp(r.lastSeenAt ?? r.timestamp ?? r.tst, nowIso),
+      semanticLocation: cleanStr(r.semanticLocation ?? r.locationName, 120),
+      shareUrl: cleanStr(r.shareUrl, 500),
+      source: cleanStr(r.source, 40) || defaultSource,
+    });
+  }
+
+  return { source: defaultSource, devices, skipped };
+}
+
+async function syncAssetCoordsBestEffort(
+  admin: SupabaseClient,
+  orgId: string,
+  assetType: string,
+  assetId: string,
+  lat: number,
+  lng: number,
+): Promise<void> {
+  if (!assetId || (assetType !== "vehicle" && assetType !== "machine")) return;
+  const table = assetType === "vehicle" ? "vehicles" : "machines";
+  try {
+    const byLegacy = await admin
+      .from(table)
+      .update({ lat, lng })
+      .eq("org_id", orgId)
+      .eq("legacy_id", assetId)
+      .select("id");
+    if (!byLegacy.error && byLegacy.data && byLegacy.data.length > 0) return;
+    if (UUID_RE.test(assetId)) {
+      await admin
+        .from(table)
+        .update({ lat, lng })
+        .eq("org_id", orgId)
+        .eq("id", assetId);
+    }
+  } catch {
+    // 座標同期はベストエフォート
+  }
+}
+
+async function handleWebhookIngest(req: Request, findToken: string, body: Record<string, unknown>) {
+  const supabaseUrl = requireEnv("SUPABASE_URL");
+  const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const admin = createClient(supabaseUrl, serviceKey);
+
+  const tokenHash = await sha256Hex(findToken);
+  const { data: cfgRows, error: cfgErr } = await admin
+    .from("org_settings")
+    .select("org_id, value")
+    .eq("setting_key", WEBHOOK_KEY);
+  if (cfgErr) throw new HttpError(500, "Webhook設定の照合に失敗しました");
+
+  let matchedOrgId = "";
+  let matchedConfig: WebhookConfig | null = null;
+  for (const row of cfgRows || []) {
+    const cfg = normalizeWebhookConfig(row.value);
+    if (cfg.tokenHash && constantTimeEqualHex(cfg.tokenHash, tokenHash)) {
+      matchedOrgId = String(row.org_id || "");
+      matchedConfig = cfg;
+      break;
+    }
+  }
+
+  if (!matchedOrgId || !matchedConfig) {
+    throw new HttpError(401, "同期トークンが無効です");
+  }
+  if (!matchedConfig.webhookEnabled) {
+    throw new HttpError(403, "この組織の自動同期 Webhook は無効になっています");
+  }
+
+  const nowIso = new Date().toISOString();
+  const parsed = parseIncomingPayload(body, nowIso);
+
+  const trackersRaw = await readSetting(admin, matchedOrgId, TRACKERS_KEY);
+  const rawItems = (trackersRaw && typeof trackersRaw === "object" && Array.isArray((trackersRaw as Record<string, unknown>).items))
+    ? ((trackersRaw as Record<string, unknown>).items as unknown[])
+    : [];
+
+  const items: TrackerItem[] = [];
+  for (const r of rawItems) {
+    const cleaned = cleanTrackerItem(r);
+    if (cleaned) items.push(cleaned);
+  }
+
+  let updated = 0;
+  let created = 0;
+  let skipped = parsed.skipped;
+  const assetSyncTargets: Array<{ assetType: string; assetId: string; lat: number; lng: number }> = [];
+
+  for (const dev of parsed.devices) {
+    let idx = -1;
+    if (dev.findDeviceId) {
+      idx = items.findIndex((it) => it.findDeviceId && it.findDeviceId === dev.findDeviceId);
+    }
+    if (idx < 0 && dev.findDeviceName) {
+      idx = items.findIndex((it) => it.findDeviceName && it.findDeviceName.trim() === dev.findDeviceName);
+    }
+
+    if (idx >= 0) {
+      const prev = items[idx];
+      const next: TrackerItem = {
+        ...prev,
+        findDeviceId: prev.findDeviceId || dev.findDeviceId,
+        findDeviceName: prev.findDeviceName || dev.findDeviceName,
+        shareUrl: prev.shareUrl || dev.shareUrl,
+        lat: dev.lat,
+        lng: dev.lng,
+        accuracy: dev.accuracy,
+        battery: dev.battery != null ? dev.battery : prev.battery,
+        semanticLocation: dev.semanticLocation || prev.semanticLocation,
+        lastSeenAt: dev.lastSeenAt,
+        lastSyncedAt: nowIso,
+        source: dev.source || "webhook",
+        updatedBy: "webhook",
+      };
+      items[idx] = next;
+      updated++;
+      if ((next.assetType === "vehicle" || next.assetType === "machine") && next.assetId) {
+        assetSyncTargets.push({
+          assetType: next.assetType,
+          assetId: next.assetId,
+          lat: dev.lat,
+          lng: dev.lng,
+        });
+      }
+    } else if (items.length < MAX_TRACKERS_PER_ORG) {
+      items.unshift({
+        id: "fh_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+        findDeviceId: dev.findDeviceId,
+        findDeviceName: dev.findDeviceName || dev.findDeviceId,
+        assetType: "unlinked",
+        assetId: "",
+        assetName: "",
+        shareUrl: dev.shareUrl,
+        lat: dev.lat,
+        lng: dev.lng,
+        accuracy: dev.accuracy,
+        battery: dev.battery,
+        semanticLocation: dev.semanticLocation,
+        lastSeenAt: dev.lastSeenAt,
+        lastSyncedAt: nowIso,
+        source: dev.source || "webhook",
+        memo: "",
+        enabled: true,
+        updatedBy: "webhook",
+      });
+      created++;
+    } else {
+      skipped++;
+    }
+  }
+
+  if (updated > 0 || created > 0) {
+    await writeSetting(admin, matchedOrgId, TRACKERS_KEY, { items }, "webhook");
+  }
+
+  for (const t of assetSyncTargets) {
+    await syncAssetCoordsBestEffort(admin, matchedOrgId, t.assetType, t.assetId, t.lat, t.lng);
+  }
+
+  const nextWebhookCfg: WebhookConfig = {
+    ...matchedConfig,
+    lastWebhookAt: nowIso,
+    lastWebhookSource: parsed.source,
+    lastWebhookCount: updated + created,
+  };
+  await writeSetting(admin, matchedOrgId, WEBHOOK_KEY, nextWebhookCfg, "webhook");
+
+  return corsJson(req, {
+    ok: true,
+    updated,
+    created,
+    skipped,
+    syncedAt: nowIso,
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  const preflight = handlePreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return corsJson(req, { ok: false, error: "POST メソッドのみ対応しています" }, 405);
+  }
+
+  try {
+    const xFindToken = cleanStr(req.headers.get("X-Find-Token"), 200);
+    const authHeader = cleanStr(req.headers.get("Authorization"), 4000);
+    const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      throw new HttpError(400, "JSON ボディの解析に失敗しました");
+    }
+
+    if (xFindToken) {
+      return await handleWebhookIngest(req, xFindToken, body);
+    }
+    if (bearer.startsWith("pmfh_")) {
+      return await handleWebhookIngest(req, bearer, body);
+    }
+    if (bearer) {
+      return await handleAdminAction(req, bearer, body);
+    }
+
+    throw new HttpError(401, "認証トークン（JWT または X-Find-Token）が必要です");
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return corsJson(req, { ok: false, error: err.message }, err.status);
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return corsJson(req, { ok: false, error: msg || "内部エラーが発生しました" }, 500);
+  }
+});

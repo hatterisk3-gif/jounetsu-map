@@ -1,0 +1,624 @@
+/* Google Find Hub 連携・マップ位置表示（schedule.html 用） */
+
+.sched-top-btn-find {
+  color: #00695c;
+  background: #e0f2f1;
+  border: 1px solid #4db6ac;
+}
+
+.sched-top-btn-find.is-find-active {
+  background: #00695c;
+  color: #ffffff;
+  border-color: #80cbc4;
+  box-shadow: 0 0 0 2px rgba(0, 150, 136, 0.32);
+}
+
+/* アプリ内Googleマップ等が開いている時は非表示 */
+html.in-app-gmap-open #findHubMapBar,
+html.in-app-gmap-open #findHubPickBanner {
+  display: none !important;
+}
+
+/* 地図上部フローティングバー */
+#findHubMapBar {
+  position: fixed;
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  left: 10px;
+  right: 10px;
+  max-width: 760px;
+  margin: 0 auto;
+  z-index: 1900;
+  display: none;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(45, 212, 191, 0.48);
+  border-radius: 12px;
+  padding: 6px 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  box-sizing: border-box;
+}
+
+.fh-bar-inner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-bar-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fh-bar-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.fh-chip {
+  flex: 0 0 auto;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  line-height: 1.2;
+}
+
+.fh-chip.is-active {
+  background: #0f766e;
+  color: #ffffff;
+  border-color: #5eead4;
+}
+
+.fh-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fh-bar-btn {
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: #1e293b;
+  color: #f8fafc;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+.fh-bar-btn-primary {
+  background: #0d9488;
+  border-color: #2dd4bf;
+  color: #ffffff;
+}
+
+.fh-bar-btn-close {
+  background: transparent;
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  padding: 5px 7px;
+}
+
+/* 地図タップ位置指定バナー */
+#findHubPickBanner {
+  position: fixed;
+  top: calc(104px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 24px));
+  z-index: 2200;
+  display: none;
+  background: rgba(0, 105, 92, 0.96);
+  color: #ffffff;
+  border: 1px solid #80cbc4;
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.fh-pick-title {
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+.fh-pick-sub {
+  font-size: 11px;
+  color: #e0f2f1;
+  margin-bottom: 8px;
+}
+
+.fh-pick-cancel {
+  border: none;
+  background: #ffffff;
+  color: #00695c;
+  font-weight: 800;
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* Google Maps InfoWindow 内カード */
+.fh-iw-card {
+  min-width: 230px;
+  max-width: 300px;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: #1e293b;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 2px;
+}
+
+.fh-iw-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.fh-iw-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid #cbd5e1;
+  flex-shrink: 0;
+  background: #f1f5f9;
+}
+
+.fh-iw-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.fh-iw-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-bottom: 3px;
+}
+
+.fh-badge-vehicle { background: #E3F2FD; color: #1565C0; }
+.fh-badge-machine { background: #FFF3E0; color: #E65100; }
+.fh-badge-tool { background: #F3E5F5; color: #6A1B9A; }
+.fh-badge-material { background: #E8F5E9; color: #2E7D32; }
+.fh-badge-unlinked { background: #ECEFF1; color: #546E7A; }
+
+.fh-iw-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.fh-iw-sub {
+  font-size: 11px;
+  color: #475569;
+}
+
+.fh-iw-meta {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.fh-iw-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fh-iw-row span:first-child {
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.fh-iw-row strong {
+  color: #0f172a;
+  text-align: right;
+  word-break: break-word;
+}
+
+.fh-iw-memo {
+  font-size: 11px;
+  color: #334155;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 5px 7px;
+  margin-bottom: 8px;
+  word-break: break-word;
+}
+
+.fh-iw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fh-iw-btn {
+  flex: 1 1 auto;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.fh-iw-btn-primary {
+  background: #00695c;
+  border-color: #00695c;
+  color: #ffffff;
+}
+
+.fh-iw-btn-blue {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #ffffff;
+}
+
+/* 管理・紐付けモーダル */
+#findHubModal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  background: rgba(15, 23, 42, 0.72);
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.fh-modal-box {
+  background: #ffffff;
+  color: #0f172a;
+  width: min(760px, 100%);
+  max-height: 92vh;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
+.fh-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #00695c;
+  color: #ffffff;
+}
+
+.fh-modal-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.fh-modal-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fh-tabs {
+  display: flex;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  padding: 6px 10px 0;
+  gap: 6px;
+}
+
+.fh-tab {
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 8px 12px;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+}
+
+.fh-tab.is-active {
+  background: #ffffff;
+  color: #00695c;
+  border-color: #cbd5e1;
+}
+
+.fh-modal-body {
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fh-unlinked-alert {
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #9a3412;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fh-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.fh-input,
+.fh-select,
+.fh-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.fh-toolbar .fh-input {
+  flex: 1 1 180px;
+}
+
+.fh-toolbar .fh-select {
+  width: auto;
+  min-width: 120px;
+}
+
+.fh-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fh-btn-primary {
+  background: #00695c;
+  border-color: #00695c;
+  color: #ffffff;
+}
+
+.fh-btn-blue {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #ffffff;
+}
+
+.fh-btn-danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.fh-form-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.fh-form-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #00695c;
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fh-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fh-field {
+  margin-bottom: 10px;
+}
+
+.fh-field label {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  margin-bottom: 4px;
+}
+
+.fh-hint {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.fh-coord-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.fh-list {
+  display: grid;
+  gap: 8px;
+}
+
+.fh-item-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #ffffff;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.fh-item-card.is-unlinked {
+  border-color: #fdba74;
+  background: #fffaf5;
+}
+
+.fh-item-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.fh-item-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fh-item-sub {
+  font-size: 12px;
+  color: #475569;
+  margin-top: 3px;
+}
+
+.fh-item-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.fh-webhook-box {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+}
+
+.fh-code-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.fh-code-row input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.fh-token-reveal {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 10px;
+}
+
+.fh-pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  overflow-x: auto;
+  line-height: 1.5;
+  margin: 6px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fh-empty {
+  text-align: center;
+  color: #64748b;
+  padding: 24px 12px;
+  font-size: 13px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+}
+
+@media (max-width: 600px) {
+  #findHubMapBar {
+    left: 6px;
+    right: 6px;
+    padding: 5px 6px;
+  }
+  .fh-grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .fh-modal-box {
+    max-height: 95vh;
+  }
+}

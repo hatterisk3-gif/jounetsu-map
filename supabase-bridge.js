@@ -20971,6 +20971,415 @@
 
   registerActivityHistoryHandlers_();
 
+  // ========================================================================
+  // Google Find Hub 連携・資産位置管理（find-hub.js / find-hub-sync）
+  // ========================================================================
+  function registerFindHubHandlers_() {
+    var FIND_HUB_TRACKERS_KEY_ = 'find_hub_trackers';
+    var FIND_HUB_WEBHOOK_KEY_ = 'find_hub_webhook_config';
+    var FIND_HUB_MAX_ITEMS_ = 200;
+    var FIND_HUB_UUID_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    function fhStr_(v, maxLen) {
+      return String(v == null ? '' : v).trim().slice(0, maxLen);
+    }
+
+    function fhNum_(v) {
+      if (v === '' || v == null) return null;
+      var n = Number(v);
+      return isFinite(n) ? n : null;
+    }
+
+    function fhValidCoords_(lat, lng) {
+      if (lat == null || lng == null) return false;
+      if (!isFinite(lat) || !isFinite(lng)) return false;
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+      if (lat === 0 && lng === 0) return false;
+      return true;
+    }
+
+    function fhNormAssetType_(v) {
+      var s = fhStr_(v, 20).toLowerCase();
+      if (s === 'vehicle' || s === 'machine' || s === 'tool' || s === 'material') return s;
+      return 'unlinked';
+    }
+
+    function fhCleanItem_(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      var id = fhStr_(raw.id, 60);
+      if (!id) return null;
+      var lat = fhNum_(raw.lat);
+      var lng = fhNum_(raw.lng);
+      var valid = fhValidCoords_(lat, lng);
+      var acc = fhNum_(raw.accuracy);
+      var batt = fhNum_(raw.battery);
+      return {
+        id: id,
+        findDeviceId: fhStr_(raw.findDeviceId, 120),
+        findDeviceName: fhStr_(raw.findDeviceName, 120),
+        assetType: fhNormAssetType_(raw.assetType),
+        assetId: fhStr_(raw.assetId, 80),
+        assetName: fhStr_(raw.assetName, 120),
+        shareUrl: fhStr_(raw.shareUrl, 500),
+        lat: valid ? lat : null,
+        lng: valid ? lng : null,
+        accuracy: (acc != null && acc >= 0 && acc <= 100000) ? Math.round(acc * 10) / 10 : null,
+        battery: (batt != null && batt >= 0 && batt <= 100) ? Math.round(batt) : null,
+        semanticLocation: fhStr_(raw.semanticLocation, 120),
+        lastSeenAt: fhStr_(raw.lastSeenAt, 60),
+        lastSyncedAt: fhStr_(raw.lastSyncedAt, 60),
+        source: fhStr_(raw.source, 40),
+        memo: fhStr_(raw.memo, 500),
+        enabled: raw.enabled !== false,
+        updatedBy: fhStr_(raw.updatedBy, 60)
+      };
+    }
+
+    async function findHubReadTrackers_(orgId) {
+      var rows = await restFetch(
+        'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=eq.' + encodeURIComponent(FIND_HUB_TRACKERS_KEY_) + '&select=value&limit=1'
+      );
+      var value = parseJsonMaybe_(Array.isArray(rows) && rows.length ? rows[0].value : null, {});
+      var list = Array.isArray(value && value.items) ? value.items : [];
+      var out = [];
+      list.forEach(function (row) {
+        var item = fhCleanItem_(row);
+        if (item) out.push(item);
+      });
+      return out;
+    }
+
+    async function findHubWriteTrackers_(orgId, items, userName) {
+      await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          setting_key: FIND_HUB_TRACKERS_KEY_,
+          value: { items: items },
+          updated_by: fhStr_(userName, 60)
+        })
+      });
+    }
+
+    async function findHubReadWebhookMeta_(orgId) {
+      var rows = await restFetch(
+        'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=eq.' + encodeURIComponent(FIND_HUB_WEBHOOK_KEY_) + '&select=value&limit=1'
+      );
+      var v = parseJsonMaybe_(Array.isArray(rows) && rows.length ? rows[0].value : null, {});
+      v = (v && typeof v === 'object') ? v : {};
+      return {
+        hasToken: !!fhStr_(v.tokenHash, 128),
+        tokenPrefix: fhStr_(v.tokenPrefix, 24),
+        webhookEnabled: v.webhookEnabled === true,
+        lastWebhookAt: fhStr_(v.lastWebhookAt, 60),
+        lastWebhookSource: fhStr_(v.lastWebhookSource, 60),
+        lastWebhookCount: Math.max(0, Math.floor(Number(v.lastWebhookCount) || 0))
+      };
+    }
+
+    async function findHubSyncAssetCoords_(orgId, assetType, assetId, lat, lng) {
+      if (!assetId || (assetType !== 'vehicle' && assetType !== 'machine')) return;
+      if (!fhValidCoords_(lat, lng)) return;
+      var table = assetType === 'vehicle' ? 'vehicles' : 'machines';
+      var encOrg = encodeURIComponent(orgId);
+      var encId = encodeURIComponent(assetId);
+      var payload = JSON.stringify({ lat: lat, lng: lng });
+      try {
+        var updatedRows = await restFetch(
+          'rest/v1/' + table + '?org_id=eq.' + encOrg + '&legacy_id=eq.' + encId,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+            body: payload
+          }
+        );
+        if (Array.isArray(updatedRows) && updatedRows.length > 0) return;
+        if (FIND_HUB_UUID_RE_.test(assetId)) {
+          await restFetch(
+            'rest/v1/' + table + '?org_id=eq.' + encOrg + '&id=eq.' + encId,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+              body: payload
+            }
+          );
+        }
+      } catch (e) {
+        // 車両・農機テーブルへの位置反映はベストエフォート
+      }
+    }
+
+    async function findHubBuildAssetCatalog_(orgId) {
+      var encOrg = encodeURIComponent(orgId);
+      var fetched = await Promise.all([
+        restSelectAll_('vehicles', 'org_id=eq.' + encOrg + '&order=created_at.asc').catch(function () { return []; }),
+        restSelectAll_('machines', 'org_id=eq.' + encOrg + '&order=created_at.asc').catch(function () { return []; }),
+        restSelectAll_('tools', 'org_id=eq.' + encOrg + '&order=created_at.asc').catch(function () { return []; }),
+        restSelectAll_('materials', 'org_id=eq.' + encOrg + '&order=created_at.asc').catch(function () { return []; })
+      ]);
+
+      var vehicles = fetched[0].map(function (r) {
+        var v = mapVehicleRowToObj_(r);
+        var label = v.plateNumber || [v.vehicleType, v.vehicleNumber].filter(Boolean).join(' ') || v.model || v.id;
+        var lat = fhNum_(v.lat);
+        var lng = fhNum_(v.lng);
+        return {
+          assetType: 'vehicle',
+          id: v.id,
+          name: label,
+          sub: [v.mainCategory, v.vehicleType, v.model].filter(Boolean).join(' / '),
+          status: v.status || '',
+          photo: v.photo || '',
+          lat: fhValidCoords_(lat, lng) ? lat : null,
+          lng: fhValidCoords_(lat, lng) ? lng : null,
+          locName: v.currentLocName || v.signName || v.location || ''
+        };
+      }).filter(function (x) { return !!x.id; });
+
+      var machines = fetched[1].map(function (r) {
+        var m = mapMachineRowToObj_(r);
+        var lat = fhNum_(m.lat);
+        var lng = fhNum_(m.lng);
+        return {
+          assetType: 'machine',
+          id: m.id,
+          name: m.name || m.model || m.id,
+          sub: [m.type, m.model, m.machineNumber].filter(Boolean).join(' / '),
+          status: m.status || '',
+          photo: m.photo || '',
+          lat: fhValidCoords_(lat, lng) ? lat : null,
+          lng: fhValidCoords_(lat, lng) ? lng : null,
+          locName: m.currentLocName || m.signName || m.location || ''
+        };
+      }).filter(function (x) { return !!x.id; });
+
+      var tools = fetched[2].map(function (r) {
+        var t = mapToolRowToObj_(r);
+        return {
+          assetType: 'tool',
+          id: t.id,
+          name: t.name || t.id,
+          sub: [t.workTypes, t.regNumber].filter(Boolean).join(' / '),
+          status: t.status || '',
+          photo: t.url || '',
+          lat: null,
+          lng: null,
+          locName: t.signName || ''
+        };
+      }).filter(function (x) { return !!x.id; });
+
+      var materials = fetched[3].map(function (r) {
+        var mat = invRowToItem_(r);
+        return {
+          assetType: 'material',
+          id: mat.id,
+          name: mat.name || mat.id,
+          sub: [mat.category || mat.workCategory, mat.size ? (mat.size + (mat.volUnit || '')) : ''].filter(Boolean).join(' / '),
+          status: (mat.stock != null && mat.stock !== '') ? ('在庫: ' + mat.stock + (mat.stockUnit || '')) : '',
+          photo: mat.photo || '',
+          lat: null,
+          lng: null,
+          locName: mat.signName || ''
+        };
+      }).filter(function (x) { return !!x.id; });
+
+      return {
+        vehicle: vehicles,
+        machine: machines,
+        tool: tools,
+        material: materials
+      };
+    }
+
+    function fhWrapEdgeError_(err, fallbackMsg) {
+      var msg = String((err && err.message) || err || '');
+      if (/404|not found|Failed to fetch|NetworkError/i.test(msg)) {
+        return new Error('Edge Function「find-hub-sync」に接続できません。Supabase へのデプロイ（npx supabase functions deploy find-hub-sync --no-verify-jwt）を確認してください。');
+      }
+      return err instanceof Error ? err : new Error(msg || fallbackMsg);
+    }
+
+    registerAction('findHub_getBundle', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var includeAssets = params.includeAssets !== false;
+      var tasks = [
+        findHubReadTrackers_(orgId),
+        findHubReadWebhookMeta_(orgId)
+      ];
+      if (includeAssets) {
+        tasks.push(findHubBuildAssetCatalog_(orgId));
+      }
+      var res = await Promise.all(tasks);
+      var baseUrl = String(config_.supabaseUrl || '').replace(/\/+$/, '');
+      return {
+        trackers: res[0],
+        webhookConfig: res[1],
+        assets: includeAssets ? res[2] : null,
+        supabaseUrl: baseUrl,
+        webhookUrl: baseUrl ? (baseUrl + '/functions/v1/find-hub-sync') : ''
+      };
+    });
+
+    registerAction('findHub_saveTracker', async function (params) {
+      params = params || {};
+      var src = (params.item && typeof params.item === 'object') ? params.item : params;
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await findHubReadTrackers_(orgId);
+
+      var id = fhStr_(src.id, 60);
+      var idx = -1;
+      if (id) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].id === id) { idx = i; break; }
+        }
+      } else {
+        if (items.length >= FIND_HUB_MAX_ITEMS_) {
+          throw new Error('Find 連携タグは最大' + FIND_HUB_MAX_ITEMS_ + '件までです');
+        }
+        id = 'fh_' + genUuid_().replace(/-/g, '').slice(0, 12);
+      }
+
+      var prev = idx >= 0 ? items[idx] : {};
+      var lat = src.lat !== undefined ? fhNum_(src.lat) : fhNum_(prev.lat);
+      var lng = src.lng !== undefined ? fhNum_(src.lng) : fhNum_(prev.lng);
+      var hasValid = fhValidCoords_(lat, lng);
+      var coordsChanged = hasValid && (lat !== prev.lat || lng !== prev.lng);
+      var nowIso = new Date().toISOString();
+
+      var findDeviceName = fhStr_(src.findDeviceName !== undefined ? src.findDeviceName : prev.findDeviceName, 120);
+      var assetName = fhStr_(src.assetName !== undefined ? src.assetName : prev.assetName, 120);
+      if (!findDeviceName && !assetName) {
+        throw new Error('タグ名または紐付け資産を指定してください');
+      }
+
+      var cleaned = fhCleanItem_({
+        id: id,
+        findDeviceId: src.findDeviceId !== undefined ? src.findDeviceId : prev.findDeviceId,
+        findDeviceName: findDeviceName || assetName,
+        assetType: src.assetType !== undefined ? src.assetType : prev.assetType,
+        assetId: src.assetId !== undefined ? src.assetId : prev.assetId,
+        assetName: assetName,
+        shareUrl: src.shareUrl !== undefined ? src.shareUrl : prev.shareUrl,
+        lat: hasValid ? lat : null,
+        lng: hasValid ? lng : null,
+        accuracy: src.accuracy !== undefined ? src.accuracy : prev.accuracy,
+        battery: src.battery !== undefined ? src.battery : prev.battery,
+        semanticLocation: src.semanticLocation !== undefined ? src.semanticLocation : prev.semanticLocation,
+        lastSeenAt: fhStr_(src.lastSeenAt, 60) || (coordsChanged ? nowIso : (prev.lastSeenAt || (hasValid ? nowIso : ''))),
+        lastSyncedAt: coordsChanged ? nowIso : (fhStr_(src.lastSyncedAt, 60) || prev.lastSyncedAt || nowIso),
+        source: fhStr_(src.source, 40) || (coordsChanged ? 'manual' : (prev.source || 'manual')),
+        memo: src.memo !== undefined ? src.memo : prev.memo,
+        enabled: src.enabled !== undefined ? (src.enabled !== false) : (prev.enabled !== false),
+        updatedBy: userName
+      });
+
+      if (idx >= 0) items[idx] = cleaned;
+      else items.unshift(cleaned);
+
+      await findHubWriteTrackers_(orgId, items, userName);
+      if (hasValid) {
+        await findHubSyncAssetCoords_(orgId, cleaned.assetType, cleaned.assetId, cleaned.lat, cleaned.lng);
+      }
+      return { item: cleaned, items: items };
+    });
+
+    registerAction('findHub_deleteTracker', async function (params) {
+      params = params || {};
+      var id = fhStr_(params.id, 60);
+      if (!id) throw new Error('削除対象のIDが指定されていません');
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await findHubReadTrackers_(orgId);
+      var next = items.filter(function (it) { return it.id !== id; });
+      if (next.length === items.length) {
+        throw new Error('対象のタグが見つかりません。再読み込みしてください');
+      }
+      await findHubWriteTrackers_(orgId, next, userName);
+      return { items: next };
+    });
+
+    registerAction('findHub_updateLocation', async function (params) {
+      params = params || {};
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await findHubReadTrackers_(orgId);
+      var nowIso = new Date().toISOString();
+
+      var updates = Array.isArray(params.updates) ? params.updates : [params];
+      var lastUpdated = null;
+      for (var u = 0; u < updates.length; u++) {
+        var upd = updates[u];
+        if (!upd || typeof upd !== 'object') continue;
+        var id = fhStr_(upd.id, 60);
+        var lat = fhNum_(upd.lat);
+        var lng = fhNum_(upd.lng);
+        if (!id || !fhValidCoords_(lat, lng)) {
+          if (updates.length === 1) throw new Error('有効な緯度・経度を指定してください');
+          continue;
+        }
+        var idx = -1;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].id === id) { idx = i; break; }
+        }
+        if (idx < 0) {
+          if (updates.length === 1) throw new Error('対象のタグが見つかりません');
+          continue;
+        }
+        var prev = items[idx];
+        var next = fhCleanItem_(Object.assign({}, prev, {
+          lat: lat,
+          lng: lng,
+          accuracy: upd.accuracy !== undefined ? upd.accuracy : prev.accuracy,
+          battery: upd.battery !== undefined ? upd.battery : prev.battery,
+          semanticLocation: upd.semanticLocation !== undefined ? upd.semanticLocation : prev.semanticLocation,
+          memo: upd.memo !== undefined ? upd.memo : prev.memo,
+          lastSeenAt: fhStr_(upd.lastSeenAt, 60) || nowIso,
+          lastSyncedAt: nowIso,
+          source: fhStr_(upd.source, 40) || 'manual',
+          updatedBy: userName
+        }));
+        items[idx] = next;
+        lastUpdated = next;
+        await findHubSyncAssetCoords_(orgId, next.assetType, next.assetId, lat, lng);
+      }
+
+      await findHubWriteTrackers_(orgId, items, userName);
+      return { item: lastUpdated, items: items };
+    });
+
+    registerAction('findHub_rotateWebhookToken', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      try {
+        return await callEdgeFunction_('find-hub-sync', {
+          action: 'rotateToken',
+          params: { orgId: orgId }
+        });
+      } catch (err) {
+        throw fhWrapEdgeError_(err, 'トークンの発行に失敗しました');
+      }
+    });
+
+    registerAction('findHub_setWebhookEnabled', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      try {
+        return await callEdgeFunction_('find-hub-sync', {
+          action: 'setEnabled',
+          params: { orgId: orgId, enabled: !!params.enabled }
+        });
+      } catch (err) {
+        throw fhWrapEdgeError_(err, 'Webhook設定の更新に失敗しました');
+      }
+    });
+  }
+
+  registerFindHubHandlers_();
+
   if (config_.enableAllActions) {
     Object.keys(registeredHandlers_).forEach(function (k) {
       config_.supabaseActions[k] = true;

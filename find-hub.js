@@ -1,0 +1,1446 @@
+/**
+ * Google Find Hub 連携・資産位置マップ表示モジュール（schedule.html 用）
+ * - 車両・農機・道具・資材と Find Hub タグを紐付けて Google Maps に表示
+ * - Webhook 自動同期設定（Edge Function: find-hub-sync）と手動/GPS/地図タップ更新に対応
+ */
+(function (global) {
+  'use strict';
+
+  var STORAGE_ACTIVE_KEY = 'passionMapFindHubLayerActive';
+  var POLL_INTERVAL_MS = 60000;
+  var STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000;
+  var DEFAULT_FIND_URL = 'https://www.google.com/android/find/';
+
+  var CATEGORY_META = {
+    all: { key: 'all', label: 'すべて', emoji: '📡', color: '#0f766e', bg: '#CCFBF1' },
+    vehicle: { key: 'vehicle', label: '車両', emoji: '🛻', color: '#1565C0', bg: '#E3F2FD' },
+    machine: { key: 'machine', label: '農機', emoji: '🚜', color: '#E65100', bg: '#FFF3E0' },
+    tool: { key: 'tool', label: '道具', emoji: '🔧', color: '#6A1B9A', bg: '#F3E5F5' },
+    material: { key: 'material', label: '資材', emoji: '📦', color: '#2E7D32', bg: '#E8F5E9' },
+    unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1' }
+  };
+
+  var state_ = {
+    active: false,
+    loading: false,
+    loadedOnce: false,
+    filterType: 'all',
+    trackers: [],
+    webhookConfig: {
+      hasToken: false,
+      tokenPrefix: '',
+      webhookEnabled: false,
+      lastWebhookAt: '',
+      lastWebhookSource: '',
+      lastWebhookCount: 0
+    },
+    assets: {
+      vehicle: [],
+      machine: [],
+      tool: [],
+      material: []
+    },
+    webhookUrl: '',
+    supabaseUrl: '',
+    revealedToken: '',
+    markers: [],
+    markerById: {},
+    infoWindow: null,
+    accuracyCircle: null,
+    selectedId: '',
+    pollTimer: null,
+    pickListener: null,
+    pickContext: null,
+    modalTab: 'list',
+    modalFilterType: 'all',
+    modalQuery: '',
+    editingId: '',
+    formOpen: false,
+    formDraft: null
+  };
+
+  function escHtml_(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast_(msg, kind) {
+    if (typeof global.showMapSyncToast === 'function') {
+      global.showMapSyncToast(msg, kind || 'info');
+    } else if (typeof global.customAlert === 'function') {
+      global.customAlert(msg);
+    } else {
+      try { console.log('[FindHub]', msg); } catch (e) {}
+    }
+  }
+
+  function resolveMainGoogleMap_() {
+    var m = global.map;
+    if (m && typeof m.getCenter === 'function' && typeof m.setCenter === 'function') {
+      return m;
+    }
+    return null;
+  }
+
+  function isValidCoords_(lat, lng) {
+    var nLat = Number(lat);
+    var nLng = Number(lng);
+    if (lat == null || lng == null || lat === '' || lng === '') return false;
+    if (!isFinite(nLat) || !isFinite(nLng)) return false;
+    if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) return false;
+    if (nLat === 0 && nLng === 0) return false;
+    return true;
+  }
+
+  function parseCoordsFromInput_(raw) {
+    var text = String(raw || '').trim();
+    if (!text) return null;
+
+    var patterns = [
+      /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+      /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+      /[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?)(?:%2C|,)\s*(-?\d+(?:\.\d+)?)/i,
+      /(-?\d{1,2}\.\d+)\s*[,、\s]\s*(-?\d{1,3}\.\d+)/
+    ];
+
+    for (var i = 0; i < patterns.length; i++) {
+      var m = text.match(patterns[i]);
+      if (m) {
+        var lat = Number(m[1]);
+        var lng = Number(m[2]);
+        if (isValidCoords_(lat, lng)) {
+          return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+        }
+      }
+    }
+    return null;
+  }
+
+  function formatRelativeAndAbsTime_(isoStr) {
+    var raw = String(isoStr || '').trim();
+    if (!raw) return { rel: '未計測', abs: '-', stale: true };
+    var ms = Date.parse(raw);
+    if (!isFinite(ms)) return { rel: raw, abs: raw, stale: true };
+    var diff = Date.now() - ms;
+    var stale = diff > STALE_THRESHOLD_MS;
+    var rel = '';
+    if (diff < 60000) rel = 'たった今';
+    else if (diff < 3600000) rel = Math.floor(diff / 60000) + '分前';
+    else if (diff < 86400000) rel = Math.floor(diff / 3600000) + '時間前';
+    else rel = Math.floor(diff / 86400000) + '日前';
+
+    var jst = new Date(ms + 9 * 3600 * 1000);
+    var mm = String(jst.getUTCMonth() + 1).padStart(2, '0');
+    var dd = String(jst.getUTCDate()).padStart(2, '0');
+    var hh = String(jst.getUTCHours()).padStart(2, '0');
+    var mi = String(jst.getUTCMinutes()).padStart(2, '0');
+    return { rel: rel, abs: mm + '/' + dd + ' ' + hh + ':' + mi, stale: stale };
+  }
+
+  function findAssetRecord_(assetType, assetId) {
+    if (!assetType || !assetId || assetType === 'unlinked') return null;
+    var list = state_.assets[assetType];
+    if (!Array.isArray(list)) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].id) === String(assetId)) return list[i];
+    }
+    return null;
+  }
+
+  function getCategoryMeta_(assetType) {
+    return CATEGORY_META[assetType] || CATEGORY_META.unlinked;
+  }
+
+  function getDisplayTitle_(t) {
+    if (!t) return '';
+    return String(t.assetName || t.findDeviceName || t.findDeviceId || 'タグ').trim();
+  }
+
+  function buildPinIcon_(assetType, stale) {
+    var meta = getCategoryMeta_(assetType);
+    var opacity = stale ? '0.62' : '1';
+    var ring = stale ? '#94a3b8' : '#ffffff';
+    var svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="52" viewBox="0 0 44 52">' +
+      '<g opacity="' + opacity + '">' +
+      '<path d="M22 2C11.5 2 3 10.5 3 21c0 12.8 16.3 26.8 17.9 28.1a1.7 1.7 0 0 0 2.2 0C24.7 47.8 41 33.8 41 21 41 10.5 32.5 2 22 2z" fill="' + meta.color + '" stroke="' + ring + '" stroke-width="2.5"/>' +
+      '<circle cx="22" cy="20" r="11.5" fill="' + meta.bg + '"/>' +
+      '<text x="22" y="24.5" text-anchor="middle" font-size="14">' + meta.emoji + '</text>' +
+      '</g></svg>';
+    return {
+      url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
+      scaledSize: new global.google.maps.Size(38, 45),
+      anchor: new global.google.maps.Point(19, 44),
+      labelOrigin: new global.google.maps.Point(19, 53)
+    };
+  }
+
+  function clearMarkers_() {
+    state_.markers.forEach(function (m) {
+      try { m.setMap(null); } catch (e) {}
+    });
+    state_.markers = [];
+    state_.markerById = {};
+    if (state_.accuracyCircle) {
+      try { state_.accuracyCircle.setMap(null); } catch (e) {}
+      state_.accuracyCircle = null;
+    }
+    if (state_.infoWindow) {
+      try { state_.infoWindow.close(); } catch (e) {}
+    }
+  }
+
+  function updateCountBadges_() {
+    var badge = document.getElementById('findHubCountBadge');
+    var positionedCount = state_.trackers.filter(function (t) {
+      return t.enabled !== false && isValidCoords_(t.lat, t.lng);
+    }).length;
+    if (badge) {
+      if (positionedCount > 0) {
+        badge.textContent = String(positionedCount);
+        badge.style.display = 'inline-block';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+    var btn = document.getElementById('btnFindHub');
+    if (btn) btn.classList.toggle('is-find-active', !!state_.active);
+  }
+
+  function ensureMapBar_() {
+    var bar = document.getElementById('findHubMapBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'findHubMapBar';
+      bar.onclick = function (ev) { ev.stopPropagation(); };
+      bar.ontouchstart = function (ev) { ev.stopPropagation(); };
+      document.body.appendChild(bar);
+    }
+
+    var counts = { all: 0, vehicle: 0, machine: 0, tool: 0, material: 0, unlinked: 0 };
+    state_.trackers.forEach(function (t) {
+      if (t.enabled === false || !isValidCoords_(t.lat, t.lng)) return;
+      counts.all++;
+      var k = CATEGORY_META[t.assetType] ? t.assetType : 'unlinked';
+      counts[k]++;
+    });
+
+    var chipOrder = ['all', 'vehicle', 'machine', 'tool', 'material', 'unlinked'];
+    var chipsHtml = chipOrder.map(function (key) {
+      var meta = getCategoryMeta_(key);
+      var activeCls = state_.filterType === key ? ' is-active' : '';
+      return '<button type="button" class="fh-chip' + activeCls + '" data-fh-filter="' + key + '">' +
+        meta.emoji + ' ' + escHtml_(meta.label) + ' <span>(' + counts[key] + ')</span></button>';
+    }).join('');
+
+    bar.innerHTML =
+      '<div class="fh-bar-inner">' +
+        '<div class="fh-bar-chips">' + chipsHtml + '</div>' +
+        '<div class="fh-bar-actions">' +
+          '<button type="button" class="fh-bar-btn" id="fhBarRefreshBtn" title="最新位置を再取得">🔄</button>' +
+          '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">⚙️ 管理</button>' +
+          '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーを閉じる">✕</button>' +
+        '</div>' +
+      '</div>';
+
+    bar.querySelectorAll('[data-fh-filter]').forEach(function (btn) {
+      btn.onclick = function () {
+        state_.filterType = btn.getAttribute('data-fh-filter') || 'all';
+        ensureMapBar_();
+        renderMarkers_();
+      };
+    });
+    var refBtn = document.getElementById('fhBarRefreshBtn');
+    if (refBtn) {
+      refBtn.onclick = function () {
+        refreshScheduleFindHub({ showToast: true });
+      };
+    }
+    var mngBtn = document.getElementById('fhBarManageBtn');
+    if (mngBtn) {
+      mngBtn.onclick = function () {
+        openFindHubManagerModal('list');
+      };
+    }
+    var clsBtn = document.getElementById('fhBarCloseBtn');
+    if (clsBtn) {
+      clsBtn.onclick = function () {
+        toggleScheduleFindHubLayer(false);
+      };
+    }
+    return bar;
+  }
+
+  function showAccuracyCircle_(map, tracker) {
+    if (state_.accuracyCircle) {
+      try { state_.accuracyCircle.setMap(null); } catch (e) {}
+      state_.accuracyCircle = null;
+    }
+    var acc = Number(tracker && tracker.accuracy);
+    if (!isFinite(acc) || acc < 5 || acc > 500) return;
+    if (!isValidCoords_(tracker.lat, tracker.lng)) return;
+    var meta = getCategoryMeta_(tracker.assetType);
+    state_.accuracyCircle = new global.google.maps.Circle({
+      map: map,
+      center: { lat: Number(tracker.lat), lng: Number(tracker.lng) },
+      radius: acc,
+      strokeColor: meta.color,
+      strokeOpacity: 0.75,
+      strokeWeight: 1.5,
+      fillColor: meta.color,
+      fillOpacity: 0.14,
+      clickable: false,
+      zIndex: 8400
+    });
+  }
+
+  function buildInfoWindowHtml_(t) {
+    var meta = getCategoryMeta_(t.assetType);
+    var asset = findAssetRecord_(t.assetType, t.assetId);
+    var title = getDisplayTitle_(t);
+    var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+    var nearestField = (typeof global.schedFindNearestFieldName_ === 'function' && isValidCoords_(t.lat, t.lng))
+      ? global.schedFindNearestFieldName_(Number(t.lat), Number(t.lng))
+      : '';
+    var gmapUrl = 'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent(Number(t.lat).toFixed(6) + ',' + Number(t.lng).toFixed(6));
+    var findUrl = (t.shareUrl && /^https?:\/\//i.test(t.shareUrl)) ? t.shareUrl : DEFAULT_FIND_URL;
+
+    var rowsHtml = '';
+    rowsHtml += '<div class="fh-iw-row"><span>タグ</span><strong>' +
+      escHtml_(t.findDeviceName || '-') +
+      (t.findDeviceId ? ' (' + escHtml_(t.findDeviceId) + ')' : '') + '</strong></div>';
+    rowsHtml += '<div class="fh-iw-row"><span>最終測位</span><strong>' +
+      escHtml_(timeInfo.rel + ' / ' + timeInfo.abs) + '</strong></div>';
+    if (t.battery != null) {
+      rowsHtml += '<div class="fh-iw-row"><span>バッテリー</span><strong>🔋 ' + escHtml_(String(t.battery)) + '%</strong></div>';
+    }
+    if (t.accuracy != null) {
+      rowsHtml += '<div class="fh-iw-row"><span>精度</span><strong>約 ' + escHtml_(String(t.accuracy)) + ' m</strong></div>';
+    }
+    if (nearestField) {
+      rowsHtml += '<div class="fh-iw-row"><span>最寄り圃場</span><strong>📍 ' + escHtml_(nearestField) + '</strong></div>';
+    }
+    if (t.semanticLocation) {
+      rowsHtml += '<div class="fh-iw-row"><span>場所メモ</span><strong>' + escHtml_(t.semanticLocation) + '</strong></div>';
+    }
+    if (asset && asset.status) {
+      rowsHtml += '<div class="fh-iw-row"><span>状態</span><strong>' + escHtml_(asset.status) + '</strong></div>';
+    }
+
+    var photoUrl = (asset && asset.photo && /^https?:\/\//i.test(asset.photo)) ? asset.photo : '';
+    var subText = (asset && asset.sub) ? asset.sub : (t.assetType === 'unlinked' ? '資産未紐付け' : '');
+
+    return '<div class="fh-iw-card" data-fh-iw-id="' + escHtml_(t.id) + '">' +
+      '<div class="fh-iw-head">' +
+        (photoUrl ? '<img class="fh-iw-thumb" src="' + escHtml_(photoUrl) + '" alt="">' : '') +
+        '<div class="fh-iw-title-wrap">' +
+          '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
+            meta.emoji + ' ' + escHtml_(meta.label) +
+          '</span>' +
+          '<div class="fh-iw-name">' + escHtml_(title) + '</div>' +
+          (subText ? '<div class="fh-iw-sub">' + escHtml_(subText) + '</div>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="fh-iw-meta">' + rowsHtml + '</div>' +
+      (t.memo ? '<div class="fh-iw-memo">📝 ' + escHtml_(t.memo) + '</div>' : '') +
+      '<div class="fh-iw-actions">' +
+        '<a class="fh-iw-btn fh-iw-btn-blue" href="' + escHtml_(gmapUrl) + '" target="_blank" rel="noopener">🗺️ 経路</a>' +
+        '<a class="fh-iw-btn" href="' + escHtml_(findUrl) + '" target="_blank" rel="noopener">📡 Find Hub</a>' +
+        '<button type="button" class="fh-iw-btn" data-fh-iw-act="gps" data-fh-id="' + escHtml_(t.id) + '">📍 現在地更新</button>' +
+        '<button type="button" class="fh-iw-btn" data-fh-iw-act="pick" data-fh-id="' + escHtml_(t.id) + '">👆 地図指定</button>' +
+        '<button type="button" class="fh-iw-btn fh-iw-btn-primary" data-fh-iw-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 編集・紐付け</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function bindInfoWindowDomEvents_() {
+    var root = document.querySelector('.fh-iw-card');
+    if (!root) return;
+    root.querySelectorAll('[data-fh-iw-act]').forEach(function (btn) {
+      btn.onclick = function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var act = btn.getAttribute('data-fh-iw-act');
+        var id = btn.getAttribute('data-fh-id') || '';
+        if (act === 'edit') {
+          openFindHubManagerModal('list', id);
+        } else if (act === 'pick') {
+          startMapPick_('tracker', id);
+        } else if (act === 'gps') {
+          updateTrackerWithBrowserGps_(id);
+        }
+      };
+    });
+  }
+
+  function openTrackerInfoWindow_(id) {
+    var map = resolveMainGoogleMap_();
+    if (!map) return;
+    var tracker = state_.trackers.find(function (t) { return t.id === id; });
+    var marker = state_.markerById[id];
+    if (!tracker || !marker) return;
+
+    state_.selectedId = id;
+    if (!state_.infoWindow) {
+      state_.infoWindow = new global.google.maps.InfoWindow();
+      global.google.maps.event.addListener(state_.infoWindow, 'domready', bindInfoWindowDomEvents_);
+      global.google.maps.event.addListener(state_.infoWindow, 'closeclick', function () {
+        state_.selectedId = '';
+        if (state_.accuracyCircle) {
+          try { state_.accuracyCircle.setMap(null); } catch (e) {}
+          state_.accuracyCircle = null;
+        }
+      });
+    }
+    showAccuracyCircle_(map, tracker);
+    state_.infoWindow.setContent(buildInfoWindowHtml_(tracker));
+    state_.infoWindow.open(map, marker);
+  }
+
+  function renderMarkers_() {
+    clearMarkers_();
+    updateCountBadges_();
+    if (!state_.active) return;
+
+    var map = resolveMainGoogleMap_();
+    if (!map || !global.google || !global.google.maps) return;
+
+    state_.trackers.forEach(function (t) {
+      if (t.enabled === false) return;
+      if (!isValidCoords_(t.lat, t.lng)) return;
+      if (state_.filterType !== 'all' && t.assetType !== state_.filterType) return;
+
+      var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+      var labelText = getDisplayTitle_(t);
+      if (labelText.length > 14) labelText = labelText.slice(0, 13) + '…';
+
+      var marker = new global.google.maps.Marker({
+        position: { lat: Number(t.lat), lng: Number(t.lng) },
+        map: map,
+        icon: buildPinIcon_(t.assetType, timeInfo.stale),
+        label: {
+          text: labelText,
+          color: '#0f172a',
+          fontSize: '11px',
+          fontWeight: 'bold'
+        },
+        zIndex: 8500
+      });
+
+      marker.addListener('click', function () {
+        openTrackerInfoWindow_(t.id);
+      });
+
+      state_.markers.push(marker);
+      state_.markerById[t.id] = marker;
+    });
+
+    if (state_.selectedId && state_.markerById[state_.selectedId]) {
+      openTrackerInfoWindow_(state_.selectedId);
+    }
+  }
+
+  async function refreshScheduleFindHub(opts) {
+    opts = opts || {};
+    if (typeof global.callGAS !== 'function') return null;
+    if (state_.loading) return null;
+    state_.loading = true;
+    try {
+      var res = await global.callGAS('findHub_getBundle', {
+        includeAssets: opts.includeAssets !== false
+      });
+      if (res && Array.isArray(res.trackers)) {
+        state_.trackers = res.trackers;
+      }
+      if (res && res.webhookConfig) {
+        state_.webhookConfig = res.webhookConfig;
+      }
+      if (res && res.assets) {
+        state_.assets = res.assets;
+      }
+      if (res && res.webhookUrl) state_.webhookUrl = res.webhookUrl;
+      if (res && res.supabaseUrl) state_.supabaseUrl = res.supabaseUrl;
+      state_.loadedOnce = true;
+
+      if (state_.active) {
+        ensureMapBar_().style.display = 'block';
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      if (opts.showToast) {
+        showToast_('Find Hub 位置情報を更新しました', 'success');
+      }
+      var modal = document.getElementById('findHubModal');
+      if (modal && modal.style.display === 'flex') {
+        renderModalContent_();
+      }
+      return res;
+    } catch (err) {
+      console.warn('FindHub load error:', err);
+      if (opts.showToast) {
+        showToast_((err && err.message) || 'Find Hub データの取得に失敗しました', 'error');
+      }
+      return null;
+    } finally {
+      state_.loading = false;
+    }
+  }
+
+  function startPolling_() {
+    stopPolling_();
+    state_.pollTimer = setInterval(function () {
+      if (!state_.active) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      refreshScheduleFindHub({ includeAssets: false, showToast: false });
+    }, POLL_INTERVAL_MS);
+  }
+
+  function stopPolling_() {
+    if (state_.pollTimer) {
+      clearInterval(state_.pollTimer);
+      state_.pollTimer = null;
+    }
+  }
+
+  function saveActivePref_(val) {
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_KEY, val ? '1' : '0');
+    } catch (e) {}
+  }
+
+  function toggleScheduleFindHubLayer(forceState) {
+    var mainMap = resolveMainGoogleMap_();
+    if (!mainMap) {
+      if (forceState !== false) {
+        showToast_('地図の読み込み完了後に再度お試しください', 'error');
+      }
+      return false;
+    }
+
+    var next = typeof forceState === 'boolean' ? forceState : !state_.active;
+    state_.active = next;
+    saveActivePref_(next);
+    updateCountBadges_();
+
+    if (!next) {
+      stopPolling_();
+      cancelMapPick_();
+      clearMarkers_();
+      var bar = document.getElementById('findHubMapBar');
+      if (bar) bar.style.display = 'none';
+      return false;
+    }
+
+    var mapBar = ensureMapBar_();
+    mapBar.style.display = 'block';
+    startPolling_();
+
+    if (!state_.loadedOnce) {
+      refreshScheduleFindHub({ includeAssets: true, showToast: false });
+    } else {
+      renderMarkers_();
+      refreshScheduleFindHub({ includeAssets: false, showToast: false });
+    }
+    return true;
+  }
+
+  function ensurePickBanner_() {
+    var banner = document.getElementById('findHubPickBanner');
+    if (banner) return banner;
+    banner = document.createElement('div');
+    banner.id = 'findHubPickBanner';
+    banner.innerHTML =
+      '<div class="fh-pick-title">👆 地図上をタップして位置を指定</div>' +
+      '<div class="fh-pick-sub" id="findHubPickSub">配置したい場所をタップしてください</div>' +
+      '<button type="button" class="fh-pick-cancel" id="findHubPickCancelBtn">キャンセル</button>';
+    document.body.appendChild(banner);
+    document.getElementById('findHubPickCancelBtn').onclick = function () {
+      var wasForm = state_.pickContext && state_.pickContext.mode === 'form';
+      cancelMapPick_();
+      if (wasForm) {
+        var modal = document.getElementById('findHubModal');
+        if (modal) modal.style.display = 'flex';
+      }
+    };
+    return banner;
+  }
+
+  function cancelMapPick_() {
+    if (state_.pickListener && global.google && global.google.maps && global.google.maps.event) {
+      try { global.google.maps.event.removeListener(state_.pickListener); } catch (e) {}
+    }
+    state_.pickListener = null;
+    state_.pickContext = null;
+    var banner = document.getElementById('findHubPickBanner');
+    if (banner) banner.style.display = 'none';
+  }
+
+  function startMapPick_(mode, trackerId) {
+    var map = resolveMainGoogleMap_();
+    if (!map || !global.google || !global.google.maps) {
+      showToast_('地図の準備完了後に実行してください', 'error');
+      return;
+    }
+    cancelMapPick_();
+    if (state_.infoWindow) {
+      try { state_.infoWindow.close(); } catch (e) {}
+    }
+    if (mode === 'form') {
+      readFormIntoDraft_();
+      var modal = document.getElementById('findHubModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    state_.pickContext = { mode: mode, trackerId: trackerId || '' };
+    var banner = ensurePickBanner_();
+    var sub = document.getElementById('findHubPickSub');
+    if (sub) {
+      sub.textContent = mode === 'form'
+        ? '指定した緯度・経度を編集フォームに反映します'
+        : 'タップした場所へタグの現在位置を更新します';
+    }
+    banner.style.display = 'block';
+
+    state_.pickListener = global.google.maps.event.addListenerOnce(map, 'click', async function (ev) {
+      var ctx = state_.pickContext;
+      state_.pickListener = null;
+      state_.pickContext = null;
+      banner.style.display = 'none';
+
+      var lat = ev && ev.latLng ? Math.round(ev.latLng.lat() * 1e6) / 1e6 : null;
+      var lng = ev && ev.latLng ? Math.round(ev.latLng.lng() * 1e6) / 1e6 : null;
+      if (!isValidCoords_(lat, lng) || !ctx) return;
+
+      if (ctx.mode === 'form') {
+        if (!state_.formDraft) state_.formDraft = defaultDraft_();
+        state_.formDraft.latText = lat + ', ' + lng;
+        var modal = document.getElementById('findHubModal');
+        if (modal) modal.style.display = 'flex';
+        renderModalContent_();
+        showToast_('地図座標をフォームへ反映しました', 'success');
+      } else if (ctx.mode === 'tracker' && ctx.trackerId) {
+        try {
+          var res = await global.callGAS('findHub_updateLocation', {
+            id: ctx.trackerId,
+            lat: lat,
+            lng: lng,
+            source: 'map_tap'
+          });
+          if (res && Array.isArray(res.items)) state_.trackers = res.items;
+          state_.selectedId = ctx.trackerId;
+          if (state_.active) {
+            ensureMapBar_();
+            renderMarkers_();
+          } else {
+            updateCountBadges_();
+          }
+          showToast_('位置を更新しました', 'success');
+        } catch (err) {
+          showToast_((err && err.message) || '位置の更新に失敗しました', 'error');
+        }
+      }
+    });
+  }
+
+  function updateTrackerWithBrowserGps_(trackerId) {
+    if (!navigator.geolocation) {
+      showToast_('この端末は現在地取得（GPS）に対応していません', 'error');
+      return;
+    }
+    showToast_('現在地を取得中...', 'info');
+    navigator.geolocation.getCurrentPosition(
+      async function (pos) {
+        var lat = Math.round(pos.coords.latitude * 1e6) / 1e6;
+        var lng = Math.round(pos.coords.longitude * 1e6) / 1e6;
+        var acc = isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        try {
+          var res = await global.callGAS('findHub_updateLocation', {
+            id: trackerId,
+            lat: lat,
+            lng: lng,
+            accuracy: acc,
+            source: 'browser_gps'
+          });
+          if (res && Array.isArray(res.items)) state_.trackers = res.items;
+          state_.selectedId = trackerId;
+          if (state_.active) {
+            ensureMapBar_();
+            renderMarkers_();
+          } else {
+            updateCountBadges_();
+          }
+          showToast_('現在地で位置を更新しました', 'success');
+        } catch (err) {
+          showToast_((err && err.message) || '現在地の保存に失敗しました', 'error');
+        }
+      },
+      function (err) {
+        showToast_('現在地を取得できませんでした: ' + (err && err.message ? err.message : ''), 'error');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }
+
+  function focusTrackerOnMap_(id) {
+    var tracker = state_.trackers.find(function (t) { return t.id === id; });
+    if (!tracker || !isValidCoords_(tracker.lat, tracker.lng)) {
+      showToast_('このタグにはまだ有効な位置座標がありません', 'error');
+      return;
+    }
+    closeFindHubManagerModal();
+    if (!state_.active) {
+      toggleScheduleFindHubLayer(true);
+    }
+    if (state_.filterType !== 'all' && state_.filterType !== tracker.assetType) {
+      state_.filterType = 'all';
+      ensureMapBar_();
+    }
+    state_.selectedId = id;
+    renderMarkers_();
+    var map = resolveMainGoogleMap_();
+    if (map) {
+      map.panTo({ lat: Number(tracker.lat), lng: Number(tracker.lng) });
+      if ((map.getZoom() || 0) < 16) map.setZoom(17);
+      openTrackerInfoWindow_(id);
+    }
+  }
+
+  function defaultDraft_(tracker) {
+    if (!tracker) {
+      return {
+        id: '',
+        findDeviceName: '',
+        findDeviceId: '',
+        assetType: 'vehicle',
+        assetId: '',
+        assetName: '',
+        assetQuery: '',
+        shareUrl: '',
+        latText: '',
+        memo: '',
+        enabled: true
+      };
+    }
+    return {
+      id: tracker.id || '',
+      findDeviceName: tracker.findDeviceName || '',
+      findDeviceId: tracker.findDeviceId || '',
+      assetType: tracker.assetType || 'unlinked',
+      assetId: tracker.assetId || '',
+      assetName: tracker.assetName || '',
+      assetQuery: '',
+      shareUrl: tracker.shareUrl || '',
+      latText: isValidCoords_(tracker.lat, tracker.lng)
+        ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
+        : '',
+      memo: tracker.memo || '',
+      enabled: tracker.enabled !== false
+    };
+  }
+
+  function readFormIntoDraft_() {
+    if (!state_.formDraft) return;
+    var d = state_.formDraft;
+    var val = function (id) {
+      var el = document.getElementById(id);
+      return el ? el.value : '';
+    };
+    if (document.getElementById('fhFieldDeviceName')) {
+      d.findDeviceName = val('fhFieldDeviceName');
+      d.findDeviceId = val('fhFieldDeviceId');
+      d.assetType = val('fhFieldAssetType') || 'unlinked';
+      d.assetId = val('fhFieldAssetId');
+      var sel = document.getElementById('fhFieldAssetId');
+      if (sel && sel.selectedIndex >= 0) {
+        var opt = sel.options[sel.selectedIndex];
+        d.assetName = opt && opt.value ? (opt.getAttribute('data-name') || opt.textContent || '') : '';
+      }
+      d.assetQuery = val('fhFieldAssetQuery');
+      d.shareUrl = val('fhFieldShareUrl');
+      d.latText = val('fhFieldCoords');
+      d.memo = val('fhFieldMemo');
+      var enEl = document.getElementById('fhFieldEnabled');
+      d.enabled = enEl ? !!enEl.checked : true;
+    }
+  }
+
+  function ensureModal_() {
+    var modal = document.getElementById('findHubModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'findHubModal';
+    modal.onclick = function (ev) {
+      if (ev.target === modal) closeFindHubManagerModal();
+    };
+    modal.innerHTML =
+      '<div class="fh-modal-box" onclick="event.stopPropagation()">' +
+        '<div class="fh-modal-header">' +
+          '<h3>📡 Google Find Hub 連携・位置管理</h3>' +
+          '<button type="button" class="fh-modal-close" id="fhModalCloseBtn" aria-label="閉じる">×</button>' +
+        '</div>' +
+        '<div class="fh-tabs">' +
+          '<button type="button" class="fh-tab" data-fh-tab="list">🏷️ タグ一覧・紐付け</button>' +
+          '<button type="button" class="fh-tab" data-fh-tab="webhook">🔄 自動同期（Webhook）</button>' +
+        '</div>' +
+        '<div class="fh-modal-body" id="fhModalBody"></div>' +
+      '</div>';
+    document.body.appendChild(modal);
+    document.getElementById('fhModalCloseBtn').onclick = closeFindHubManagerModal;
+    modal.querySelectorAll('[data-fh-tab]').forEach(function (tabBtn) {
+      tabBtn.onclick = function () {
+        state_.modalTab = tabBtn.getAttribute('data-fh-tab') || 'list';
+        renderModalContent_();
+      };
+    });
+    return modal;
+  }
+
+  function buildFormHtml_() {
+    var d = state_.formDraft || defaultDraft_();
+    var isEdit = !!d.id;
+    var catalog = (d.assetType && d.assetType !== 'unlinked' && Array.isArray(state_.assets[d.assetType]))
+      ? state_.assets[d.assetType]
+      : [];
+    var q = String(d.assetQuery || '').trim().toLowerCase();
+    var filteredCatalog = catalog.filter(function (a) {
+      if (!q) return true;
+      return String(a.name || '').toLowerCase().indexOf(q) >= 0 ||
+        String(a.sub || '').toLowerCase().indexOf(q) >= 0 ||
+        String(a.locName || '').toLowerCase().indexOf(q) >= 0;
+    });
+
+    var assetOptsHtml = '<option value="">-- 選択してください --</option>' +
+      filteredCatalog.map(function (a) {
+        var selected = String(a.id) === String(d.assetId) ? ' selected' : '';
+        var sub = a.sub ? (' [' + a.sub + ']') : '';
+        return '<option value="' + escHtml_(a.id) + '" data-name="' + escHtml_(a.name) + '"' + selected + '>' +
+          escHtml_(a.name + sub) + '</option>';
+      }).join('');
+
+    var selectedAsset = findAssetRecord_(d.assetType, d.assetId);
+    var canImportAssetCoords = selectedAsset && isValidCoords_(selectedAsset.lat, selectedAsset.lng);
+
+    return '<div class="fh-form-card">' +
+      '<div class="fh-form-title">' +
+        '<span>' + (isEdit ? '✏️ タグ設定・紐付けを編集' : '➕ 新しい Find タグを登録') + '</span>' +
+        '<button type="button" class="fh-btn" id="fhFormCancelTopBtn">閉じる</button>' +
+      '</div>' +
+      '<div class="fh-grid-2">' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldDeviceName">Find Hub タグ名 / 端末名 *</label>' +
+          '<input id="fhFieldDeviceName" class="fh-input" type="text" placeholder="例: 軽トラ1号タグ / トラクター用" value="' + escHtml_(d.findDeviceName) + '">' +
+        '</div>' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldDeviceId">Find Hub デバイスID（自動同期照合用・任意）</label>' +
+          '<input id="fhFieldDeviceId" class="fh-input" type="text" placeholder="Home Assistant 等の ID と一致させる場合" value="' + escHtml_(d.findDeviceId) + '">' +
+        '</div>' +
+      '</div>' +
+      '<div class="fh-grid-2">' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldAssetType">紐付け対象カテゴリ</label>' +
+          '<select id="fhFieldAssetType" class="fh-select">' +
+            '<option value="vehicle"' + (d.assetType === 'vehicle' ? ' selected' : '') + '>🛻 車両（軽トラ等）</option>' +
+            '<option value="machine"' + (d.assetType === 'machine' ? ' selected' : '') + '>🚜 農機・機械</option>' +
+            '<option value="tool"' + (d.assetType === 'tool' ? ' selected' : '') + '>🔧 道具</option>' +
+            '<option value="material"' + (d.assetType === 'material' ? ' selected' : '') + '>📦 資材</option>' +
+            '<option value="unlinked"' + (d.assetType === 'unlinked' ? ' selected' : '') + '>🏷️ 未紐付け</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldAssetQuery">対象を絞り込み検索</label>' +
+          '<input id="fhFieldAssetQuery" class="fh-input" type="search" placeholder="名前・型式・ナンバーで絞り込み" value="' + escHtml_(d.assetQuery) + '">' +
+        '</div>' +
+      '</div>' +
+      (d.assetType !== 'unlinked'
+        ? '<div class="fh-field">' +
+            '<label for="fhFieldAssetId">紐付ける資産（' + escHtml_(getCategoryMeta_(d.assetType).label) + '）</label>' +
+            '<select id="fhFieldAssetId" class="fh-select">' + assetOptsHtml + '</select>' +
+            (canImportAssetCoords
+              ? '<div class="fh-coord-actions"><button type="button" class="fh-btn" id="fhImportAssetCoordsBtn">📥 マスタに保存済みの位置を取り込む (' +
+                Number(selectedAsset.lat).toFixed(5) + ', ' + Number(selectedAsset.lng).toFixed(5) + ')</button></div>'
+              : '') +
+          '</div>'
+        : '') +
+      '<div class="fh-field">' +
+        '<label for="fhFieldCoords">位置座標（緯度, 経度 または Googleマップ共有URLをそのまま貼付）</label>' +
+        '<input id="fhFieldCoords" class="fh-input" type="text" placeholder="例: 33.912345, 134.661234 または https://maps.google.com/..." value="' + escHtml_(d.latText) + '">' +
+        '<div class="fh-coord-actions">' +
+          '<button type="button" class="fh-btn" id="fhFormGpsBtn">📍 今の現在地を取得</button>' +
+          '<button type="button" class="fh-btn" id="fhFormMapPickBtn">👆 地図をタップして指定</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fh-grid-2">' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldShareUrl">Find Hub 直リンクURL（任意）</label>' +
+          '<input id="fhFieldShareUrl" class="fh-input" type="url" placeholder="https://www.google.com/android/find/..." value="' + escHtml_(d.shareUrl) + '">' +
+        '</div>' +
+        '<div class="fh-field">' +
+          '<label for="fhFieldMemo">メモ（置き場所・タグ電池など）</label>' +
+          '<input id="fhFieldMemo" class="fh-input" type="text" placeholder="例: 運転席ダッシュボード裏" value="' + escHtml_(d.memo) + '">' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px;">' +
+        '<label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; cursor:pointer;">' +
+          '<input type="checkbox" id="fhFieldEnabled"' + (d.enabled ? ' checked' : '') + '> 地図上に表示する' +
+        '</label>' +
+        '<div style="display:flex; gap:8px;">' +
+          '<button type="button" class="fh-btn" id="fhFormCancelBtn">キャンセル</button>' +
+          '<button type="button" class="fh-btn fh-btn-primary" id="fhFormSaveBtn">💾 保存する</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderListTab_(body) {
+    var unlinkedCount = state_.trackers.filter(function (t) { return t.assetType === 'unlinked'; }).length;
+    var q = String(state_.modalQuery || '').trim().toLowerCase();
+    var filtered = state_.trackers.filter(function (t) {
+      if (state_.modalFilterType !== 'all' && t.assetType !== state_.modalFilterType) return false;
+      if (!q) return true;
+      return String(t.findDeviceName || '').toLowerCase().indexOf(q) >= 0 ||
+        String(t.findDeviceId || '').toLowerCase().indexOf(q) >= 0 ||
+        String(t.assetName || '').toLowerCase().indexOf(q) >= 0 ||
+        String(t.memo || '').toLowerCase().indexOf(q) >= 0;
+    });
+
+    var listHtml = '';
+    if (!filtered.length) {
+      listHtml = '<div class="fh-empty">登録された Find タグがありません。「＋ タグを追加」または Webhook 自動同期で追加できます。</div>';
+    } else {
+      listHtml = '<div class="fh-list">' + filtered.map(function (t) {
+        var meta = getCategoryMeta_(t.assetType);
+        var hasPos = isValidCoords_(t.lat, t.lng);
+        var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+        var title = getDisplayTitle_(t);
+        var subParts = [];
+        if (t.assetName && t.findDeviceName && t.assetName !== t.findDeviceName) {
+          subParts.push('タグ: ' + t.findDeviceName);
+        }
+        if (t.findDeviceId) subParts.push('ID: ' + t.findDeviceId);
+        if (hasPos) subParts.push('測位: ' + timeInfo.rel + ' (' + timeInfo.abs + ')');
+        else subParts.push('位置未設定');
+        if (t.battery != null) subParts.push('🔋' + t.battery + '%');
+        if (t.memo) subParts.push('📝' + t.memo);
+
+        return '<div class="fh-item-card' + (t.assetType === 'unlinked' ? ' is-unlinked' : '') + '">' +
+          '<div class="fh-item-main">' +
+            '<div class="fh-item-title">' +
+              '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
+                meta.emoji + ' ' + escHtml_(meta.label) +
+              '</span>' +
+              '<span>' + escHtml_(title) + '</span>' +
+              (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '') +
+            '</div>' +
+            '<div class="fh-item-sub">' + escHtml_(subParts.join(' ／ ')) + '</div>' +
+          '</div>' +
+          '<div class="fh-item-actions">' +
+            (hasPos ? '<button type="button" class="fh-btn fh-btn-blue" data-fh-row-act="focus" data-fh-id="' + escHtml_(t.id) + '">📍 地図</button>' : '') +
+            '<button type="button" class="fh-btn" data-fh-row-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 紐付け・編集</button>' +
+            '<button type="button" class="fh-btn fh-btn-danger" data-fh-row-act="delete" data-fh-id="' + escHtml_(t.id) + '">削除</button>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
+    body.innerHTML =
+      (unlinkedCount > 0
+        ? '<div class="fh-unlinked-alert">' +
+            '<span>⚠️ 自動同期で受信した未紐付けタグが <b>' + unlinkedCount + '件</b> あります。車両・農機・道具・資材と紐付けてください。</span>' +
+            '<button type="button" class="fh-btn" id="fhShowUnlinkedBtn">未紐付けだけ表示</button>' +
+          '</div>'
+        : '') +
+      '<div class="fh-toolbar">' +
+        '<input id="fhModalSearchInput" class="fh-input" type="search" placeholder="タグ名・資産名・メモで検索..." value="' + escHtml_(state_.modalQuery) + '">' +
+        '<select id="fhModalFilterSelect" class="fh-select">' +
+          '<option value="all"' + (state_.modalFilterType === 'all' ? ' selected' : '') + '>すべて</option>' +
+          '<option value="vehicle"' + (state_.modalFilterType === 'vehicle' ? ' selected' : '') + '>🛻 車両</option>' +
+          '<option value="machine"' + (state_.modalFilterType === 'machine' ? ' selected' : '') + '>🚜 農機</option>' +
+          '<option value="tool"' + (state_.modalFilterType === 'tool' ? ' selected' : '') + '>🔧 道具</option>' +
+          '<option value="material"' + (state_.modalFilterType === 'material' ? ' selected' : '') + '>📦 資材</option>' +
+          '<option value="unlinked"' + (state_.modalFilterType === 'unlinked' ? ' selected' : '') + '>🏷️ 未紐付</option>' +
+        '</select>' +
+        '<button type="button" class="fh-btn fh-btn-primary" id="fhOpenNewFormBtn">＋ タグを追加</button>' +
+      '</div>' +
+      (state_.formOpen ? buildFormHtml_() : '') +
+      listHtml;
+
+    var unlinkedBtn = document.getElementById('fhShowUnlinkedBtn');
+    if (unlinkedBtn) {
+      unlinkedBtn.onclick = function () {
+        state_.modalFilterType = 'unlinked';
+        renderModalContent_();
+      };
+    }
+
+    var searchEl = document.getElementById('fhModalSearchInput');
+    if (searchEl) {
+      searchEl.oninput = function () {
+        state_.modalQuery = searchEl.value;
+        renderModalContent_();
+        var nextEl = document.getElementById('fhModalSearchInput');
+        if (nextEl) {
+          nextEl.focus();
+          nextEl.setSelectionRange(nextEl.value.length, nextEl.value.length);
+        }
+      };
+    }
+
+    var filterEl = document.getElementById('fhModalFilterSelect');
+    if (filterEl) {
+      filterEl.onchange = function () {
+        state_.modalFilterType = filterEl.value || 'all';
+        renderModalContent_();
+      };
+    }
+
+    var newBtn = document.getElementById('fhOpenNewFormBtn');
+    if (newBtn) {
+      newBtn.onclick = function () {
+        state_.formOpen = true;
+        state_.editingId = '';
+        state_.formDraft = defaultDraft_();
+        renderModalContent_();
+      };
+    }
+
+    if (state_.formOpen) {
+      bindFormEvents_();
+    }
+
+    body.querySelectorAll('[data-fh-row-act]').forEach(function (btn) {
+      btn.onclick = function () {
+        var act = btn.getAttribute('data-fh-row-act');
+        var id = btn.getAttribute('data-fh-id') || '';
+        if (act === 'focus') {
+          focusTrackerOnMap_(id);
+        } else if (act === 'edit') {
+          var t = state_.trackers.find(function (x) { return x.id === id; });
+          state_.formOpen = true;
+          state_.editingId = id;
+          state_.formDraft = defaultDraft_(t);
+          renderModalContent_();
+        } else if (act === 'delete') {
+          deleteTracker_(id);
+        }
+      };
+    });
+  }
+
+  function bindFormEvents_() {
+    var closeForm = function () {
+      state_.formOpen = false;
+      state_.editingId = '';
+      state_.formDraft = null;
+      renderModalContent_();
+    };
+    var cancelBtn = document.getElementById('fhFormCancelBtn');
+    var cancelTopBtn = document.getElementById('fhFormCancelTopBtn');
+    if (cancelBtn) cancelBtn.onclick = closeForm;
+    if (cancelTopBtn) cancelTopBtn.onclick = closeForm;
+
+    var typeEl = document.getElementById('fhFieldAssetType');
+    if (typeEl) {
+      typeEl.onchange = function () {
+        readFormIntoDraft_();
+        state_.formDraft.assetType = typeEl.value || 'unlinked';
+        state_.formDraft.assetId = '';
+        state_.formDraft.assetName = '';
+        state_.formDraft.assetQuery = '';
+        renderModalContent_();
+      };
+    }
+
+    var assetQueryEl = document.getElementById('fhFieldAssetQuery');
+    if (assetQueryEl) {
+      assetQueryEl.oninput = function () {
+        readFormIntoDraft_();
+        state_.formDraft.assetQuery = assetQueryEl.value;
+        renderModalContent_();
+        var nextQ = document.getElementById('fhFieldAssetQuery');
+        if (nextQ) {
+          nextQ.focus();
+          nextQ.setSelectionRange(nextQ.value.length, nextQ.value.length);
+        }
+      };
+    }
+
+    var assetSel = document.getElementById('fhFieldAssetId');
+    if (assetSel) {
+      assetSel.onchange = function () {
+        readFormIntoDraft_();
+        renderModalContent_();
+      };
+    }
+
+    var importBtn = document.getElementById('fhImportAssetCoordsBtn');
+    if (importBtn) {
+      importBtn.onclick = function () {
+        readFormIntoDraft_();
+        var asset = findAssetRecord_(state_.formDraft.assetType, state_.formDraft.assetId);
+        if (asset && isValidCoords_(asset.lat, asset.lng)) {
+          state_.formDraft.latText = Number(asset.lat).toFixed(6) + ', ' + Number(asset.lng).toFixed(6);
+          renderModalContent_();
+          showToast_('マスタ座標を取り込みました', 'success');
+        }
+      };
+    }
+
+    var gpsBtn = document.getElementById('fhFormGpsBtn');
+    if (gpsBtn) {
+      gpsBtn.onclick = function () {
+        if (!navigator.geolocation) {
+          showToast_('この端末は現在地取得に対応していません', 'error');
+          return;
+        }
+        showToast_('現在地を取得中...', 'info');
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            readFormIntoDraft_();
+            state_.formDraft.latText =
+              pos.coords.latitude.toFixed(6) + ', ' + pos.coords.longitude.toFixed(6);
+            renderModalContent_();
+            showToast_('現在地を入力欄へ反映しました', 'success');
+          },
+          function (err) {
+            showToast_('現在地取得に失敗しました: ' + (err && err.message ? err.message : ''), 'error');
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+      };
+    }
+
+    var mapPickBtn = document.getElementById('fhFormMapPickBtn');
+    if (mapPickBtn) {
+      mapPickBtn.onclick = function () {
+        startMapPick_('form', state_.editingId);
+      };
+    }
+
+    var saveBtn = document.getElementById('fhFormSaveBtn');
+    if (saveBtn) {
+      saveBtn.onclick = saveFormTracker_;
+    }
+  }
+
+  async function saveFormTracker_() {
+    readFormIntoDraft_();
+    var d = state_.formDraft;
+    if (!d) return;
+
+    var coords = parseCoordsFromInput_(d.latText);
+    if (String(d.latText || '').trim() && !coords) {
+      showToast_('座標の形式が正しくありません（例: 33.912345, 134.661234 または GoogleマップURL）', 'error');
+      return;
+    }
+    if (!String(d.findDeviceName || '').trim() && !String(d.assetName || '').trim()) {
+      showToast_('タグ名または紐付ける資産を入力してください', 'error');
+      return;
+    }
+
+    var btn = document.getElementById('fhFormSaveBtn');
+    if (btn) btn.disabled = true;
+    try {
+      var payload = {
+        id: d.id || undefined,
+        findDeviceName: String(d.findDeviceName || '').trim(),
+        findDeviceId: String(d.findDeviceId || '').trim(),
+        assetType: d.assetType || 'unlinked',
+        assetId: d.assetType === 'unlinked' ? '' : String(d.assetId || '').trim(),
+        assetName: d.assetType === 'unlinked' ? '' : String(d.assetName || '').trim(),
+        shareUrl: String(d.shareUrl || '').trim(),
+        lat: coords ? coords.lat : null,
+        lng: coords ? coords.lng : null,
+        memo: String(d.memo || '').trim(),
+        enabled: !!d.enabled
+      };
+      var res = await global.callGAS('findHub_saveTracker', { item: payload });
+      if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      state_.formOpen = false;
+      state_.editingId = '';
+      state_.formDraft = null;
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      renderModalContent_();
+      showToast_('Find 連携タグを保存しました', 'success');
+    } catch (err) {
+      showToast_((err && err.message) || '保存に失敗しました', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function deleteTracker_(id) {
+    var t = state_.trackers.find(function (x) { return x.id === id; });
+    var label = getDisplayTitle_(t) || id;
+    var ok = true;
+    if (typeof global.customConfirm === 'function') {
+      ok = await global.customConfirm('「' + label + '」の Find 連携設定を削除しますか？');
+    } else if (typeof global.confirm === 'function') {
+      ok = global.confirm('「' + label + '」の Find 連携設定を削除しますか？');
+    }
+    if (!ok) return;
+    try {
+      var res = await global.callGAS('findHub_deleteTracker', { id: id });
+      if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      if (state_.selectedId === id) state_.selectedId = '';
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      renderModalContent_();
+      showToast_('削除しました', 'success');
+    } catch (err) {
+      showToast_((err && err.message) || '削除に失敗しました', 'error');
+    }
+  }
+
+  function copyText_(text, label) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast_((label || 'テキスト') + 'をコピーしました', 'success');
+      }).catch(function () {
+        showToast_('コピーに失敗しました', 'error');
+      });
+    } else {
+      showToast_('このブラウザでは自動コピーに対応していません', 'error');
+    }
+  }
+
+  function renderWebhookTab_(body) {
+    var cfg = state_.webhookConfig || {};
+    var webhookUrl = state_.webhookUrl || 'https://<your-project>.supabase.co/functions/v1/find-hub-sync';
+    var tokenSample = state_.revealedToken || '<発行したトークン (pmfh_...)>';
+    var lastAtInfo = cfg.lastWebhookAt ? formatRelativeAndAbsTime_(cfg.lastWebhookAt) : null;
+
+    var haYaml =
+      '# configuration.yaml\n' +
+      'rest_command:\n' +
+      '  sync_jounetsu_find_hub:\n' +
+      '    url: "' + webhookUrl + '"\n' +
+      '    method: POST\n' +
+      '    headers:\n' +
+      '      Content-Type: "application/json"\n' +
+      '      X-Find-Token: "' + tokenSample + '"\n' +
+      '    payload: >-\n' +
+      '      {\n' +
+      '        "source": "home_assistant",\n' +
+      '        "devices": [\n' +
+      '          {\n' +
+      '            "deviceId": "tag_keitora_1",\n' +
+      '            "deviceName": "軽トラ1号タグ",\n' +
+      '            "lat": {{ state_attr("device_tracker.find_keitora_1", "latitude") }},\n' +
+      '            "lng": {{ state_attr("device_tracker.find_keitora_1", "longitude") }},\n' +
+      '            "accuracy": {{ state_attr("device_tracker.find_keitora_1", "gps_accuracy") | default(20) }},\n' +
+      '            "battery": {{ state_attr("device_tracker.find_keitora_1", "battery_level") | default(100) }}\n' +
+      '          }\n' +
+      '        ]\n' +
+      '      }';
+
+    var curlSnippet =
+      'curl -X POST "' + webhookUrl + '" \\\n' +
+      '  -H "Content-Type: application/json" \\\n' +
+      '  -H "X-Find-Token: ' + tokenSample + '" \\\n' +
+      '  -d \'{"source":"macrodroid","deviceId":"tag_1","deviceName":"軽トラ1号","lat":33.912345,"lng":134.661234,"accuracy":15,"battery":85}\'';
+
+    body.innerHTML =
+      '<div class="fh-webhook-box">' +
+        '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 Google Find Hub 自動同期について</div>' +
+        '<div style="font-size:12px; color:#475569; line-height:1.55;">' +
+          'Google Find Hub はエンドツーエンド暗号化のため公式の外部位置取得APIがありません。' +
+          'そのため、Home Assistant（Google Find My Device 連携）や Android 自動化アプリ（MacroDroid / Tasker / OwnTracks）から下記の専用 Webhook URL へ位置データを自動送信して地図へ同期します。' +
+        '</div>' +
+      '</div>' +
+      '<div class="fh-webhook-box">' +
+        '<div class="fh-field">' +
+          '<label>受信 Webhook URL</label>' +
+          '<div class="fh-code-row">' +
+            '<input id="fhWebhookUrlInput" class="fh-input" type="text" readonly value="' + escHtml_(webhookUrl) + '">' +
+            '<button type="button" class="fh-btn" id="fhCopyWebhookUrlBtn">コピー</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:8px;">' +
+          '<label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:800; cursor:pointer;">' +
+            '<input type="checkbox" id="fhWebhookEnabledChk"' + (cfg.webhookEnabled ? ' checked' : '') + (cfg.hasToken ? '' : ' disabled') + '>' +
+            ' 自動同期（Webhook受信）を有効にする' +
+          '</label>' +
+          '<button type="button" class="fh-btn fh-btn-primary" id="fhRotateTokenBtn">🔑 同期トークンを' + (cfg.hasToken ? '再発行' : '発行') + '</button>' +
+        '</div>' +
+        '<div class="fh-hint" style="margin-top:8px;">' +
+          'トークン状態: <b>' + (cfg.hasToken ? ('発行済み (' + escHtml_(cfg.tokenPrefix || 'pmfh_...') + '...)') : '未発行') + '</b>' +
+          (lastAtInfo ? (' ／ 最終受信: <b>' + escHtml_(lastAtInfo.rel + ' (' + lastAtInfo.abs + ')') + '</b> [' + escHtml_(cfg.lastWebhookSource || 'webhook') + ', ' + escHtml_(String(cfg.lastWebhookCount || 0)) + '件]') : ' ／ まだ受信履歴はありません') +
+        '</div>' +
+        (state_.revealedToken
+          ? '<div class="fh-token-reveal">' +
+              '<div style="font-size:12px; font-weight:800; margin-bottom:6px;">✅ 新しい同期トークン（この画面を閉じると再表示できません。必ずコピーしてください）</div>' +
+              '<div class="fh-code-row">' +
+                '<input id="fhRevealedTokenInput" class="fh-input" type="text" readonly value="' + escHtml_(state_.revealedToken) + '">' +
+                '<button type="button" class="fh-btn fh-btn-primary" id="fhCopyTokenBtn">トークンをコピー</button>' +
+              '</div>' +
+            '</div>'
+          : '') +
+      '</div>' +
+      '<div class="fh-webhook-box">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
+          '<b style="font-size:12px;">1. Home Assistant（Google Find My Device 連携）設定例</b>' +
+          '<button type="button" class="fh-btn" id="fhCopyHaBtn">コピー</button>' +
+        '</div>' +
+        '<pre class="fh-pre">' + escHtml_(haYaml) + '</pre>' +
+      '</div>' +
+      '<div class="fh-webhook-box">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
+          '<b style="font-size:12px;">2. MacroDroid / Tasker / OwnTracks・疎通テスト例</b>' +
+          '<button type="button" class="fh-btn" id="fhCopyCurlBtn">コピー</button>' +
+        '</div>' +
+        '<div class="fh-hint">OwnTracks 形式（<code>{"_type":"location","tid":"...","lat":...,"lon":...}</code>）の POST にも対応しています。</div>' +
+        '<pre class="fh-pre">' + escHtml_(curlSnippet) + '</pre>' +
+        '<div class="fh-hint" style="margin-top:8px;">※ 外部からの Webhook 受信には Supabase Edge Function <code>find-hub-sync</code> のデプロイ（<code>npx supabase functions deploy find-hub-sync --no-verify-jwt</code>）が必要です。</div>' +
+      '</div>';
+
+    var copyUrlBtn = document.getElementById('fhCopyWebhookUrlBtn');
+    if (copyUrlBtn) copyUrlBtn.onclick = function () { copyText_(webhookUrl, 'Webhook URL'); };
+
+    var copyTokenBtn = document.getElementById('fhCopyTokenBtn');
+    if (copyTokenBtn) copyTokenBtn.onclick = function () { copyText_(state_.revealedToken, '同期トークン'); };
+
+    var copyHaBtn = document.getElementById('fhCopyHaBtn');
+    if (copyHaBtn) copyHaBtn.onclick = function () { copyText_(haYaml, 'Home Assistant 設定例'); };
+
+    var copyCurlBtn = document.getElementById('fhCopyCurlBtn');
+    if (copyCurlBtn) copyCurlBtn.onclick = function () { copyText_(curlSnippet, 'テストコマンド'); };
+
+    var rotateBtn = document.getElementById('fhRotateTokenBtn');
+    if (rotateBtn) {
+      rotateBtn.onclick = async function () {
+        if (cfg.hasToken) {
+          var ok = true;
+          if (typeof global.customConfirm === 'function') {
+            ok = await global.customConfirm('既存の同期トークンは無効になります。新しいトークンを発行しますか？');
+          } else if (typeof global.confirm === 'function') {
+            ok = global.confirm('既存の同期トークンは無効になります。新しいトークンを発行しますか？');
+          }
+          if (!ok) return;
+        }
+        rotateBtn.disabled = true;
+        try {
+          var res = await global.callGAS('findHub_rotateWebhookToken', {});
+          if (res && res.token) state_.revealedToken = res.token;
+          state_.webhookConfig = Object.assign({}, state_.webhookConfig, {
+            hasToken: true,
+            tokenPrefix: (res && res.tokenPrefix) || state_.webhookConfig.tokenPrefix,
+            webhookEnabled: true
+          });
+          renderModalContent_();
+          showToast_('新しい同期トークンを発行しました', 'success');
+        } catch (err) {
+          showToast_((err && err.message) || 'トークンの発行に失敗しました', 'error');
+        } finally {
+          rotateBtn.disabled = false;
+        }
+      };
+    }
+
+    var enChk = document.getElementById('fhWebhookEnabledChk');
+    if (enChk) {
+      enChk.onchange = async function () {
+        enChk.disabled = true;
+        try {
+          var res = await global.callGAS('findHub_setWebhookEnabled', { enabled: !!enChk.checked });
+          state_.webhookConfig = Object.assign({}, state_.webhookConfig, res || { webhookEnabled: !!enChk.checked });
+          renderModalContent_();
+          showToast_(enChk.checked ? '自動同期 Webhook を有効にしました' : '自動同期 Webhook を停止しました', 'success');
+        } catch (err) {
+          enChk.checked = !enChk.checked;
+          showToast_((err && err.message) || '設定の更新に失敗しました', 'error');
+        } finally {
+          enChk.disabled = false;
+        }
+      };
+    }
+  }
+
+  function renderModalContent_() {
+    var modal = ensureModal_();
+    modal.querySelectorAll('[data-fh-tab]').forEach(function (tabBtn) {
+      var t = tabBtn.getAttribute('data-fh-tab');
+      tabBtn.classList.toggle('is-active', t === state_.modalTab);
+    });
+    var body = document.getElementById('fhModalBody');
+    if (!body) return;
+    if (state_.modalTab === 'webhook') {
+      renderWebhookTab_(body);
+    } else {
+      renderListTab_(body);
+    }
+  }
+
+  async function openFindHubManagerModal(initialTab, editTrackerId) {
+    var modal = ensureModal_();
+    state_.modalTab = initialTab === 'webhook' ? 'webhook' : 'list';
+    if (!state_.loadedOnce) {
+      modal.style.display = 'flex';
+      var body = document.getElementById('fhModalBody');
+      if (body) body.innerHTML = '<div class="fh-empty">読み込み中...</div>';
+      await refreshScheduleFindHub({ includeAssets: true, showToast: false });
+    }
+    if (editTrackerId) {
+      var target = state_.trackers.find(function (t) { return t.id === editTrackerId; });
+      state_.modalTab = 'list';
+      state_.formOpen = true;
+      state_.editingId = editTrackerId;
+      state_.formDraft = defaultDraft_(target);
+    }
+    modal.style.display = 'flex';
+    renderModalContent_();
+  }
+
+  function closeFindHubManagerModal() {
+    var modal = document.getElementById('findHubModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  // 初回ロード時、前回のレイヤーON状態を復元（地図準備完了を待って起動）
+  function scheduleAutoRestore_() {
+    var savedOn = false;
+    try {
+      savedOn = localStorage.getItem(STORAGE_ACTIVE_KEY) === '1';
+    } catch (e) {}
+    if (!savedOn) return;
+
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (resolveMainGoogleMap_()) {
+        clearInterval(timer);
+        if (!state_.active) toggleScheduleFindHubLayer(true);
+      } else if (tries >= 40) {
+        clearInterval(timer);
+      }
+    }, 500);
+  }
+
+  global.toggleScheduleFindHubLayer = toggleScheduleFindHubLayer;
+  global.openFindHubManagerModal = openFindHubManagerModal;
+  global.closeFindHubManagerModal = closeFindHubManagerModal;
+  global.refreshScheduleFindHub = refreshScheduleFindHub;
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', scheduleAutoRestore_);
+    } else {
+      scheduleAutoRestore_();
+    }
+  }
+})(window);
