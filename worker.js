@@ -1142,16 +1142,24 @@ window.stripInitCacheForQuota_ = (data) => {
   }
 };
 
+window.bumpWorkerPolygonsVersion_ = () => {
+  window._workerPolygonsVersion = (Number(window._workerPolygonsVersion || 0) || 0) + 1;
+  window._bulkFieldPolygonListCache = null;
+  window._bulkFieldHintMemoCache = null;
+};
+
 window.savePassionMapInitCache_ = (data) => {
   if (!window.isUsablePassionMapInitCache_(data)) return false;
   try {
     localStorage.setItem('passionMapInitData', JSON.stringify(data));
+    window.bumpWorkerPolygonsVersion_();
     return true;
   } catch (e1) {
     console.warn('passionMapInitData save failed, retrying slim', e1);
     try {
       const slim = window.stripInitCacheForQuota_(data);
       localStorage.setItem('passionMapInitData', JSON.stringify(slim));
+      window.bumpWorkerPolygonsVersion_();
       return true;
     } catch (e2) {
       console.warn('passionMapInitData save failed (quota)', e2);
@@ -1295,6 +1303,9 @@ function loadInitData(options = {}) {
       // ★爆速化の秘訣：前回とデータが全く同じなら、再描画をスキップする！
       if (newDataStr === oldDataStr) {
         console.log("変更なし：再描画をスキップしました");
+        if (data && data.mapServerTime && !window._mapDeltaServerTime) {
+          window._mapDeltaServerTime = String(data.mapServerTime);
+        }
         window._workerInitDataBgFailCount = 0;
         if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
           setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e) { } }, 140);
@@ -1439,6 +1450,7 @@ window.removeLocalMapMarkerById_ = (id) => {
     }
   } catch (e2) { }
   try { delete loadedPolygons[pid]; } catch (e3) { }
+  if (typeof window.bumpWorkerPolygonsVersion_ === 'function') window.bumpWorkerPolygonsVersion_();
   return true;
 };
 
@@ -1459,6 +1471,7 @@ window.removeLocalMapFieldById_ = (id) => {
     }
   } catch (e2) { }
   try { delete loadedPolygons[pid]; } catch (e3) { }
+  if (typeof window.bumpWorkerPolygonsVersion_ === 'function') window.bumpWorkerPolygonsVersion_();
   return true;
 };
 
@@ -1467,11 +1480,13 @@ window.computeFieldMapDeltaFp_ = (f) => {
   if (f.fp) return String(f.fp);
   let coordsKey = '';
   try { coordsKey = JSON.stringify(f.coords || []); } catch (e) { coordsKey = ''; }
+  const areaNum = (f.area != null && f.area !== '') ? Number(f.area) : 0;
+  const areaStr = String(isNaN(areaNum) ? 0 : areaNum);
   return [
     String(f.name || ''),
     String(f.location || ''),
     String(f.condition || ''),
-    String(f.area || ''),
+    areaStr,
     String(f.status || ''),
     String(f.soilType || ''),
     String(f.water_status || ''),
@@ -1647,12 +1662,16 @@ window.applyMapDeltaSigns_ = (delta) => {
         location: p.location,
         signFunction: p.signFunction,
         parentSignId: p.parentSignId || '',
+        placeKind: p.placeKind || '',
+        placeMemo: p.placeMemo || '',
         coords: coords
       });
     } catch (eFp) { }
   });
 
-  try { if (window.SignGroup) window.SignGroup.refreshMarkers(); } catch (eSg) { }
+  if (added || updated || removed) {
+    try { if (window.SignGroup) window.SignGroup.refreshMarkers(); } catch (eSg) { }
+  }
   return { added, updated, removed, changed: !!(added || updated || removed) };
 };
 
@@ -1764,6 +1783,7 @@ window.fetchAndApplyMapDelta_ = async (opts) => {
         since: window._mapDeltaServerTime || ''
       }, 1, { timeoutMs: 35000 });
       if (!delta || typeof delta !== 'object') return null;
+      window._mapDeltaLastFetchedAt = Date.now();
       if (delta.serverTime) window._mapDeltaServerTime = String(delta.serverTime);
       const signRes = window.applyMapDeltaSigns_(delta);
       const fieldRes = window.applyMapDeltaFields_(delta);
@@ -1823,15 +1843,27 @@ window.fetchAndApplyMapDelta_ = async (opts) => {
 window.startMapDeltaSync_ = (opts) => {
   opts = opts || {};
   const intervalMs = Math.max(8000, Number(opts.intervalMs) || 20000);
+  if (window._mapDeltaSyncActive
+    && window._mapDeltaSyncTimer
+    && window._mapDeltaSyncIntervalMs === intervalMs
+    && !opts.force) {
+    return;
+  }
   window.stopMapDeltaSync_();
   window._mapDeltaSyncActive = true;
+  window._mapDeltaSyncIntervalMs = intervalMs;
   const tick = () => {
     if (!window._mapDeltaSyncActive) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     window.fetchAndApplyMapDelta_({ silent: true, kinds: ['sign', 'field'] });
   };
   window._mapDeltaSyncTimer = setInterval(tick, intervalMs);
-  setTimeout(tick, 400);
+  const lastFetchedAt = Number(window._mapDeltaLastFetchedAt || 0) || 0;
+  const shouldImmediate = opts.immediate !== false
+    && (opts.immediate === true || (Date.now() - lastFetchedAt) >= Math.min(intervalMs, 20000));
+  if (shouldImmediate) {
+    setTimeout(tick, 400);
+  }
   if (!window._mapDeltaVisibilityBound_) {
     window._mapDeltaVisibilityBound_ = true;
     document.addEventListener('visibilitychange', () => {
@@ -1843,6 +1875,7 @@ window.startMapDeltaSync_ = (opts) => {
 
 window.stopMapDeltaSync_ = () => {
   window._mapDeltaSyncActive = false;
+  window._mapDeltaSyncIntervalMs = 0;
   if (window._mapDeltaSyncTimer) {
     clearInterval(window._mapDeltaSyncTimer);
     window._mapDeltaSyncTimer = null;
@@ -2082,12 +2115,38 @@ function renderInitData(data, opts) {
           loadedPolygons[f.id].parentSignId = String(f.parentSignId || '').trim();
           loadedPolygons[f.id].placeKind = f.placeKind || '';
           loadedPolygons[f.id].placeMemo = f.placeMemo || '';
+          if (typeof window.computeSignMapDeltaFp_ === 'function') {
+            loadedPolygons[f.id]._mapDeltaFp = window.computeSignMapDeltaFp_({
+              name: f.name,
+              color: f.color,
+              location: f.location,
+              signFunction: f.signFunction || '一般看板',
+              parentSignId: String(f.parentSignId || '').trim(),
+              placeKind: f.placeKind || '',
+              placeMemo: f.placeMemo || '',
+              coords: Array.isArray(f.coords) ? f.coords : []
+            });
+          }
         }
         if (loadedPolygons[f.id] && !loadedPolygons[f.id].isMarker) {
           loadedPolygons[f.id].uneSimData = f.uneSimData || '';
           loadedPolygons[f.id].water_status = f.water_status || 'stopped';
           loadedPolygons[f.id].drainage_status = f.drainage_status || '';
           loadedPolygons[f.id].soilType = f.soilType || '';
+          if (typeof window.computeFieldMapDeltaFp_ === 'function') {
+            loadedPolygons[f.id]._mapDeltaFp = window.computeFieldMapDeltaFp_({
+              name: f.name,
+              location: f.location,
+              condition: f.condition,
+              area: f.area,
+              status: f.status,
+              soilType: f.soilType,
+              water_status: f.water_status || 'stopped',
+              drainage_status: f.drainage_status || '',
+              uneSimData: f.uneSimData || '',
+              coords: Array.isArray(f.coords) ? f.coords : []
+            });
+          }
         }
       } catch (polyErr) {
         console.warn('renderInitData polygon skip', f && f.id, polyErr);
@@ -2099,6 +2158,10 @@ function renderInitData(data, opts) {
     }
   }
   if (renderGen !== _workerRenderInitGen) return;
+  if (data && (data.mapServerTime || data._mapDeltaServerTime) && (!window._mapDeltaServerTime || (opts && opts.fromNetwork))) {
+    window._mapDeltaServerTime = String(data.mapServerTime || data._mapDeltaServerTime);
+  }
+  if (typeof window.bumpWorkerPolygonsVersion_ === 'function') window.bumpWorkerPolygonsVersion_();
   window.loadedPolygons = loadedPolygons;
   if (typeof window.restoreGlobalWorkRecordsAfterInit_ === 'function') {
     window.restoreGlobalWorkRecordsAfterInit_(prevGlobalPhotos);
@@ -2380,6 +2443,7 @@ function createPolygonObject(id, name, coords, color, photos, author, loc, cond,
       parentSignId: (existing && existing.parentSignId) || '',
       coords: safeCoords, soilType: ''
     };
+    if (typeof window.bumpWorkerPolygonsVersion_ === 'function') window.bumpWorkerPolygonsVersion_();
     return;
   }
   if (safeCoords.length === 1) {
@@ -2420,6 +2484,7 @@ function createPolygonObject(id, name, coords, color, photos, author, loc, cond,
     });
     loadedPolygons[id] = { id, polygon, marker, name, location: loc, condition: cond, area, color, photos: photos || [], author, status, isMarker: false, coords: safeCoords, soilType: '' };
   }
+  if (typeof window.bumpWorkerPolygonsVersion_ === 'function') window.bumpWorkerPolygonsVersion_();
 }
 
 // ====== 天気予報関連 ======
@@ -2982,6 +3047,7 @@ function initMap() {
   }
 
   map = new google.maps.Map(document.getElementById('map'), { center: centerPos, zoom: zoomLevel, maxZoom: 45, mapTypeId: 'hybrid', gestureHandling: 'greedy', mapTypeControl: false, fullscreenControl: false, streetViewControl: true, rotateControl: false, cameraControl: true, zoomControl: false, styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }] });
+  window.map = map;
 
   if (typeof window.setupStretchedZoom === 'function') {
     window.setupStretchedZoom(map, { maxZoom: 45 });
@@ -36121,6 +36187,26 @@ window.openMachineItemEditorModal = (opts) => {
     if (document.getElementById('mie_vehicle_date')) {
       document.getElementById('mie_vehicle_date').value = new Date().toISOString().slice(0, 10);
     }
+    const presetType = String(opts.presetType || '').trim();
+    if (presetType) {
+      if (kind === 'vehicle') {
+        const vehTypeSel = document.getElementById('mie_vehicle_type');
+        if (vehTypeSel && Array.from(vehTypeSel.options).some(o => o.value === presetType)) {
+          vehTypeSel.value = presetType;
+        }
+      } else {
+        const typeSel = document.getElementById('mie_type');
+        if (typeSel && Array.from(typeSel.options).some(o => o.value === presetType)) {
+          typeSel.value = presetType;
+          if (typeof window.updateMachineItemEditorAutoNumber_ === 'function') {
+            window.updateMachineItemEditorAutoNumber_();
+          }
+          if (typeof window.syncMachineItemEditorWorkCategoryFromType_ === 'function') {
+            window.syncMachineItemEditorWorkCategoryFromType_();
+          }
+        }
+      }
+    }
   }
 
   const isAdmin = typeof window.isWorkerAdmin === 'function' ? window.isWorkerAdmin() : true;
@@ -36173,9 +36259,11 @@ window.openMachineItemEditorModal = (opts) => {
   const modal = document.getElementById('machineItemEditorModal');
   if (modal) modal.style.display = 'flex';
   setTimeout(() => {
+    const typeEl = document.getElementById('mie_type');
+    const hasPresetType = kind !== 'vehicle' && !item && String(opts.presetType || '').trim() && typeEl && typeEl.value === String(opts.presetType || '').trim();
     const focusEl = kind === 'vehicle'
       ? document.getElementById('mie_vehicle_number')
-      : document.getElementById('mie_type');
+      : (hasPresetType ? (document.getElementById('mie_model') || typeEl) : typeEl);
     if (focusEl) focusEl.focus();
   }, 50);
 };
@@ -46024,6 +46112,17 @@ window.execSaveRefuel = async (signId) => {
   document.getElementById('rightPanelContent').innerHTML = "<div style='text-align:center; padding:30px; font-weight:bold; color:#E91E63;'>保存中...</div>";
   try {
     await callGAS('saveRefuelRecord', params);
+    const rfMeter = Number(params.hourMeter);
+    if (params.machineId && String(params.hourMeter ?? '').trim() !== '' && isFinite(rfMeter)) {
+      if (!window.lastHourMeters || typeof window.lastHourMeters !== 'object') window.lastHourMeters = {};
+      const mIdKey = String(params.machineId).trim();
+      const bareKey = mIdKey.replace(/^veh:/, '');
+      window.lastHourMeters[mIdKey] = rfMeter;
+      if (bareKey && bareKey !== mIdKey) window.lastHourMeters[bareKey] = rfMeter;
+    }
+    if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+      try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+    }
     customAlert("給油記録を保存しました！");
     openRefuelUI(signId);
   } catch (e) {
@@ -47897,15 +47996,27 @@ window.collectBulkWorkMemoFieldHintTokens_ = (raw) => {
 
 window.getBulkWorkMemoFieldPolygonList_ = (opts) => {
   const includeMarkers = !!(opts && opts.includeMarkers);
-  const list = [];
+  const ver = Number(window._workerPolygonsVersion || 0) || 0;
+  const loadedCount = (typeof loadedPolygons !== 'undefined' && loadedPolygons)
+    ? Object.keys(loadedPolygons).length
+    : 0;
+  const cached = window._bulkFieldPolygonListCache;
+  if (cached && cached.ver === ver && cached.loadedCount === loadedCount) {
+    return includeMarkers ? cached.withMarkers : cached.fieldsOnly;
+  }
+  const withMarkers = [];
+  const fieldsOnly = [];
   const seen = new Set();
+  let hasMapEntry = false;
   const push = (id, name, isMarker) => {
     const polyId = String(id || '').trim();
     const polyName = String(name || '').trim();
     if (!polyId || !polyName || polyId === '__global__' || seen.has(polyId)) return;
-    if (isMarker && !includeMarkers) return;
     seen.add(polyId);
-    list.push({ polyId: polyId, polyName: polyName, isMarker: !!isMarker });
+    hasMapEntry = true;
+    const entry = { polyId: polyId, polyName: polyName, isMarker: !!isMarker };
+    withMarkers.push(entry);
+    if (!isMarker) fieldsOnly.push(entry);
   };
   if (typeof loadedPolygons !== 'undefined' && loadedPolygons) {
     Object.keys(loadedPolygons).forEach(id => {
@@ -47914,14 +48025,22 @@ window.getBulkWorkMemoFieldPolygonList_ = (opts) => {
       push(id, p.name, !!p.isMarker);
     });
   }
-  try {
-    const cache = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
-    (Array.isArray(cache.polygons) ? cache.polygons : []).forEach((p) => {
-      if (!p) return;
-      push(p.id, p.name, !!p.isMarker);
-    });
-  } catch (e) { }
-  return list;
+  if (!hasMapEntry) {
+    try {
+      const cache = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
+      (Array.isArray(cache.polygons) ? cache.polygons : []).forEach((p) => {
+        if (!p) return;
+        push(p.id, p.name, !!p.isMarker);
+      });
+    } catch (e) { }
+  }
+  window._bulkFieldPolygonListCache = {
+    ver: ver,
+    loadedCount: loadedCount,
+    fieldsOnly: fieldsOnly,
+    withMarkers: withMarkers
+  };
+  return includeMarkers ? withMarkers : fieldsOnly;
 };
 
 window.scoreBulkWorkMemoFieldNameMatch_ = (token, polyName) => {
@@ -47977,8 +48096,43 @@ window.scoreBulkWorkMemoFieldNameMatch_ = (token, polyName) => {
   return window.bulkWorkMemoFuzzyMatchScore_(tok, name);
 };
 
+window._workerSessionHintToken = window._workerSessionHintToken || Math.random().toString(36).slice(2, 8);
+
+window.getBulkWorkMemoFieldHintKey_ = (raw) => {
+  const ver = Number(window._workerPolygonsVersion || 0) || 0;
+  const loadedCount = (typeof loadedPolygons !== 'undefined' && loadedPolygons)
+    ? Object.keys(loadedPolygons).length
+    : 0;
+  return String(raw || '').trim() + '\u0001' + window._workerSessionHintToken + ':' + ver + ':' + loadedCount;
+};
+
+window.cloneBulkWorkMemoFieldSuggestion_ = (res) => {
+  const r = res || {};
+  return {
+    tokens: Array.isArray(r.tokens) ? r.tokens.slice() : [],
+    autoIds: [],
+    candidateRows: Array.isArray(r.candidateRows) ? r.candidateRows.map(x => Object.assign({}, x)) : [],
+    tokenResults: Array.isArray(r.tokenResults)
+      ? r.tokenResults.map(tr => Object.assign({}, tr, {
+        options: Array.isArray(tr && tr.options) ? tr.options.map(o => Object.assign({}, o)) : []
+      }))
+      : []
+  };
+};
+
 /** 一括入力：メモから圃場を推定（自動選択は行わず「もしかして」候補出しにとどめる） */
 window.suggestBulkWorkMemoFieldsFromMemo_ = (raw) => {
+  const ver = Number(window._workerPolygonsVersion || 0) || 0;
+  const loadedCount = (typeof loadedPolygons !== 'undefined' && loadedPolygons)
+    ? Object.keys(loadedPolygons).length
+    : 0;
+  const memoCacheKey = String(raw || '').trim() + '\u0001' + ver + ':' + loadedCount;
+  if (!(window._bulkFieldHintMemoCache instanceof Map)) {
+    window._bulkFieldHintMemoCache = new Map();
+  }
+  if (window._bulkFieldHintMemoCache.has(memoCacheKey)) {
+    return window.cloneBulkWorkMemoFieldSuggestion_(window._bulkFieldHintMemoCache.get(memoCacheKey));
+  }
   const tokens = window.collectBulkWorkMemoFieldHintTokens_(raw);
   const fields = window.getBulkWorkMemoFieldPolygonList_({ includeMarkers: true });
   const CAND_MIN = 42;
@@ -48057,7 +48211,15 @@ window.suggestBulkWorkMemoFieldsFromMemo_ = (raw) => {
     });
   }
 
-  return { tokens: tokens, autoIds: [], candidateRows: candidateRows, tokenResults: tokenResults };
+  const result = { tokens: tokens, autoIds: [], candidateRows: candidateRows, tokenResults: tokenResults };
+  if (window._bulkFieldHintMemoCache instanceof Map) {
+    if (window._bulkFieldHintMemoCache.size >= 200) {
+      const oldestKey = window._bulkFieldHintMemoCache.keys().next().value;
+      if (oldestKey !== undefined) window._bulkFieldHintMemoCache.delete(oldestKey);
+    }
+    window._bulkFieldHintMemoCache.set(memoCacheKey, result);
+  }
+  return window.cloneBulkWorkMemoFieldSuggestion_(result);
 };
 
 window.applyBulkWorkMemoFieldHints_ = (draft, opts) => {
@@ -48082,6 +48244,7 @@ window.applyBulkWorkMemoFieldHints_ = (draft, opts) => {
         draft.fieldHintTokens = [];
         draft.fieldTokenResults = [];
         draft.fieldCandidates = [];
+        draft._fieldHintMemoKey = '';
         return;
       }
     }
@@ -48094,6 +48257,9 @@ window.applyBulkWorkMemoFieldHints_ = (draft, opts) => {
   // メモからの自動選択は行わず、「もしかして」候補として提示するだけにとどめる
   const selected = new Set(window.getBulkWorkMemoPolyIds_(draft));
   draft.fieldCandidates = sug.candidateRows.filter(c => !selected.has(String(c.polyId)));
+  if (typeof window.getBulkWorkMemoFieldHintKey_ === 'function') {
+    draft._fieldHintMemoKey = window.getBulkWorkMemoFieldHintKey_(raw);
+  }
 };
 
 window.matchBulkWorkMemoCrop_ = (text) => {
@@ -49548,7 +49714,7 @@ window.openBulkWorkMemoModal_ = () => {
   window._bulkWorkMemoParsing = false;
   window._bulkWorkMemoActive = true;
   if (typeof window.startMapDeltaSync_ === 'function') {
-    window.startMapDeltaSync_({ intervalMs: 20000 });
+    window.startMapDeltaSync_({ intervalMs: 60000 });
   }
   const today = window.getBulkWorkMemoTodayYmd_();
   const keepDate = String(window._bulkWorkMemoDate || '').trim() || today;
@@ -49682,10 +49848,14 @@ window.setBulkWorkMemoModalClass_ = (mode, opts) => {
       window.syncBulkWorkMemoMapSelectOffset_();
     }
   }
-  // 一括入力表示中は看板差分同期を継続（確認画面経由でも開始）
-  if (effective === 'open' || effective === 'map-picking') {
-    if (typeof window.startMapDeltaSync_ === 'function' && !window._mapDeltaSyncActive) {
+  // 一括入力表示中は地図差分同期を継続（地図選択中のみ20秒、シート表示中は60秒）
+  if (effective === 'map-picking') {
+    if (typeof window.startMapDeltaSync_ === 'function') {
       window.startMapDeltaSync_({ intervalMs: 20000 });
+    }
+  } else if (effective === 'open') {
+    if (typeof window.startMapDeltaSync_ === 'function') {
+      window.startMapDeltaSync_({ intervalMs: 60000 });
     }
   }
 };
@@ -50281,7 +50451,7 @@ window.closeBulkWorkMemoModal_ = async (opts) => {
   window._bulkWorkMemoActive = false;
   // 一括入力終了後も低頻度同期は継続
   if (typeof window.startMapDeltaSync_ === 'function') {
-    window.startMapDeltaSync_({ intervalMs: 60000 });
+    window.startMapDeltaSync_({ intervalMs: 60000, immediate: false });
   } else if (typeof window.stopMapDeltaSync_ === 'function') {
     window.stopMapDeltaSync_();
   }
@@ -50877,7 +51047,12 @@ window.buildBulkWorkMemoFieldCandidatesHtml_ = (d, uid) => {
   }
   if (d && !d.isRest && d.recordKind !== 'rest' && String(d.rawLine || '').trim()
     && typeof window.applyBulkWorkMemoFieldHints_ === 'function') {
-    try { window.applyBulkWorkMemoFieldHints_(d, { keepSelected: true, skipWorkGate: true }); } catch (e) { }
+    const expectedKey = typeof window.getBulkWorkMemoFieldHintKey_ === 'function'
+      ? window.getBulkWorkMemoFieldHintKey_(d.rawLine)
+      : '';
+    if (!expectedKey || d._fieldHintMemoKey !== expectedKey || !Array.isArray(d.fieldTokenResults)) {
+      try { window.applyBulkWorkMemoFieldHints_(d, { keepSelected: true, skipWorkGate: true }); } catch (e) { }
+    }
   }
   const selected = new Set(window.getBulkWorkMemoPolyIds_(d));
   const tokenResults = Array.isArray(d.fieldTokenResults) ? d.fieldTokenResults : [];
@@ -51342,6 +51517,7 @@ window.removeBulkWorkMemoPoly_ = (uid, polyId) => {
   if (!row) return;
   const next = window.getBulkWorkMemoPolyIds_(row).filter(id => String(id) !== String(polyId));
   window.setBulkWorkMemoPolyIds_(row, next);
+  row._fieldHintMemoKey = '';
   window.renderBulkWorkMemoReviewModal_({ scrollUid: uid, keepScroll: true });
 };
 
@@ -52932,6 +53108,21 @@ window.suggestBulkWorkMemoMaintenanceTargets_ = (rawLine) => {
   const t = String(rawLine || '').trim();
   const empty = { primary: [], maybe: [], all: [] };
   if (!t) return empty;
+  const macLen = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines.length : 0;
+  const toolLen = (typeof pdlTools !== 'undefined' && Array.isArray(pdlTools)) ? pdlTools.length : 0;
+  const vehLen = Array.isArray(window.pdlMobileVehicles) ? window.pdlMobileVehicles.length : 0;
+  const cacheKey = t + '\u0001' + macLen + ':' + toolLen + ':' + vehLen;
+  if (!(window._bulkMaintTargetSuggestCache instanceof Map)) {
+    window._bulkMaintTargetSuggestCache = new Map();
+  }
+  if (window._bulkMaintTargetSuggestCache.has(cacheKey)) {
+    const cached = window._bulkMaintTargetSuggestCache.get(cacheKey);
+    return {
+      primary: cached.primary.slice(),
+      maybe: cached.maybe.slice(),
+      all: cached.all
+    };
+  }
   const all = window.getBulkWorkMemoMaintenanceTargets_({ rawLine: t });
   const scored = [];
   all.forEach(item => {
@@ -52949,7 +53140,13 @@ window.suggestBulkWorkMemoMaintenanceTargets_ = (rawLine) => {
     if (x.score >= 70) primary.push(x.item);
     else maybe.push(x.item);
   });
-  return { primary: primary.slice(0, 8), maybe: maybe.slice(0, 4), all: all };
+  const res = { primary: primary.slice(0, 8), maybe: maybe.slice(0, 4), all: all };
+  if (window._bulkMaintTargetSuggestCache.size >= 100) {
+    const oldestKey = window._bulkMaintTargetSuggestCache.keys().next().value;
+    if (oldestKey !== undefined) window._bulkMaintTargetSuggestCache.delete(oldestKey);
+  }
+  window._bulkMaintTargetSuggestCache.set(cacheKey, res);
+  return { primary: res.primary.slice(), maybe: res.maybe.slice(), all: res.all };
 };
 
 window.guessBulkWorkMemoMaintenanceTarget_ = (rawLine) => {
@@ -57510,7 +57707,7 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
             : null;
           const resolved = url || (src && typeof window.getMachinePhotoUrl === 'function' ? window.getMachinePhotoUrl(src) : '');
           if (resolved) {
-            return `<img src="${esc(resolved)}" alt="" style="width:40px; height:40px; object-fit:cover; border-radius:8px; border:1px solid #ffcc80; flex-shrink:0;" onerror="this.style.display='none'">`;
+            return `<img src="${esc(resolved)}" alt="" loading="lazy" decoding="async" style="width:40px; height:40px; object-fit:cover; border-radius:8px; border:1px solid #ffcc80; flex-shrink:0;" onerror="this.style.display='none'">`;
           }
           return `<div style="width:40px; height:40px; border-radius:8px; background:#FFF3E0; color:#E65100; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0; border:1px solid #FFE0B2;">🚜</div>`;
         };
@@ -57744,7 +57941,7 @@ window.ensureBulkInspectionRecordsLoaded_ = (uid) => {
   if (Array.isArray(window._bulkInspectionRecordsCache) || window._bulkInspectionRecordsLoading) return;
   if (typeof callGAS !== 'function') return;
   window._bulkInspectionRecordsLoading = true;
-  callGAS('machine_loadInspectionRecords', { limit: 200 }).then(res => {
+  callGAS('machine_loadInspectionRecords', { limit: 200, includeAllPeriodic: true }).then(res => {
     window._bulkInspectionRecordsCache = (res && Array.isArray(res.records)) ? res.records : [];
   }).catch(() => {
     window._bulkInspectionRecordsCache = [];
@@ -57752,8 +57949,20 @@ window.ensureBulkInspectionRecordsLoaded_ = (uid) => {
     window._bulkInspectionRecordsLoading = false;
     if (uid === '__record__' && typeof window.refreshFieldMachinePeriodicAlert_ === 'function') {
       try { window.refreshFieldMachinePeriodicAlert_(); } catch (e) { }
-    } else if (uid && typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
+    } else if (uid && uid !== '__modal__' && uid !== '__badge__' && typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
       try { window.rerenderBulkWorkMemoCardUi_(uid); } catch (e) { }
+    }
+    if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+      try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+    }
+    const modal = document.getElementById('inspectionRecordModal');
+    if (modal && modal.style.display !== 'none') {
+      const macEl = document.getElementById('insp_machine');
+      if (macEl && macEl.value && typeof window.onInspectionMachineChange === 'function') {
+        try { window.onInspectionMachineChange(macEl.value); } catch (e) { }
+      } else if (typeof window.updateInspectionPeriodicAlertBanner_ === 'function') {
+        try { window.updateInspectionPeriodicAlertBanner_(macEl ? macEl.value : ''); } catch (e) { }
+      }
     }
   });
 };
@@ -57837,6 +58046,73 @@ window.onBulkInspMachineChange_ = (uid, inspType, machineId) => {
   if (typeof window.rerenderBulkWorkMemoCardUi_ === 'function') window.rerenderBulkWorkMemoCardUi_(uid);
 };
 
+window.addBulkInspMachine_ = (uid, inspType) => {
+  const targetUid = String(uid || '').trim();
+  const rawType = String(inspType || '').trim();
+  const normType = (rawType === '定期点検' || rawType === '給油時点検') ? rawType : '始動前点検';
+  const inspKey = normType === '定期点検' ? 'per' : (normType === '給油時点検' ? 'fuel' : 'pre');
+  if (typeof window.openMachineItemEditorModal !== 'function') {
+    if (typeof customAlert === 'function') customAlert('登録画面を開けませんでした。');
+    return;
+  }
+  const d = window.findBulkWorkMemoDraftForInsp_(targetUid);
+  if (!d) return;
+  const anchorDomId = `bulk_insp_${inspKey}_${targetUid}`;
+  const scrollCtx = (typeof window.captureBulkWorkMemoScrollAnchor_ === 'function')
+    ? window.captureBulkWorkMemoScrollAnchor_(anchorDomId)
+    : { anchorId: anchorDomId, anchorOffset: null };
+  const st = window.getBulkInspectionDraftState_(d, normType);
+  const selectedCat = String(st.category || '').trim();
+  const macs = typeof window.listInspectionEquipment_ === 'function' ? window.listInspectionEquipment_() : [];
+  const catMacs = selectedCat
+    ? macs.filter(m => m && window.getBulkInspMachineCategory_(m) === selectedCat)
+    : [];
+  const initKind = (selectedCat === '車両' || (catMacs.length > 0 && catMacs.every(m => !!m.isVehicle)))
+    ? 'vehicle'
+    : 'machine';
+  const presetType = (selectedCat && selectedCat !== 'その他' && selectedCat !== '車両') ? selectedCat : '';
+  window.openMachineItemEditorModal({
+    mode: 'add',
+    kind: initKind,
+    presetType: presetType,
+    workCategory: String(d.workName || '').trim(),
+    afterSave: (rec, optionId) => {
+      const curDraft = window.findBulkWorkMemoDraftForInsp_(targetUid);
+      if (curDraft) {
+        const curSt = window.getBulkInspectionDraftState_(curDraft, normType);
+        const rawOptId = String(optionId || (rec && rec.id) || '').trim();
+        const bareOptId = rawOptId.replace(/^veh:/, '');
+        const latestMacs = typeof window.listInspectionEquipment_ === 'function' ? window.listInspectionEquipment_() : [];
+        const matched = latestMacs.find(m => m && (
+          (rawOptId && String(m.id || '') === rawOptId)
+          || (bareOptId && String(m.id || '').replace(/^veh:/, '') === bareOptId)
+        ));
+        if (matched) {
+          curSt.category = window.getBulkInspMachineCategory_(matched);
+          curSt.machineId = String(matched.id || '').trim();
+          curSt.items = {};
+        } else if (rawOptId) {
+          curSt.category = window.getBulkInspMachineCategory_(rec || {});
+          curSt.machineId = rawOptId;
+          curSt.items = {};
+        }
+      }
+      if (window._bulkWorkMemoManualAddUid && typeof window.renderBulkWorkMemoManualAddModal_ === 'function') {
+        window.renderBulkWorkMemoManualAddModal_();
+      } else if (typeof window.renderBulkWorkMemoReviewModal_ === 'function' && document.getElementById('bulk_work_memo_review_scroll')) {
+        window.renderBulkWorkMemoReviewModal_({
+          keepScroll: true,
+          scrollUid: targetUid,
+          anchorId: scrollCtx.anchorId || anchorDomId,
+          anchorOffset: scrollCtx.anchorOffset
+        });
+      } else if (typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
+        window.rerenderBulkWorkMemoCardUi_(targetUid);
+      }
+    }
+  });
+};
+
 window.getBulkInspItemsForMachine_ = (mac, inspType) => {
   if (!mac) return [];
   const rawType = String(inspType || '').trim();
@@ -57895,29 +58171,23 @@ window.getMachinePeriodicDueItemsForWork_ = (macOrId, targetDateYmd) => {
   const ymd = /^\d{4}-\d{2}-\d{2}$/.test(ymdRaw)
     ? ymdRaw
     : `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
+  if (!Array.isArray(window._bulkInspectionRecordsCache)) return [];
   const macId = String(mac.id || '').trim();
-  const macIdBare = macId.replace(/^veh:/, '');
-  if (Array.isArray(window._bulkInspectionRecordsCache) && macId) {
-    const alreadyDone = window._bulkInspectionRecordsCache.some(r => {
-      if (!r) return false;
-      const rType = String(r.inspectionType || '').trim();
-      if (rType !== '定期点検') return false;
-      if (String(r.date || '').slice(0, 10) !== ymd) return false;
-      const rMacId = String(r.machineId || '').trim();
-      return rMacId === macId || rMacId.replace(/^veh:/, '') === macIdBare;
-    });
-    if (alreadyDone) return [];
-  }
   const items = window.getBulkInspItemsForMachine_(mac, '定期点検');
   if (!items.length) return [];
-  const mMatch = ymd.match(/^\d{4}-(\d{2})/);
-  const refMonth = mMatch ? Number(mMatch[1]) : (todayNow.getMonth() + 1);
   const curMeter = (typeof window.getWorkerInspectionCurrentMeter_ === 'function')
-    ? window.getWorkerInspectionCurrentMeter_(macId || macIdBare, mac)
+    ? window.getWorkerInspectionCurrentMeter_(macId, mac)
     : null;
   if (typeof window.getWorkerPeriodicAlertReasons_ !== 'function') return [];
   return items
-    .map(item => ({ item: item, reasons: window.getWorkerPeriodicAlertReasons_(item, refMonth, curMeter) }))
+    .map(item => ({
+      item: item,
+      reasons: window.getWorkerPeriodicAlertReasons_(item, ymd, curMeter, {
+        targetDate: ymd,
+        machineId: macId,
+        mac: mac
+      })
+    }))
     .filter(x => x.reasons && x.reasons.length > 0);
 };
 
@@ -58104,6 +58374,15 @@ window.saveBulkWorkMemoInspection_ = async (uid, inspType) => {
 
   const rawType = String(inspType || '').trim();
   const normType = (rawType === '定期点検' || rawType === '給油時点検') ? rawType : '始動前点検';
+  let bulkMeterVal = (st.hourMeter !== '' && st.hourMeter != null && String(st.hourMeter).trim() !== '' && isFinite(Number(st.hourMeter)))
+    ? Number(st.hourMeter)
+    : '';
+  if (bulkMeterVal === '' && normType === '定期点検' && typeof window.getWorkerInspectionCurrentMeter_ === 'function') {
+    const autoMeter = window.getWorkerInspectionCurrentMeter_(st.machineId, mac);
+    if (autoMeter !== null && isFinite(autoMeter)) bulkMeterVal = autoMeter;
+  } else if (bulkMeterVal === '' && st.hourMeter !== '' && st.hourMeter != null) {
+    bulkMeterVal = st.hourMeter;
+  }
   const payload = {
     date: targetDate,
     inspector: workerVal,
@@ -58111,7 +58390,7 @@ window.saveBulkWorkMemoInspection_ = async (uid, inspType) => {
     machineName: macName,
     machineType: macType,
     inspectionType: normType,
-    hourMeter: (st.hourMeter !== '' && st.hourMeter != null) ? (Number(st.hourMeter) || st.hourMeter) : '',
+    hourMeter: bulkMeterVal,
     summary: summary,
     abnormalCount: abnormalCount,
     maintCount: maintCount,
@@ -58133,6 +58412,17 @@ window.saveBulkWorkMemoInspection_ = async (uid, inspType) => {
       id: (res && res.id) || ('local_' + Date.now()),
       createdAt: 'たった今'
     }));
+    if (payload.hourMeter !== '' && payload.hourMeter != null && isFinite(Number(payload.hourMeter))) {
+      if (!window.lastHourMeters || typeof window.lastHourMeters !== 'object') window.lastHourMeters = {};
+      const midStr = String(st.machineId || '').trim();
+      const bareMid = midStr.replace(/^veh:/, '');
+      const numMeter = Number(payload.hourMeter);
+      if (midStr) window.lastHourMeters[midStr] = numMeter;
+      if (bareMid && bareMid !== midStr) window.lastHourMeters[bareMid] = numMeter;
+    }
+    if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+      try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+    }
     if (typeof window.showRecordSyncToast === 'function') {
       window.showRecordSyncToast(`✅ ${macName} の${normType}を登録しました`, 'ok');
     } else if (typeof showToast === 'function') {
@@ -58304,9 +58594,45 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
             ['L給油(水)', 'L 給油（水）'],
             ['△修理', '△ 修理']
           ].map(([v, l]) => `<option value="${esc(v)}" ${entry.maintAction === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+          const isVeh = typeof window.isWorkerVehicleEquipment_ === 'function'
+            ? window.isWorkerVehicleEquipment_(selectedMac, st.machineId)
+            : false;
+          const lastInsp = (isPeriodic && typeof window.getWorkerLastPeriodicItemInspection_ === 'function')
+            ? window.getWorkerLastPeriodicItemInspection_(st.machineId, item)
+            : null;
+          const dueReasons = (isPeriodic && typeof window.getWorkerPeriodicAlertReasons_ === 'function')
+            ? window.getWorkerPeriodicAlertReasons_(item, targetDate, refMeter, {
+              targetDate: targetDate,
+              machineId: st.machineId,
+              mac: selectedMac,
+              lastInsp: lastInsp
+            })
+            : [];
+          const condSummary = (isPeriodic && typeof window.formatWorkerPeriodicAlertSummary_ === 'function')
+            ? window.formatWorkerPeriodicAlertSummary_(item)
+            : '';
+          const alertTag = dueReasons.length
+            ? `<span style="background:#ffebee; color:#c62828; border:1px solid #ffcdd2; font-size:10px; font-weight:bold; padding:1px 6px; border-radius:10px; margin-left:6px;">🔔 ${esc(dueReasons.join(' / '))}</span>`
+            : (condSummary ? `<span style="background:#fff3e0; color:#e65100; font-size:10px; padding:1px 6px; border-radius:10px; margin-left:6px;">🗓️ ${esc(condSummary)}</span>` : '');
+          let lastInspHtml = '';
+          if (lastInsp) {
+            const aH = Number(item.alertHourMeter);
+            const aD = Number(item.alertDistance);
+            let unit = isVeh ? 'km' : 'h';
+            let intervalVal = 0;
+            if (isVeh && aD > 0) { unit = 'km'; intervalVal = aD; }
+            else if (!isVeh && aH > 0) { unit = 'h'; intervalVal = aH; }
+            else if (aD > 0) { unit = 'km'; intervalVal = aD; }
+            else if (aH > 0) { unit = 'h'; intervalVal = aH; }
+            const meterPart = lastInsp.latestWithMeter !== null
+              ? ` (${lastInsp.latestWithMeter}${unit})${intervalVal > 0 ? ` → 次回目安: ${Math.round((lastInsp.latestWithMeter + intervalVal) * 10) / 10}${unit}` : ''}`
+              : '';
+            lastInspHtml = `<div style="font-size:10px; color:#666; margin-bottom:4px;">前回点検: ${esc(lastInsp.date || '—')}${esc(meterPart)}</div>`;
+          }
           return `<div style="background:#fff; border:1px solid #e0e0e0; border-radius:8px; padding:8px 10px; margin-bottom:6px;">
-            <div style="font-weight:bold; font-size:12px; color:#333; margin-bottom:4px;">${esc(item.item || '')}</div>
+            <div style="font-weight:bold; font-size:12px; color:#333; margin-bottom:4px;">${esc(item.item || '')}${alertTag}</div>
             ${item.note ? `<div style="font-size:10px; color:#777; margin-bottom:4px;">基準: ${esc(item.note)}</div>` : ''}
+            ${lastInspHtml}
             <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
               <div style="display:inline-flex; border-radius:6px; overflow:hidden; border:1px solid #ccc;">
                 <button type="button" onclick="setBulkInspItemResult_('${safeUid}', '${typeArg}', '${safeIk}', '/')" style="border:none; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer; ${btnStyle(curRes === '/', '#757575')}">／</button>
@@ -58334,14 +58660,18 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
     }
   }
 
-  return `<div style="margin:10px 0 8px; padding:10px 12px; background:${themeBg}; border:1px solid ${themeBorder}; border-radius:10px;">
+  const inspDomId = `bulk_insp_${isPeriodic ? 'per' : (isFuelInsp ? 'fuel' : 'pre')}_${uid}`;
+  return `<div id="${esc(inspDomId)}" style="margin:10px 0 8px; padding:10px 12px; background:${themeBg}; border:1px solid ${themeBorder}; border-radius:10px;">
     <div style="font-size:12px; font-weight:bold; color:${themeText}; margin-bottom:8px;">${icon} ${esc(normType)}（対象日: ${esc(targetDate || '本日')}）</div>
     <div style="margin-bottom:8px;">
       <div style="font-size:10px; font-weight:bold; color:#555; margin-bottom:3px;">1. 機械カテゴリ</div>
       <select onchange="onBulkInspCategoryChange_('${safeUid}', '${typeArg}', this.value)" style="width:100%; padding:7px 8px; border:1px solid ${themeBorder}; border-radius:6px; font-size:12px; background:#fff; box-sizing:border-box;">${catOpts}</select>
     </div>
     <div style="margin-bottom:8px;">
-      <div style="font-size:10px; font-weight:bold; color:#555; margin-bottom:4px;">2. 機械・車両（${filteredMacs.length}台）</div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+        <div style="font-size:10px; font-weight:bold; color:#555;">2. 機械・車両（${filteredMacs.length}台）</div>
+        <button type="button" onclick="addBulkInspMachine_('${safeUid}', '${typeArg}')" style="background:#2196F3; color:#fff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:bold; cursor:pointer; box-shadow:0 1px 2px rgba(33,150,243,0.28);">＋ 機械を追加</button>
+      </div>
       ${macCardsHtml}
     </div>
     ${statusAndFormHtml}
@@ -58563,14 +58893,19 @@ window.renderWorkerInspectionItemSetup_ = (opts) => {
   const datalist = suggestions.map(c => `<option value="${esc(c)}"></option>`).join('');
   const items = window.workerInspSetupItems_();
   const formatAlert = (item) => {
+    if (typeof window.formatWorkerPeriodicAlertSummary_ === 'function') {
+      return window.formatWorkerPeriodicAlertSummary_(item);
+    }
     if (!item || window.workerInspSetupNormalizeType_(item.inspectionType) !== '定期点検') return '';
     const parts = [];
     const months = String(item.alertMonths || '').split(/[,、\s]+/).map(s => Number(s)).filter(n => n >= 1 && n <= 12);
-    if (months.length) parts.push(months.map(m => m + '月').join('・'));
+    if (months.length === 12) parts.push('毎月1日');
+    else if (months.length === 1) parts.push(months[0] + '月1日');
+    else if (months.length > 1) parts.push(months.map(m => m + '月').join('・') + 'の1日');
     const h = Number(item.alertHourMeter);
-    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push('⏱️ ' + h + 'h');
+    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push('⏱️ ' + h + 'hごと');
     const d = Number(item.alertDistance);
-    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push('🚗 ' + d + 'km');
+    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push('🚗 ' + d + 'kmごと');
     return parts.join(' / ');
   };
   const listHtml = items.length
@@ -58605,22 +58940,31 @@ window.renderWorkerInspectionItemSetup_ = (opts) => {
     }).join('')
     : '';
   const alertBox = isPeriodic
-    ? `<div style="border:1px solid #FFE0B2; background:#FFF8E1; border-radius:8px; padding:8px;">
-        <div style="font-size:11px; font-weight:bold; color:#E65100; margin-bottom:6px;">🔔 アラート（任意・複数可）</div>
-        <div style="display:flex; flex-wrap:wrap; gap:4px;">${monthChips}</div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
-          <label style="font-size:11px; color:#E65100; font-weight:bold;">⏱️ アワーメーター
-            <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
-              <input id="wis_hour" type="number" min="0" step="any" value="${esc(draft.hour || '')}" placeholder="例: 100" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
-              <span>h</span>
-            </span>
-          </label>
-          <label style="font-size:11px; color:#E65100; font-weight:bold;">🚗 走行距離
-            <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
-              <input id="wis_dist" type="number" min="0" step="any" value="${esc(draft.dist || '')}" placeholder="例: 5000" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
-              <span>km</span>
-            </span>
-          </label>
+    ? `<div style="border:1px solid #FFE0B2; background:#FFF8E1; border-radius:8px; padding:10px;">
+        <div style="font-size:11px; font-weight:bold; color:#E65100; margin-bottom:8px;">🔔 アラート設定（任意・複数可）</div>
+        <div style="background:#fff; border:1px solid #FFE0B2; border-radius:6px; padding:8px;">
+          <div style="font-size:11px; font-weight:bold; color:#E65100; margin-bottom:6px;">🔁 メーターが増えるごとに通知</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <label style="font-size:11px; color:#E65100; font-weight:bold;">⏱️ アワーメーター
+              <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
+                <input id="wis_hour" type="number" min="0" step="any" value="${esc(draft.hour || '')}" placeholder="例: 100" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                <span style="white-space:nowrap; font-size:11px;">h ごと</span>
+              </span>
+              <span style="display:block; font-size:10px; font-weight:normal; color:#8d6e63; margin-top:2px;">100なら100h増えるごと</span>
+            </label>
+            <label style="font-size:11px; color:#E65100; font-weight:bold;">🚗 走行距離
+              <span style="display:flex; align-items:center; gap:4px; margin-top:3px;">
+                <input id="wis_dist" type="number" min="0" step="any" value="${esc(draft.dist || '')}" placeholder="例: 5000" style="width:100%; padding:6px 8px; border:1px solid #FFCC80; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                <span style="white-space:nowrap; font-size:11px;">km ごと</span>
+              </span>
+              <span style="display:block; font-size:10px; font-weight:normal; color:#8d6e63; margin-top:2px;">5000なら5000km増えるごと</span>
+            </label>
+          </div>
+        </div>
+        <div style="background:#fff; border:1px solid #FFE0B2; border-radius:6px; padding:8px; margin-top:8px;">
+          <div style="font-size:11px; font-weight:bold; color:#E65100; margin-bottom:6px;">📅 指定月の1日に通知（追加条件）</div>
+          <div style="display:flex; flex-wrap:wrap; gap:4px;">${monthChips}</div>
+          <div style="font-size:10px; color:#8d6e63; margin-top:5px; line-height:1.4;">設定すると、メーターに加えて選んだ月の1日にもアラートが出ます（点検完了まで継続）</div>
         </div>
       </div>`
     : '';
@@ -59232,6 +59576,7 @@ window.restoreBulkWorkMemoTemp_ = () => {
   if (typeof window.applyBulkWorkMemoFieldHints_ === 'function') {
     window._bulkWorkMemoDrafts.forEach((d) => {
       if (!d || d.isRest || d.recordKind === 'rest') return;
+      d._fieldHintMemoKey = '';
       try { window.applyBulkWorkMemoFieldHints_(d, { keepSelected: true }); } catch (e) { }
     });
   }
@@ -65349,11 +65694,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 window.openRadarModal = function (lat, lng) {
+  if (typeof window.openAppRainRadarModal === 'function') {
+    window.openAppRainRadarModal(lat, lng);
+    return;
+  }
   const url = `https://weather.yahoo.co.jp/weather/zoomradar/?lat=${lat}&lon=${lng}&z=11`;
   window.open(url, `_blank`);
 };
 
 window.closeRadarModal = function () {
+  if (typeof window.closeAppRainRadarModal === 'function') {
+    window.closeAppRainRadarModal();
+    return;
+  }
   const modal = document.getElementById(`radarModal`);
   if (modal) modal.style.display = `none`;
 };
@@ -66203,18 +66556,21 @@ window.buildWorkRecordPolygonSources_ = function () {
       if (loadedPolygons[pid]) sources.set(String(pid), loadedPolygons[pid]);
     });
   }
-  try {
-    const raw = localStorage.getItem('passionMapInitData');
-    if (raw) {
-      const cache = JSON.parse(raw);
-      if (cache && Array.isArray(cache.polygons)) {
-        cache.polygons.forEach(p => {
-          if (!p || !p.id || sources.has(String(p.id))) return;
-          sources.set(String(p.id), p);
-        });
+  const hasLoadedInit = sources.size > 0 && typeof _workerRenderInitGen !== 'undefined' && _workerRenderInitGen > 0;
+  if (!hasLoadedInit) {
+    try {
+      const raw = localStorage.getItem('passionMapInitData');
+      if (raw) {
+        const cache = JSON.parse(raw);
+        if (cache && Array.isArray(cache.polygons)) {
+          cache.polygons.forEach(p => {
+            if (!p || !p.id || sources.has(String(p.id))) return;
+            sources.set(String(p.id), p);
+          });
+        }
       }
-    }
-  } catch (e) { }
+    } catch (e) { }
+  }
   return sources;
 };
 
@@ -71954,55 +72310,304 @@ window.deleteQualification = async function (userName, index) {
     return Array.from(new Set(arr.map(x => Number(String(x || '').trim())).filter(n => n >= 1 && n <= 12))).sort((a, b) => a - b);
   };
 
-  window.getWorkerInspectionCurrentMeter_ = function (machineId, mac) {
-    const hourEl = document.getElementById('insp_hour_meter');
-    const rawIn = hourEl ? String(hourEl.value || '').trim() : '';
-    if (rawIn !== '' && isFinite(Number(rawIn))) return Number(rawIn);
-    if (machineId && window.lastHourMeters && window.lastHourMeters[machineId] != null && window.lastHourMeters[machineId] !== '') {
-      const mVal = Number(window.lastHourMeters[machineId]);
-      if (isFinite(mVal)) return mVal;
+  window.formatWorkerPeriodicAlertSummary_ = function (item) {
+    if (!item || window.normalizeWorkerInspectionType_(item.inspectionType) !== '定期点検') return '';
+    const parts = [];
+    const months = window.parseWorkerInspectionAlertMonths_(item.alertMonths);
+    if (months.length === 12) {
+      parts.push('毎月1日');
+    } else if (months.length === 1) {
+      parts.push(`${months[0]}月1日`);
+    } else if (months.length > 1) {
+      parts.push(`${months.map(m => m + '月').join('・')}の1日`);
     }
-    if (mac && mac.mileage != null && mac.mileage !== '' && isFinite(Number(mac.mileage))) {
-      return Number(mac.mileage);
-    }
-    return null;
+    const h = Number(item.alertHourMeter);
+    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push(`⏱️ ${h}hごと`);
+    const d = Number(item.alertDistance);
+    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push(`🚗 ${d}kmごと`);
+    return parts.join(' / ');
   };
 
-  window.getWorkerPeriodicAlertReasons_ = function (item, nowMonth, curMeter) {
+  window.isWorkerVehicleEquipment_ = function (mac, machineId) {
+    const rawId = String(machineId || (mac && mac.id) || '').trim();
+    if (rawId.indexOf('veh:') === 0) return true;
+    return !!(mac && (mac.isVehicle === true || mac.mainCategory === '自動車' || mac.group === '自動車'));
+  };
+
+  window.getWorkerInspectionCurrentMeter_ = function (machineId, mac) {
+    const rawId = String(machineId || (mac && mac.id) || '').trim();
+    const bareId = rawId.replace(/^veh:/, '');
+    const modal = document.getElementById('inspectionRecordModal');
+    const macEl = document.getElementById('insp_machine');
+    const hourEl = document.getElementById('insp_hour_meter');
+    if (modal && modal.style.display !== 'none' && macEl && hourEl) {
+      const selId = String(macEl.value || '').trim();
+      const selBare = selId.replace(/^veh:/, '');
+      if (rawId && (selId === rawId || (bareId && selBare === bareId))) {
+        const rawIn = String(hourEl.value || '').trim();
+        if (rawIn !== '' && isFinite(Number(rawIn))) return Number(rawIn);
+      }
+    }
+    const candidates = [];
+    const pushNum = (v) => {
+      if (v === '' || v == null) return;
+      const n = Number(v);
+      if (isFinite(n) && n >= 0) candidates.push(n);
+    };
+    if (window.lastHourMeters && typeof window.lastHourMeters === 'object') {
+      if (rawId) pushNum(window.lastHourMeters[rawId]);
+      if (bareId && bareId !== rawId) pushNum(window.lastHourMeters[bareId]);
+      if (bareId) pushNum(window.lastHourMeters['veh:' + bareId]);
+    }
+    const recs = Array.isArray(window._bulkInspectionRecordsCache)
+      ? window._bulkInspectionRecordsCache
+      : (Array.isArray(window._workerMachineInspectionRecords) ? window._workerMachineInspectionRecords : []);
+    if (rawId && recs.length) {
+      let bestRec = null;
+      recs.forEach(r => {
+        if (!r) return;
+        const rMid = String(r.machineId || '').trim();
+        if (!rMid || (rMid !== rawId && (!bareId || rMid.replace(/^veh:/, '') !== bareId))) return;
+        if (r.hourMeter === '' || r.hourMeter == null || !isFinite(Number(r.hourMeter))) return;
+        if (!bestRec) {
+          bestRec = r;
+          return;
+        }
+        const da = String(r.date || '').replace(/\//g, '-').slice(0, 10);
+        const db = String(bestRec.date || '').replace(/\//g, '-').slice(0, 10);
+        const ca = r.createdAt === 'たった今' ? '9999-12-31T23:59:59' : String(r.createdAt || '');
+        const cb = bestRec.createdAt === 'たった今' ? '9999-12-31T23:59:59' : String(bestRec.createdAt || '');
+        if (da > db || (da === db && ca > cb)) {
+          bestRec = r;
+        }
+      });
+      if (bestRec) pushNum(bestRec.hourMeter);
+    }
+    if (window.isWorkerVehicleEquipment_(mac, rawId) && mac && mac.mileage !== '' && mac.mileage != null) {
+      pushNum(mac.mileage);
+    }
+    if (!candidates.length) return null;
+    return Math.max.apply(null, candidates);
+  };
+
+  window.getWorkerLastPeriodicItemInspection_ = function (machineId, item) {
+    const rawId = String(machineId || '').trim();
+    const bareId = rawId.replace(/^veh:/, '');
+    if (!rawId || !item) return null;
+    const itemId = String(item.id || '').trim();
+    const itemName = String(item.item || '').trim();
+    const recs = Array.isArray(window._bulkInspectionRecordsCache)
+      ? window._bulkInspectionRecordsCache
+      : (Array.isArray(window._workerMachineInspectionRecords) ? window._workerMachineInspectionRecords : []);
+    if (!recs.length) return null;
+
+    const matched = [];
+    recs.forEach(r => {
+      if (!r || window.normalizeWorkerInspectionType_(r.inspectionType) !== '定期点検') return;
+      const rMid = String(r.machineId || '').trim();
+      if (!rMid || (rMid !== rawId && (!bareId || rMid.replace(/^veh:/, '') !== bareId))) return;
+      let details = r.details;
+      if (typeof details === 'string') {
+        try { details = JSON.parse(details); } catch (e) { details = []; }
+      }
+      if (!Array.isArray(details) || !details.length) return;
+      const hit = details.some(d => {
+        if (!d) return false;
+        const dId = String(d.id || '').trim();
+        const dName = String(d.item || d.itemName || '').trim();
+        const nameMatch = (itemId && dId === itemId) || (itemName && dName === itemName);
+        if (!nameMatch) return false;
+        const res = String(d.result || '').trim();
+        const maint = String(d.maintAction || '').trim();
+        return res === '☑' || res === '×' || !!maint;
+      });
+      if (hit) matched.push(r);
+    });
+    if (!matched.length) return null;
+
+    matched.sort((a, b) => {
+      const da = String(a.date || '').replace(/\//g, '-').slice(0, 10);
+      const db = String(b.date || '').replace(/\//g, '-').slice(0, 10);
+      if (da !== db) return db.localeCompare(da);
+      const ca = a.createdAt === 'たった今' ? '9999-12-31T23:59:59' : String(a.createdAt || '');
+      const cb = b.createdAt === 'たった今' ? '9999-12-31T23:59:59' : String(b.createdAt || '');
+      return cb.localeCompare(ca);
+    });
+
+    const latest = matched[0];
+    const latestDate = String(latest.date || '').replace(/\//g, '-').slice(0, 10);
+    const latestMeterOrNull = (latest.hourMeter !== '' && latest.hourMeter != null && isFinite(Number(latest.hourMeter)))
+      ? Number(latest.hourMeter)
+      : null;
+    let latestWithMeter = null;
+    let latestWithMeterDate = '';
+    for (let i = 0; i < matched.length; i++) {
+      const rm = matched[i].hourMeter;
+      if (rm !== '' && rm != null && isFinite(Number(rm))) {
+        latestWithMeter = Number(rm);
+        latestWithMeterDate = String(matched[i].date || '').replace(/\//g, '-').slice(0, 10);
+        break;
+      }
+    }
+    return {
+      date: latestDate,
+      hourMeter: latestMeterOrNull,
+      latestWithMeter: latestWithMeter,
+      latestWithMeterDate: latestWithMeterDate,
+      record: latest
+    };
+  };
+
+  window.getWorkerPeriodicAlertReasons_ = function (item, nowMonthOrDate, curMeter, opts) {
     if (!item || window.normalizeWorkerInspectionType_(item.inspectionType) !== '定期点検') return [];
+    opts = opts || {};
+    const todayNow = new Date();
+    const todayYmd = `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
+    const optDate = String(opts.targetDate || '').trim().slice(0, 10);
+    const argStr = (typeof nowMonthOrDate === 'string') ? nowMonthOrDate.trim().slice(0, 10) : '';
+    const targetYmd = /^\d{4}-\d{2}-\d{2}$/.test(optDate)
+      ? optDate
+      : (/^\d{4}-\d{2}-\d{2}$/.test(argStr) ? argStr : todayYmd);
+    let refYear = Number(targetYmd.slice(0, 4));
+    let refMonth = Number(targetYmd.slice(5, 7));
+    if (typeof nowMonthOrDate === 'number' && nowMonthOrDate >= 1 && nowMonthOrDate <= 12 && !/^\d{4}-\d{2}-\d{2}$/.test(optDate)) {
+      refMonth = nowMonthOrDate;
+    }
+    const monthStartYmd = `${refYear}-${String(refMonth).padStart(2, '0')}-01`;
+    const lastInsp = opts.lastInsp !== undefined
+      ? opts.lastInsp
+      : (opts.machineId ? window.getWorkerLastPeriodicItemInspection_(opts.machineId, item) : null);
+    const isVehicle = opts.isVehicle != null
+      ? !!opts.isVehicle
+      : window.isWorkerVehicleEquipment_(opts.mac, opts.machineId);
+
     const reasons = [];
     const aMonths = window.parseWorkerInspectionAlertMonths_(item.alertMonths);
-    if (aMonths.includes(nowMonth)) reasons.push(`今月(${nowMonth}月)予定`);
-    const aHour = Number(item.alertHourMeter);
-    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(aHour) && aHour > 0) {
-      if (curMeter !== null && curMeter >= aHour) {
-        reasons.push(`⏱️ ${aHour}h到達(現在${curMeter}h)`);
+    if (aMonths.includes(refMonth)) {
+      const doneThisMonth = !!(lastInsp && lastInsp.date && lastInsp.date >= monthStartYmd);
+      if (!doneThisMonth) {
+        reasons.push(`📅 ${refMonth}月1日定期`);
       }
     }
-    const aDist = Number(item.alertDistance);
-    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(aDist) && aDist > 0) {
-      if (curMeter !== null && curMeter >= aDist) {
-        reasons.push(`🚗 ${aDist}km到達(現在${curMeter}km)`);
+
+    const aHour = (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(Number(item.alertHourMeter)) && Number(item.alertHourMeter) > 0)
+      ? Number(item.alertHourMeter)
+      : 0;
+    const aDist = (item.alertDistance !== '' && item.alertDistance != null && isFinite(Number(item.alertDistance)) && Number(item.alertDistance) > 0)
+      ? Number(item.alertDistance)
+      : 0;
+
+    const checkInterval = (interval, unit, icon) => {
+      if (!(interval > 0) || curMeter === null || !isFinite(Number(curMeter))) return;
+      const curVal = Number(curMeter);
+      if (lastInsp && lastInsp.latestWithMeter !== null) {
+        const diff = Math.round((curVal - lastInsp.latestWithMeter) * 10) / 10;
+        if (diff >= interval) {
+          reasons.push(`${icon} ${interval}${unit}ごと(+${diff}${unit} / 前回${lastInsp.latestWithMeter}${unit}→現在${curVal}${unit})`);
+        }
+      } else if (lastInsp && lastInsp.latestWithMeter === null) {
+        if (lastInsp.date !== targetYmd && curVal >= interval) {
+          reasons.push(`${icon} ${interval}${unit}ごと(現在${curVal}${unit})`);
+        }
+      } else {
+        if (curVal >= interval) {
+          reasons.push(`${icon} ${interval}${unit}ごと(現在${curVal}${unit})`);
+        }
       }
+    };
+
+    if (aHour > 0 && aDist > 0) {
+      if (isVehicle) checkInterval(aDist, 'km', '🚗');
+      else checkInterval(aHour, 'h', '⏱️');
+    } else {
+      if (aHour > 0) checkInterval(aHour, 'h', '⏱️');
+      if (aDist > 0) checkInterval(aDist, 'km', '🚗');
     }
     return reasons;
+  };
+
+  window.getWorkerAllDuePeriodicAlerts_ = function (targetDateYmd) {
+    const todayNow = new Date();
+    const ymdRaw = String(targetDateYmd || '').trim().slice(0, 10);
+    const targetYmd = /^\d{4}-\d{2}-\d{2}$/.test(ymdRaw)
+      ? ymdRaw
+      : `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
+    const macs = (typeof window.listInspectionEquipment_ === 'function')
+      ? window.listInspectionEquipment_()
+      : ((typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines.filter(m => m && !m.isTool) : []);
+    const allInsps = (typeof pdlInspections !== 'undefined' && Array.isArray(pdlInspections))
+      ? pdlInspections
+      : (Array.isArray(window.pdlInspections) ? window.pdlInspections : []);
+    const machines = [];
+    let totalItems = 0;
+    macs.forEach(mac => {
+      if (!mac || mac.isTool) return;
+      const macId = String(mac.id || '').trim();
+      const items = (typeof window.getBulkInspItemsForMachine_ === 'function')
+        ? window.getBulkInspItemsForMachine_(mac, '定期点検')
+        : allInsps.filter(i => {
+            if (!i || window.normalizeWorkerInspectionType_(i.inspectionType) !== '定期点検') return false;
+            const macKeys = new Set([
+              String(mac.type || '').trim(),
+              String(mac.vehicleType || '').trim(),
+              String(mac.vehicleUse || '').trim(),
+              String(mac.category || '').trim()
+            ].filter(Boolean));
+            const targets = String(i.machineType || i.target || '').split(/[,、]/).map(s => s.trim()).filter(Boolean);
+            return targets.some(t => macKeys.has(t) || t === '共通' || t === '全般');
+          });
+      if (!items.length) return;
+      const curMeter = window.getWorkerInspectionCurrentMeter_(macId, mac);
+      const due = items
+        .map(item => ({
+          item: item,
+          reasons: window.getWorkerPeriodicAlertReasons_(item, targetYmd, curMeter, {
+            targetDate: targetYmd,
+            machineId: macId,
+            mac: mac
+          })
+        }))
+        .filter(x => x.reasons && x.reasons.length > 0);
+      if (due.length) {
+        machines.push({ mac: mac, due: due });
+        totalItems += due.length;
+      }
+    });
+    return { machines: machines, totalItems: totalItems, targetDate: targetYmd };
   };
 
   window.updateInspectionPeriodicAlertBanner_ = function (machineId) {
     const bannerEl = document.getElementById('insp_periodic_alert_banner');
     if (!bannerEl) return;
     const curInspType = window.normalizeWorkerInspectionType_(window._currentInspType);
-    const nowMonth = new Date().getMonth() + 1;
+    const todayNow = new Date();
+    const dateValRaw = String(document.getElementById('insp_date')?.value || '').trim().slice(0, 10);
+    const targetYmd = /^\d{4}-\d{2}-\d{2}$/.test(dateValRaw)
+      ? dateValRaw
+      : `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
     const allInsps = (typeof pdlInspections !== 'undefined' && Array.isArray(pdlInspections))
       ? pdlInspections
       : (Array.isArray(window.pdlInspections) ? window.pdlInspections : []);
 
     if (!machineId) {
-      const allDue = allInsps.filter(i => i && window.normalizeWorkerInspectionType_(i.inspectionType) === '定期点検' && window.parseWorkerInspectionAlertMonths_(i.alertMonths).includes(nowMonth));
-      if (allDue.length > 0) {
-        bannerEl.innerHTML = `<strong>🔔 今月（${nowMonth}月）の定期点検アラート対象が ${allDue.length}件 あります。</strong><br>対象機械を選択して定期点検を実施してください。`;
-        bannerEl.style.display = 'block';
+      if (Array.isArray(window._bulkInspectionRecordsCache)) {
+        const allDue = window.getWorkerAllDuePeriodicAlerts_(targetYmd);
+        if (allDue.totalItems > 0) {
+          const macNames = allDue.machines.slice(0, 3).map(m => {
+            const label = (typeof window.labelWorkerMaintMachine_ === 'function')
+              ? window.labelWorkerMaintMachine_(m.mac)
+              : (m.mac.name || m.mac.id || '');
+            return `${esc(label)}(${m.due.length}件)`;
+          }).join('、') + (allDue.machines.length > 3 ? ` 他${allDue.machines.length - 3}台` : '');
+          bannerEl.innerHTML = `<strong>🔔 定期点検アラート対象が ${allDue.machines.length}台（${allDue.totalItems}件）あります。</strong><br>対象: ${macNames}`;
+          bannerEl.style.display = 'block';
+        } else {
+          bannerEl.style.display = 'none';
+        }
       } else {
+        if (typeof window.ensureBulkInspectionRecordsLoaded_ === 'function') {
+          window.ensureBulkInspectionRecordsLoaded_('__modal__');
+        }
         bannerEl.style.display = 'none';
       }
       return;
@@ -72023,15 +72628,23 @@ window.deleteQualification = async function (userName, index) {
 
     const curMeter = window.getWorkerInspectionCurrentMeter_(machineId, mac);
     const dueItems = allInsps.filter(i => {
-      if (!i) return false;
+      if (!i || window.normalizeWorkerInspectionType_(i.inspectionType) !== '定期点検') return false;
       const targets = String(i.machineType || i.target || '').split(/[,、]/).map(s => s.trim()).filter(Boolean);
       if (!targets.some(t => macKeys.has(t) || t === '共通' || t === '全般')) return false;
-      return window.getWorkerPeriodicAlertReasons_(i, nowMonth, curMeter).length > 0;
+      return window.getWorkerPeriodicAlertReasons_(i, targetYmd, curMeter, {
+        targetDate: targetYmd,
+        machineId: machineId,
+        mac: mac
+      }).length > 0;
     });
 
     if (dueItems.length > 0) {
       const itemText = dueItems.slice(0, 5).map(x => {
-        const rs = window.getWorkerPeriodicAlertReasons_(x, nowMonth, curMeter);
+        const rs = window.getWorkerPeriodicAlertReasons_(x, targetYmd, curMeter, {
+          targetDate: targetYmd,
+          machineId: machineId,
+          mac: mac
+        });
         return `${esc(x.item || '')}(${esc(rs.join('・'))})`;
       }).join('、') + (dueItems.length > 5 ? ` 他${dueItems.length - 5}件` : '');
       const switchBtn = curInspType !== '定期点検'
@@ -72048,15 +72661,31 @@ window.deleteQualification = async function (userName, index) {
     const allInsps = (typeof pdlInspections !== 'undefined' && Array.isArray(pdlInspections))
       ? pdlInspections
       : (Array.isArray(window.pdlInspections) ? window.pdlInspections : []);
-    const nowMonth = new Date().getMonth() + 1;
-    const dueCount = allInsps.filter(i => {
-      if (!i || window.normalizeWorkerInspectionType_(i.inspectionType) !== '定期点検') return false;
-      return window.parseWorkerInspectionAlertMonths_(i.alertMonths).includes(nowMonth);
-    }).length;
+    const hasPeriodic = allInsps.some(i => i && window.normalizeWorkerInspectionType_(i.inspectionType) === '定期点検');
+    if (hasPeriodic) {
+      if (!Array.isArray(window._bulkInspectionRecordsCache) && typeof window.ensureBulkInspectionRecordsLoaded_ === 'function') {
+        window.ensureBulkInspectionRecordsLoaded_('__badge__');
+      }
+      if (!window.lastHourMeters && !window._periodicLastMetersLoading && typeof callGAS === 'function') {
+        window._periodicLastMetersLoading = true;
+        callGAS('getMachineLastHourMeters').then(res => {
+          if (res && typeof res === 'object') window.lastHourMeters = res;
+          else window.lastHourMeters = window.lastHourMeters || {};
+        }).catch(() => {
+          window.lastHourMeters = window.lastHourMeters || {};
+        }).finally(() => {
+          window._periodicLastMetersLoading = false;
+          try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+        });
+      }
+    }
+    const dueCount = (hasPeriodic && Array.isArray(window._bulkInspectionRecordsCache))
+      ? window.getWorkerAllDuePeriodicAlerts_().totalItems
+      : 0;
     const menuBadge = document.getElementById('inspPeriodicAlertBadge');
     if (menuBadge) {
       if (dueCount > 0) {
-        menuBadge.textContent = `🔔 ${nowMonth}月定期 (${dueCount})`;
+        menuBadge.textContent = `🔔 定期点検 (${dueCount})`;
         menuBadge.style.display = 'inline-block';
       } else {
         menuBadge.style.display = 'none';
@@ -72109,6 +72738,10 @@ window.deleteQualification = async function (userName, index) {
     window.switchInspectionTypeTab(presetInspType || '始動前点検', { skipRefresh: true });
     window.updateWorkerPeriodicInspectionAlertBadge_();
 
+    if (typeof window.ensureBulkInspectionRecordsLoaded_ === 'function') {
+      window.ensureBulkInspectionRecordsLoaded_('__modal__');
+    }
+
     // 日付の初期設定
     const dateInput = document.getElementById('insp_date');
     if (dateInput) {
@@ -72117,6 +72750,10 @@ window.deleteQualification = async function (userName, index) {
       const mm = String(today.getMonth() + 1).padStart(2, '0');
       const dd = String(today.getDate()).padStart(2, '0');
       dateInput.value = `${yyyy}-${mm}-${dd}`;
+      dateInput.onchange = function () {
+        const macEl = document.getElementById('insp_machine');
+        window.updateInspectionPeriodicAlertBanner_(macEl ? macEl.value : '');
+      };
     }
 
     // 作業者プルダウンの構築
@@ -72190,7 +72827,11 @@ window.deleteQualification = async function (userName, index) {
       callGAS('getMachineLastHourMeters').then(res => {
         if (res && typeof res === 'object') window.lastHourMeters = res;
         const macEl = document.getElementById('insp_machine');
-        if (macEl && macEl.value) window.updateInspectionPeriodicAlertBanner_(macEl.value);
+        if (macEl && macEl.value) window.onInspectionMachineChange(macEl.value);
+        else window.updateInspectionPeriodicAlertBanner_('');
+        if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+          window.updateWorkerPeriodicInspectionAlertBadge_();
+        }
       }).catch(() => { });
     }
 
@@ -72310,22 +72951,50 @@ window.deleteQualification = async function (userName, index) {
       grouped[catName].forEach((item, itemIdx) => {
         const rowId = `insp_item_row_${catIdx}_${itemIdx}`;
         const noteHtml = item.note ? `<div style="font-size:11px; color:#666; margin-top:2px;">基準: ${esc(item.note)}</div>` : '';
-        const aMonths = curInspType === '定期点検' ? window.parseWorkerInspectionAlertMonths_(item.alertMonths) : [];
-        const aHour = (curInspType === '定期点検' && Number(item.alertHourMeter) > 0) ? Number(item.alertHourMeter) : 0;
-        const aDist = (curInspType === '定期点検' && Number(item.alertDistance) > 0) ? Number(item.alertDistance) : 0;
-        const dueReasons = curInspType === '定期点検' ? window.getWorkerPeriodicAlertReasons_(item, nowMonth, curMeter) : [];
-        const condParts = [];
-        if (aMonths.length) condParts.push(aMonths.map(m => m + '月').join('・'));
-        if (aHour > 0) condParts.push(`⏱️ ${aHour}h`);
-        if (aDist > 0) condParts.push(`🚗 ${aDist}km`);
+        const dateValRaw = String(document.getElementById('insp_date')?.value || '').trim().slice(0, 10);
+        const todayNow = new Date();
+        const targetYmd = /^\d{4}-\d{2}-\d{2}$/.test(dateValRaw)
+          ? dateValRaw
+          : `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
+        const isVeh = typeof window.isWorkerVehicleEquipment_ === 'function'
+          ? window.isWorkerVehicleEquipment_(mac, machineId)
+          : false;
+        const lastInsp = (curInspType === '定期点検' && typeof window.getWorkerLastPeriodicItemInspection_ === 'function')
+          ? window.getWorkerLastPeriodicItemInspection_(machineId, item)
+          : null;
+        const dueReasons = curInspType === '定期点検'
+          ? window.getWorkerPeriodicAlertReasons_(item, targetYmd, curMeter, {
+            targetDate: targetYmd,
+            machineId: machineId,
+            mac: mac,
+            lastInsp: lastInsp
+          })
+          : [];
+        const condSummary = curInspType === '定期点検' ? window.formatWorkerPeriodicAlertSummary_(item) : '';
         const alertTag = dueReasons.length
           ? `<span style="background:#ffebee; color:#c62828; border:1px solid #ffcdd2; font-size:10px; font-weight:bold; padding:1px 6px; border-radius:10px; margin-left:6px;">🔔 ${esc(dueReasons.join(' / '))}</span>`
-          : (condParts.length ? `<span style="background:#fff3e0; color:#e65100; font-size:10px; padding:1px 6px; border-radius:10px; margin-left:6px;">🗓️ ${esc(condParts.join(' / '))}</span>` : '');
+          : (condSummary ? `<span style="background:#fff3e0; color:#e65100; font-size:10px; padding:1px 6px; border-radius:10px; margin-left:6px;">🗓️ ${esc(condSummary)}</span>` : '');
+        let lastInspHtml = '';
+        if (curInspType === '定期点検' && lastInsp) {
+          const aH = Number(item.alertHourMeter);
+          const aD = Number(item.alertDistance);
+          let unit = isVeh ? 'km' : 'h';
+          let intervalVal = 0;
+          if (isVeh && aD > 0) { unit = 'km'; intervalVal = aD; }
+          else if (!isVeh && aH > 0) { unit = 'h'; intervalVal = aH; }
+          else if (aD > 0) { unit = 'km'; intervalVal = aD; }
+          else if (aH > 0) { unit = 'h'; intervalVal = aH; }
+          const meterPart = lastInsp.latestWithMeter !== null
+            ? ` (${lastInsp.latestWithMeter}${unit})${intervalVal > 0 ? ` → 次回目安: ${Math.round((lastInsp.latestWithMeter + intervalVal) * 10) / 10}${unit}` : ''}`
+            : '';
+          lastInspHtml = `<div style="font-size:11px; color:#666; margin-top:2px;">前回点検: ${esc(lastInsp.date || '—')}${esc(meterPart)}</div>`;
+        }
         html += `
           <div id="${rowId}" class="insp-item-row" data-item-id="${esc(item.id || '')}" data-item-name="${esc(item.item || '')}" data-category="${esc(catName)}" data-result="/" style="border-bottom:1px solid #f0f0f0; padding-bottom:8px;">
             <div style="font-weight:bold; font-size:13px; color:#333; margin-bottom:4px;">
               ${esc(item.item || '')}${alertTag}
               ${noteHtml}
+              ${lastInspHtml}
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:4px;">
               <!-- 点検結果 (3択) -->
@@ -72485,14 +73154,24 @@ window.deleteQualification = async function (userName, index) {
       summary = `🔧 整備済(${maintCount}件)`;
     }
 
+    const normInspType = window.normalizeWorkerInspectionType_(window._currentInspType);
+    const rawHourStr = hourInput ? String(hourInput.value || '').trim() : '';
+    let meterVal = (rawHourStr !== '' && isFinite(Number(rawHourStr))) ? Number(rawHourStr) : '';
+    if (meterVal === '' && normInspType === '定期点検' && typeof window.getWorkerInspectionCurrentMeter_ === 'function') {
+      const autoMeter = window.getWorkerInspectionCurrentMeter_(machineId, mac);
+      if (autoMeter !== null && isFinite(autoMeter)) meterVal = autoMeter;
+    } else if (meterVal === '' && rawHourStr !== '') {
+      meterVal = rawHourStr;
+    }
+
     const payload = {
       date: dateVal,
       inspector: workerVal,
       machineId: machineId,
       machineName: macName,
       machineType: macType,
-      inspectionType: window.normalizeWorkerInspectionType_(window._currentInspType),
-      hourMeter: (hourInput && hourInput.value !== '') ? Number(hourInput.value) || hourInput.value : '',
+      inspectionType: normInspType,
+      hourMeter: meterVal,
       summary: summary,
       abnormalCount: abnormalCount,
       maintCount: maintCount,
@@ -72515,6 +73194,17 @@ window.deleteQualification = async function (userName, index) {
         id: (res && res.id) || ('local_' + Date.now()),
         createdAt: 'たった今'
       }));
+      if (payload.hourMeter !== '' && payload.hourMeter != null && isFinite(Number(payload.hourMeter))) {
+        if (!window.lastHourMeters || typeof window.lastHourMeters !== 'object') window.lastHourMeters = {};
+        const midStr = String(machineId || '').trim();
+        const bareMid = midStr.replace(/^veh:/, '');
+        const numMeter = Number(payload.hourMeter);
+        if (midStr) window.lastHourMeters[midStr] = numMeter;
+        if (bareMid && bareMid !== midStr) window.lastHourMeters[bareMid] = numMeter;
+      }
+      if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+        try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+      }
       if (typeof window.refreshFieldMachinePeriodicAlert_ === 'function') {
         try { window.refreshFieldMachinePeriodicAlert_(); } catch (e) { }
       }

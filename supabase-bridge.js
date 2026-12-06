@@ -2412,52 +2412,157 @@
       } else if (!wantSign && wantField) {
         fieldFilter += '&entity_type=neq.sign';
       }
+
+      var rowToSignDeltaItem_ = function (r) {
+        var meta = (r.meta && typeof r.meta === 'object') ? r.meta : {};
+        var sItem = {
+          id: String(r.legacy_id || r.id),
+          name: r.name || '',
+          coords: Array.isArray(r.coords) ? r.coords : [],
+          color: r.color_icon || '',
+          author: r.created_by || '',
+          location: r.location_name || '',
+          signFunction: meta.signFunction || '一般看板',
+          parentSignId: meta.parentSignId || '',
+          placeKind: meta.placeKind || '',
+          placeMemo: meta.placeMemo || '',
+          registeredAt: meta.registeredAt || r.created_at || '',
+          isMarker: true
+        };
+        sItem.fp = [
+          sItem.name,
+          sItem.color,
+          sItem.location,
+          sItem.signFunction,
+          sItem.parentSignId,
+          sItem.placeKind,
+          sItem.placeMemo,
+          JSON.stringify(sItem.coords)
+        ].join('\u0001');
+        return sItem;
+      };
+
+      var rowToFieldDeltaItem_ = function (r) {
+        var meta = (r.meta && typeof r.meta === 'object') ? r.meta : {};
+        var areaNum = (r.area_sqm != null && r.area_sqm !== '') ? Number(r.area_sqm) : 0;
+        if (isNaN(areaNum)) areaNum = 0;
+        var fItem = {
+          id: String(r.legacy_id || r.id),
+          name: r.name || '',
+          location: r.location_name || '',
+          condition: r.field_condition || '',
+          area: areaNum,
+          coords: Array.isArray(r.coords) ? r.coords : [],
+          color: r.color_icon || '',
+          author: r.created_by || '',
+          status: r.status || '',
+          toukiId: Array.isArray(r.touki_ids) ? r.touki_ids.join(',') : '',
+          uneSimData: slimUneSimData_(meta.uneSimDataRaw != null ? meta.uneSimDataRaw : r.ridge_data),
+          water_status: meta.water_status || 'stopped',
+          drainage_status: meta.drainage_status || '',
+          soilType: r.soil_type || '',
+          registeredAt: meta.registeredAt || r.created_at || '',
+          isMarker: false
+        };
+        fItem.fp = [
+          fItem.name,
+          fItem.location,
+          fItem.condition,
+          String(areaNum),
+          fItem.status,
+          fItem.soilType,
+          fItem.water_status,
+          fItem.drainage_status,
+          fItem.uneSimData,
+          JSON.stringify(fItem.coords)
+        ].join('\u0001');
+        return fItem;
+      };
+
+      var maxUpdatedAt = '';
+      var maxUpdatedMs = -1;
+      var normIso_ = function (s) { return String(s || '').replace(/Z$/, '+00:00'); };
+      var trackUpdatedAt_ = function (u) {
+        if (!u) return;
+        var s = String(u);
+        var ms = Date.parse(s);
+        if (!isNaN(ms)) {
+          if (ms > maxUpdatedMs || (ms === maxUpdatedMs && normIso_(s) > normIso_(maxUpdatedAt))) {
+            maxUpdatedMs = ms;
+            maxUpdatedAt = s;
+          }
+        } else if (!maxUpdatedAt) {
+          maxUpdatedAt = s;
+        }
+      };
+
+      var sinceStr = String(params.since || '').trim();
+      var sinceMs = sinceStr ? Date.parse(sinceStr) : NaN;
+      var sinceNorm = sinceStr ? normIso_(sinceStr) : '';
+
+      if (sinceStr && !isNaN(sinceMs)) {
+        var metaRows = await restSelectAll_('fields', fieldFilter + '&select=id,legacy_id,entity_type,updated_at');
+        var signAllIds = [];
+        var fieldAllIds = [];
+        var changedUuids = [];
+        metaRows.forEach(function (r) {
+          if (!r) return;
+          var extId = String(r.legacy_id || r.id || '');
+          if (r.entity_type === 'sign') {
+            if (wantSign && extId) signAllIds.push(extId);
+          } else {
+            if (wantField && extId) fieldAllIds.push(extId);
+          }
+          trackUpdatedAt_(r.updated_at);
+          var u = r.updated_at ? String(r.updated_at) : '';
+          var t = u ? Date.parse(u) : NaN;
+          if (!u || isNaN(t) || t > sinceMs || (t === sinceMs && normIso_(u) > sinceNorm)) {
+            if (r.id) changedUuids.push(String(r.id));
+          }
+        });
+
+        var deltaSigns = [];
+        var deltaFields = [];
+        if (changedUuids.length > 0) {
+          for (var ci = 0; ci < changedUuids.length; ci += 50) {
+            var chunk = changedUuids.slice(ci, ci + 50);
+            var chunkRows = await restFetch(
+              'rest/v1/fields?' + fieldFilter + '&id=in.(' + chunk.map(encodeURIComponent).join(',') + ')'
+            );
+            (Array.isArray(chunkRows) ? chunkRows : []).forEach(function (r) {
+              if (!r) return;
+              trackUpdatedAt_(r.updated_at);
+              if (r.entity_type === 'sign') {
+                if (wantSign) deltaSigns.push(rowToSignDeltaItem_(r));
+              } else {
+                if (wantField) deltaFields.push(rowToFieldDeltaItem_(r));
+              }
+            });
+          }
+        }
+        return {
+          serverTime: maxUpdatedAt || sinceStr || new Date().toISOString(),
+          signs: wantSign ? { allIds: signAllIds, items: deltaSigns } : null,
+          fields: wantField ? { allIds: fieldAllIds, items: deltaFields } : null,
+          since: sinceStr,
+          deltaOnly: true
+        };
+      }
+
       var rows = await restSelectAll_('fields', fieldFilter);
-      var out = { serverTime: new Date().toISOString(), signs: null, fields: null, since: params.since || null };
+      var out = { serverTime: '', signs: null, fields: null, since: params.since || null };
       var signs = [];
       var fields = [];
       rows.forEach(function (r) {
-        var meta = (r.meta && typeof r.meta === 'object') ? r.meta : {};
+        if (!r) return;
+        trackUpdatedAt_(r.updated_at);
         if (r.entity_type === 'sign') {
-          var sItem = {
-            id: String(r.legacy_id || r.id),
-            name: r.name || '',
-            coords: Array.isArray(r.coords) ? r.coords : [],
-            color: r.color_icon || '',
-            author: r.created_by || '',
-            location: r.location_name || '',
-            signFunction: meta.signFunction || '一般看板',
-            parentSignId: meta.parentSignId || '',
-            placeKind: meta.placeKind || '',
-            placeMemo: meta.placeMemo || '',
-            registeredAt: meta.registeredAt || r.created_at || '',
-            isMarker: true
-          };
-          sItem.fp = [sItem.name, sItem.color, sItem.location, sItem.signFunction, JSON.stringify(sItem.coords), sItem.parentSignId, sItem.placeKind, sItem.placeMemo].join('\u0001');
-          signs.push(sItem);
+          if (wantSign) signs.push(rowToSignDeltaItem_(r));
         } else {
-          var fItem = {
-            id: String(r.legacy_id || r.id),
-            name: r.name || '',
-            location: r.location_name || '',
-            condition: r.field_condition || '',
-            area: r.area_sqm != null ? Number(r.area_sqm) : 0,
-            coords: Array.isArray(r.coords) ? r.coords : [],
-            color: r.color_icon || '',
-            author: r.created_by || '',
-            status: r.status || '',
-            toukiId: Array.isArray(r.touki_ids) ? r.touki_ids.join(',') : '',
-            uneSimData: slimUneSimData_(meta.uneSimDataRaw != null ? meta.uneSimDataRaw : r.ridge_data),
-            water_status: meta.water_status || 'stopped',
-            drainage_status: meta.drainage_status || '',
-            soilType: r.soil_type || '',
-            registeredAt: meta.registeredAt || r.created_at || '',
-            isMarker: false
-          };
-          fItem.fp = [fItem.name, fItem.location, fItem.condition, fItem.area, fItem.status, fItem.soilType, fItem.water_status, fItem.drainage_status, fItem.uneSimData, JSON.stringify(fItem.coords)].join('\u0001');
-          fields.push(fItem);
+          if (wantField) fields.push(rowToFieldDeltaItem_(r));
         }
       });
+      out.serverTime = maxUpdatedAt || new Date().toISOString();
       if (wantSign) out.signs = { allIds: signs.map(function (x) { return x.id; }), items: signs };
       if (wantField) out.fields = { allIds: fields.map(function (x) { return x.id; }), items: fields };
       return out;
@@ -3510,7 +3615,17 @@
 
       var signLinks = {};
       var fieldLegacyByUuid = {};
+      var mapServerTime = '';
+      var mapServerMs = -1;
       var polygons = fieldRows.map(function (fRow) {
+        if (fRow && fRow.updated_at) {
+          var u = String(fRow.updated_at);
+          var ms = Date.parse(u);
+          if (!isNaN(ms) && (ms > mapServerMs || (ms === mapServerMs && u.replace(/Z$/, '+00:00') > mapServerTime.replace(/Z$/, '+00:00')))) {
+            mapServerMs = ms;
+            mapServerTime = u;
+          }
+        }
         fieldLegacyByUuid[fRow.id] = fRow.legacy_id || fRow.id;
         if (fRow.entity_type === 'sign' && fRow.linked_sign_id) {
           signLinks[fRow.legacy_id || fRow.id] = fRow.linked_sign_id;
@@ -3904,6 +4019,7 @@
           cultivationSchedules: cultFieldData.schedules
         },
         polygons: polygons,
+        mapServerTime: mapServerTime,
         toukiList: toukiRows.map(function (t) { return t.legacy_id || t.id; }),
         activeLots: activeLots,
         prodCategories: prodCategories,
@@ -12442,11 +12558,13 @@
       p = p || {};
       var orgId = await resolveCurrentOrgId_();
       var limit = Number(p.limit) || 100;
+      var filterType = p.inspectionType ? String(p.inspectionType).trim() : '';
+      var includeAllPeriodic = !!p.includeAllPeriodic;
       var rows = sortAssetLogsChronoP5_(await restSelectAll_(
         'asset_logs',
         'org_id=eq.' + encodeURIComponent(orgId) + '&log_kind=eq.inspection&order=created_at.asc'
       ));
-      var records = rows.slice(-limit).reverse().map(function (r) {
+      var mapRow = function (r) {
         var pl = (r.payload && typeof r.payload === 'object') ? r.payload : {};
         var t = String(pl.inspectionType || '').trim();
         return {
@@ -12465,8 +12583,20 @@
           createdAt: pl.createdAtStr || r.created_at || '',
           inspectionType: (t === '定期点検' || t === '給油時点検') ? t : '始動前点検'
         };
-      });
-      return { success: true, records: records };
+      };
+      var mapped = rows.map(mapRow);
+      if (filterType) {
+        mapped = mapped.filter(function (rec) { return rec.inspectionType === filterType; });
+      }
+      var recent = mapped.slice(-limit).reverse();
+      if (includeAllPeriodic && mapped.length > limit) {
+        var seenIds = new Set(recent.map(function (rec) { return String(rec.id || ''); }));
+        var olderPeriodic = mapped.slice(0, mapped.length - limit).reverse().filter(function (rec) {
+          return rec.inspectionType === '定期点検' && !seenIds.has(String(rec.id || ''));
+        });
+        recent = recent.concat(olderPeriodic);
+      }
+      return { success: true, records: recent };
     });
 
     registerAction('addMachineToSign', async function (params) {
@@ -13239,14 +13369,29 @@
 
     registerAction('getMachineLastHourMeters', async function () {
       var orgId = await resolveCurrentOrgId_();
-      var rows = sortAssetLogsChronoP5_(await restSelectAll_(
+      var rows = await restSelectAll_(
         'asset_logs',
-        'org_id=eq.' + encodeURIComponent(orgId) + '&log_kind=eq.refuel&order=created_at.asc'
-      ));
+        'org_id=eq.' + encodeURIComponent(orgId) + '&log_kind=in.(refuel,machine_fuel,inspection)&hour_meter=not.is.null&order=created_at.asc'
+      );
+      rows.sort(function (a, b) {
+        var da = String(a.log_date || '').replace(/\//g, '-').slice(0, 10);
+        var db = String(b.log_date || '').replace(/\//g, '-').slice(0, 10);
+        if (da !== db) return da.localeCompare(db);
+        return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+      });
       var res = {};
       rows.forEach(function (r) {
-        if (r.asset_id && r.hour_meter != null && r.hour_meter !== '') {
-          res[r.asset_id] = r.hour_meter;
+        if (!r.asset_id || r.hour_meter == null || r.hour_meter === '') return;
+        var num = Number(r.hour_meter);
+        if (!isFinite(num)) return;
+        var aid = String(r.asset_id).trim();
+        if (!aid) return;
+        res[aid] = num;
+        var bare = aid.replace(/^veh:/, '');
+        if (bare !== aid) {
+          res[bare] = num;
+        } else if (!Object.prototype.hasOwnProperty.call(res, 'veh:' + aid)) {
+          res['veh:' + aid] = num;
         }
       });
       return res;

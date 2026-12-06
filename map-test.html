@@ -115,6 +115,8 @@
         style="background:#E3F2FD; color:#1A73E8; border:1px solid #1A73E8;">📋 登録履歴</button>
       <button id="btnWeather" onclick="openWeatherModal()" class="ctrl-btn"
         style="background:#fff; color:#ff9800; border:1px solid #ff9800;">☁️ 天気</button>
+      <button type="button" id="btnRainRadar" onclick="toggleMainMapRainRadar()" class="ctrl-btn"
+        style="background:#fff; color:#0277bd; border:1px solid #0277bd;">🌧️ 雨雲</button>
       <button id="btnSoilMoisture" onclick="toggleSoilMoistureMapOverlay()" class="ctrl-btn"
         style="background:#fff; color:#1565c0; border:1px solid #1565c0;">🌱 水分</button>
       <button id="btnTyphoon" onclick="openTyphoonModal()" class="ctrl-btn"
@@ -537,11 +539,12 @@
   <script src="map-loading.js?v=1788600000562"></script>
   <script
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry&language=en"></script>
-  <script src="weather-agri.js?v=1788600000550"></script>
+  <script src="weather-agri.js?v=1788600000571"></script>
   <script src="api-client.js?v=1788600000562"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000567"></script>
-  <script src="map-test.js?v=1788600000562"></script>
+  <script src="supabase-bridge.js?v=1788600000571"></script>
+  <script src="map-test.js?v=1788600000571"></script>
+  <script src="rain-radar.js?v=1788600000571"></script>
   <script src="water-test.js?v=1786400000001"></script>
   <script src="field-memo.js?v=1788600000399"></script>
   <script src="tracking.js?v=1788600000562"></script>

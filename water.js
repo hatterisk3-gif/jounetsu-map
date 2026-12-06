@@ -228,6 +228,7 @@ function initMap() {
         cameraControl: true,
         gestureHandling: 'greedy'
     });
+    window.map = map;
 
     if (typeof window.setupStretchedZoom === 'function') {
         window.setupStretchedZoom(map, { maxZoom: 45 });
@@ -1618,11 +1619,19 @@ window.openWeatherModal = function() {
 };
 
 window.openRadarModal = function(lat, lng) {
+  if (typeof window.openAppRainRadarModal === 'function') {
+    window.openAppRainRadarModal(lat, lng);
+    return;
+  }
   const url = `https://weather.yahoo.co.jp/weather/zoomradar/?lat=${lat}&lon=${lng}&z=11`;
   window.open(url, `_blank`);
 };
 
 window.closeRadarModal = function() {
+  if (typeof window.closeAppRainRadarModal === 'function') {
+    window.closeAppRainRadarModal();
+    return;
+  }
   const modal = document.getElementById(`radarModal`);
   if (modal) modal.style.display = `none`;
 };

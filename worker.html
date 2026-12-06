@@ -761,6 +761,10 @@
         style="color:#E65100; background:#FFF3E0; border:2px solid #FF9800;">
         <span class="worker-top-chip-emoji">☁️</span><span class="worker-top-chip-label">天気</span>
       </button>
+      <button type="button" id="btnRainRadar" class="map-action-btn" onclick="toggleMainMapRainRadar()" title="雨雲レーダー"
+        style="color:#0277BD; background:#E1F5FE; border:2px solid #29B6F6;">
+        <span class="worker-top-chip-emoji">🌧️</span><span class="worker-top-chip-label">雨雲</span>
+      </button>
       <button id="btnTyphoon" class="map-action-btn map-action-btn--typhoon" onclick="openTyphoonModal()" title="台風"
         style="display:none;">
         <span class="worker-top-chip-emoji">🌀</span><span class="worker-top-chip-label">台風</span>
@@ -898,18 +902,19 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry,places&language=en"></script>
   <script src="map-loading.js?v=1788600000562"></script>
   <script src="machine-taxonomy.js?v=1788600000511"></script>
-  <script src="weather-agri.js?v=1788600000550"></script>
+  <script src="weather-agri.js?v=1788600000571"></script>
   <script src="api-client.js?v=1788600000562"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000567"></script>
+  <script src="supabase-bridge.js?v=1788600000571"></script>
   <script src="vehicle-dispatch.js?v=1788600000528"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
-  <script src="worker.js?v=1788600000567"></script>
+  <script src="worker.js?v=1788600000571"></script>
+  <script src="rain-radar.js?v=1788600000571"></script>
   <script src="inventory.js?v=1788600000530"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1794695000000"></script>
-  <script src="release-notes.js?v=1788600000567"></script>
+  <script src="release-notes.js?v=1788600000571"></script>
   <script src="tracking.js?v=1788600000562"></script>
   <script>
     if ('serviceWorker' in navigator) {

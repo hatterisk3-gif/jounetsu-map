@@ -1205,6 +1205,9 @@
   }
 
   function closeWeatherModal(animate) {
+    if (typeof global.stopWeatherMiniRadar_ === 'function') {
+      try { global.stopWeatherMiniRadar_(); } catch (e) { }
+    }
     const modal = document.getElementById('weatherModal');
     if (!modal || !isWeatherModalVisible_()) return false;
     ensureSoilMoistureLabelStyle_();
@@ -2110,6 +2113,11 @@
       const key = panel.getAttribute('data-weather-main-panel');
       panel.style.display = ((key === 'agri') === isAgri) ? 'block' : 'none';
     });
+    if (!isAgri && typeof global.mountWeatherMiniRadar_ === 'function') {
+      try { global.mountWeatherMiniRadar_(scope); } catch (e) { }
+    } else if (isAgri && typeof global.stopWeatherMiniRadar_ === 'function') {
+      try { global.stopWeatherMiniRadar_(); } catch (e) { }
+    }
   }
 
   function switchWeatherMainTab(tabName) {
@@ -2768,8 +2776,16 @@
     const humVal = (curHumRaw != null && isFinite(Number(curHumRaw))) ? String(Math.round(Number(curHumRaw))) : '--';
     const rainStatus = buildYwRainStatus_(data, curRainRaw, tSum.probMax);
     const hasCoords = isFinite(Number(st.lat)) && isFinite(Number(st.lng));
+    const latNum = Number(st.lat);
+    const lngNum = Number(st.lng);
+    const miniRadarHtml = hasCoords
+      ? `<div class="yw-mini-radar-card" data-yw-mini-radar="1" data-lat="${latNum}" data-lng="${lngNum}"><div class="yw-mini-radar-placeholder">🌧️ 雨雲レーダーを読み込み中...</div></div>`
+      : '';
     const radarBtnHtml = hasCoords
-      ? `<button type="button" class="yw-radar-btn" onclick="openRadarModal(${Number(st.lat)}, ${Number(st.lng)})"><span>🌧️</span><span>雨雲レーダーを大画面で見る</span></button>`
+      ? `<div class="yw-radar-btn-row">` +
+          `<button type="button" class="yw-radar-btn" onclick="openRadarModal(${latNum}, ${lngNum})"><span>🌧️</span><span>大画面で見る</span></button>` +
+          `<button type="button" class="yw-radar-btn yw-radar-btn-sub" onclick="if(window.activateMainMapRainRadarFromWeather)window.activateMainMapRainRadarFromWeather()"><span>🗺️</span><span>圃場マップに重ねる</span></button>` +
+        `</div>`
       : '';
 
     const nowCardHtml = `<div class="yw-now-card">` +
@@ -2783,6 +2799,7 @@
         `${rainStatus.rainy ? renderYahooWeatherSvg_(61, 18) : renderYahooWeatherSvg_(0, 16)}` +
         `<span>${escHtml_(rainStatus.text)}</span>` +
       `</div>` +
+      miniRadarHtml +
       radarBtnHtml +
     `</div>`;
 

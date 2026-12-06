@@ -3905,7 +3905,10 @@ window.parseAdminInspectionAlertMonths_ = (val) => {
 
 window.formatAdminInspectionAlertMonths_ = (val) => {
     const ms = window.parseAdminInspectionAlertMonths_(val);
-    return ms.map(m => `${m}月`).join('・');
+    if (ms.length === 12) return '毎月1日';
+    if (ms.length === 1) return `${ms[0]}月1日`;
+    if (ms.length > 1) return `${ms.map(m => `${m}月`).join('・')}の1日`;
+    return '';
 };
 
 window.formatAdminInspectionAlertSummary_ = (item) => {
@@ -3914,9 +3917,9 @@ window.formatAdminInspectionAlertSummary_ = (item) => {
     const mStr = window.formatAdminInspectionAlertMonths_(item.alertMonths);
     if (mStr) parts.push(mStr);
     const h = Number(item.alertHourMeter);
-    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push(`⏱️ ${h}h`);
+    if (item.alertHourMeter !== '' && item.alertHourMeter != null && isFinite(h) && h > 0) parts.push(`⏱️ ${h}hごと`);
     const d = Number(item.alertDistance);
-    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push(`🚗 ${d}km`);
+    if (item.alertDistance !== '' && item.alertDistance != null && isFinite(d) && d > 0) parts.push(`🚗 ${d}kmごと`);
     return parts.join(' / ');
 };
 
@@ -3961,32 +3964,40 @@ window.buildAdminInspectionAlertBoxHtml_ = (context, inspType, alertMonths, aler
     }).join('');
 
     return `
-        <div id="${prefix}_insp_alert_box" style="display:${isPeriodic ? 'block' : 'none'}; border:1px solid #ffcc80; background:#fffaf2; border-radius:6px; padding:8px; margin-top:2px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
-                <span style="font-size:12px; font-weight:bold; color:#e65100;">🔔 定期点検アラート頻度（月・アワーメーター・走行距離）</span>
-                <div style="display:flex; gap:4px;">
-                    <button type="button" onclick="setAllAdminInspectionAlertMonths_('${prefix}', true)" style="font-size:11px; padding:2px 7px; border-radius:4px; border:1px solid #ffb74d; background:#fff; color:#e65100; cursor:pointer;">毎月</button>
-                    <button type="button" onclick="setAllAdminInspectionAlertMonths_('${prefix}', false)" style="font-size:11px; padding:2px 7px; border-radius:4px; border:1px solid #bbb; background:#fff; cursor:pointer;">クリア</button>
-                </div>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; gap:5px;">${monthChips}</div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; padding-top:8px; border-top:1px dashed #ffcc80;">
-                <div>
-                    <label style="font-size:11px; font-weight:bold; color:#e65100; display:block; margin-bottom:3px;">⏱️ アワーメーター (時間)</label>
-                    <div style="display:flex; align-items:center; gap:4px;">
-                        <input type="number" id="${prefix}_insp_alert_hour" class="form-input" min="0" step="any" placeholder="例: 100" value="${hourVal}" style="margin-bottom:0; padding:6px 8px; flex:1; background:#fff;">
-                        <span style="font-size:12px; font-weight:bold; color:#555;">h</span>
+        <div id="${prefix}_insp_alert_box" style="display:${isPeriodic ? 'block' : 'none'}; border:1px solid #ffcc80; background:#fffaf2; border-radius:6px; padding:10px; margin-top:2px;">
+            <div style="font-size:12px; font-weight:bold; color:#e65100; margin-bottom:8px;">🔔 定期点検アラート設定（任意・複数可）</div>
+            <div style="background:#fff; border:1px solid #ffe0b2; border-radius:6px; padding:8px;">
+                <div style="font-size:11px; font-weight:bold; color:#e65100; margin-bottom:6px;">🔁 メーターが増えるごとに通知</div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div>
+                        <label style="font-size:11px; font-weight:bold; color:#e65100; display:block; margin-bottom:3px;">⏱️ アワーメーター</label>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <input type="number" id="${prefix}_insp_alert_hour" class="form-input" min="0" step="any" placeholder="例: 100" value="${hourVal}" style="margin-bottom:0; padding:6px 8px; flex:1; background:#fff;">
+                            <span style="font-size:12px; font-weight:bold; color:#555; white-space:nowrap;">h ごと</span>
+                        </div>
+                        <div style="font-size:10px; color:#8d6e63; margin-top:3px;">前回点検から設定時間増えるごとに通知</div>
                     </div>
-                </div>
-                <div>
-                    <label style="font-size:11px; font-weight:bold; color:#e65100; display:block; margin-bottom:3px;">🚗 走行距離 (km)</label>
-                    <div style="display:flex; align-items:center; gap:4px;">
-                        <input type="number" id="${prefix}_insp_alert_distance" class="form-input" min="0" step="any" placeholder="例: 5000" value="${distVal}" style="margin-bottom:0; padding:6px 8px; flex:1; background:#fff;">
-                        <span style="font-size:12px; font-weight:bold; color:#555;">km</span>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold; color:#e65100; display:block; margin-bottom:3px;">🚗 走行距離</label>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <input type="number" id="${prefix}_insp_alert_distance" class="form-input" min="0" step="any" placeholder="例: 5000" value="${distVal}" style="margin-bottom:0; padding:6px 8px; flex:1; background:#fff;">
+                            <span style="font-size:12px; font-weight:bold; color:#555; white-space:nowrap;">km ごと</span>
+                        </div>
+                        <div style="font-size:10px; color:#8d6e63; margin-top:3px;">前回点検から設定距離増えるごとに通知</div>
                     </div>
                 </div>
             </div>
-            <div style="font-size:11px; color:#777; margin-top:5px;">※月・アワーメーター(h)・走行距離(km)のいずれか（複数可）を設定できます</div>
+            <div style="background:#fff; border:1px solid #ffe0b2; border-radius:6px; padding:8px; margin-top:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
+                    <span style="font-size:11px; font-weight:bold; color:#e65100;">📅 指定月の1日に通知（追加条件）</span>
+                    <div style="display:flex; gap:4px;">
+                        <button type="button" onclick="setAllAdminInspectionAlertMonths_('${prefix}', true)" style="font-size:11px; padding:2px 7px; border-radius:4px; border:1px solid #ffb74d; background:#fff; color:#e65100; cursor:pointer;">毎月</button>
+                        <button type="button" onclick="setAllAdminInspectionAlertMonths_('${prefix}', false)" style="font-size:11px; padding:2px 7px; border-radius:4px; border:1px solid #bbb; background:#fff; cursor:pointer;">クリア</button>
+                    </div>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:5px;">${monthChips}</div>
+            </div>
+            <div style="font-size:11px; color:#777; margin-top:6px;">※両方設定すると、メーター間隔と指定月の1日のどちらか（または両方）に達した時にアラートが出ます</div>
         </div>
     `;
 };
