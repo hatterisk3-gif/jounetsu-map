@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000575',
+    date: '2026-12-08',
+    tags: ['マップ・圃場', 'スケジュール'],
+    message: 'Find HubのHome Assistant同期YAMLに_last_location除外を追加'
+  },
+  {
     id: '1788600000574',
     date: '2026-12-07',
     tags: ['マップ・圃場', '機械・車両', 'スケジュール'],

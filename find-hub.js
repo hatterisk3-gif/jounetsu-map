@@ -943,7 +943,9 @@
   }
 
   function renderListTab_(body) {
-    var unlinkedCount = state_.trackers.filter(function (t) { return t.assetType === 'unlinked'; }).length;
+    var unlinkedCount = state_.trackers.filter(function (t) {
+      return t.assetType === 'unlinked' && t.enabled !== false;
+    }).length;
     var q = String(state_.modalQuery || '').trim().toLowerCase();
     var filtered = state_.trackers.filter(function (t) {
       if (state_.modalFilterType !== 'all' && t.assetType !== state_.modalFilterType) return false;
@@ -1305,7 +1307,8 @@
       '      {%- set items = namespace(list=[]) -%}\n' +
       '      {%- for e in states.device_tracker\n' +
       '          | selectattr(\'attributes.latitude\', \'defined\')\n' +
-      '          | selectattr(\'attributes.longitude\', \'defined\') -%}\n' +
+      '          | selectattr(\'attributes.longitude\', \'defined\')\n' +
+      '          | rejectattr(\'entity_id\', \'search\', \'_last_location$\') -%}\n' +
       '        {%- set items.list = items.list + [{\n' +
       '          "deviceId": e.entity_id,\n' +
       '          "deviceName": e.name,\n' +
