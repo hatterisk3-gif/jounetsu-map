@@ -292,7 +292,11 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
   const current = normalizeWebhookConfig(await readSetting(admin, orgId, WEBHOOK_KEY));
 
   if (action === "status") {
-    return corsJson(req, { ok: true, ...toPublicWebhookMeta(current) });
+    return corsJson(req, {
+      status: "success",
+      ok: true,
+      data: toPublicWebhookMeta(current),
+    });
   }
 
   if (action === "rotateToken") {
@@ -307,9 +311,12 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
     };
     await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
     return corsJson(req, {
+      status: "success",
       ok: true,
-      token,
-      ...toPublicWebhookMeta(next),
+      data: {
+        token,
+        ...toPublicWebhookMeta(next),
+      },
     });
   }
 
@@ -319,7 +326,11 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
       webhookEnabled: params.enabled === true,
     };
     await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
-    return corsJson(req, { ok: true, ...toPublicWebhookMeta(next) });
+    return corsJson(req, {
+      status: "success",
+      ok: true,
+      data: toPublicWebhookMeta(next),
+    });
   }
 
   throw new HttpError(400, "不明なアクションです");
@@ -589,6 +600,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
   await writeSetting(admin, matchedOrgId, WEBHOOK_KEY, nextWebhookCfg, "webhook");
 
   return corsJson(req, {
+    status: "success",
     ok: true,
     updated,
     created,
@@ -602,7 +614,8 @@ Deno.serve(async (req: Request) => {
   if (preflight) return preflight;
 
   if (req.method !== "POST") {
-    return corsJson(req, { ok: false, error: "POST メソッドのみ対応しています" }, 405);
+    const methodMsg = "POST メソッドのみ対応しています";
+    return corsJson(req, { status: "error", ok: false, error: methodMsg, message: methodMsg }, 405);
   }
 
   try {
@@ -633,9 +646,9 @@ Deno.serve(async (req: Request) => {
     throw new HttpError(401, "認証トークン（JWT または X-Find-Token）が必要です");
   } catch (err) {
     if (err instanceof HttpError) {
-      return corsJson(req, { ok: false, error: err.message }, err.status);
+      return corsJson(req, { status: "error", ok: false, error: err.message, message: err.message }, err.status);
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    return corsJson(req, { ok: false, error: msg || "内部エラーが発生しました" }, 500);
+    const msg = (err instanceof Error ? err.message : String(err)) || "内部エラーが発生しました";
+    return corsJson(req, { status: "error", ok: false, error: msg, message: msg }, 500);
   }
 });
