@@ -24,11 +24,75 @@
         .btn:disabled { opacity: 0.55; cursor: not-allowed; }
         .btn-worker { background-color: #4CAF50; }
         .btn-schedule { background-color: #2196F3; }
-        .btn-register { background-color: #00897B; }
-        .btn-portal2 { background-color: #FF9800; }
         .btn-admin { background-color: #d32f2f; }
+        .btn-mgmt { background-color: #1e293b; border: 1px solid #d97706; color: #fde68a; }
+        .btn-drone { background-color: #E65100; }
         .btn-signup { background-color: #2e7d32; }
         .btn-muted { background-color: #555; }
+        .portal-role-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            margin-bottom: 12px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .guest-login-box {
+            background: #2b2b2b;
+            border: 1px solid #444;
+            border-radius: 10px;
+            padding: 20px 16px;
+            margin: 8px 0 4px;
+        }
+        .guest-login-desc {
+            font-size: 13px;
+            color: #cfcfcf;
+            line-height: 1.55;
+            margin: 0 0 14px;
+        }
+        .dev-preview-bar {
+            background: #1b1630;
+            border: 1px solid #7c4dff;
+            border-radius: 10px;
+            padding: 10px;
+            margin-bottom: 14px;
+            text-align: left;
+        }
+        .dev-preview-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 11px;
+            font-weight: bold;
+            color: #d1c4e9;
+            margin-bottom: 7px;
+        }
+        .dev-preview-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+        .dev-preview-chip {
+            border: 1px solid #5e35b1;
+            background: #2a2145;
+            color: #e0d7ff;
+            border-radius: 14px;
+            padding: 4px 9px;
+            font-size: 11px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .dev-preview-chip:hover { background: #372b5a; }
+        .dev-preview-chip.is-active {
+            background: #7c4dff;
+            border-color: #b388ff;
+            color: #fff;
+        }
         .btn-google {
             display: flex;
             align-items: center;
@@ -306,24 +370,45 @@
         </div>
 
         <h1>情熱MAP 総合案内所 (v1.60)</h1>
+        <div id="portalRolePillWrap" style="display:none;">
+            <span id="portalRolePill" class="portal-role-pill"></span>
+        </div>
+
+        <div id="devPreviewBar" class="dev-preview-bar" style="display:none;">
+            <div class="dev-preview-head">
+                <span>👁️ 開発者プレビュー切替</span>
+                <span id="devPreviewStatus" style="color:#b388ff;">実権限で表示中</span>
+            </div>
+            <div class="dev-preview-chips">
+                <button type="button" class="dev-preview-chip" data-preview-role="developer" onclick="setDevPreviewMode('developer')">🛠️ 開発者</button>
+                <button type="button" class="dev-preview-chip" data-preview-role="owner" onclick="setDevPreviewMode('owner')">👑 経営者</button>
+                <button type="button" class="dev-preview-chip" data-preview-role="admin" onclick="setDevPreviewMode('admin')">⚙️ 管理者</button>
+                <button type="button" class="dev-preview-chip" data-preview-role="worker" onclick="setDevPreviewMode('worker')">🌿 作業者</button>
+                <button type="button" class="dev-preview-chip" data-preview-role="guest" onclick="setDevPreviewMode('guest')">🔑 未ログイン</button>
+            </div>
+        </div>
 
         <div id="photoGrowthDraftResumeCard" class="draft-resume-card" style="display:none;"></div>
 
-        <a href="worker.html" class="btn btn-worker">🌿 作業員用 MAP を開く</a>
-        <a href="admin.html" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
-        <a href="schedule.html" class="btn btn-schedule">📅 予定 MAP を開く</a>
+        <div id="guestLoginBox" class="guest-login-box" style="display:none;">
+            <p class="guest-login-desc">利用するメニューを表示するには<br>アカウントにログインしてください。</p>
+            <button type="button" class="btn btn-worker" onclick="openAccountModal('login')" style="margin-bottom:0;">🔑 ログイン / 新規登録</button>
+        </div>
+
+        <div id="portalMainLinks">
+            <a href="worker.html" id="btnWorkerMap" class="btn btn-worker">🌿 作業員用 MAP を開く</a>
+            <a href="admin.html" id="btnAdminMap" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
+            <a href="schedule.html" id="btnScheduleMap" class="btn btn-schedule">📅 予定 MAP を開く</a>
+            <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード</a>
+            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンバトル</a>
+        </div>
 
         <button type="button" class="btn btn-other-toggle" id="btnOtherLinksToggle" onclick="toggleOtherLinks()" aria-expanded="false" aria-controls="otherLinksPanel">
             📂 それ以外のリンク<span class="toggle-arrow">▼</span>
         </button>
         <div id="otherLinksPanel" class="other-links" hidden>
-            <a href="ops-index.html" class="btn" style="background-color:#0d7a4f;">🔍 索引から操作を選ぶ</a>
-            <a href="registration-portal.html" class="btn btn-register">📝 データ登録ポータルを開く</a>
-            <a href="アイデア.html" class="btn" style="background-color:#5e35b1;">💡 アイデアボードを開く</a>
-            <a href="think.html" class="btn" style="background-color:#2563eb;">🧠 思考ボードを開く</a>
-            <a href="battle-portal.html" class="btn" style="background-color:#E65100;">⚔️ バトルポータル</a>
-            <a href="management.html" id="btnManagementPortal" class="btn" style="display:none; background-color:#1e293b; border:1px solid #d97706;">🏛️ 経営ダッシュボード（経営者専用）</a>
-            <a href="javascript:location.replace('index2.html')" class="btn btn-portal2">🚪 プロポータルを開く</a>
+            <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
+            <a href="drone-battle.html" id="btnDroneOther" class="btn btn-drone">🛸 ドローンバトル</a>
         </div>
         <div style="margin-top:16px; font-size:12px;"><a href="privacy.html" style="color:#9e9e9e; text-decoration:underline;">プライバシーポリシー</a></div>
     </div>
@@ -411,7 +496,7 @@
 
     <script src="api-client.js?v=1788600000562"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000572"></script>
+    <script src="supabase-bridge.js?v=1788600000574"></script>
   <script>
       const PORTAL_ORG_ID = 'default';
 
@@ -506,6 +591,44 @@
         return !!(localStorage.getItem('passionMapUserId') || '').trim();
       }
 
+      const PORTAL_ROLE_META = {
+        developer: { label: '開発者', icon: '🛠️', color: '#6a1b9a', bg: '#2e1a47', border: '#9c27b0' },
+        owner: { label: '経営者', icon: '👑', color: '#d97706', bg: '#2c2010', border: '#f59e0b' },
+        admin: { label: '管理者', icon: '⚙️', color: '#e53935', bg: '#2f1919', border: '#ef5350' },
+        worker: { label: '作業者', icon: '🌿', color: '#4CAF50', bg: '#1a2d1e', border: '#66bb6a' }
+      };
+
+      function normalizePortalRawRole_(rawRole, uiRole) {
+        const r = String(rawRole || '').trim();
+        const low = r.toLowerCase();
+        if (low === 'developer' || r === '開発者') return 'developer';
+        if (low === 'owner' || r === '経営者' || r === 'オーナー') return 'owner';
+        if (low === 'admin' || r === '管理者') return 'admin';
+        if (low === 'worker' || r === '作業者' || r === '作業員') return 'worker';
+        return String(uiRole || '').trim() === '管理者' ? 'admin' : 'worker';
+      }
+
+      function getPortalRoleMeta_(rawRole, uiRole) {
+        const rr = normalizePortalRawRole_(rawRole, uiRole);
+        return PORTAL_ROLE_META[rr] || PORTAL_ROLE_META.worker;
+      }
+
+      let _devPreviewMode = null;
+
+      function setDevPreviewMode(mode) {
+        const actualRawRole = normalizePortalRawRole_(
+          localStorage.getItem('passionMapUserRawRole'),
+          localStorage.getItem('passionMapUserRole')
+        );
+        if (!isLoggedInPortal() || actualRawRole !== 'developer') {
+          _devPreviewMode = null;
+          updateLoginDisplay();
+          return;
+        }
+        _devPreviewMode = (!mode || mode === 'developer') ? null : String(mode);
+        updateLoginDisplay();
+      }
+
       function showLoggedInAccountView() {
         const loggedInSec = document.getElementById('authSectionLoggedIn');
         const formsWrap = document.getElementById('authFormsWrap');
@@ -514,7 +637,8 @@
         const userId = localStorage.getItem('passionMapUserId') || '';
         const userName = localStorage.getItem('passionMapUserName') || '';
         const userRole = localStorage.getItem('passionMapUserRole') || '作業員';
-        const roleColor = (userRole === '管理者') ? '#e53935' : '#4CAF50';
+        const rawRole = normalizePortalRawRole_(localStorage.getItem('passionMapUserRawRole'), userRole);
+        const roleMeta = getPortalRoleMeta_(rawRole, userRole);
 
         if (loggedInSec) loggedInSec.style.display = 'block';
         if (formsWrap) formsWrap.style.display = 'none';
@@ -530,8 +654,8 @@
               <span class="account-session-value">${escapeHtml(userId)}</span>
             </div>
             <div class="account-session-row">
-              <span class="account-session-label">権限</span>
-              <span class="account-role-badge" style="background:${roleColor};">${escapeHtml(userRole)}</span>
+              <span class="account-session-label">役職・権限</span>
+              <span class="account-role-badge" style="background:${roleMeta.color};">${roleMeta.icon} ${escapeHtml(roleMeta.label)}</span>
             </div>
             <div style="font-size:11px; color:#81c784; margin-top:8px; line-height:1.4;">ログイン状態はすべてのMAPに引き継がれます。</div>
           `;
@@ -586,23 +710,32 @@
 
       function saveLoginLocal(userId, password, name, role, spreadsheetId, extra) {
         try {
+          const rawRole = normalizePortalRawRole_(extra && extra.rawRole, role);
+          const compatRole = (rawRole === 'worker') ? '作業員' : '管理者';
           localStorage.setItem('passionMapUserId', userId || '');
           localStorage.setItem('passionMapUserPw', password || '');
           localStorage.setItem('passionMapUserName', name || '');
-          localStorage.setItem('passionMapUserRole', role || '作業員');
+          localStorage.setItem('passionMapUserRole', compatRole);
+          localStorage.setItem('passionMapUserRawRole', rawRole);
           if (spreadsheetId) localStorage.setItem('spreadsheetId', spreadsheetId);
           localStorage.setItem('passionMapOrgId', PORTAL_ORG_ID);
           if (extra && extra.location != null) {
             localStorage.setItem('passionMapUserLocation', extra.location || '');
           }
 
-          if (role === '管理者') {
+          if (rawRole !== 'worker') {
             localStorage.setItem('pMapAdminOrgId', PORTAL_ORG_ID);
             localStorage.setItem('pMapAdminId', userId || '');
             localStorage.setItem('pMapAdminPw', password || '');
             localStorage.setItem('pMapAdminName', name || '');
+          } else {
+            localStorage.removeItem('pMapAdminOrgId');
+            localStorage.removeItem('pMapAdminId');
+            localStorage.removeItem('pMapAdminPw');
+            localStorage.removeItem('pMapAdminName');
           }
         } catch (e) {}
+        _devPreviewMode = null;
         updateLoginDisplay();
       }
 
@@ -795,7 +928,8 @@
           const userName = data.name || userId;
           const userRole = data.role || '作業員';
           saveLoginLocal(userId, password, userName, userRole, data.spreadsheetId || '', {
-            location: data.location || cb.location || ''
+            location: data.location || cb.location || '',
+            rawRole: data.rawRole || ''
           });
           setMsg(msgId, (data.status === 'registered' ? 'LINEアカウントで新規登録しました' : `LINEログイン完了 (${userName})`), true);
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
@@ -858,7 +992,8 @@
           const userName = data.name || userId;
           const userRole = data.role || '作業員';
           saveLoginLocal(userId, password, userName, userRole, data.spreadsheetId || '', {
-            location: data.location || locVal || ''
+            location: data.location || locVal || '',
+            rawRole: data.rawRole || ''
           });
           setMsg(msgId, (data.status === 'registered' ? 'Googleアカウントで新規登録しました' : `Googleログイン完了 (${userName})`), true);
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
@@ -944,7 +1079,8 @@
           }
           const savedPw = data.password || password;
           saveLoginLocal(userName, savedPw, data.name || userName, '作業員', data.spreadsheetId, {
-            location: data.location || location
+            location: data.location || location,
+            rawRole: 'worker'
           });
           _portalGoogleAccessToken = '';
           _portalLineAccessToken = '';
@@ -1084,11 +1220,12 @@
         try {
           [
             'passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole',
-            'passionMapUserDept', 'passionMapUserLocation', 'passionMapOrgId',
+            'passionMapUserRawRole', 'passionMapUserDept', 'passionMapUserLocation', 'passionMapOrgId',
             'pMapAdminId', 'pMapAdminPw', 'pMapAdminName', 'pMapAdminOrgId', 'pMapAdminInitData',
             'spreadsheetId', 'passionMapSupabaseSession', 'passionMapInitData'
           ].forEach(function (key) { localStorage.removeItem(key); });
         } catch (e) {}
+        _devPreviewMode = null;
         clearPhotoGrowthDraftFromPortal_();
         try {
           if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.clearSession === 'function') {
@@ -1099,9 +1236,90 @@
         closeAccountModal();
       }
 
+      function renderPortalVisibility_(actualLoggedIn, actualRawRole) {
+        const isDev = actualLoggedIn && actualRawRole === 'developer';
+        if (!isDev) _devPreviewMode = null;
+
+        const effectiveRole = isDev && _devPreviewMode
+          ? _devPreviewMode
+          : (actualLoggedIn ? actualRawRole : 'guest');
+
+        const devBar = document.getElementById('devPreviewBar');
+        const devStatus = document.getElementById('devPreviewStatus');
+        if (devBar) {
+          devBar.style.display = isDev ? 'block' : 'none';
+          if (isDev) {
+            const activeTarget = _devPreviewMode || 'developer';
+            devBar.querySelectorAll('.dev-preview-chip').forEach(function (btn) {
+              btn.classList.toggle('is-active', btn.getAttribute('data-preview-role') === activeTarget);
+            });
+            if (devStatus) {
+              if (_devPreviewMode) {
+                const labelMap = { owner: '経営者', admin: '管理者', worker: '作業者', guest: '未ログイン' };
+                devStatus.textContent = '👁️ ' + (labelMap[_devPreviewMode] || _devPreviewMode) + ' 表示をプレビュー中';
+              } else {
+                devStatus.textContent = '実権限で表示中';
+              }
+            }
+          }
+        }
+
+        const pillWrap = document.getElementById('portalRolePillWrap');
+        const pill = document.getElementById('portalRolePill');
+        if (pillWrap && pill) {
+          if (effectiveRole === 'guest') {
+            pillWrap.style.display = 'none';
+          } else {
+            const meta = getPortalRoleMeta_(effectiveRole);
+            pill.textContent = meta.icon + ' ' + meta.label + (isDev && _devPreviewMode ? '（プレビュー）' : '');
+            pill.style.background = meta.bg;
+            pill.style.borderColor = meta.border;
+            pill.style.color = '#fff';
+            pillWrap.style.display = 'block';
+          }
+        }
+
+        const guestBox = document.getElementById('guestLoginBox');
+        const mainLinks = document.getElementById('portalMainLinks');
+        const btnWorker = document.getElementById('btnWorkerMap');
+        const btnAdmin = document.getElementById('btnAdminMap');
+        const btnSchedule = document.getElementById('btnScheduleMap');
+        const btnMgmt = document.getElementById('btnManagementPortal');
+        const btnDroneMain = document.getElementById('btnDroneMain');
+        const btnOtherToggle = document.getElementById('btnOtherLinksToggle');
+        const otherPanel = document.getElementById('otherLinksPanel');
+
+        const showGuest = (effectiveRole === 'guest');
+        const showWorkerOnly = (effectiveRole === 'worker');
+        const showAdmin = (effectiveRole === 'admin');
+        const showOwnerOrDev = (effectiveRole === 'owner' || effectiveRole === 'developer');
+
+        if (guestBox) guestBox.style.display = showGuest ? 'block' : 'none';
+        if (mainLinks) mainLinks.style.display = showGuest ? 'none' : 'block';
+
+        if (btnWorker) btnWorker.style.display = showGuest ? 'none' : 'block';
+        if (btnAdmin) btnAdmin.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
+        if (btnSchedule) btnSchedule.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
+        if (btnMgmt) btnMgmt.style.display = showOwnerOrDev ? 'block' : 'none';
+        if (btnDroneMain) btnDroneMain.style.display = showWorkerOnly ? 'block' : 'none';
+
+        const showOtherGroup = (showAdmin || showOwnerOrDev);
+        if (btnOtherToggle) btnOtherToggle.style.display = showOtherGroup ? 'block' : 'none';
+        if (!showOtherGroup && otherPanel && btnOtherToggle) {
+          otherPanel.classList.remove('is-open');
+          btnOtherToggle.classList.remove('is-open');
+          otherPanel.hidden = true;
+          btnOtherToggle.setAttribute('aria-expanded', 'false');
+        }
+
+        return effectiveRole;
+      }
+
       function updateLoginDisplay() {
-        const userId = localStorage.getItem('passionMapUserId') || '';
+        const userId = (localStorage.getItem('passionMapUserId') || '').trim();
         const userName = localStorage.getItem('passionMapUserName') || '';
+        const userRole = localStorage.getItem('passionMapUserRole') || '';
+        const actualRawRole = normalizePortalRawRole_(localStorage.getItem('passionMapUserRawRole'), userRole);
         const btnAuth = document.getElementById('btnAuthStatusToggle');
 
         if (userId) {
@@ -1119,12 +1337,50 @@
             btnAuth.style.color = '#a5d6a7';
           }
         }
-        const btnMgmt = document.getElementById('btnManagementPortal');
-        const userRole = localStorage.getItem('passionMapUserRole') || '';
-        if (btnMgmt) {
-          btnMgmt.style.display = (userId && userRole === '管理者') ? 'block' : 'none';
+
+        const effectiveRole = renderPortalVisibility_(!!userId, actualRawRole);
+        if (effectiveRole === 'guest') {
+          const card = document.getElementById('photoGrowthDraftResumeCard');
+          if (card) {
+            card.style.display = 'none';
+            card.innerHTML = '';
+          }
+        } else {
+          renderPhotoGrowthDraftResumeBanner_();
         }
-        renderPhotoGrowthDraftResumeBanner_();
+      }
+
+      async function syncPortalRoleFromServer_() {
+        if (!isLoggedInPortal()) return;
+        try {
+          const userId = (localStorage.getItem('passionMapUserId') || '').trim();
+          const res = await callPortalGAS('getMyPortalProfile', { userId: userId });
+          if (!res || !res.success) return;
+          const nextRaw = normalizePortalRawRole_(res.rawRole, res.role);
+          const nextCompat = (nextRaw === 'worker') ? '作業員' : '管理者';
+          const prevRaw = localStorage.getItem('passionMapUserRawRole') || '';
+          const prevCompat = localStorage.getItem('passionMapUserRole') || '';
+          const prevName = localStorage.getItem('passionMapUserName') || '';
+          let changed = false;
+          if (nextRaw !== prevRaw) {
+            localStorage.setItem('passionMapUserRawRole', nextRaw);
+            changed = true;
+          }
+          if (nextCompat !== prevCompat) {
+            localStorage.setItem('passionMapUserRole', nextCompat);
+            changed = true;
+          }
+          if (res.userName && res.userName !== prevName) {
+            localStorage.setItem('passionMapUserName', res.userName);
+            changed = true;
+          }
+          if (nextRaw !== 'worker') {
+            localStorage.setItem('pMapAdminOrgId', PORTAL_ORG_ID);
+            localStorage.setItem('pMapAdminId', res.userId || userId);
+            if (res.userName) localStorage.setItem('pMapAdminName', res.userName);
+          }
+          if (changed) updateLoginDisplay();
+        } catch (e) {}
       }
 
       async function submitLogin() {
@@ -1156,7 +1412,8 @@
           const spreadsheetId = data.spreadsheetId || '';
 
           saveLoginLocal(userId, password, userName, userRole, spreadsheetId, {
-            location: data.location || ''
+            location: data.location || '',
+            rawRole: data.rawRole || ''
           });
           setMsg('loginMsg', `ログイン完了 (${userName})`, true);
           updateLoginDisplay();
@@ -1176,11 +1433,11 @@
 
       document.addEventListener('DOMContentLoaded', function() {
         updateLoginDisplay();
-        renderPhotoGrowthDraftResumeBanner_();
         handlePortalLineCallback_();
+        syncPortalRoleFromServer_();
       });
       window.addEventListener('pageshow', function() {
-        renderPhotoGrowthDraftResumeBanner_();
+        updateLoginDisplay();
       });
       updateLoginDisplay();
     </script>

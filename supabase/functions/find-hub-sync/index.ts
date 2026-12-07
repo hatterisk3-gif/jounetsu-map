@@ -1,7 +1,7 @@
 /**
  * find-hub-sync: Google Find Hub 等からの位置同期 Webhook & 管理 API (Supabase Edge Function)
  *
- * 1. 管理操作（Supabase ユーザー JWT 認証 + owner/admin 権限）
+ * 1. 管理操作（Supabase ユーザー JWT 認証 + developer/owner/admin 権限）
  *    - status      : Webhook 設定状態（tokenHash 非返却）
  *    - rotateToken : 同期トークン（pmfh_...）の発行 / 再発行
  *    - setEnabled  : Webhook 受信の有効 / 無効切替
@@ -283,8 +283,8 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
   const { admin, memberships } = await resolveCaller(req, jwtToken);
   const membership = pickMembership(memberships, requestedOrgId);
   if (!membership) throw new HttpError(403, "指定された組織へのアクセス権がありません");
-  if (membership.role !== "owner" && membership.role !== "admin") {
-    throw new HttpError(403, "管理者またはオーナー権限が必要です");
+  if (membership.role !== "developer" && membership.role !== "owner" && membership.role !== "admin") {
+    throw new HttpError(403, "開発者・オーナーまたは管理者権限が必要です");
   }
 
   const orgId = membership.org_id;

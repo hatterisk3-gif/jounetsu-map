@@ -609,11 +609,76 @@ html.in-app-gmap-open #findHubPickBanner {
   border-radius: 10px;
 }
 
+.fh-bar-sync-pill {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  color: #99f6e4;
+  background: rgba(15, 118, 110, 0.36);
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  border-radius: 999px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+
+.fh-test-box {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 10px;
+  margin-top: 10px;
+}
+
+.fh-test-result {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.fh-test-result.is-ok {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+}
+
+.fh-test-result.is-err {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.fh-callout-warn {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.fh-readonly-note {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 @media (max-width: 600px) {
   #findHubMapBar {
     left: 6px;
     right: 6px;
     padding: 5px 6px;
+  }
+  .fh-bar-sync-pill {
+    display: none;
   }
   .fh-grid-2 {
     grid-template-columns: 1fr;

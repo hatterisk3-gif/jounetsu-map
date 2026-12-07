@@ -16552,12 +16552,35 @@ window.loadUserRoleManageList = async function () {
             const loc = String((u && u.location) || '').trim();
             if (loc && locOpts.indexOf(loc) < 0) locOpts.unshift(loc);
         });
+        const normRawRole = (raw, ui) => {
+            const r = String(raw || '').trim();
+            const low = r.toLowerCase();
+            if (low === 'developer' || r === '開発者') return 'developer';
+            if (low === 'owner' || r === '経営者' || r === 'オーナー') return 'owner';
+            if (low === 'admin' || r === '管理者') return 'admin';
+            if (low === 'worker' || r === '作業者' || r === '作業員') return 'worker';
+            return ui === '管理者' ? 'admin' : 'worker';
+        };
+        const getRank = (rr) => rr === 'developer' ? 3 : (rr === 'owner' ? 2 : (rr === 'admin' ? 1 : 0));
+        const actorRawRole = normRawRole(localStorage.getItem('passionMapUserRawRole'), localStorage.getItem('passionMapUserRole'));
+        const actorRank = getRank(actorRawRole);
+        const roleChoices = [
+            { raw: 'worker', label: '作業者', rank: 0 },
+            { raw: 'admin', label: '管理者', rank: 1 },
+            { raw: 'owner', label: '経営者', rank: 2 },
+            { raw: 'developer', label: '開発者', rank: 3 }
+        ];
         listEl.innerHTML = users.map((u, idx) => {
-            const role = (u.role === '管理者') ? '管理者' : '作業員';
+            const rawRole = normRawRole(u.rawRole, u.role);
+            const isLocked = getRank(rawRole) > actorRank;
             const uid = esc(u.userId);
             const uname = esc(u.userName || '');
             const dept = String(u.dept || '未設定').trim() || '未設定';
             const location = String(u.location || '').trim();
+            const roleOptions = roleChoices.map(rc => {
+                const optDisabled = (rc.rank > actorRank && rc.raw !== rawRole) ? 'disabled' : '';
+                return `<option value="${rc.raw}" ${rawRole === rc.raw ? 'selected' : ''} ${optDisabled}>${rc.label}</option>`;
+            }).join('');
             const deptOptions = deptOpts.map(d =>
                 `<option value="${esc(d)}" ${d === dept ? 'selected' : ''}>${esc(d)}</option>`
             ).join('');
@@ -16570,9 +16593,8 @@ window.loadUserRoleManageList = async function () {
                   <div style="font-weight:bold; font-size:13px; color:#333;">${uname || uid}</div>
                   <div style="font-size:11px; color:#888;">ID: ${uid}</div>
                 </div>
-                <select class="user-role-select" data-idx="${idx}" style="padding:6px 8px; font-size:13px; border:1px solid #ccc; border-radius:4px;">
-                  <option value="作業員" ${role === '作業員' ? 'selected' : ''}>作業員</option>
-                  <option value="管理者" ${role === '管理者' ? 'selected' : ''}>管理者</option>
+                <select class="user-role-select" data-idx="${idx}" ${isLocked ? 'disabled' : ''} style="padding:6px 8px; font-size:13px; border:1px solid #ccc; border-radius:4px;">
+                  ${roleOptions}
                 </select>
                 <select class="user-dept-select" data-idx="${idx}" style="padding:6px 8px; font-size:13px; border:1px solid #ccc; border-radius:4px; min-width:110px;" title="所属部署">
                   ${deptOptions}
@@ -16580,7 +16602,7 @@ window.loadUserRoleManageList = async function () {
                 <select class="user-location-select" data-idx="${idx}" style="padding:6px 8px; font-size:13px; border:1px solid #ccc; border-radius:4px; min-width:110px;" title="所属拠点">
                   ${locationOptions}
                 </select>
-                <button type="button" class="user-role-change-btn" data-idx="${idx}" style="padding:6px 10px; background:#7B1FA2; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">権限</button>
+                <button type="button" class="user-role-change-btn" data-idx="${idx}" ${isLocked ? 'disabled style="padding:6px 10px; background:#bdbdbd; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:not-allowed; white-space:nowrap;"' : 'style="padding:6px 10px; background:#7B1FA2; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;"'}>権限</button>
                 <button type="button" class="user-dept-change-btn" data-idx="${idx}" style="padding:6px 10px; background:#455a64; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">部署</button>
                 <button type="button" class="user-location-change-btn" data-idx="${idx}" style="padding:6px 10px; background:#2e7d32; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">拠点</button>
               </div>
@@ -16700,29 +16722,35 @@ window.changeUserDeptFromAdmin = async function (targetUserId, selectedDept) {
 };
 
 window.changeUserRoleFromAdmin = async function (targetUserId, selectedRole) {
-    const newRole = selectedRole || '作業員';
+    const rawInput = String(selectedRole || 'worker').trim();
+    const roleLabelMap = { developer: '開発者', owner: '経営者', admin: '管理者', worker: '作業者' };
+    const newRoleLabel = roleLabelMap[rawInput] || rawInput;
+    const compatRole = (rawInput === 'worker' || rawInput === '作業者' || rawInput === '作業員') ? '作業員' : '管理者';
     const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
     const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
     if (!adminUserId || !adminPassword) {
         window.setUserRoleManageMsg('ログイン情報が不足しています', false);
         return;
     }
-    if (!confirm(`「${targetUserId}」の権限を「${newRole}」に変更しますか？`)) return;
+    if (!confirm(`「${targetUserId}」の権限を「${newRoleLabel}」に変更しますか？`)) return;
     window.setUserRoleManageMsg('変更中...', true);
     try {
         const res = await callGAS('updateUserRole', {
             adminUserId: adminUserId,
             adminPassword: adminPassword,
             targetUserId: targetUserId,
-            newRole: newRole
+            newRole: compatRole,
+            rawRole: rawInput
         });
         if (!res || res.success === false) {
             window.setUserRoleManageMsg((res && res.message) || '変更に失敗しました', false);
             return;
         }
-        window.setUserRoleManageMsg((res.message || '変更しました') + `（${res.userName || targetUserId}: ${res.role}）`, true);
-        if (String(targetUserId) === String(adminUserId) && res.role) {
-            localStorage.setItem('passionMapUserRole', res.role);
+        const dispRole = res.roleLabel || res.role || newRoleLabel;
+        window.setUserRoleManageMsg((res.message || '変更しました') + `（${res.userName || targetUserId}: ${dispRole}）`, true);
+        if (String(targetUserId) === String(adminUserId)) {
+            if (res.role) localStorage.setItem('passionMapUserRole', res.role);
+            if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
         }
         loadUserRoleManageList();
     } catch (e) {

@@ -42,7 +42,10 @@
     },
     webhookUrl: '',
     supabaseUrl: '',
+    isAdmin: false,
     revealedToken: '',
+    testTokenInput: '',
+    testResult: null,
     markers: [],
     markerById: {},
     infoWindow: null,
@@ -237,12 +240,24 @@
         meta.emoji + ' ' + escHtml_(meta.label) + ' <span>(' + counts[key] + ')</span></button>';
     }).join('');
 
+    var cfg = state_.webhookConfig || {};
+    var syncLabel = '手動';
+    if (cfg.lastWebhookAt) {
+      var syncInfo = formatRelativeAndAbsTime_(cfg.lastWebhookAt);
+      syncLabel = '同期: ' + syncInfo.rel;
+    } else if (cfg.webhookEnabled) {
+      syncLabel = '同期待機';
+    }
+    var manageBtnLabel = state_.isAdmin ? '⚙️ 管理' : '🔍 一覧';
+
     bar.innerHTML =
       '<div class="fh-bar-inner">' +
         '<div class="fh-bar-chips">' + chipsHtml + '</div>' +
+        '<span class="fh-bar-sync-pill" title="最終自動同期">' + escHtml_(syncLabel) + '</span>' +
         '<div class="fh-bar-actions">' +
+          '<button type="button" class="fh-bar-btn" id="fhBarFitBtn" title="表示中のタグ全体が収まるように移動">🎯 全体</button>' +
           '<button type="button" class="fh-bar-btn" id="fhBarRefreshBtn" title="最新位置を再取得">🔄</button>' +
-          '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">⚙️ 管理</button>' +
+          '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">' + manageBtnLabel + '</button>' +
           '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーを閉じる">✕</button>' +
         '</div>' +
       '</div>';
@@ -254,6 +269,12 @@
         renderMarkers_();
       };
     });
+    var fitBtn = document.getElementById('fhBarFitBtn');
+    if (fitBtn) {
+      fitBtn.onclick = function () {
+        fitMarkersToBounds_();
+      };
+    }
     var refBtn = document.getElementById('fhBarRefreshBtn');
     if (refBtn) {
       refBtn.onclick = function () {
@@ -273,6 +294,29 @@
       };
     }
     return bar;
+  }
+
+  function fitMarkersToBounds_() {
+    var map = resolveMainGoogleMap_();
+    if (!map || !global.google || !global.google.maps) return;
+    if (!state_.markers.length) {
+      showToast_('表示中の位置付きタグがありません', 'info');
+      return;
+    }
+    if (state_.markers.length === 1) {
+      var p = state_.markers[0].getPosition();
+      if (p) {
+        map.panTo(p);
+        if ((map.getZoom() || 0) < 16) map.setZoom(17);
+      }
+      return;
+    }
+    var bounds = new global.google.maps.LatLngBounds();
+    state_.markers.forEach(function (m) {
+      var pos = m && typeof m.getPosition === 'function' ? m.getPosition() : null;
+      if (pos) bounds.extend(pos);
+    });
+    map.fitBounds(bounds, 60);
   }
 
   function showAccuracyCircle_(map, tracker) {
@@ -463,6 +507,7 @@
       if (res && res.assets) {
         state_.assets = res.assets;
       }
+      if (res && typeof res.isAdmin === 'boolean') state_.isAdmin = res.isAdmin;
       if (res && res.webhookUrl) state_.webhookUrl = res.webhookUrl;
       if (res && res.supabaseUrl) state_.supabaseUrl = res.supabaseUrl;
       state_.loadedOnce = true;
@@ -1225,29 +1270,66 @@
     var tokenSample = state_.revealedToken || '<発行したトークン (pmfh_...)>';
     var lastAtInfo = cfg.lastWebhookAt ? formatRelativeAndAbsTime_(cfg.lastWebhookAt) : null;
 
-    var haYaml =
-      '# configuration.yaml\n' +
+    if (!state_.isAdmin) {
+      body.innerHTML =
+        '<div class="fh-webhook-box">' +
+          '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">🔄 自動同期の稼働状況</div>' +
+          '<div class="fh-iw-meta" style="margin-bottom:0;">' +
+            '<div class="fh-iw-row"><span>自動同期受信</span><strong>' + (cfg.webhookEnabled ? '✅ 有効' : '⏸️ 停止中') + '</strong></div>' +
+            '<div class="fh-iw-row"><span>同期トークン</span><strong>' + (cfg.hasToken ? '発行済み' : '未発行') + '</strong></div>' +
+            '<div class="fh-iw-row"><span>最終受信</span><strong>' +
+              (lastAtInfo
+                ? escHtml_(lastAtInfo.rel + ' (' + lastAtInfo.abs + ') [' + (cfg.lastWebhookSource || 'webhook') + ' / ' + String(cfg.lastWebhookCount || 0) + '件]')
+                : 'まだ受信履歴はありません') +
+            '</strong></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="fh-readonly-note">' +
+          '<b>🔐 管理者専用設定について</b><br>' +
+          '同期トークンの発行・再発行や Webhook 自動同期設定の変更は、<b>管理者（developer / owner / admin）アカウント</b>で行えます。<br>' +
+          '同じ組織（テナント）にログインしているメンバーは、管理者が自動同期を設定すると全員がそのまま地図上で最新の位置を確認できます。' +
+        '</div>';
+      return;
+    }
+
+    var haConfigYaml =
+      '# configuration.yaml に追記（全 Find Hub / device_tracker を一括自動送信）\n' +
       'rest_command:\n' +
       '  sync_jounetsu_find_hub:\n' +
       '    url: "' + webhookUrl + '"\n' +
       '    method: POST\n' +
+      '    content_type: "application/json"\n' +
       '    headers:\n' +
-      '      Content-Type: "application/json"\n' +
       '      X-Find-Token: "' + tokenSample + '"\n' +
       '    payload: >-\n' +
-      '      {\n' +
-      '        "source": "home_assistant",\n' +
-      '        "devices": [\n' +
-      '          {\n' +
-      '            "deviceId": "tag_keitora_1",\n' +
-      '            "deviceName": "軽トラ1号タグ",\n' +
-      '            "lat": {{ state_attr("device_tracker.find_keitora_1", "latitude") }},\n' +
-      '            "lng": {{ state_attr("device_tracker.find_keitora_1", "longitude") }},\n' +
-      '            "accuracy": {{ state_attr("device_tracker.find_keitora_1", "gps_accuracy") | default(20) }},\n' +
-      '            "battery": {{ state_attr("device_tracker.find_keitora_1", "battery_level") | default(100) }}\n' +
-      '          }\n' +
-      '        ]\n' +
-      '      }';
+      '      {%- set items = namespace(list=[]) -%}\n' +
+      '      {%- for e in states.device_tracker\n' +
+      '          | selectattr(\'attributes.latitude\', \'defined\')\n' +
+      '          | selectattr(\'attributes.longitude\', \'defined\') -%}\n' +
+      '        {%- set items.list = items.list + [{\n' +
+      '          "deviceId": e.entity_id,\n' +
+      '          "deviceName": e.name,\n' +
+      '          "lat": e.attributes.latitude,\n' +
+      '          "lng": e.attributes.longitude,\n' +
+      '          "accuracy": e.attributes.gps_accuracy | default(none),\n' +
+      '          "battery": e.attributes.battery_level | default(e.attributes.battery | default(none)),\n' +
+      '          "lastSeenAt": e.last_updated.isoformat()\n' +
+      '        }] -%}\n' +
+      '      {%- endfor -%}\n' +
+      '      {{ {"source": "home_assistant", "devices": items.list} | tojson }}';
+
+    var haAutoYaml =
+      '# automations.yaml に追記（5分ごと＆起動時に全タグを自動送信）\n' +
+      '- id: "jounetsu_find_hub_sync_5m"\n' +
+      '  alias: "情熱MAPへFind Hub全タグを自動同期"\n' +
+      '  trigger:\n' +
+      '    - platform: time_pattern\n' +
+      '      minutes: "/5"\n' +
+      '    - platform: homeassistant\n' +
+      '      event: start\n' +
+      '  action:\n' +
+      '    - service: rest_command.sync_jounetsu_find_hub\n' +
+      '  mode: single';
 
     var curlSnippet =
       'curl -X POST "' + webhookUrl + '" \\\n' +
@@ -1255,12 +1337,22 @@
       '  -H "X-Find-Token: ' + tokenSample + '" \\\n' +
       '  -d \'{"source":"macrodroid","deviceId":"tag_1","deviceName":"軽トラ1号","lat":33.912345,"lng":134.661234,"accuracy":15,"battery":85}\'';
 
+    var testResultHtml = '';
+    if (state_.testResult) {
+      testResultHtml = '<div class="fh-test-result ' + (state_.testResult.ok ? 'is-ok' : 'is-err') + '">' +
+        escHtml_(state_.testResult.message) + '</div>';
+    }
+
     body.innerHTML =
+      '<div class="fh-callout-warn">' +
+        '<b>🏷️ UGREEN FineTrack ＆ 現場スマホの設定ポイント</b><br>' +
+        '・Android（Google Find Hub）で使う場合は <b>FineTrack G / Slim G / Finder Duo</b> を選択してください（<b>FineTrack Smart Finder は iPhone 専用</b>のため不可）。<br>' +
+        '・現場の Android スマホで「Find Hub → 設定 → オフラインのデバイスを探す → <b>すべてのエリアのネットワークを使用</b>」を ON にすると、圃場でも測位が安定します。' +
+      '</div>' +
       '<div class="fh-webhook-box">' +
-        '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 Google Find Hub 自動同期について</div>' +
+        '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 1テナント自動同期の仕組み</div>' +
         '<div style="font-size:12px; color:#475569; line-height:1.55;">' +
-          'Google Find Hub はエンドツーエンド暗号化のため公式の外部位置取得APIがありません。' +
-          'そのため、Home Assistant（Google Find My Device 連携）や Android 自動化アプリ（MacroDroid / Tasker / OwnTracks）から下記の専用 Webhook URL へ位置データを自動送信して地図へ同期します。' +
+          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが schedule.html から確認</b>できます。' +
         '</div>' +
       '</div>' +
       '<div class="fh-webhook-box">' +
@@ -1291,22 +1383,42 @@
               '</div>' +
             '</div>'
           : '') +
+        '<div class="fh-test-box">' +
+          '<div style="font-size:12px; font-weight:800; color:#0f172a; margin-bottom:6px;">🧪 テスト受信（疎通確認）</div>' +
+          (state_.revealedToken
+            ? '<div class="fh-hint" style="margin-top:0; margin-bottom:6px;">発行したばかりのトークンを使って Webhook 受信テストを実行できます。</div>'
+            : '<div class="fh-field" style="margin-bottom:6px;">' +
+                '<input id="fhTestTokenInput" class="fh-input" type="password" placeholder="控えの同期トークン (pmfh_...) を貼り付け" value="' + escHtml_(state_.testTokenInput) + '">' +
+              '</div>') +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="fh-btn fh-btn-blue" id="fhSendTestWebhookBtn"' + (cfg.hasToken ? '' : ' disabled') + '>🧪 テスト位置を送信して確認</button>' +
+            '<span class="fh-hint" style="margin-top:0;">テスト用タグ「🧪 疎通テスト（削除OK）」で受信確認します</span>' +
+          '</div>' +
+          testResultHtml +
+        '</div>' +
       '</div>' +
       '<div class="fh-webhook-box">' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
-          '<b style="font-size:12px;">1. Home Assistant（Google Find My Device 連携）設定例</b>' +
+          '<b style="font-size:12px;">1-A. Home Assistant（configuration.yaml：全タグ一括送信）</b>' +
           '<button type="button" class="fh-btn" id="fhCopyHaBtn">コピー</button>' +
         '</div>' +
-        '<pre class="fh-pre">' + escHtml_(haYaml) + '</pre>' +
+        '<div class="fh-hint" style="margin-top:0;">タグを追加しても YAML 書き換え不要で、すべての位置付きトラッカーを一括送信します。</div>' +
+        '<pre class="fh-pre">' + escHtml_(haConfigYaml) + '</pre>' +
       '</div>' +
       '<div class="fh-webhook-box">' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
-          '<b style="font-size:12px;">2. MacroDroid / Tasker / OwnTracks・疎通テスト例</b>' +
+          '<b style="font-size:12px;">1-B. Home Assistant（automations.yaml：5分ごと自動実行）</b>' +
+          '<button type="button" class="fh-btn" id="fhCopyHaAutoBtn">コピー</button>' +
+        '</div>' +
+        '<pre class="fh-pre">' + escHtml_(haAutoYaml) + '</pre>' +
+      '</div>' +
+      '<div class="fh-webhook-box">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
+          '<b style="font-size:12px;">2. MacroDroid / Tasker / OwnTracks・curl テスト例</b>' +
           '<button type="button" class="fh-btn" id="fhCopyCurlBtn">コピー</button>' +
         '</div>' +
         '<div class="fh-hint">OwnTracks 形式（<code>{"_type":"location","tid":"...","lat":...,"lon":...}</code>）の POST にも対応しています。</div>' +
         '<pre class="fh-pre">' + escHtml_(curlSnippet) + '</pre>' +
-        '<div class="fh-hint" style="margin-top:8px;">※ 外部からの Webhook 受信には Supabase Edge Function <code>find-hub-sync</code> のデプロイ（<code>npx supabase functions deploy find-hub-sync --no-verify-jwt</code>）が必要です。</div>' +
       '</div>';
 
     var copyUrlBtn = document.getElementById('fhCopyWebhookUrlBtn');
@@ -1316,10 +1428,75 @@
     if (copyTokenBtn) copyTokenBtn.onclick = function () { copyText_(state_.revealedToken, '同期トークン'); };
 
     var copyHaBtn = document.getElementById('fhCopyHaBtn');
-    if (copyHaBtn) copyHaBtn.onclick = function () { copyText_(haYaml, 'Home Assistant 設定例'); };
+    if (copyHaBtn) copyHaBtn.onclick = function () { copyText_(haConfigYaml, 'configuration.yaml 例'); };
+
+    var copyHaAutoBtn = document.getElementById('fhCopyHaAutoBtn');
+    if (copyHaAutoBtn) copyHaAutoBtn.onclick = function () { copyText_(haAutoYaml, 'automations.yaml 例'); };
 
     var copyCurlBtn = document.getElementById('fhCopyCurlBtn');
     if (copyCurlBtn) copyCurlBtn.onclick = function () { copyText_(curlSnippet, 'テストコマンド'); };
+
+    var testTokenEl = document.getElementById('fhTestTokenInput');
+    if (testTokenEl) {
+      testTokenEl.oninput = function () {
+        state_.testTokenInput = testTokenEl.value;
+      };
+    }
+
+    var testBtn = document.getElementById('fhSendTestWebhookBtn');
+    if (testBtn) {
+      testBtn.onclick = async function () {
+        var tk = String(state_.revealedToken || state_.testTokenInput || '').trim();
+        if (!tk) {
+          state_.testResult = { ok: false, message: '同期トークン (pmfh_...) を入力してください（未控えの場合は「同期トークンを発行」から取得できます）' };
+          renderModalContent_();
+          return;
+        }
+        testBtn.disabled = true;
+        state_.testResult = null;
+        try {
+          var map = resolveMainGoogleMap_();
+          var center = map ? map.getCenter() : null;
+          var lat = center ? Math.round(center.lat() * 1e6) / 1e6 : 33.91;
+          var lng = center ? Math.round(center.lng() * 1e6) / 1e6 : 134.66;
+          var resp = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Find-Token': tk
+            },
+            body: JSON.stringify({
+              source: 'schedule_test',
+              devices: [{
+                deviceId: 'test_ping_check',
+                deviceName: '🧪 疎通テスト（削除OK）',
+                lat: lat,
+                lng: lng,
+                accuracy: 15,
+                battery: 100
+              }]
+            })
+          });
+          var json = await resp.json().catch(function () { return null; });
+          if (!resp.ok || !json || !json.ok) {
+            throw new Error((json && json.error) || ('HTTP ' + resp.status));
+          }
+          state_.testResult = {
+            ok: true,
+            message: '✅ 疎通成功！（更新: ' + (json.updated || 0) + '件 / 新規: ' + (json.created || 0) + '件）一覧タブと最終受信時刻を更新しました。'
+          };
+          await refreshScheduleFindHub({ includeAssets: false, showToast: false });
+        } catch (err) {
+          state_.testResult = {
+            ok: false,
+            message: '❌ 疎通失敗: ' + ((err && err.message) || String(err))
+          };
+          renderModalContent_();
+        } finally {
+          testBtn.disabled = false;
+        }
+      };
+    }
 
     var rotateBtn = document.getElementById('fhRotateTokenBtn');
     if (rotateBtn) {
@@ -1337,6 +1514,7 @@
         try {
           var res = await global.callGAS('findHub_rotateWebhookToken', {});
           if (res && res.token) state_.revealedToken = res.token;
+          state_.testResult = null;
           state_.webhookConfig = Object.assign({}, state_.webhookConfig, {
             hasToken: true,
             tokenPrefix: (res && res.tokenPrefix) || state_.webhookConfig.tokenPrefix,
@@ -1411,20 +1589,27 @@
     if (modal) modal.style.display = 'none';
   }
 
-  // 初回ロード時、前回のレイヤーON状態を復元（地図準備完了を待って起動）
+  // 初回ロード時、前回のレイヤーON状態を復元（または件数バッジだけ軽量同期）
   function scheduleAutoRestore_() {
     var savedOn = false;
     try {
       savedOn = localStorage.getItem(STORAGE_ACTIVE_KEY) === '1';
     } catch (e) {}
-    if (!savedOn) return;
 
     var tries = 0;
     var timer = setInterval(function () {
       tries++;
       if (resolveMainGoogleMap_()) {
         clearInterval(timer);
-        if (!state_.active) toggleScheduleFindHubLayer(true);
+        if (savedOn) {
+          if (!state_.active) toggleScheduleFindHubLayer(true);
+        } else if (typeof global.callGAS === 'function' && !state_.loadedOnce) {
+          setTimeout(function () {
+            if (!state_.active && !state_.loadedOnce) {
+              refreshScheduleFindHub({ includeAssets: false, showToast: false }).catch(function () {});
+            }
+          }, 1500);
+        }
       } else if (tries >= 40) {
         clearInterval(timer);
       }

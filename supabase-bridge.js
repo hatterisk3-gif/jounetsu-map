@@ -4303,7 +4303,8 @@
 
     function isAdminRole_(role) {
       var r = String(role || '');
-      return r.indexOf('管理') >= 0 || r === 'admin' || r === 'Admin' || r === 'owner';
+      var low = r.toLowerCase();
+      return r.indexOf('管理') >= 0 || r === '経営者' || r === '開発者' || low === 'admin' || low === 'owner' || low === 'developer';
     }
 
     function buildScheduleKey_(workName, fieldName, cropName, schedYmd, deadlineYmd) {
@@ -12113,7 +12114,7 @@
         var lid = String(m.login_id || '').trim();
         if (dn !== uname && lid !== uname && dn.replace(/\s+/g, '') !== uk) return false;
         var r = String(m.role || '').toLowerCase();
-        return r === 'admin' || r === 'owner';
+        return r === 'admin' || r === 'owner' || r === 'developer';
       });
     }
 
@@ -14842,7 +14843,8 @@
         return {
           userId: String(m.login_id || '').trim(),
           userName: String(m.display_name || '').trim(),
-          role: (r === 'admin' || r === 'owner') ? '管理者' : '作業員',
+          role: (r === 'admin' || r === 'owner' || r === 'developer') ? '管理者' : '作業員',
+          rawRole: r || 'worker',
           dept: String(m.department || '').trim() || '未設定'
         };
       }).sort(function (a, b) { return String(a.userName || a.userId).localeCompare(String(b.userName || b.userId), 'ja'); });
@@ -14964,9 +14966,60 @@
       return { success: true, updated: updated };
     });
 
+    function normalizeDbRoleP5_(role) {
+      var r = String(role || '').trim();
+      var low = r.toLowerCase();
+      if (low === 'developer' || r === '開発者') return 'developer';
+      if (low === 'owner' || r === '経営者' || r === 'オーナー') return 'owner';
+      if (low === 'admin' || r === '管理者') return 'admin';
+      return 'worker';
+    }
+
     function isAdminMemberRoleP5_(role) {
-      var r = String(role || '').toLowerCase();
-      return r === 'owner' || r === 'admin';
+      var r = normalizeDbRoleP5_(role);
+      return r === 'developer' || r === 'owner' || r === 'admin';
+    }
+
+    function roleRankP5_(role) {
+      var r = normalizeDbRoleP5_(role);
+      if (r === 'developer') return 3;
+      if (r === 'owner') return 2;
+      if (r === 'admin') return 1;
+      return 0;
+    }
+
+    function roleLabelP5_(role) {
+      var r = normalizeDbRoleP5_(role);
+      if (r === 'developer') return '開発者';
+      if (r === 'owner') return '経営者';
+      if (r === 'admin') return '管理者';
+      return '作業者';
+    }
+
+    function resolveActorMemberP5_(members, params) {
+      var list = Array.isArray(members) ? members : [];
+      var cands = [];
+      function push(v) {
+        var s = String(v || '').trim();
+        if (s && cands.indexOf(s) < 0) cands.push(s);
+      }
+      if (params) {
+        push(params.currentAdminUserId);
+        push(params.adminUserId);
+      }
+      try {
+        if (typeof localStorage !== 'undefined') {
+          push(localStorage.getItem('passionMapUserId'));
+          push(localStorage.getItem('pMapAdminId'));
+        }
+      } catch (e) {}
+      for (var i = 0; i < cands.length; i++) {
+        var hit = list.find(function (m) {
+          return String(m.login_id || '').trim() === cands[i];
+        });
+        if (hit) return hit;
+      }
+      return null;
     }
 
     function normMemberYmdP5_(val) {
@@ -15058,7 +15111,7 @@
         userId: lid,
         userName: dn,
         role: isAdminMemberRoleP5_(m.role) ? '管理者' : '作業員',
-        rawRole: String(m.role || 'worker'),
+        rawRole: normalizeDbRoleP5_(m.role),
         dept: dept,
         location: loc,
         email: email,
@@ -15100,12 +15153,67 @@
         var aa = a.isActive !== false ? 0 : 1;
         var ba = b.isActive !== false ? 0 : 1;
         if (aa !== ba) return aa - ba;
-        var ar = a.role === '管理者' ? 0 : 1;
-        var br = b.role === '管理者' ? 0 : 1;
-        if (ar !== br) return ar - br;
+        var rankDiff = roleRankP5_(b.rawRole || b.role) - roleRankP5_(a.rawRole || a.role);
+        if (rankDiff !== 0) return rankDiff;
         return String(a.userName || a.userId || '').localeCompare(String(b.userName || b.userId || ''), 'ja');
       });
     }
+
+    registerAction('getMyPortalProfile', async function (params) {
+      var p = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var rows = await restSelectAll_(
+        'org_members',
+        'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,auth_user_id,login_id,display_name,role,department,location'
+      );
+      var hit = null;
+      try {
+        var parts = String(getAccessToken() || '').split('.');
+        if (parts.length === 3 && typeof global.atob === 'function') {
+          var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          while (b64.length % 4) b64 += '=';
+          var uid = String((JSON.parse(global.atob(b64)) || {}).sub || '').trim();
+          if (uid) {
+            hit = rows.find(function (m) {
+              return String(m.auth_user_id || '').trim() === uid;
+            }) || null;
+          }
+        }
+      } catch (e) {}
+      if (!hit) {
+        var cands = [];
+        var pushCand = function (v) {
+          var s = String(v || '').trim();
+          if (s && cands.indexOf(s) < 0) cands.push(s);
+        };
+        pushCand(p.userId);
+        try {
+          if (typeof localStorage !== 'undefined') {
+            pushCand(localStorage.getItem('passionMapUserId'));
+            pushCand(localStorage.getItem('pMapAdminId'));
+          }
+        } catch (e2) {}
+        for (var i = 0; i < cands.length && !hit; i++) {
+          hit = rows.find(function (m) {
+            return String(m.login_id || '').trim() === cands[i];
+          }) || null;
+        }
+      }
+      if (!hit) {
+        return { success: false, message: 'メンバー情報が見つかりません' };
+      }
+      var rawRole = normalizeDbRoleP5_(hit.role);
+      return {
+        success: true,
+        userId: String(hit.login_id || '').trim(),
+        userName: String(hit.display_name || '').trim(),
+        role: isAdminMemberRoleP5_(rawRole) ? '管理者' : '作業員',
+        rawRole: rawRole,
+        location: String(hit.location || '').trim(),
+        dept: String(hit.department || '').trim()
+      };
+    });
 
     registerAction('listMembersForMaster', async function () {
       var orgId = await resolveCurrentOrgId_();
@@ -15160,9 +15268,8 @@
         paidLeaveObj = { days: ovNum };
       }
 
-      var roleRaw = String(p.role || '作業員').trim();
-      var uiRole = (roleRaw === '管理者' || roleRaw === 'admin' || roleRaw === 'owner') ? '管理者' : '作業員';
-      var dbRole = uiRole === '管理者' ? 'admin' : 'worker';
+      var dbRole = normalizeDbRoleP5_(p.rawRole !== undefined ? p.rawRole : (p.role || 'worker'));
+      var uiRole = isAdminMemberRoleP5_(dbRole) ? '管理者' : '作業員';
       var locStr = normMemberLocationsStrP5_(p.location);
       var deptStr = String(p.dept || '').trim();
       var weeklyOff = normMemberWeeklyOffP5_(p.weeklyOffDays);
@@ -15171,6 +15278,10 @@
       var orgId = await resolveCurrentOrgId_();
       var encOrg = encodeURIComponent(orgId);
       var existingMembers = await restSelectAll_('org_members', 'org_id=eq.' + encOrg);
+      var actorMember = resolveActorMemberP5_(existingMembers, p);
+      if (actorMember && roleRankP5_(dbRole) > roleRankP5_(actorMember.role)) {
+        return { success: false, message: '自分の権限より上位の役職は付与できません' };
+      }
       var existingIds = {};
       existingMembers.forEach(function (m) {
         var lid = String(m.login_id || '').trim();
@@ -15197,7 +15308,8 @@
           userId: loginId,
           password: password,
           userName: userName,
-          role: uiRole,
+          role: dbRole,
+          rawRole: dbRole,
           dept: deptStr,
           location: locStr,
           adminUserId: p.adminUserId || '',
@@ -15251,7 +15363,7 @@
           actorName,
           'メンバー追加',
           loginId,
-          '名前:' + userName + ' / 権限:' + uiRole + ' / 拠点:' + (locStr || '未設定')
+          '名前:' + userName + ' / 権限:' + roleLabelP5_(dbRole) + ' / 拠点:' + (locStr || '未設定')
         );
       }
 
@@ -15326,12 +15438,24 @@
       }
 
       var nextActive = p.isActive !== undefined ? !!p.isActive : (target.is_active !== false);
-      var uiRole = p.role !== undefined
-        ? ((String(p.role || '').trim() === '管理者' || String(p.role || '').trim() === 'admin' || String(p.role || '').trim() === 'owner') ? '管理者' : '作業員')
-        : (isAdminMemberRoleP5_(target.role) ? '管理者' : '作業員');
+      var currentDbRole = normalizeDbRoleP5_(target.role);
+      var nextDbRole = (p.rawRole !== undefined || p.role !== undefined)
+        ? normalizeDbRoleP5_(p.rawRole !== undefined ? p.rawRole : p.role)
+        : currentDbRole;
+      var actorMember = resolveActorMemberP5_(members, p);
+      if (actorMember && nextDbRole !== currentDbRole) {
+        var actorRank = roleRankP5_(actorMember.role);
+        if (roleRankP5_(currentDbRole) > actorRank) {
+          return { success: false, message: '上位役職の権限は変更できません' };
+        }
+        if (roleRankP5_(nextDbRole) > actorRank) {
+          return { success: false, message: '自分の権限より上位の役職には変更できません' };
+        }
+      }
+      var uiRole = isAdminMemberRoleP5_(nextDbRole) ? '管理者' : '作業員';
 
       var wasActiveAdmin = isAdminMemberRoleP5_(target.role) && target.is_active !== false;
-      var willBeActiveAdmin = (uiRole === '管理者') && nextActive;
+      var willBeActiveAdmin = isAdminMemberRoleP5_(nextDbRole) && nextActive;
       if (wasActiveAdmin && !willBeActiveAdmin) {
         var otherActiveAdminCount = members.filter(function (m) {
           return String(m.id || '') !== String(target.id)
@@ -15342,10 +15466,6 @@
           return { success: false, message: '最後の管理者は作業員に変更・無効化できません' };
         }
       }
-
-      var nextDbRole = (uiRole === '管理者')
-        ? (String(target.role || '').toLowerCase() === 'owner' ? 'owner' : 'admin')
-        : 'worker';
       var locStr = p.location !== undefined ? normMemberLocationsStrP5_(p.location) : normMemberLocationsStrP5_(target.location);
       var deptStr = p.dept !== undefined ? String(p.dept || '').trim() : String(target.department || '').trim();
       var weeklyOff = p.weeklyOffDays !== undefined ? normMemberWeeklyOffP5_(p.weeklyOffDays) : normMemberWeeklyOffP5_(target.weekly_off_days);
@@ -15385,7 +15505,7 @@
         actorName,
         'メンバー更新',
         nextUserId,
-        nextUserName + ' / 権限:' + uiRole + ' / 拠点:' + (locStr || '未設定') + ' / 部署:' + (deptStr || '未設定')
+        nextUserName + ' / 権限:' + roleLabelP5_(nextDbRole) + ' / 拠点:' + (locStr || '未設定') + ' / 部署:' + (deptStr || '未設定')
       );
 
       var prefSnapshot = {};
@@ -17590,7 +17710,7 @@
   async function invIsAdminSession_(orgId, userName) {
     var isAdminRole = function (m) {
       var r = String((m && m.role) || '').toLowerCase();
-      return r === 'admin' || r === 'owner';
+      return r === 'admin' || r === 'owner' || r === 'developer';
     };
     try {
       var parts = String(getAccessToken() || '').split('.');
@@ -19380,6 +19500,9 @@
         needsOwnerSetup: false,
         reason: '経営者権限がありません（作業員アカウントでは閲覧できません）'
       };
+    }
+    if (role === 'developer') {
+      return { allowed: true, needsOwnerSetup: false, reason: '' };
     }
     var allowedRaw = (config && Array.isArray(config.allowedOwnerIds)) ? config.allowedOwnerIds : [];
     var allowedIds = [];
@@ -21202,13 +21325,41 @@
       return err instanceof Error ? err : new Error(msg || fallbackMsg);
     }
 
+    async function findHubResolveIsAdmin_(orgId) {
+      try {
+        var sess = getSession();
+        var authUserId = String((sess && sess.user && sess.user.id) || '').trim();
+        var loginId = String((sess && sess.loginId) || '').trim();
+        var actorName = String(resolveCurrentActorName_() || '').trim();
+        var actorKey = actorName.replace(/\s+/g, '');
+        var rows = await restFetch(
+          'rest/v1/org_members?org_id=eq.' + encodeURIComponent(orgId) +
+          '&is_active=eq.true&select=auth_user_id,login_id,display_name,role'
+        );
+        if (!Array.isArray(rows) || !rows.length) return false;
+        return rows.some(function (m) {
+          if (!m) return false;
+          var role = String(m.role || '').trim().toLowerCase();
+          if (role !== 'developer' && role !== 'owner' && role !== 'admin') return false;
+          if (authUserId && String(m.auth_user_id || '').trim() === authUserId) return true;
+          if (loginId && String(m.login_id || '').trim() === loginId) return true;
+          var dn = String(m.display_name || '').trim();
+          if (actorName && (dn === actorName || (actorKey && dn.replace(/\s+/g, '') === actorKey))) return true;
+          return false;
+        });
+      } catch (e) {
+        return false;
+      }
+    }
+
     registerAction('findHub_getBundle', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
       var includeAssets = params.includeAssets !== false;
       var tasks = [
         findHubReadTrackers_(orgId),
-        findHubReadWebhookMeta_(orgId)
+        findHubReadWebhookMeta_(orgId),
+        findHubResolveIsAdmin_(orgId)
       ];
       if (includeAssets) {
         tasks.push(findHubBuildAssetCatalog_(orgId));
@@ -21218,7 +21369,8 @@
       return {
         trackers: res[0],
         webhookConfig: res[1],
-        assets: includeAssets ? res[2] : null,
+        isAdmin: !!res[2],
+        assets: includeAssets ? res[3] : null,
         supabaseUrl: baseUrl,
         webhookUrl: baseUrl ? (baseUrl + '/functions/v1/find-hub-sync') : ''
       };

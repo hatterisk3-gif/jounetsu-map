@@ -32,13 +32,44 @@ function getEnvOrThrow(name: string): string {
   return val;
 }
 
-function toUiRole(dbRole: string | null | undefined): "管理者" | "作業員" {
-  return dbRole === "owner" || dbRole === "admin" ? "管理者" : "作業員";
+type DbRole = "developer" | "owner" | "admin" | "worker";
+
+function normalizeDbRole(role: string | null | undefined): DbRole {
+  const r = String(role || "").trim();
+  const low = r.toLowerCase();
+  if (low === "developer" || r === "開発者") return "developer";
+  if (low === "owner" || r === "経営者" || r === "オーナー") return "owner";
+  if (low === "admin" || r === "管理者") return "admin";
+  return "worker";
 }
 
-function toDbRole(uiRole: string | null | undefined): "admin" | "worker" {
-  const r = String(uiRole || "").trim();
-  return r === "管理者" || r === "admin" || r === "owner" ? "admin" : "worker";
+function isAdminDbRole(role: string | null | undefined): boolean {
+  const r = normalizeDbRole(role);
+  return r === "developer" || r === "owner" || r === "admin";
+}
+
+function roleRank(role: string | null | undefined): number {
+  const r = normalizeDbRole(role);
+  if (r === "developer") return 3;
+  if (r === "owner") return 2;
+  if (r === "admin") return 1;
+  return 0;
+}
+
+function toUiRole(dbRole: string | null | undefined): "管理者" | "作業員" {
+  return isAdminDbRole(dbRole) ? "管理者" : "作業員";
+}
+
+function toRoleLabel(dbRole: string | null | undefined): string {
+  const r = normalizeDbRole(dbRole);
+  if (r === "developer") return "開発者";
+  if (r === "owner") return "経営者";
+  if (r === "admin") return "管理者";
+  return "作業者";
+}
+
+function toDbRole(uiRole: string | null | undefined): DbRole {
+  return normalizeDbRole(uiRole);
 }
 
 function generateRandomSecret(prefix: string): string {
@@ -265,7 +296,7 @@ async function createMemberRecord(
     loginId: string;
     password: string;
     displayName: string;
-    role: "admin" | "worker";
+    role: DbRole;
     department?: string;
     location?: string;
     email?: string;
@@ -531,7 +562,7 @@ async function verifyAdminCaller(
     supabaseAnon,
     org.id,
   );
-  if (bearerMember && (bearerMember.role === "owner" || bearerMember.role === "admin")) {
+  if (bearerMember && isAdminDbRole(bearerMember.role)) {
     return { success: true, admin: bearerMember };
   }
 
@@ -564,7 +595,7 @@ async function verifyAdminCaller(
       message: "管理者のIDまたはパスワードが正しくありません",
     };
   }
-  if (found.role !== "owner" && found.role !== "admin") {
+  if (!isAdminDbRole(found.role)) {
     return { success: false, message: "管理者権限がありません" };
   }
   return { success: true, admin: found as MemberRow };
@@ -581,6 +612,7 @@ function buildLoginResponse(
     userId: member.login_id,
     name: member.display_name,
     role: toUiRole(member.role),
+    rawRole: normalizeDbRole(member.role),
     dept: member.department || "",
     location: member.location || "",
     email: member.email || "",
@@ -1315,17 +1347,21 @@ Deno.serve(async (req: Request) => {
           .eq("org_id", org.id)
           .eq("is_active", true);
 
-        const users = (rows || []).map((r) => ({
-          userId: r.login_id,
-          userName: r.display_name,
-          role: toUiRole(r.role),
-          dept: String(r.department || "").trim() || "未設定",
-          location: String(r.location || "").trim(),
-        }));
+        const users = (rows || []).map((r) => {
+          const rawRole = normalizeDbRole(r.role);
+          return {
+            userId: r.login_id,
+            userName: r.display_name,
+            role: toUiRole(rawRole),
+            rawRole,
+            roleLabel: toRoleLabel(rawRole),
+            dept: String(r.department || "").trim() || "未設定",
+            location: String(r.location || "").trim(),
+          };
+        });
         users.sort((a, b) => {
-          const ra = a.role === "管理者" ? 0 : 1;
-          const rb = b.role === "管理者" ? 0 : 1;
-          if (ra !== rb) return ra - rb;
+          const diff = roleRank(b.rawRole) - roleRank(a.rawRole);
+          if (diff !== 0) return diff;
           return String(a.userName || a.userId).localeCompare(
             String(b.userName || b.userId),
             "ja",
@@ -1349,11 +1385,19 @@ Deno.serve(async (req: Request) => {
           data = authRes;
           break;
         }
+        const requestedDbRole = toDbRole(String(params.rawRole || params.role || "worker"));
+        if (roleRank(requestedDbRole) > roleRank(authRes.admin.role)) {
+          data = {
+            success: false,
+            message: "自分の権限より上位の役職は付与できません",
+          };
+          break;
+        }
         const created = await createMemberRecord(supabaseAdmin, org, {
           loginId: String(params.userId || "").trim(),
           password: String(params.password || ""),
           displayName: String(params.userName || params.userId || "").trim(),
-          role: toDbRole(String(params.role || "作業員")),
+          role: requestedDbRole,
           department: String(params.dept || params.department || "").trim(),
           location: String(params.location || "").trim(),
         });
@@ -1368,13 +1412,14 @@ Deno.serve(async (req: Request) => {
           authRes.admin.display_name,
           "ユーザー追加",
           created.member.login_id,
-          `役割:${toUiRole(created.member.role)} / 名前:${created.member.display_name}`,
+          `役割:${toRoleLabel(created.member.role)} / 名前:${created.member.display_name}`,
         );
         data = {
           success: true,
           message: "ユーザーを追加しました",
           name: created.member.display_name,
           role: toUiRole(created.member.role),
+          rawRole: normalizeDbRole(created.member.role),
           userId: created.member.login_id,
           spreadsheetId: org.legacy_spreadsheet_id || org.id,
         };
@@ -1394,15 +1439,22 @@ Deno.serve(async (req: Request) => {
           break;
         }
         const targetUserId = String(params.targetUserId || "").trim();
-        const newRoleRaw = String(params.newRole || "").trim();
+        const rawInput = String(params.rawRole || params.newRole || "").trim();
+        const rawLow = rawInput.toLowerCase();
+        const validRoleInputs = [
+          "developer", "開発者",
+          "owner", "経営者", "オーナー",
+          "admin", "管理者",
+          "worker", "作業者", "作業員",
+        ];
         if (!targetUserId) {
           data = { success: false, message: "対象ユーザーが指定されていません" };
           break;
         }
-        if (newRoleRaw !== "管理者" && newRoleRaw !== "作業員") {
+        if (!validRoleInputs.includes(rawInput) && !validRoleInputs.includes(rawLow)) {
           data = {
             success: false,
-            message: "権限は「管理者」または「作業員」を指定してください",
+            message: "権限は「作業者」「管理者」「経営者」「開発者」のいずれかを指定してください",
           };
           break;
         }
@@ -1419,21 +1471,37 @@ Deno.serve(async (req: Request) => {
           data = { success: false, message: "対象ユーザーが見つかりません" };
           break;
         }
-        const currentUiRole = toUiRole(target.role);
-        if (currentUiRole === newRoleRaw) {
+        const currentDbRole = normalizeDbRole(target.role);
+        const nextDbRole = normalizeDbRole(rawInput);
+        const actorRank = roleRank(authRes.admin.role);
+        if (roleRank(currentDbRole) > actorRank) {
+          data = {
+            success: false,
+            message: "上位役職の権限は変更できません",
+          };
+          break;
+        }
+        if (roleRank(nextDbRole) > actorRank) {
+          data = {
+            success: false,
+            message: "自分の権限より上位の役職には変更できません",
+          };
+          break;
+        }
+        if (currentDbRole === nextDbRole) {
           data = {
             success: true,
             message: "権限は変更されていません",
             userId: targetUserId,
             userName: target.display_name,
-            role: newRoleRaw,
+            role: toUiRole(nextDbRole),
+            rawRole: nextDbRole,
+            roleLabel: toRoleLabel(nextDbRole),
           };
           break;
         }
-        const adminCount = list.filter(
-          (m) => m.role === "owner" || m.role === "admin",
-        ).length;
-        if (currentUiRole === "管理者" && newRoleRaw === "作業員" && adminCount <= 1) {
+        const adminCount = list.filter((m) => isAdminDbRole(m.role)).length;
+        if (isAdminDbRole(currentDbRole) && !isAdminDbRole(nextDbRole) && adminCount <= 1) {
           data = {
             success: false,
             message: "最後の管理者は作業員に変更できません",
@@ -1441,7 +1509,6 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const nextDbRole = toDbRole(newRoleRaw);
         await supabaseAdmin
           .from("org_members")
           .update({ role: nextDbRole })
@@ -1453,15 +1520,18 @@ Deno.serve(async (req: Request) => {
           authRes.admin.display_name,
           "権限変更",
           targetUserId,
-          `${target.display_name}: ${currentUiRole} → ${newRoleRaw}`,
+          `${target.display_name}: ${toRoleLabel(currentDbRole)} → ${toRoleLabel(nextDbRole)}`,
         );
         data = {
           success: true,
           message: "権限を変更しました",
           userId: targetUserId,
           userName: target.display_name,
-          role: newRoleRaw,
-          previousRole: currentUiRole,
+          role: toUiRole(nextDbRole),
+          rawRole: nextDbRole,
+          roleLabel: toRoleLabel(nextDbRole),
+          previousRole: toUiRole(currentDbRole),
+          previousRawRole: currentDbRole,
         };
         break;
       }

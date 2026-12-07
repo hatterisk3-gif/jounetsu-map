@@ -69,6 +69,49 @@
       .replace(/'/g, '&#39;');
   }
 
+  var ROLE_DEFINITIONS = [
+    { raw: 'worker', label: '作業者', icon: '🌿', bg: '#e3f2fd', color: '#1565c0', border: '#bbdefb', rank: 0 },
+    { raw: 'admin', label: '管理者', icon: '⚙️', bg: '#f3e5f5', color: '#7b1fa2', border: '#ce93d8', rank: 1 },
+    { raw: 'owner', label: '経営者', icon: '👑', bg: '#fff8e1', color: '#e65100', border: '#ffcc80', rank: 2 },
+    { raw: 'developer', label: '開発者', icon: '🛠️', bg: '#ede7f6', color: '#4527a0', border: '#b39ddb', rank: 3 }
+  ];
+
+  function normalizeRawRole_(rawRole, uiRole) {
+    var r = String(rawRole || '').trim();
+    var low = r.toLowerCase();
+    if (low === 'developer' || r === '開発者') return 'developer';
+    if (low === 'owner' || r === '経営者' || r === 'オーナー') return 'owner';
+    if (low === 'admin' || r === '管理者') return 'admin';
+    if (low === 'worker' || r === '作業者' || r === '作業員') return 'worker';
+    var u = String(uiRole || '').trim();
+    if (u === '管理者') return 'admin';
+    return 'worker';
+  }
+
+  function roleRank_(rawRole) {
+    var rr = normalizeRawRole_(rawRole);
+    if (rr === 'developer') return 3;
+    if (rr === 'owner') return 2;
+    if (rr === 'admin') return 1;
+    return 0;
+  }
+
+  function roleMeta_(rawRole, uiRole) {
+    var rr = normalizeRawRole_(rawRole, uiRole);
+    return ROLE_DEFINITIONS.find(function (d) { return d.raw === rr; }) || ROLE_DEFINITIONS[0];
+  }
+
+  function getCurrentActorRawRole_() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        var raw = localStorage.getItem('passionMapUserRawRole');
+        var ui = localStorage.getItem('passionMapUserRole');
+        if (raw || ui) return normalizeRawRole_(raw, ui);
+      }
+    } catch (e) {}
+    return 'admin';
+  }
+
   function splitLocs_(raw) {
     if (Array.isArray(raw)) {
       var outArr = [];
@@ -229,10 +272,12 @@
     });
     global.pdlUserLocations = nextUserLocations;
     global._userRoleManageUsers = activeMembers.map(function (m) {
+      var rr = normalizeRawRole_(m.rawRole, m.role);
       return {
         userId: String(m.userId || '').trim(),
         userName: String(m.userName || '').trim(),
-        role: m.role === '管理者' ? '管理者' : '作業員',
+        role: roleRank_(rr) >= 1 ? '管理者' : '作業員',
+        rawRole: rr,
         dept: String(m.dept || '').trim() || '未設定',
         location: String(m.location || '').trim()
       };
@@ -254,12 +299,14 @@
         if (selfHit && selfHit.isActive !== false) {
           var loc = String(selfHit.location || '').trim();
           var dept = String(selfHit.dept || '').trim();
-          var role = selfHit.role === '管理者' ? '管理者' : '作業員';
+          var rawRole = normalizeRawRole_(selfHit.rawRole, selfHit.role);
+          var role = roleRank_(rawRole) >= 1 ? '管理者' : '作業員';
           var uname = String(selfHit.userName || '').trim();
           var uid = String(selfHit.userId || '').trim();
           localStorage.setItem('passionMapUserLocation', loc);
           localStorage.setItem('passionMapUserDept', dept);
           localStorage.setItem('passionMapUserRole', role);
+          localStorage.setItem('passionMapUserRawRole', rawRole);
           if (uname) {
             localStorage.setItem('passionMapUserName', uname);
             if (localStorage.getItem('pMapAdminName') != null) localStorage.setItem('pMapAdminName', uname);
@@ -302,9 +349,9 @@
       var aa = a && a.isActive !== false ? 0 : 1;
       var ba = b && b.isActive !== false ? 0 : 1;
       if (aa !== ba) return aa - ba;
-      var ar = (a && a.role === '管理者') ? 0 : 1;
-      var br = (b && b.role === '管理者') ? 0 : 1;
-      if (ar !== br) return ar - br;
+      var ar = roleRank_(normalizeRawRole_(a && a.rawRole, a && a.role));
+      var br = roleRank_(normalizeRawRole_(b && b.rawRole, b && b.role));
+      if (ar !== br) return br - ar;
       return String((a && (a.userName || a.userId)) || '').localeCompare(String((b && (b.userName || b.userId)) || ''), 'ja');
     });
   }
@@ -328,7 +375,12 @@
     var un = val('mm_userName'); if (un !== null) state.form.userName = un;
     var ui = val('mm_userId'); if (ui !== null) state.form.userId = ui;
     var pw = val('mm_password'); if (pw !== null) state.form.password = pw;
-    var rl = val('mm_role'); if (rl !== null) state.form.role = rl;
+    var rl = val('mm_role');
+    if (rl !== null) {
+      var rr = normalizeRawRole_(rl);
+      state.form.rawRole = rr;
+      state.form.role = roleRank_(rr) >= 1 ? '管理者' : '作業員';
+    }
     var dp = val('mm_dept'); if (dp !== null) state.form.dept = dp;
     var em = val('mm_email'); if (em !== null) state.form.email = em;
     var hd = val('mm_hireDate'); if (hd !== null) state.form.hireDate = hd;
@@ -474,9 +526,17 @@
         '<div style="font-size:11px; color:#777; line-height:1.4; margin-top:-4px;">空欄で登録すると名簿のみに追加されます（後からメールアドレスでGoogleログイン連携も可）。パスワード設定時はログインID入力が必須です。</div>'
       : '';
 
-    var ownerBadge = (isEdit && f.rawRole === 'owner')
-      ? '<span style="font-size:11px; background:#fff3e0; color:#e65100; border:1px solid #ffcc80; border-radius:10px; padding:2px 8px; font-weight:bold; margin-left:6px;">👑 オーナー</span>'
+    var currentRawRole = normalizeRawRole_(f.rawRole, f.role);
+    var currentRoleMeta = roleMeta_(currentRawRole);
+    var actorRank = roleRank_(getCurrentActorRawRole_());
+    var isRoleLocked = isEdit && roleRank_(currentRawRole) > actorRank;
+    var roleBadgeHtml = isEdit
+      ? '<span style="font-size:11px; background:' + currentRoleMeta.bg + '; color:' + currentRoleMeta.color + '; border:1px solid ' + currentRoleMeta.border + '; border-radius:10px; padding:2px 8px; font-weight:bold; margin-left:6px;">' + currentRoleMeta.icon + ' ' + currentRoleMeta.label + '</span>'
       : '';
+    var roleOptionsHtml = ROLE_DEFINITIONS.map(function (def) {
+      var disabledOpt = (def.rank > actorRank && def.raw !== currentRawRole) ? ' disabled' : '';
+      return '<option value="' + def.raw + '"' + (currentRawRole === def.raw ? ' selected' : '') + disabledOpt + '>' + def.icon + ' ' + def.label + (disabledOpt ? '（変更権限なし）' : '') + '</option>';
+    }).join('');
 
     var linkBadgesHtml = '';
     if (isEdit) {
@@ -515,11 +575,11 @@
           '<input type="text" id="mm_userId" class="form-input" autocomplete="off" style="margin-bottom:0; padding:8px;" value="' + esc(f.userId) + '" placeholder="' + (isEdit ? '例: yamada' : '例: yamada（名簿のみなら空欄で自動採番）') + '">' +
           passwordSection +
           '<div>' +
-            '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">権限' + ownerBadge + '</label>' +
-            '<select id="mm_role" class="form-input" style="margin-bottom:0; padding:8px;">' +
-              '<option value="作業員"' + (f.role !== '管理者' ? ' selected' : '') + '>作業員</option>' +
-              '<option value="管理者"' + (f.role === '管理者' ? ' selected' : '') + '>管理者</option>' +
+            '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">役職・権限' + roleBadgeHtml + '</label>' +
+            '<select id="mm_role" class="form-input" style="margin-bottom:0; padding:8px;"' + (isRoleLocked ? ' disabled' : '') + '>' +
+              roleOptionsHtml +
             '</select>' +
+            (isRoleLocked ? '<div style="font-size:11px; color:#e65100; margin-top:3px;">※ 自分より上位役職の権限は変更できません</div>' : '') +
           '</div>' +
           '<div>' +
             '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">📍 所属拠点（複数選択可）</label>' +
@@ -712,7 +772,8 @@
       }
       if (kw) {
         var qualsText = (Array.isArray(m.qualifications) ? m.qualifications : []).map(function (q) { return q && q.name; }).join(' ');
-        var hay = [m.userName, m.userId, m.role, m.dept, m.location, m.email, qualsText].join(' ').toLowerCase();
+        var mRoleMeta = roleMeta_(m.rawRole, m.role);
+        var hay = [m.userName, m.userId, m.role, mRoleMeta.label, m.dept, m.location, m.email, qualsText].join(' ').toLowerCase();
         if (hay.indexOf(kw) < 0) return false;
       }
       return true;
@@ -729,9 +790,8 @@
       var isActive = m.isActive !== false;
       var isEditingRow = state.editingId && String(state.editingId) === String(m.id);
       var isSelf = !!(curAdmin.userId && String(m.userId || '').trim() === curAdmin.userId);
-      var roleBadge = m.role === '管理者'
-        ? '<span style="background:#f3e5f5; color:#7b1fa2; border:1px solid #ce93d8; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">' + (m.rawRole === 'owner' ? '👑 オーナー' : '👑 管理者') + '</span>'
-        : '<span style="background:#e3f2fd; color:#1565c0; border:1px solid #bbdefb; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">👷 作業員</span>';
+      var mMeta = roleMeta_(m.rawRole, m.role);
+      var roleBadge = '<span style="background:' + mMeta.bg + '; color:' + mMeta.color + '; border:1px solid ' + mMeta.border + '; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">' + mMeta.icon + ' ' + mMeta.label + '</span>';
       var deptText = String(m.dept || '').trim();
       var deptBadge = (deptText && deptText !== '未設定')
         ? '<span style="background:#eceff1; color:#37474f; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">🏷️ ' + esc(deptText) + '</span>'
@@ -850,14 +910,15 @@
     if (!member) return;
     state.editingId = String(member.id || member.userId || '');
     state.showNewDeptBox = false;
+    var nextRawRole = normalizeRawRole_(member.rawRole, member.role);
     state.form = {
       id: member._provisional ? '' : String(member.id || ''),
       originalUserId: String(member.userId || ''),
       userName: String(member.userName || ''),
       userId: String(member.userId || ''),
       password: '',
-      role: member.role === '管理者' ? '管理者' : '作業員',
-      rawRole: String(member.rawRole || (member.role === '管理者' ? 'admin' : 'worker')),
+      role: roleRank_(nextRawRole) >= 1 ? '管理者' : '作業員',
+      rawRole: nextRawRole,
       locations: splitLocs_(member.location),
       dept: String(member.dept || '').trim() || '未設定',
       email: String(member.email || ''),
@@ -975,6 +1036,7 @@
           userId: userId,
           userName: userName,
           role: f.role,
+          rawRole: normalizeRawRole_(f.rawRole, f.role),
           dept: deptVal,
           location: locStr,
           email: email,
@@ -983,7 +1045,8 @@
           weeklyOffDays: f.weeklyOffDays || [],
           qualifications: f.qualifications || [],
           isActive: f.isActive !== false,
-          actorName: admin.userName
+          actorName: admin.userName,
+          currentAdminUserId: admin.userId
         });
         if (!res || res.success === false) {
           throw new Error((res && res.message) || 'メンバーの更新に失敗しました');
@@ -1011,6 +1074,7 @@
           userName: userName,
           password: password,
           role: f.role,
+          rawRole: normalizeRawRole_(f.rawRole, f.role),
           dept: deptVal,
           location: locStr,
           email: email,
