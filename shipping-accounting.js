@@ -1,16 +1,16 @@
 /**
  * 出荷会計記録（schedule.html 組み込み）
- * 最上位タブで「出荷記録」と「会計」を分離：
+ * 最上位タブで「出荷記録」と「会計」を分離し、各トップ画面を「記録一覧」として「追加」ボタンから入力：
  * 1. 出荷記録（shipping）
- *    - 出荷登録：日付・出荷先別に作物の出荷個数（単位と入り数設定可）を登録し総合個数を自動計算
- *    - 日付別・総合個数：日付別・出荷先別・作物別の総合個数集計・マトリクス・履歴・CSV出力
- *    - 単位・入り数設定：作物×出荷先ごとの単位と入り数プリセット管理
+ *    - 記録一覧：日付降順の出荷一覧・取引先フィルタ・検索・「＋ 出荷記録を追加」ボタン
+ *    - 日付別・総合個数：日付別・出荷先別・作物別の総合個数集計・マトリクス・CSV出力
+ *    - 取引先：位置情報なしの取引先（出荷先）マスタ登録・編集・削除
+ *    - 単位・入り数：作物×出荷先ごとの単位と入り数プリセット管理
  * 2. 会計（accounting）
- *    - 販売・売上：出荷先別で作物の販売個数と単価を入力・計算（単価その場編集・出荷記録読込連携・伝票写真）
- *    - 領収書・経費：レシート・領収書撮影/選択・金額・費目
- *    - 人件費：メンバー月給設定、月給÷30日×日数、出勤記録連動
+ *    - 記録一覧：売上・領収書/経費・人件費の統合一覧・種別/出荷先フィルタ・各「追加」ボタン
+ *    - 集計レポート：出荷先別売上・品目別売上・費目別経費・日別収支・CSV出力
  *    - 単価設定：品目・作物・出荷先・単価・単位マスタ
- *    - 集計・履歴：売上・経費・収支・出荷先別/品目別/費目別/日別・履歴・CSV出力
+ *    - 取引先：位置情報なしの取引先（出荷先）マスタ管理（出荷記録と共通）
  */
 (function (global) {
   'use strict';
@@ -30,6 +30,23 @@
     '外注・作業委託',
     '通信・事務',
     '雑費・その他'
+  ];
+  var PARTNER_CATEGORIES = [
+    'JA',
+    '産直市',
+    '直売所',
+    '市場',
+    'スーパー・量販店',
+    '飲食店',
+    '卸・仲買',
+    '個人・直販',
+    'その他'
+  ];
+  var QUICK_DEST_PRESETS = [
+    { key: 'ja', label: 'JA', name: 'JA', category: 'JA', promptTenant: false },
+    { key: 'sanchoku', label: '産直市（テナント入力）', namePrefix: '産直市', category: '産直市', promptTenant: true },
+    { key: 'market', label: '市場', name: '市場', category: '市場', promptTenant: false },
+    { key: 'sukitoku', label: 'すきとく', name: 'すきとく', category: '直売所', promptTenant: false }
   ];
   var UNIT_PRESETS = ['個', '箱', 'ケース', '袋', 'パック', '束', 'kg', 'ネット', 'コンテナ'];
 
@@ -226,26 +243,64 @@
     saving: false,
     ym: jstNow().ym,
     section: 'shipping', // shipping | accounting
-    shipTab: 'entry',    // entry | summary | presets
-    tab: 'sales',        // sales | expenses | labor | units | summary
+    shipTab: 'list',     // list | summary | sukitoku | partners | presets
+    shipView: 'list',    // list | add
+    tab: 'list',         // list | summary | sukitoku | units | partners
+    accView: 'list',     // list | add-sale | add-expense | add-labor
     unitPrices: [],
     sales: [],
     expenses: [],
     packPresets: [],
     shipments: [],
+    partners: [],
+    sukitokuRecords: [],
+    sukitokuStatus: {
+      configured: false,
+      loginId: '',
+      reportUrl: 'https://sukitoku.com/report/detail/?',
+      lastSyncAt: '',
+      lastSyncCount: 0,
+      lastSyncError: ''
+    },
+    shipMstConfig: null,
+    shipMstHolidays: { dates: {} },
+    shipMstPlansByDate: {},
     memberSalaries: [],
     members: [],
     crops: [],
     destinations: [],
     shipForm: null,
     packPresetForm: null,
+    partnerForm: null,
+    shipListFilter: { destination: 'ALL', q: '' },
     shipSummaryFilter: { destination: 'ALL', crop: '' },
+    accListFilter: { kind: 'all', destination: 'ALL', q: '' },
+    sukitokuUi: {
+      credOpen: false,
+      importOpen: false,
+      loginId: '',
+      password: '',
+      reportUrl: 'https://sukitoku.com/report/detail/?',
+      dateFrom: '',
+      dateTo: '',
+      importText: '',
+      cropFilter: 'ALL',
+      storeFilter: 'ALL',
+      storeSort: 'rank',
+      syncing: false,
+      lastDiagnostics: null
+    },
     salesForm: null,
     expenseForm: null,
     laborForm: null,
-    unitForm: null,
-    summaryFilter: { kind: 'all', q: '' }
+    unitForm: null
   };
+
+  function findPartnerByName(name) {
+    var target = String(name || '').trim();
+    if (!target) return null;
+    return (state.partners || []).find(function (p) { return p.name === target; }) || null;
+  }
 
   function allDestinationCandidates() {
     var seen = {};
@@ -257,6 +312,7 @@
         out.push(s);
       }
     }
+    (state.partners || []).forEach(function (p) { add(p.name); });
     (state.destinations || []).forEach(add);
     (state.packPresets || []).forEach(function (p) { add(p.destination); });
     (state.shipments || []).forEach(function (s) { add(s.destination); });
@@ -286,16 +342,16 @@
   function resetShipForm(keepMeta) {
     var prevDate = keepMeta && state.shipForm ? state.shipForm.shipDate : jstNow().ymd;
     var prevDest = keepMeta && state.shipForm ? state.shipForm.destination : '';
-    var prevFilter = keepMeta && state.shipForm ? state.shipForm.listDestFilter : 'ALL';
+    var prevPid = keepMeta && state.shipForm ? state.shipForm.partnerId : '';
     state.shipForm = {
       shipDate: prevDate || jstNow().ymd,
       destination: prevDest || '',
+      partnerId: prevPid || '',
       note: '',
       filter: '',
       showAllPresets: false,
       presetInputs: {},
-      customLines: [],
-      listDestFilter: prevFilter || 'ALL'
+      customLines: []
     };
   }
 
@@ -326,18 +382,53 @@
     };
   }
 
+  function resetPartnerForm(editItem) {
+    var prevFilter = state.partnerForm ? state.partnerForm.filter : '';
+    if (editItem) {
+      state.partnerForm = {
+        id: editItem.id,
+        name: editItem.name || '',
+        category: editItem.category || '',
+        contactName: editItem.contactName || '',
+        phone: editItem.phone || '',
+        address: editItem.address || '',
+        lat: editItem.lat != null ? String(editItem.lat) : '',
+        lng: editItem.lng != null ? String(editItem.lng) : '',
+        googleMapsUrl: editItem.googleMapsUrl || '',
+        note: editItem.note || '',
+        filter: prevFilter,
+        createdAt: editItem.createdAt || ''
+      };
+      return;
+    }
+    state.partnerForm = {
+      id: '',
+      name: '',
+      category: '',
+      contactName: '',
+      phone: '',
+      address: '',
+      lat: '',
+      lng: '',
+      googleMapsUrl: '',
+      note: '',
+      filter: prevFilter,
+      createdAt: ''
+    };
+  }
+
   function resetSalesForm(keepMeta) {
     var prevDate = keepMeta && state.salesForm ? state.salesForm.saleDate : jstNow().ymd;
     var prevDest = keepMeta && state.salesForm ? state.salesForm.destination : '';
-    var prevListDest = keepMeta && state.salesForm ? state.salesForm.listDestFilter : 'ALL';
+    var prevPid = keepMeta && state.salesForm ? state.salesForm.partnerId : '';
     state.salesForm = {
       saleDate: prevDate || jstNow().ymd,
       slipNo: '',
       destination: prevDest || '',
+      partnerId: prevPid || '',
       note: '',
       filter: '',
       showAllUnits: false,
-      listDestFilter: prevListDest || 'ALL',
       quantities: {}, // unitPriceId -> string
       prices: {},     // unitPriceId -> string (override)
       customLines: [],
@@ -488,6 +579,7 @@
   function ensureForms() {
     if (!state.shipForm) resetShipForm();
     if (!state.packPresetForm) resetPackPresetForm();
+    if (!state.partnerForm) resetPartnerForm();
     if (!state.salesForm) resetSalesForm();
     if (!state.expenseForm) resetExpenseForm();
     if (!state.laborForm) resetLaborForm();
@@ -847,9 +939,11 @@
     if (!host) return;
     if (state.section === 'shipping') {
       var shipTabs = [
-        { id: 'entry', label: '✏️ 出荷登録' },
+        { id: 'list', label: '📋 記録一覧' },
         { id: 'summary', label: '📅 日付別・総合個数' },
-        { id: 'presets', label: '⚙️ 単位・入り数設定' }
+        { id: 'sukitoku', label: '📈 すきとく分析' },
+        { id: 'partners', label: '🏪 取引先' },
+        { id: 'presets', label: '⚙️ 単位・入り数' }
       ];
       host.innerHTML = shipTabs.map(function (t) {
         return '<button type="button" class="shipacc-tab' + (state.shipTab === t.id ? ' active' : '') + '" data-action="switch-ship-tab" data-tab="' + t.id + '">' + esc(t.label) + '</button>';
@@ -857,11 +951,11 @@
       return;
     }
     var tabs = [
-      { id: 'sales', label: '💴 販売・売上' },
-      { id: 'expenses', label: '🧾 領収書・経費' },
-      { id: 'labor', label: '👷 人件費' },
+      { id: 'list', label: '📋 記録一覧' },
+      { id: 'summary', label: '📊 集計レポート' },
+      { id: 'sukitoku', label: '📈 すきとく分析' },
       { id: 'units', label: '🏷️ 単価設定' },
-      { id: 'summary', label: '📊 集計・履歴' }
+      { id: 'partners', label: '🏪 取引先' }
     ];
     host.innerHTML = tabs.map(function (t) {
       return '<button type="button" class="shipacc-tab' + (state.tab === t.id ? ' active' : '') + '" data-action="switch-tab" data-tab="' + t.id + '">' + esc(t.label) + '</button>';
@@ -905,10 +999,310 @@
     (thumbs ? '<div class="shipacc-photo-grid">' + thumbs + '</div>' : '');
   }
 
+  /**
+   * 取引先（出荷先）ピッカー（位置情報なし）
+   */
+  function renderPartnerSelect(opts) {
+    opts = opts || {};
+    var curVal = String(opts.value || '').trim();
+    var cands = allDestinationCandidates();
+    if (curVal && cands.indexOf(curVal) < 0) cands.unshift(curVal);
+    var partnerByName = {};
+    (state.partners || []).forEach(function (p) {
+      partnerByName[p.name] = p;
+    });
+    var emptyLabel = opts.emptyLabel || '取引先（出荷先）を選択...';
+    var optionsHtml = '<option value="">' + esc(emptyLabel) + '</option>' +
+      cands.map(function (name) {
+        var pt = partnerByName[name];
+        var label = pt && pt.category ? (name + '（' + pt.category + '）') : name;
+        return '<option value="' + esc(name) + '"' + (curVal === name ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('');
+    return '<div class="shipacc-dest-picker">' +
+      '<select class="shipacc-select" ' + (opts.selectAttr || '') + '>' + optionsHtml + '</select>' +
+      '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="open-quick-partner" data-target="' + esc(opts.targetKey || '') + '">＋ 取引先を追加</button>' +
+    '</div>';
+  }
+
+  function isQuickPresetActive(preset, curVal) {
+    var v = String(curVal || '').trim();
+    if (!v) return false;
+    if (preset.key === 'ja') return v === 'JA';
+    if (preset.key === 'market') return v === '市場';
+    if (preset.key === 'sukitoku') return v === 'すきとく' || v === 'すきとく市';
+    if (preset.key === 'sanchoku') return v.indexOf('産直市') === 0;
+    return false;
+  }
+
+  function renderQuickDestBar(targetKey, currentValue) {
+    var btns = QUICK_DEST_PRESETS.map(function (p) {
+      var active = isQuickPresetActive(p, currentValue);
+      return '<button type="button" class="shipacc-quick-dest-btn' + (active ? ' is-active' : '') + '" data-action="quick-dest-preset" data-preset="' + esc(p.key) + '" data-target="' + esc(targetKey || '') + '">' + esc(p.label) + '</button>';
+    }).join('');
+    return '<div class="shipacc-quick-dest-bar">' +
+      '<span class="shipacc-quick-dest-label">⚡ クイック出荷先:</span>' +
+      btns +
+    '</div>';
+  }
+
+  // ==================================================================
+  // 取引先位置情報ユーティリティ
+  // ==================================================================
+  function parseLatLngFromText(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return null;
+    var patterns = [
+      /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+      /[?&](?:q|query|ll|destination)=(-?\d+(?:\.\d+)?)[,%2C\s]+(-?\d+(?:\.\d+)?)/i,
+      /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+      /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = s.match(patterns[i]);
+      if (m) {
+        var lat = Number(m[1]);
+        var lng = Number(m[2]);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          return {
+            lat: Math.round(lat * 1e6) / 1e6,
+            lng: Math.round(lng * 1e6) / 1e6
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  async function resolveMapUrlCoords(rawUrl) {
+    var s = String(rawUrl || '').trim();
+    if (!s) return null;
+    var direct = parseLatLngFromText(s);
+    if (direct) return direct;
+    var urlMatch = s.match(/https?:\/\/[^\s]+/);
+    if (!urlMatch) return null;
+    try {
+      var res = await callApi('getMapCoordinates', { url: urlMatch[0] });
+      if (res && res.success && res.lat != null && res.lng != null) {
+        var lat = Number(res.lat);
+        var lng = Number(res.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          return {
+            lat: Math.round(lat * 1e6) / 1e6,
+            lng: Math.round(lng * 1e6) / 1e6
+          };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function buildPartnerMapLinks(partner) {
+    if (!partner) return { openUrl: '', navUrl: '' };
+    var hasCoord = partner.lat != null && partner.lng != null && Number.isFinite(Number(partner.lat)) && Number.isFinite(Number(partner.lng));
+    var latStr = hasCoord ? Number(partner.lat).toFixed(6) : '';
+    var lngStr = hasCoord ? Number(partner.lng).toFixed(6) : '';
+    var addr = String(partner.address || '').trim();
+    var gUrl = String(partner.googleMapsUrl || '').trim();
+
+    var openUrl = '';
+    if (/^https?:\/\//i.test(gUrl)) {
+      openUrl = gUrl;
+    } else if (hasCoord) {
+      openUrl = 'https://www.google.com/maps/search/?api=1&query=' + latStr + ',' + lngStr;
+    } else if (addr) {
+      openUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addr);
+    }
+
+    var navUrl = '';
+    if (hasCoord) {
+      navUrl = 'https://www.google.com/maps/dir/?api=1&destination=' + latStr + ',' + lngStr + '&travelmode=driving';
+    } else if (addr) {
+      navUrl = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(addr) + '&travelmode=driving';
+    }
+
+    return { openUrl: openUrl, navUrl: navUrl };
+  }
+
+  function getCurrentPositionOnce() {
+    return new Promise(function (resolve, reject) {
+      if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+        reject(new Error('この端末・ブラウザでは位置情報取得を利用できません'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        function (pos) {
+          var lat = Math.round(pos.coords.latitude * 1e6) / 1e6;
+          var lng = Math.round(pos.coords.longitude * 1e6) / 1e6;
+          resolve({ lat: lat, lng: lng });
+        },
+        function (err) {
+          var msg = (err && err.code === 1)
+            ? '位置情報の利用が許可されていません'
+            : '現在地を取得できませんでした';
+          reject(new Error(msg));
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    });
+  }
+
+  // ==================================================================
+  // 共通: 🏪 取引先マスタタブ（位置情報登録対応）
+  // ==================================================================
+  function renderPartnersTab() {
+    var pf = state.partnerForm;
+    var f = String(pf.filter || '').trim().toLowerCase();
+    var list = (state.partners || []).filter(function (p) {
+      if (!f) return true;
+      return [p.name, p.category, p.contactName, p.phone, p.address, p.note].join(' ').toLowerCase().indexOf(f) >= 0;
+    });
+
+    var catChips = PARTNER_CATEGORIES.map(function (c) {
+      return '<button type="button" class="shipacc-chip is-blue' + (pf.category === c ? ' is-active' : '') + '" data-action="pick-partner-cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
+    }).join('');
+
+    var rowsHtml = !list.length
+      ? '<div class="shipacc-empty">取引先（出荷先）はまだ登録されていません。上のフォームから登録すると、出荷記録や販売入力で選べます。</div>'
+      : '<div class="shipacc-list">' + list.map(function (p) {
+          var hasLoc = (p.lat != null && p.lng != null) || !!p.googleMapsUrl;
+          var links = buildPartnerMapLinks(p);
+          return '<div class="shipacc-entry">' +
+            '<div class="shipacc-entry-main">' +
+              '<div class="shipacc-entry-head">' +
+                '<span class="shipacc-entry-title">' + esc(p.name) + '</span>' +
+                (p.category ? '<span class="shipacc-badge shipacc-badge-partner">' + esc(p.category) + '</span>' : '') +
+                (hasLoc ? '<span class="shipacc-badge shipacc-badge-loc">📍 位置登録済</span>' : '') +
+              '</div>' +
+              '<div class="shipacc-entry-meta">' +
+                ([
+                  p.address ? ('住所: ' + p.address) : '',
+                  (p.lat != null && p.lng != null) ? ('座標: ' + p.lat + ', ' + p.lng) : '',
+                  p.contactName ? ('担当: ' + p.contactName) : '',
+                  p.phone ? ('TEL: ' + p.phone) : '',
+                  p.note || ''
+                ].filter(Boolean).join(' ／ ') || '取引先マスタ登録済み') +
+              '</div>' +
+            '</div>' +
+            '<div class="shipacc-entry-btns" style="flex-wrap:wrap;justify-content:flex-end;">' +
+              (links.openUrl ? '<a class="shipacc-btn shipacc-btn-sm" href="' + esc(links.openUrl) + '" target="_blank" rel="noopener noreferrer">🗺️ 地図</a>' : '') +
+              (links.navUrl ? '<a class="shipacc-btn shipacc-btn-blue shipacc-btn-sm" href="' + esc(links.navUrl) + '" target="_blank" rel="noopener noreferrer">🚗 ナビ</a>' : '') +
+              '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-partner" data-id="' + esc(p.id) + '">編集</button>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-partner" data-id="' + esc(p.id) + '">削除</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    return '<div class="shipacc-note-box">' +
+        '🏪 取引先（出荷先）マスタに位置情報（住所・座標・GoogleマップURL）を登録できます。出荷記録や販売の登録ごとの位置情報入力は不要です。' +
+      '</div>' +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title">' +
+          '<span>' + (pf.id ? '✏️ 取引先（出荷先）を編集' : '🏪 取引先（出荷先）を新規登録') + '</span>' +
+          (pf.id ? '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="cancel-edit-partner">新規登録へ</button>' : '') +
+        '</div>' +
+        renderQuickDestBar('partner', pf.name) +
+        '<div class="shipacc-grid">' +
+          '<div class="shipacc-field"><label>取引先名（出荷先名）*</label><input type="text" class="shipacc-input" placeholder="例: すきとく市、JA直売所" data-partner-field="name" value="' + esc(pf.name) + '"></div>' +
+          '<div class="shipacc-field"><label>区分（任意）</label><input type="text" class="shipacc-input" placeholder="例: 直売所、市場" data-partner-field="category" value="' + esc(pf.category) + '"></div>' +
+        '</div>' +
+        '<div class="shipacc-field" style="margin-bottom:8px;">' +
+          '<label>区分プリセット</label>' +
+          '<div class="shipacc-chips">' + catChips + '</div>' +
+        '</div>' +
+        '<div class="shipacc-loc-box">' +
+          '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:6px;">📍 位置情報（任意）</div>' +
+          '<div class="shipacc-loc-actions">' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm shipacc-btn-primary" data-action="partner-get-geo">📍 現在地を取得</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm shipacc-btn-blue" data-action="partner-pick-map">🗺️ 地図でピン指定</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="partner-parse-url">🔗 URLから座標取得</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="partner-clear-loc">クリア</button>' +
+          '</div>' +
+          '<div class="shipacc-grid">' +
+            '<div class="shipacc-field"><label>住所</label><input type="text" class="shipacc-input" placeholder="例: 徳島県〇〇市..." data-partner-field="address" value="' + esc(pf.address) + '"></div>' +
+            '<div class="shipacc-field"><label>GoogleマップURL</label><input type="url" class="shipacc-input" placeholder="https://maps.app.goo.gl/..." data-partner-field="googleMapsUrl" value="' + esc(pf.googleMapsUrl) + '"></div>' +
+          '</div>' +
+          '<div class="shipacc-grid" style="margin-bottom:0;">' +
+            '<div class="shipacc-field"><label>緯度 (lat)</label><input type="number" inputmode="decimal" step="any" class="shipacc-input shipacc-input-num" placeholder="例: 34.070300" data-partner-field="lat" value="' + esc(pf.lat) + '"></div>' +
+            '<div class="shipacc-field"><label>経度 (lng)</label><input type="number" inputmode="decimal" step="any" class="shipacc-input shipacc-input-num" placeholder="例: 134.554800" data-partner-field="lng" value="' + esc(pf.lng) + '"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="shipacc-grid">' +
+          '<div class="shipacc-field"><label>担当者名（任意）</label><input type="text" class="shipacc-input" placeholder="例: 田中様" data-partner-field="contactName" value="' + esc(pf.contactName) + '"></div>' +
+          '<div class="shipacc-field"><label>電話番号（任意）</label><input type="tel" class="shipacc-input" placeholder="例: 088-000-0000" data-partner-field="phone" value="' + esc(pf.phone) + '"></div>' +
+          '<div class="shipacc-field"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="締日・メモなど" data-partner-field="note" value="' + esc(pf.note) + '"></div>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:flex-end;">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="save-partner"' + (state.saving ? ' disabled' : '') + '>' +
+            (state.saving ? '保存中...' : (pf.id ? '💾 取引先を更新する' : '💾 取引先を登録する')) +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title">' +
+          '<span>📋 登録済み取引先一覧（' + state.partners.length + '件）</span>' +
+          '<input type="search" class="shipacc-input" style="max-width:220px;padding:6px 9px;font-size:13px;" placeholder="🔍 取引先を検索..." data-partner-field="filter" value="' + esc(pf.filter) + '">' +
+        '</div>' +
+        rowsHtml +
+      '</div>';
+  }
+
   // ==================================================================
   // セクション1: 📦 出荷記録
   // ==================================================================
-  function renderShipEntryTab() {
+  function renderShipListView() {
+    var lf = state.shipListFilter;
+    var destCounts = {};
+    var allPieces = 0;
+    (state.shipments || []).forEach(function (s) {
+      allPieces += Number(s.totalPieces) || 0;
+      var d = s.destination || '未設定';
+      destCounts[d] = (destCounts[d] || 0) + (Number(s.totalPieces) || 0);
+    });
+    allPieces = Math.round(allPieces * 1000) / 1000;
+
+    var q = String(lf.q || '').trim().toLowerCase();
+    var filtered = (state.shipments || []).filter(function (s) {
+      if (lf.destination !== 'ALL' && (s.destination || '未設定') !== lf.destination) return false;
+      if (q && [s.shipDate, s.destination, s.cropName, s.note, s.recordedBy].join(' ').toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    var filteredPieces = 0;
+    filtered.forEach(function (s) { filteredPieces += Number(s.totalPieces) || 0; });
+    filteredPieces = Math.round(filteredPieces * 1000) / 1000;
+
+    var destChips = '<div class="shipacc-chips" style="margin-bottom:8px;">' +
+      '<button type="button" class="shipacc-chip is-green' + (lf.destination === 'ALL' ? ' is-active' : '') + '" data-action="ship-list-dest" data-dest="ALL">すべて (' + esc(fmtQty(allPieces)) + '個)</button>' +
+      Object.keys(destCounts).map(function (d) {
+        return '<button type="button" class="shipacc-chip is-green' + (lf.destination === d ? ' is-active' : '') + '" data-action="ship-list-dest" data-dest="' + esc(d) + '">' + esc(d) + ' (' + esc(fmtQty(destCounts[d])) + '個)</button>';
+      }).join('') +
+    '</div>';
+
+    var listHtml = !state.shipments.length
+      ? '<div class="shipacc-empty">' +
+          esc(formatYmLabel(state.ym)) + ' の出荷記録はまだありません。<br><br>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-ship-add">＋ 最初の出荷記録を追加</button>' +
+        '</div>'
+      : renderShipmentList(filtered);
+
+    return '<div class="shipacc-card">' +
+      '<div class="shipacc-action-bar">' +
+        '<div class="shipacc-add-actions">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-ship-add">＋ 出荷記録を追加</button>' +
+        '</div>' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="export-ship-csv">📥 出荷CSV</button>' +
+      '</div>' +
+      '<div class="shipacc-card-title" style="margin-bottom:6px;">' +
+        '<span>📋 ' + esc(formatYmLabel(state.ym)) + ' の出荷記録一覧（' + filtered.length + '件 / 総合計 ' + esc(fmtQty(filteredPieces)) + '個）</span>' +
+      '</div>' +
+      destChips +
+      '<div style="margin-bottom:10px;">' +
+        '<input type="search" class="shipacc-input" style="padding:7px 10px;font-size:14px;" placeholder="🔍 作物名・出荷先・メモで絞り込み..." data-ship-list-search value="' + esc(lf.q) + '">' +
+      '</div>' +
+      listHtml +
+    '</div>';
+  }
+
+  function renderShipAddView() {
     var sf = state.shipForm;
     var destCands = allDestinationCandidates();
     var qFilter = String(sf.filter || '').trim().toLowerCase();
@@ -922,7 +1316,6 @@
       return [p.cropName, p.destination, p.unitLabel, p.note].join(' ').toLowerCase().indexOf(qFilter) >= 0;
     });
 
-    // プリセットが0件または該当なしなら自由入力行を1つ自動準備
     if (!filteredPresets.length && (!sf.customLines || !sf.customLines.length)) {
       sf.customLines = [createCustomShipLine()];
     }
@@ -999,38 +1392,26 @@
       '</div>';
     }).join('');
 
-    // 下部履歴（出荷先フィルタ対応）
-    var shipDestCounts = {};
-    var allListPieces = 0;
-    (state.shipments || []).forEach(function (s) {
-      allListPieces += Number(s.totalPieces) || 0;
-      var d = s.destination || '未設定';
-      if (!shipDestCounts[d]) shipDestCounts[d] = 0;
-      shipDestCounts[d] += Number(s.totalPieces) || 0;
-    });
-    var listFilter = sf.listDestFilter || 'ALL';
-    var filteredHistory = (state.shipments || []).filter(function (s) {
-      if (listFilter === 'ALL') return true;
-      return (s.destination || '未設定') === listFilter;
-    });
-    var listFilterChips = '<div class="shipacc-chips" style="margin-bottom:8px;">' +
-      '<button type="button" class="shipacc-chip is-green' + (listFilter === 'ALL' ? ' is-active' : '') + '" data-action="ship-list-dest" data-dest="ALL">すべて (' + esc(fmtQty(allListPieces)) + '個)</button>' +
-      Object.keys(shipDestCounts).map(function (d) {
-        return '<button type="button" class="shipacc-chip is-green' + (listFilter === d ? ' is-active' : '') + '" data-action="ship-list-dest" data-dest="' + esc(d) + '">' + esc(d) + ' (' + esc(fmtQty(shipDestCounts[d])) + '個)</button>';
-      }).join('') +
-    '</div>';
-
-    return '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title">' +
-          '<span>📦 出荷個数を登録</span>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-ship-tab" data-tab="presets">⚙️ 単位・入り数設定</button>' +
-        '</div>' +
+    return '<div class="shipacc-form-nav">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="close-ship-add">← 記録一覧に戻る</button>' +
+        '<span class="shipacc-form-nav-title">📦 出荷記録を追加</span>' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-ship-tab" data-tab="presets">⚙️ 単位・入り数</button>' +
+      '</div>' +
+      '<div class="shipacc-card">' +
         '<div class="shipacc-grid">' +
           '<div class="shipacc-field"><label>出荷日 *</label><input type="date" class="shipacc-input" data-ship-meta="shipDate" value="' + esc(sf.shipDate) + '"></div>' +
-          '<div class="shipacc-field"><label>出荷先 *</label><input type="text" class="shipacc-input" list="shipaccDestList" placeholder="例: すきとく市 / JA直売所" data-ship-meta="destination" value="' + esc(sf.destination) + '"></div>' +
-          '<div class="shipacc-field"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="メモなど" data-ship-meta="note" value="' + esc(sf.note) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷先（取引先）*</label>' +
+            renderPartnerSelect({
+              value: sf.destination,
+              selectAttr: 'data-ship-dest-select',
+              targetKey: 'ship',
+              emptyLabel: '取引先（出荷先）を選択...'
+            }) +
+          '</div>' +
         '</div>' +
+        renderQuickDestBar('ship', sf.destination) +
         destChipsHtml +
+        '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="メモなど" data-ship-meta="note" value="' + esc(sf.note) + '"></div>' +
         '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">' +
           '<input type="search" class="shipacc-input" style="flex:1;min-width:150px;" placeholder="🔍 作物・出荷先で絞り込み..." data-ship-meta="filter" value="' + esc(sf.filter) + '">' +
           (selectedDest && state.packPresets.length
@@ -1046,15 +1427,13 @@
           '<div class="shipacc-submit-total">' +
             '入力 <span id="shipaccShipCount">' + draft.activeCount + '</span>品目 / 総合個数 <strong id="shipaccShipTotalPieces">' + esc(fmtQty(draft.totalPieces)) + '個</strong>' +
           '</div>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="save-shipments"' + (state.saving ? ' disabled' : '') + '>' +
-            (state.saving ? '記録中...' : '💾 出荷を記録する') +
-          '</button>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" data-action="close-ship-add">一覧へ戻る</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="save-shipments"' + (state.saving ? ' disabled' : '') + '>' +
+              (state.saving ? '記録中...' : '💾 出荷を記録する') +
+            '</button>' +
+          '</div>' +
         '</div>' +
-      '</div>' +
-      '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title"><span>📋 ' + esc(formatYmLabel(state.ym)) + ' の出荷記録（' + filteredHistory.length + '件）</span></div>' +
-        listFilterChips +
-        renderShipmentList(filteredHistory) +
       '</div>';
   }
 
@@ -1326,7 +1705,14 @@
           '<div class="shipacc-chips">' + unitChips + '</div>' +
         '</div>' +
         '<div class="shipacc-grid">' +
-          '<div class="shipacc-field"><label>出荷先（任意・空欄で全出荷先共通）</label><input type="text" class="shipacc-input" list="shipaccDestList" placeholder="例: すきとく市" data-preset-field="destination" value="' + esc(pf.destination) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷先（取引先・空欄で共通）</label>' +
+            renderPartnerSelect({
+              value: pf.destination,
+              selectAttr: 'data-preset-dest-select',
+              targetKey: 'preset',
+              emptyLabel: '全出荷先共通'
+            }) +
+          '</div>' +
           '<div class="shipacc-field"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="規格・メモなど" data-preset-field="note" value="' + esc(pf.note) + '"></div>' +
         '</div>' +
         '<div style="display:flex;justify-content:flex-end;">' +
@@ -1347,6 +1733,158 @@
   // ==================================================================
   // セクション2: 💴 会計
   // ==================================================================
+  function renderAccListView() {
+    var af = state.accListFilter;
+    var q = String(af.q || '').trim().toLowerCase();
+
+    var saleDestSet = {};
+    (state.sales || []).forEach(function (s) {
+      saleDestSet[s.destination || '未設定'] = true;
+    });
+    var saleDests = Object.keys(saleDestSet);
+
+    var timeline = [];
+    if (af.kind === 'all' || af.kind === 'sale') {
+      (state.sales || []).forEach(function (s) {
+        if (af.destination !== 'ALL' && (s.destination || '未設定') !== af.destination) return;
+        timeline.push({ kind: 'sale', date: s.saleDate, ts: s.createdAt || '', data: s });
+      });
+    }
+    if (af.kind === 'all' || af.kind === 'receipt' || af.kind === 'labor') {
+      (state.expenses || []).forEach(function (e) {
+        if (af.kind === 'receipt' && e.expenseKind === 'labor') return;
+        if (af.kind === 'labor' && e.expenseKind !== 'labor') return;
+        timeline.push({ kind: e.expenseKind === 'labor' ? 'labor' : 'receipt', date: e.expenseDate, ts: e.createdAt || '', data: e });
+      });
+    }
+    if (q) {
+      timeline = timeline.filter(function (row) {
+        var d = row.data;
+        var text = row.kind === 'sale'
+          ? [d.saleDate, d.itemName, d.destination, d.slipNo, d.note, d.recordedBy].join(' ')
+          : [d.expenseDate, d.category, d.title, d.vendorName, d.memberName, d.note, d.recordedBy].join(' ');
+        return text.toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    timeline.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return String(b.ts).localeCompare(String(a.ts));
+    });
+
+    var filterChips = [
+      { id: 'all', lbl: 'すべて' },
+      { id: 'sale', lbl: '💴 売上' },
+      { id: 'receipt', lbl: '🧾 領収書・経費' },
+      { id: 'labor', lbl: '👷 人件費' }
+    ].map(function (f) {
+      return '<button type="button" class="shipacc-chip is-blue' + (af.kind === f.id ? ' is-active' : '') + '" data-action="acc-list-kind" data-kind="' + f.id + '">' + esc(f.lbl) + '</button>';
+    }).join('');
+
+    var destChipsHtml = (af.kind === 'all' || af.kind === 'sale') && saleDests.length
+      ? '<div class="shipacc-chips" style="margin-bottom:8px;">' +
+          '<button type="button" class="shipacc-chip is-green' + (af.destination === 'ALL' ? ' is-active' : '') + '" data-action="acc-list-dest" data-dest="ALL">全出荷先</button>' +
+          saleDests.map(function (d) {
+            return '<button type="button" class="shipacc-chip is-green' + (af.destination === d ? ' is-active' : '') + '" data-action="acc-list-dest" data-dest="' + esc(d) + '">' + esc(d) + '</button>';
+          }).join('') +
+        '</div>'
+      : '';
+
+    var listHtml = '';
+    if (!state.sales.length && !state.expenses.length) {
+      listHtml = '<div class="shipacc-empty">' +
+        esc(formatYmLabel(state.ym)) + ' の会計記録はまだありません。<br>上の「追加」ボタンから売上・経費・人件費を登録できます。' +
+      '</div>';
+    } else if (!timeline.length) {
+      listHtml = '<div class="shipacc-empty">条件に一致する記録がありません</div>';
+    } else {
+      listHtml = '<div class="shipacc-list">' + timeline.map(function (row) {
+        var d = row.data;
+        if (row.kind === 'sale') {
+          var sThumbs = (d.slipPhotos || []).map(function (u) {
+            return '<img src="' + esc(u) + '" alt="伝票写真" data-action="zoom-photo" data-src="' + esc(u) + '">';
+          }).join('');
+          return '<div class="shipacc-entry">' +
+            '<div class="shipacc-entry-main">' +
+              '<div class="shipacc-entry-head">' +
+                '<span class="shipacc-badge shipacc-badge-sale">' + esc(d.destination || '売上') + '</span>' +
+                '<span class="shipacc-entry-title">' + esc(d.itemName) + '</span>' +
+                '<span style="font-size:12px;color:#475569;">' + esc(formatYmdWithWeekday(d.saleDate)) + '</span>' +
+              '</div>' +
+              '<div class="shipacc-entry-meta">' +
+                esc(fmtQty(d.quantity)) + esc(d.unitLabel) + ' × ' + esc(yen(d.unitPrice)) +
+                (d.slipNo ? ' ／ 伝票: ' + esc(d.slipNo) : '') +
+                (d.note ? ' ／ ' + esc(d.note) : '') +
+                (d.recordedBy ? ' （記録: ' + esc(d.recordedBy) + '）' : '') +
+              '</div>' +
+              (sThumbs ? '<div class="shipacc-entry-thumbs">' + sThumbs + '</div>' : '') +
+            '</div>' +
+            '<div class="shipacc-entry-right">' +
+              '<div class="shipacc-amount is-sale">+' + esc(yen(d.totalAmount)) + '</div>' +
+              '<div class="shipacc-entry-btns">' +
+                '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-sale" data-id="' + esc(d.id) + '">編集</button>' +
+                '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-sale" data-id="' + esc(d.id) + '">削除</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        }
+        var eThumbs = (d.receiptPhotos || []).map(function (u) {
+          return '<img src="' + esc(u) + '" alt="領収書" data-action="zoom-photo" data-src="' + esc(u) + '">';
+        }).join('');
+        var isLabor = row.kind === 'labor';
+        var bCls = isLabor ? 'shipacc-badge-labor' : (d.expenseKind === 'receipt' ? 'shipacc-badge-receipt' : 'shipacc-badge-other');
+        var bLbl = isLabor ? '人件費' : esc(d.category || '経費');
+        var laborFormula = isLabor && d.monthlySalary != null && d.workDays != null
+          ? ('月給 ' + yen(d.monthlySalary) + ' ÷ 30日 × ' + fmtQty(d.workDays) + '日')
+          : '';
+        return '<div class="shipacc-entry">' +
+          '<div class="shipacc-entry-main">' +
+            '<div class="shipacc-entry-head">' +
+              '<span class="shipacc-badge ' + bCls + '">' + bLbl + '</span>' +
+              '<span class="shipacc-entry-title">' + esc(d.title || d.vendorName || d.category) + '</span>' +
+              '<span style="font-size:12px;color:#475569;">' + esc(formatYmdWithWeekday(d.expenseDate)) + '</span>' +
+            '</div>' +
+            '<div class="shipacc-entry-meta">' +
+              [
+                d.vendorName ? ('支払先: ' + d.vendorName) : '',
+                laborFormula,
+                d.note || '',
+                d.recordedBy ? ('記録: ' + d.recordedBy) : ''
+              ].filter(Boolean).join(' ／ ') +
+            '</div>' +
+            (eThumbs ? '<div class="shipacc-entry-thumbs">' + eThumbs + '</div>' : '') +
+          '</div>' +
+          '<div class="shipacc-entry-right">' +
+            '<div class="shipacc-amount is-exp">-' + esc(yen(d.amount)) + '</div>' +
+            '<div class="shipacc-entry-btns">' +
+              '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-expense" data-id="' + esc(d.id) + '">編集</button>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-expense" data-id="' + esc(d.id) + '">削除</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
+    return '<div class="shipacc-card">' +
+      '<div class="shipacc-action-bar">' +
+        '<div class="shipacc-add-actions">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-acc-add-sale">＋ 販売・売上を追加</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-orange" data-action="open-acc-add-expense">＋ 領収書・経費を追加</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="open-acc-add-labor">＋ 人件費を追加</button>' +
+        '</div>' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="export-csv">📥 会計CSV</button>' +
+      '</div>' +
+      '<div class="shipacc-card-title" style="margin-bottom:6px;">' +
+        '<span>📋 ' + esc(formatYmLabel(state.ym)) + ' の会計記録一覧（' + timeline.length + '件）</span>' +
+      '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">' +
+        '<div class="shipacc-chips">' + filterChips + '</div>' +
+        '<input type="search" class="shipacc-input" style="flex:1;min-width:150px;padding:7px 10px;font-size:14px;" placeholder="🔍 品目・出荷先・支払先・メモ..." data-acc-list-search value="' + esc(af.q) + '">' +
+      '</div>' +
+      destChipsHtml +
+      listHtml +
+    '</div>';
+  }
+
   function getMatchingShipmentsForSales() {
     var sf = state.salesForm;
     if (!sf || !sf.saleDate) return [];
@@ -1358,7 +1896,7 @@
     });
   }
 
-  function renderSalesTab() {
+  function renderSalesFormView() {
     var sf = state.salesForm;
     var destCands = allDestinationCandidates();
     var selectedDest = String(sf.destination || '').trim();
@@ -1463,41 +2001,25 @@
       '</div>';
     }).join('');
 
-    // 売上一覧の出荷先フィルタ
-    var saleDestTotals = {};
-    var allSalesYen = 0;
-    (state.sales || []).forEach(function (s) {
-      allSalesYen += Number(s.totalAmount) || 0;
-      var d = s.destination || '未設定';
-      saleDestTotals[d] = (saleDestTotals[d] || 0) + (Number(s.totalAmount) || 0);
-    });
-    var listDestFilter = sf.listDestFilter || 'ALL';
-    var filteredSales = (state.sales || []).filter(function (s) {
-      if (listDestFilter === 'ALL') return true;
-      return (s.destination || '未設定') === listDestFilter;
-    });
-    var filteredSalesYen = 0;
-    filteredSales.forEach(function (s) { filteredSalesYen += Number(s.totalAmount) || 0; });
-
-    var saleDestFilterChips = '<div class="shipacc-chips" style="margin-bottom:8px;">' +
-      '<button type="button" class="shipacc-chip is-blue' + (listDestFilter === 'ALL' ? ' is-active' : '') + '" data-action="sale-list-dest" data-dest="ALL">すべて (' + esc(yen(allSalesYen)) + ')</button>' +
-      Object.keys(saleDestTotals).map(function (d) {
-        return '<button type="button" class="shipacc-chip is-blue' + (listDestFilter === d ? ' is-active' : '') + '" data-action="sale-list-dest" data-dest="' + esc(d) + '">' + esc(d) + ' (' + esc(yen(saleDestTotals[d])) + ')</button>';
-      }).join('') +
-    '</div>';
-
-    var historyHtml = renderSalesList(filteredSales);
-
-    return '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title">' +
-          '<span>💴 出荷先別に販売個数・単価を入力</span>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-tab" data-tab="units">🏷️ 単価を編集</button>' +
-        '</div>' +
+    return '<div class="shipacc-form-nav">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="close-acc-add">← 記録一覧に戻る</button>' +
+        '<span class="shipacc-form-nav-title">💴 販売・売上を追加</span>' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-tab" data-tab="units">🏷️ 単価設定</button>' +
+      '</div>' +
+      '<div class="shipacc-card">' +
         '<div class="shipacc-grid">' +
           '<div class="shipacc-field"><label>販売日（出荷日）*</label><input type="date" class="shipacc-input" data-sales-meta="saleDate" value="' + esc(sf.saleDate) + '"></div>' +
-          '<div class="shipacc-field"><label>出荷先</label><input type="text" class="shipacc-input" list="shipaccDestList" placeholder="例: すきとく市 / JA直売所" data-sales-meta="destination" value="' + esc(sf.destination) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷先（取引先）</label>' +
+            renderPartnerSelect({
+              value: sf.destination,
+              selectAttr: 'data-sales-dest-select',
+              targetKey: 'sale',
+              emptyLabel: '指定なし（共通）'
+            }) +
+          '</div>' +
           '<div class="shipacc-field"><label>伝票番号（任意）</label><input type="text" class="shipacc-input" placeholder="例: 2026-001" data-sales-meta="slipNo" value="' + esc(sf.slipNo) + '"></div>' +
         '</div>' +
+        renderQuickDestBar('sale', sf.destination) +
         destChipsHtml +
         syncBannerHtml +
         '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">' +
@@ -1519,66 +2041,28 @@
           '<div class="shipacc-submit-total" id="shipaccSlipTotalBox">' +
             '入力 <span id="shipaccSlipCount">' + slip.activeCount + '</span>品目（計<span id="shipaccSlipQtySum">' + esc(fmtQty(slip.totalQty)) + '</span>） / 売上合計 <strong id="shipaccSlipTotal">' + esc(yen(slip.total)) + '</strong>' +
           '</div>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-primary" id="shipaccSaveSalesBtn" data-action="save-sales"' + (state.saving ? ' disabled' : '') + '>' +
-            (state.saving ? '記録中...' : '💾 売上を記録する') +
-          '</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title">' +
-          '<span>📋 ' + esc(formatYmLabel(state.ym)) + ' の売上記録（' + filteredSales.length + '件 / ' + esc(yen(filteredSalesYen)) + '）</span>' +
-        '</div>' +
-        saleDestFilterChips +
-        historyHtml +
-      '</div>';
-  }
-
-  function renderSalesList(items) {
-    if (!items || !items.length) {
-      return '<div class="shipacc-empty">この条件の売上記録はまだありません</div>';
-    }
-    return '<div class="shipacc-list">' + items.map(function (s) {
-      var thumbs = (s.slipPhotos || []).map(function (u) {
-        return '<img src="' + esc(u) + '" alt="伝票写真" data-action="zoom-photo" data-src="' + esc(u) + '">';
-      }).join('');
-      return '<div class="shipacc-entry">' +
-        '<div class="shipacc-entry-main">' +
-          '<div class="shipacc-entry-head">' +
-            '<span class="shipacc-badge shipacc-badge-sale">' + esc(s.destination || '売上') + '</span>' +
-            '<span class="shipacc-entry-title">' + esc(s.itemName) + '</span>' +
-            '<span style="font-size:12px;color:#475569;">' + esc(s.saleDate) + '</span>' +
-          '</div>' +
-          '<div class="shipacc-entry-meta">' +
-            esc(fmtQty(s.quantity)) + esc(s.unitLabel) + ' × ' + esc(yen(s.unitPrice)) +
-            (s.slipNo ? ' ／ 伝票: ' + esc(s.slipNo) : '') +
-            (s.note ? ' ／ ' + esc(s.note) : '') +
-            (s.recordedBy ? ' （記録: ' + esc(s.recordedBy) + '）' : '') +
-          '</div>' +
-          (thumbs ? '<div class="shipacc-entry-thumbs">' + thumbs + '</div>' : '') +
-        '</div>' +
-        '<div class="shipacc-entry-right">' +
-          '<div class="shipacc-amount is-sale">+' + esc(yen(s.totalAmount)) + '</div>' +
-          '<div class="shipacc-entry-btns">' +
-            '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-sale" data-id="' + esc(s.id) + '">編集</button>' +
-            '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-sale" data-id="' + esc(s.id) + '">削除</button>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" data-action="close-acc-add">一覧へ戻る</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" id="shipaccSaveSalesBtn" data-action="save-sales"' + (state.saving ? ' disabled' : '') + '>' +
+              (state.saving ? '記録中...' : '💾 売上を記録する') +
+            '</button>' +
           '</div>' +
         '</div>' +
       '</div>';
-    }).join('') + '</div>';
   }
 
-  function renderExpensesTab() {
+  function renderExpenseFormView() {
     var ef = state.expenseForm;
-    var receiptList = (state.expenses || []).filter(function (e) { return e.expenseKind !== 'labor'; });
     var catChips = EXPENSE_CATEGORIES.map(function (c) {
       return '<button type="button" class="shipacc-chip' + (ef.category === c ? ' is-active' : '') + '" data-action="pick-exp-cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
     }).join('');
 
-    return '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title">' +
-          '<span>' + (ef.id ? '✏️ 経費を編集' : '🧾 レシート・領収書・経費を記録') + '</span>' +
-          (ef.id ? '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="cancel-edit-expense">新規入力へ戻る</button>' : '') +
-        '</div>' +
+    return '<div class="shipacc-form-nav">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="close-acc-add">← 記録一覧に戻る</button>' +
+        '<span class="shipacc-form-nav-title">' + (ef.id ? '✏️ 経費を編集' : '🧾 領収書・経費を追加') + '</span>' +
+        '<span></span>' +
+      '</div>' +
+      '<div class="shipacc-card">' +
         '<div class="shipacc-field" style="margin-bottom:10px;">' +
           '<label>レシート・領収書の写真</label>' +
           renderPhotoUploader(ef.photos, 'expense') +
@@ -1597,64 +2081,18 @@
         '</div>' +
         '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="メモなど" data-exp-field="note" value="' + esc(ef.note) + '"></div>' +
         '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+          '<button type="button" class="shipacc-btn" data-action="close-acc-add">一覧へ戻る</button>' +
           '<button type="button" class="shipacc-btn shipacc-btn-orange" data-action="save-expense"' + (state.saving ? ' disabled' : '') + '>' +
             (state.saving ? '保存中...' : (ef.id ? '💾 経費を更新する' : '💾 経費を記録する')) +
           '</button>' +
         '</div>' +
-      '</div>' +
-      '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title"><span>📋 ' + esc(formatYmLabel(state.ym)) + ' の領収書・経費（' + receiptList.length + '件）</span></div>' +
-        renderExpenseList(receiptList, 'この期間の領収書・経費はまだありません') +
       '</div>';
   }
 
-  function renderExpenseList(items, emptyText) {
-    if (!items || !items.length) {
-      return '<div class="shipacc-empty">' + esc(emptyText || '記録がありません') + '</div>';
-    }
-    return '<div class="shipacc-list">' + items.map(function (e) {
-      var isLabor = e.expenseKind === 'labor';
-      var badgeCls = isLabor ? 'shipacc-badge-labor' : (e.expenseKind === 'receipt' ? 'shipacc-badge-receipt' : 'shipacc-badge-other');
-      var badgeLabel = isLabor ? '人件費' : esc(e.category || '経費');
-      var thumbs = (e.receiptPhotos || []).map(function (u) {
-        return '<img src="' + esc(u) + '" alt="領収書" data-action="zoom-photo" data-src="' + esc(u) + '">';
-      }).join('');
-      var laborFormula = isLabor && e.monthlySalary != null && e.workDays != null
-        ? ('月給 ' + yen(e.monthlySalary) + ' ÷ 30日 × ' + fmtQty(e.workDays) + '日')
-        : '';
-      return '<div class="shipacc-entry">' +
-        '<div class="shipacc-entry-main">' +
-          '<div class="shipacc-entry-head">' +
-            '<span class="shipacc-badge ' + badgeCls + '">' + badgeLabel + '</span>' +
-            '<span class="shipacc-entry-title">' + esc(e.title || e.vendorName || e.category) + '</span>' +
-            '<span style="font-size:12px;color:#475569;">' + esc(e.expenseDate) + '</span>' +
-          '</div>' +
-          '<div class="shipacc-entry-meta">' +
-            [
-              e.vendorName ? ('支払先: ' + e.vendorName) : '',
-              laborFormula,
-              e.note || '',
-              e.recordedBy ? ('記録: ' + e.recordedBy) : ''
-            ].filter(Boolean).join(' ／ ') +
-          '</div>' +
-          (thumbs ? '<div class="shipacc-entry-thumbs">' + thumbs + '</div>' : '') +
-        '</div>' +
-        '<div class="shipacc-entry-right">' +
-          '<div class="shipacc-amount is-exp">-' + esc(yen(e.amount)) + '</div>' +
-          '<div class="shipacc-entry-btns">' +
-            '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-expense" data-id="' + esc(e.id) + '">編集</button>' +
-            '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-expense" data-id="' + esc(e.id) + '">削除</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
-    }).join('') + '</div>';
-  }
-
-  function renderLaborTab() {
+  function renderLaborFormView() {
     var lf = state.laborForm;
     var rows = buildSalaryRows();
     var laborDraft = computeLaborDraft();
-    var laborRecords = (state.expenses || []).filter(function (e) { return e.expenseKind === 'labor'; });
 
     var memberRowsHtml = rows.map(function (r) {
       var draft = lf.salaryDraft[r.rowKey] || { monthlySalary: String(r.monthlySalary || '') };
@@ -1706,7 +2144,12 @@
       '</div>';
     }).join('');
 
-    return '<div class="shipacc-note-box">' +
+    return '<div class="shipacc-form-nav">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="close-acc-add">← 記録一覧に戻る</button>' +
+        '<span class="shipacc-form-nav-title">👷 人件費を追加</span>' +
+        '<span></span>' +
+      '</div>' +
+      '<div class="shipacc-note-box">' +
         '💡 <strong>人件費の計算式：</strong> <code>月給 ÷ 30日 × 出勤日数</code>（1円未満四捨五入）。月給をあらかじめ登録しておくと、メンバーを選んで日数を打つだけで経費計上できます。' +
       '</div>' +
       '<div class="shipacc-card">' +
@@ -1732,9 +2175,12 @@
           '<div class="shipacc-submit-total is-expense" id="shipaccLaborTotalBox">' +
             '選択 <span id="shipaccLaborCount">' + laborDraft.entries.length + '</span>名 / 合計 <strong id="shipaccLaborTotal">' + esc(yen(laborDraft.total)) + '</strong>' +
           '</div>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="save-labor-batch"' + (state.saving ? ' disabled' : '') + '>' +
-            (state.saving ? '記録中...' : '💾 人件費を記録する') +
-          '</button>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" data-action="close-acc-add">一覧へ戻る</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="save-labor-batch"' + (state.saving ? ' disabled' : '') + '>' +
+              (state.saving ? '記録中...' : '💾 人件費を記録する') +
+            '</button>' +
+          '</div>' +
         '</div>' +
       '</div>' +
       '<div class="shipacc-card">' +
@@ -1754,10 +2200,6 @@
               '</div>' +
             '</div>')
           : '<div style="font-size:12px;color:#64748b;">設定済み: ' + rows.filter(function (r) { return r.monthlySalary > 0; }).length + '名（タップして月給を編集）</div>') +
-      '</div>' +
-      '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title"><span>📋 ' + esc(formatYmLabel(state.ym)) + ' の人件費記録（' + laborRecords.length + '件）</span></div>' +
-        renderExpenseList(laborRecords, 'この期間の人件費記録はまだありません') +
       '</div>';
   }
 
@@ -1833,7 +2275,14 @@
         '</div>' +
         '<div class="shipacc-grid">' +
           '<div class="shipacc-field"><label>作物名（任意）</label><input type="text" class="shipacc-input" list="shipaccCropList" placeholder="例: キャベツ" data-unit-field="cropName" value="' + esc(uf.cropName) + '"></div>' +
-          '<div class="shipacc-field"><label>出荷先（任意・空欄で共通）</label><input type="text" class="shipacc-input" list="shipaccDestList" placeholder="例: ○○市場" data-unit-field="destination" value="' + esc(uf.destination) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷先（取引先・空欄で共通）</label>' +
+            renderPartnerSelect({
+              value: uf.destination,
+              selectAttr: 'data-unit-dest-select',
+              targetKey: 'unit',
+              emptyLabel: '全出荷先共通'
+            }) +
+          '</div>' +
           '<div class="shipacc-field"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="規格・メモなど" data-unit-field="note" value="' + esc(uf.note) + '"></div>' +
         '</div>' +
         '<div style="display:flex;justify-content:flex-end;">' +
@@ -1956,85 +2405,13 @@
           '</tr>';
         }).join('') + '</tbody></table></div>';
 
-    // 統合タイムライン
-    var sf = state.summaryFilter;
-    var q = String(sf.q || '').trim().toLowerCase();
-    var timeline = [];
-    if (sf.kind === 'all' || sf.kind === 'sale') {
-      state.sales.forEach(function (s) {
-        timeline.push({ kind: 'sale', date: s.saleDate, ts: s.createdAt || '', data: s });
-      });
-    }
-    if (sf.kind === 'all' || sf.kind === 'receipt' || sf.kind === 'labor') {
-      state.expenses.forEach(function (e) {
-        if (sf.kind === 'receipt' && e.expenseKind === 'labor') return;
-        if (sf.kind === 'labor' && e.expenseKind !== 'labor') return;
-        timeline.push({ kind: e.expenseKind === 'labor' ? 'labor' : 'receipt', date: e.expenseDate, ts: e.createdAt || '', data: e });
-      });
-    }
-    if (q) {
-      timeline = timeline.filter(function (row) {
-        var d = row.data;
-        var text = row.kind === 'sale'
-          ? [d.saleDate, d.itemName, d.destination, d.slipNo, d.note, d.recordedBy].join(' ')
-          : [d.expenseDate, d.category, d.title, d.vendorName, d.memberName, d.note, d.recordedBy].join(' ');
-        return text.toLowerCase().indexOf(q) >= 0;
-      });
-    }
-    timeline.sort(function (a, b) {
-      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-      return String(b.ts).localeCompare(String(a.ts));
-    });
-
-    var timelineHtml = !timeline.length
-      ? '<div class="shipacc-empty">条件に一致する履歴がありません</div>'
-      : '<div class="shipacc-list">' + timeline.map(function (row) {
-          var d = row.data;
-          if (row.kind === 'sale') {
-            var sThumbs = (d.slipPhotos || []).map(function (u) {
-              return '<img src="' + esc(u) + '" alt="伝票" data-action="zoom-photo" data-src="' + esc(u) + '">';
-            }).join('');
-            return '<div class="shipacc-entry">' +
-              '<div class="shipacc-entry-main">' +
-                '<div class="shipacc-entry-head"><span class="shipacc-badge shipacc-badge-sale">売上</span><span class="shipacc-entry-title">' + esc(d.itemName) + '</span><span style="font-size:12px;color:#475569;">' + esc(d.saleDate) + '</span></div>' +
-                '<div class="shipacc-entry-meta">' + esc(fmtQty(d.quantity)) + esc(d.unitLabel) + ' × ' + esc(yen(d.unitPrice)) + (d.destination ? ' ／ ' + esc(d.destination) : '') + (d.note ? ' ／ ' + esc(d.note) : '') + '</div>' +
-                (sThumbs ? '<div class="shipacc-entry-thumbs">' + sThumbs + '</div>' : '') +
-              '</div>' +
-              '<div class="shipacc-entry-right"><div class="shipacc-amount is-sale">+' + esc(yen(d.totalAmount)) + '</div>' +
-                '<div class="shipacc-entry-btns"><button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-sale" data-id="' + esc(d.id) + '">編集</button><button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-sale" data-id="' + esc(d.id) + '">削除</button></div>' +
-              '</div>' +
-            '</div>';
-          }
-          var eThumbs = (d.receiptPhotos || []).map(function (u) {
-            return '<img src="' + esc(u) + '" alt="領収書" data-action="zoom-photo" data-src="' + esc(u) + '">';
-          }).join('');
-          var bCls = row.kind === 'labor' ? 'shipacc-badge-labor' : 'shipacc-badge-receipt';
-          var bLbl = row.kind === 'labor' ? '人件費' : esc(d.category || '経費');
-          return '<div class="shipacc-entry">' +
-            '<div class="shipacc-entry-main">' +
-              '<div class="shipacc-entry-head"><span class="shipacc-badge ' + bCls + '">' + bLbl + '</span><span class="shipacc-entry-title">' + esc(d.title || d.vendorName || d.category) + '</span><span style="font-size:12px;color:#475569;">' + esc(d.expenseDate) + '</span></div>' +
-              '<div class="shipacc-entry-meta">' + [d.vendorName, d.note].filter(Boolean).join(' ／ ') + '</div>' +
-              (eThumbs ? '<div class="shipacc-entry-thumbs">' + eThumbs + '</div>' : '') +
-            '</div>' +
-            '<div class="shipacc-entry-right"><div class="shipacc-amount is-exp">-' + esc(yen(d.amount)) + '</div>' +
-              '<div class="shipacc-entry-btns"><button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-expense" data-id="' + esc(d.id) + '">編集</button><button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-expense" data-id="' + esc(d.id) + '">削除</button></div>' +
-            '</div>' +
-          '</div>';
-        }).join('') + '</div>';
-
-    var filterChips = [
-      { id: 'all', lbl: 'すべて' },
-      { id: 'sale', lbl: '💴 売上' },
-      { id: 'receipt', lbl: '🧾 領収書・経費' },
-      { id: 'labor', lbl: '👷 人件費' }
-    ].map(function (f) {
-      return '<button type="button" class="shipacc-chip is-blue' + (sf.kind === f.id ? ' is-active' : '') + '" data-action="summary-kind" data-kind="' + f.id + '">' + esc(f.lbl) + '</button>';
-    }).join('');
-
     return '<div class="shipacc-card">' +
         '<div class="shipacc-card-title">' +
           '<span>📊 ' + esc(formatYmLabel(state.ym)) + ' の集計レポート</span>' +
-          '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="export-csv">📥 会計CSV出力</button>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-tab" data-tab="list">📋 記録一覧を見る</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="export-csv">📥 会計CSV出力</button>' +
+          '</div>' +
         '</div>' +
         '<div style="font-weight:800;font-size:13px;color:#1d4ed8;margin:4px 0 6px;">🏪 出荷先別売上</div>' +
         destTableHtml +
@@ -2044,14 +2421,728 @@
         catTableHtml +
         '<div style="font-weight:800;font-size:13px;color:#1d4ed8;margin:14px 0 6px;">📅 日別収支</div>' +
         dayTableHtml +
+      '</div>';
+  }
+
+  // ==================================================================
+  // 📈 すきとく分析エンジン & UI
+  // ==================================================================
+  function normTextCommon(s) {
+    return String(s == null ? '' : s)
+      .trim()
+      .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) {
+        return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+      })
+      .replace(/[\u3041-\u3096]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) + 0x60);
+      })
+      .toLowerCase();
+  }
+
+  function normCropBase(name) {
+    var exact = normTextCommon(name).replace(/[\s　・\-_]/g, '');
+    var stripped = normTextCommon(name)
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[\s　・\-_]/g, '')
+      .replace(/(?:\d+(?:\.\d+)?(?:g|kg|本|個|玉|束|袋|p)|2l|ll|xl|ss|l|m|s|大|中|小)+$/gi, '');
+    return { exact: exact, base: stripped || exact };
+  }
+
+  function normStoreKey(name) {
+    return normTextCommon(name)
+      .replace(/[\s　・\-_]/g, '')
+      .replace(/店$/, '');
+  }
+
+  function calcPriceRecommendation(avgPrice, sellRate) {
+    var avg = Number(avgPrice) || 0;
+    if (sellRate == null || !Number.isFinite(Number(sellRate)) || avg <= 0) {
+      return { action: 'none', label: '—', recommendedPrice: null, deltaPct: null };
+    }
+    var r = Number(sellRate);
+    if (r >= 95) {
+      return { action: 'up', label: '↑ 値上げ推奨 (+10%)', recommendedPrice: Math.round(avg * 1.10), deltaPct: 10 };
+    }
+    if (r >= 85) {
+      return { action: 'up', label: '↑ 値上げ推奨 (+5%)', recommendedPrice: Math.round(avg * 1.05), deltaPct: 5 };
+    }
+    if (r >= 65) {
+      return { action: 'keep', label: '→ 現状維持', recommendedPrice: Math.round(avg), deltaPct: 0 };
+    }
+    if (r >= 50) {
+      return { action: 'down', label: '↓ 値下げ検討 (-5%)', recommendedPrice: Math.round(avg * 0.95), deltaPct: -5 };
+    }
+    return { action: 'down', label: '↓ 値下げ検討 (-10%)', recommendedPrice: Math.round(avg * 0.90), deltaPct: -10 };
+  }
+
+  function parseSukitokuTableText(rawText, fallbackYm, fallbackDate) {
+    var src = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!src) return [];
+    var lines = src.split('\n').filter(function (l) { return l.trim() !== ''; });
+    if (!lines.length) return [];
+    var delim = lines[0].indexOf('\t') >= 0 ? '\t' : ',';
+    var rows = lines.map(function (line) {
+      if (delim === '\t') return line.split('\t').map(function (c) { return c.trim(); });
+      var cells = [];
+      var cur = '';
+      var inQ = false;
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === ',' && !inQ) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    });
+
+    var findCols = function (hdr) {
+      var idx = { date: -1, store: -1, crop: -1, shipped: -1, sold: -1, price: -1, amount: -1 };
+      hdr.forEach(function (h, i) {
+        var t = String(h || '').replace(/\s+/g, '');
+        if (!t) return;
+        if (idx.date < 0 && /(日付|売上日|販売日|出荷日|年月日)/.test(t)) idx.date = i;
+        else if (idx.store < 0 && /(店舗|店名|売場|納品先|出荷先|拠点)/.test(t)) idx.store = i;
+        else if (idx.crop < 0 && /(作物|品目|商品名|商品|品名|名称)/.test(t)) idx.crop = i;
+        else if (idx.shipped < 0 && /(出荷数|出荷個数|出荷量|納品数|入荷数)/.test(t)) idx.shipped = i;
+        else if (idx.sold < 0 && /(販売数|販売個数|売上数|売上個数|数量|個数|点数|売数)/.test(t)) idx.sold = i;
+        else if (idx.price < 0 && /(単価|売価|価格)/.test(t)) idx.price = i;
+        else if (idx.amount < 0 && /(売上金額|販売金額|金額|売上|小計|合計)/.test(t)) idx.amount = i;
+      });
+      return idx;
+    };
+
+    var headerIdx = -1;
+    var cols = null;
+    for (var r = 0; r < Math.min(5, rows.length); r++) {
+      var c = findCols(rows[r]);
+      if (c.crop >= 0 && (c.sold >= 0 || c.amount >= 0)) {
+        headerIdx = r;
+        cols = c;
+        break;
+      }
+    }
+
+    var startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
+    if (!cols) {
+      var firstLen = rows[0].length;
+      if (firstLen >= 6) {
+        cols = { date: 0, store: 1, crop: 2, shipped: 3, sold: 4, price: -1, amount: 5 };
+      } else if (firstLen === 5) {
+        cols = { date: 0, store: 1, crop: 2, shipped: -1, sold: 3, price: -1, amount: 4 };
+      } else {
+        return [];
+      }
+    }
+
+    var fbDate = fallbackDate || jstNow().ymd;
+    var fbYear = (fallbackYm && /^\d{4}/.test(fallbackYm)) ? fallbackYm.slice(0, 4) : fbDate.slice(0, 4);
+    var normYmd = function (raw) {
+      var s = toHalfNumStr(String(raw || '').trim());
+      var m = s.match(/(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})/);
+      if (m) return m[1] + '-' + String(Number(m[2])).padStart(2, '0') + '-' + String(Number(m[3])).padStart(2, '0');
+      m = s.match(/(\d{1,2})[-/月.](\d{1,2})/);
+      if (m) return fbYear + '-' + String(Number(m[1])).padStart(2, '0') + '-' + String(Number(m[2])).padStart(2, '0');
+      return '';
+    };
+    var cleanNum = function (raw) {
+      var s = String(raw == null ? '' : raw).replace(/[￥¥円個箱袋パック件点,\s]/g, '');
+      return parseNum(s);
+    };
+
+    var lastDate = fbDate;
+    var out = [];
+    for (var i = startRow; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row || !row.length) continue;
+      if (/^(合計|小計|総計|計)$/.test(String(row[0] || '').trim())) continue;
+      var crop = cols.crop >= 0 ? String(row[cols.crop] || '').trim() : '';
+      if (!crop || /^(合計|小計|総計|計)$/.test(crop)) continue;
+
+      var d = cols.date >= 0 ? normYmd(row[cols.date]) : '';
+      if (d) lastDate = d;
+      else d = lastDate;
+
+      var store = cols.store >= 0 ? String(row[cols.store] || '').trim() : '';
+      var shipped = cols.shipped >= 0 ? cleanNum(row[cols.shipped]) : null;
+      var sold = (cols.sold >= 0 ? cleanNum(row[cols.sold]) : null) || 0;
+      var amt = (cols.amount >= 0 ? cleanNum(row[cols.amount]) : null) || 0;
+      var price = (cols.price >= 0 ? cleanNum(row[cols.price]) : null) || 0;
+      if (amt === 0 && price > 0 && sold > 0) amt = Math.round(price * sold);
+      if (price === 0 && amt > 0 && sold > 0) price = Math.round((amt / sold) * 100) / 100;
+      if (sold <= 0 && amt <= 0 && (shipped == null || shipped <= 0)) continue;
+
+      out.push({
+        saleDate: d,
+        storeName: store || '未指定',
+        cropName: crop,
+        shippedQty: (shipped != null && shipped >= 0) ? Math.round(shipped * 1000) / 1000 : null,
+        soldQty: Math.round(sold * 1000) / 1000,
+        unitPrice: Math.round(price * 100) / 100,
+        amount: Math.round(amt),
+        source: 'manual_import'
+      });
+    }
+    return out;
+  }
+
+  function computeSukitokuAnalytics(input) {
+    input = input || {};
+    var records = Array.isArray(input.sukitokuRecords) ? input.sukitokuRecords : (state.sukitokuRecords || []);
+    var shipments = Array.isArray(input.shipments) ? input.shipments : (state.shipments || []);
+    var mstCfg = input.shipMstConfig !== undefined ? input.shipMstConfig : state.shipMstConfig;
+    var mstHolidays = input.shipMstHolidays !== undefined ? input.shipMstHolidays : state.shipMstHolidays;
+    var mstPlans = input.shipMstPlansByDate !== undefined ? input.shipMstPlansByDate : state.shipMstPlansByDate;
+    var mstEngine = input.ShippingMasterEngine || global.ShippingMasterEngine || null;
+
+    var mstStoreCrop = {};
+    var mstCrop = {};
+    var mstStore = {};
+    if (mstCfg && mstEngine && typeof mstEngine.computeDailyAllocation === 'function' && mstPlans) {
+      var hDates = (mstHolidays && mstHolidays.dates) ? mstHolidays.dates : {};
+      Object.keys(mstPlans).forEach(function (dt) {
+        var plan = mstPlans[dt];
+        if (!plan) return;
+        try {
+          var alloc = mstEngine.computeDailyAllocation(mstCfg, hDates, dt, plan);
+          if (!alloc || !Array.isArray(alloc.rows)) return;
+          alloc.rows.forEach(function (r) {
+            var sName = r.store && r.store.storeName ? r.store.storeName : '';
+            var sKey = normStoreKey(sName);
+            if (!sKey || !r.qtys) return;
+            Object.keys(r.qtys).forEach(function (cName) {
+              var q = Number(r.qtys[cName]) || 0;
+              if (q <= 0) return;
+              var cb = normCropBase(cName).base;
+              var csKey = sKey + '|' + cb;
+              mstStoreCrop[csKey] = (mstStoreCrop[csKey] || 0) + q;
+              mstCrop[cb] = (mstCrop[cb] || 0) + q;
+              mstStore[sKey] = (mstStore[sKey] || 0) + q;
+            });
+          });
+        } catch (e) {}
+      });
+    }
+
+    var recCropShipped = {};
+    shipments.forEach(function (s) {
+      var dest = String(s.destination || '');
+      if (dest.indexOf('すきとく') < 0) return;
+      var cb = normCropBase(s.cropName).base;
+      if (!cb) return;
+      recCropShipped[cb] = (recCropShipped[cb] || 0) + (Number(s.totalPieces) || 0);
+    });
+
+    var cropStoreMap = {};
+    var cropMap = {};
+    var storeMap = {};
+    var dayMap = {};
+
+    records.forEach(function (r) {
+      var cName = String(r.cropName || '').trim() || '未設定';
+      var sName = String(r.storeName || '').trim() || '未指定';
+      var cNorm = normCropBase(cName);
+      var sKey = normStoreKey(sName);
+      var sold = Number(r.soldQty) || 0;
+      var amt = Number(r.amount) || 0;
+      var recShip = (r.shippedQty != null && Number(r.shippedQty) > 0) ? Number(r.shippedQty) : 0;
+
+      var csId = cNorm.base + '\t' + sKey;
+      if (!cropStoreMap[csId]) {
+        cropStoreMap[csId] = {
+          cropName: cName,
+          cropBase: cNorm.base,
+          storeName: sName,
+          storeKey: sKey,
+          soldQty: 0,
+          recShippedQty: 0,
+          amount: 0,
+          count: 0
+        };
+      }
+      cropStoreMap[csId].soldQty += sold;
+      cropStoreMap[csId].recShippedQty += recShip;
+      cropStoreMap[csId].amount += amt;
+      cropStoreMap[csId].count += 1;
+
+      if (!cropMap[cNorm.base]) {
+        cropMap[cNorm.base] = {
+          cropName: cName,
+          cropBase: cNorm.base,
+          soldQty: 0,
+          recShippedQty: 0,
+          amount: 0,
+          count: 0,
+          stores: {}
+        };
+      }
+      cropMap[cNorm.base].soldQty += sold;
+      cropMap[cNorm.base].recShippedQty += recShip;
+      cropMap[cNorm.base].amount += amt;
+      cropMap[cNorm.base].count += 1;
+      cropMap[cNorm.base].stores[sKey] = true;
+
+      if (!storeMap[sKey]) {
+        storeMap[sKey] = {
+          storeName: sName,
+          storeKey: sKey,
+          soldQty: 0,
+          recShippedQty: 0,
+          amount: 0,
+          count: 0,
+          crops: {}
+        };
+      }
+      storeMap[sKey].soldQty += sold;
+      storeMap[sKey].recShippedQty += recShip;
+      storeMap[sKey].amount += amt;
+      storeMap[sKey].count += 1;
+      storeMap[sKey].crops[cNorm.base] = true;
+
+      if (r.saleDate) {
+        if (!dayMap[r.saleDate]) dayMap[r.saleDate] = { date: r.saleDate, soldQty: 0, shippedQty: 0, amount: 0 };
+        dayMap[r.saleDate].soldQty += sold;
+        dayMap[r.saleDate].shippedQty += recShip;
+        dayMap[r.saleDate].amount += amt;
+      }
+    });
+
+    var cropStoreRows = Object.keys(cropStoreMap).map(function (k) {
+      var item = cropStoreMap[k];
+      var mstVal = mstStoreCrop[item.storeKey + '|' + item.cropBase] || 0;
+      var shipped = item.recShippedQty > 0 ? item.recShippedQty : mstVal;
+      var sellRate = shipped > 0 ? Math.round((item.soldQty / shipped) * 1000) / 10 : null;
+      var avgPrice = item.soldQty > 0 ? Math.round((item.amount / item.soldQty) * 10) / 10 : 0;
+      return {
+        cropName: item.cropName,
+        cropBase: item.cropBase,
+        storeName: item.storeName,
+        soldQty: Math.round(item.soldQty * 1000) / 1000,
+        shippedQty: shipped > 0 ? Math.round(shipped * 1000) / 1000 : null,
+        sellRate: sellRate,
+        amount: Math.round(item.amount),
+        avgPrice: avgPrice,
+        rec: calcPriceRecommendation(avgPrice, sellRate)
+      };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+
+    var allCropBases = {};
+    Object.keys(cropMap).forEach(function (b) { allCropBases[b] = true; });
+    Object.keys(recCropShipped).forEach(function (b) { allCropBases[b] = true; });
+
+    var cropRows = Object.keys(allCropBases).map(function (cb) {
+      var item = cropMap[cb];
+      var displayName = item ? item.cropName : '';
+      if (!displayName) {
+        var hitShip = shipments.find(function (s) {
+          return String(s.destination || '').indexOf('すきとく') >= 0 && normCropBase(s.cropName).base === cb;
+        });
+        displayName = hitShip ? hitShip.cropName : cb;
+      }
+      var sold = item ? item.soldQty : 0;
+      var amt = item ? item.amount : 0;
+      var recShip = item ? item.recShippedQty : 0;
+      var mstShip = mstCrop[cb] || 0;
+      var logShip = recCropShipped[cb] || 0;
+      var shipped = Math.max(recShip, mstShip, logShip);
+      var sellRate = shipped > 0 ? Math.round((sold / shipped) * 1000) / 10 : null;
+      var avgPrice = sold > 0 ? Math.round((amt / sold) * 10) / 10 : 0;
+      return {
+        cropName: displayName,
+        cropBase: cb,
+        soldQty: Math.round(sold * 1000) / 1000,
+        shippedQty: shipped > 0 ? Math.round(shipped * 1000) / 1000 : null,
+        sellRate: sellRate,
+        amount: Math.round(amt),
+        avgPrice: avgPrice,
+        rec: calcPriceRecommendation(avgPrice, sellRate),
+        storeCount: item ? Object.keys(item.stores).length : 0,
+        recordCount: item ? item.count : 0
+      };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+
+    var rawStoreRows = Object.keys(storeMap).map(function (sk) {
+      var item = storeMap[sk];
+      var mstVal = mstStore[sk] || 0;
+      var shipped = item.recShippedQty > 0 ? item.recShippedQty : mstVal;
+      var sellRate = shipped > 0 ? Math.round((item.soldQty / shipped) * 1000) / 10 : null;
+      var avgPrice = item.soldQty > 0 ? Math.round((item.amount / item.soldQty) * 10) / 10 : 0;
+      return {
+        storeName: item.storeName,
+        storeKey: sk,
+        soldQty: Math.round(item.soldQty * 1000) / 1000,
+        shippedQty: shipped > 0 ? Math.round(shipped * 1000) / 1000 : null,
+        sellRate: sellRate,
+        amount: Math.round(item.amount),
+        avgPrice: avgPrice,
+        cropCount: Object.keys(item.crops).length
+      };
+    });
+
+    var maxStoreSales = rawStoreRows.reduce(function (m, r) { return Math.max(m, r.amount); }, 0);
+    var maxStoreSold = rawStoreRows.reduce(function (m, r) { return Math.max(m, r.soldQty); }, 0);
+    var storeRows = rawStoreRows.map(function (r) {
+      var salesRatio = maxStoreSales > 0 ? (r.amount / maxStoreSales) * 100 : 0;
+      var soldRatio = maxStoreSold > 0 ? (r.soldQty / maxStoreSold) * 100 : 0;
+      var score = r.sellRate != null
+        ? Math.round(Math.min(100, r.sellRate) * 0.5 + salesRatio * 0.5)
+        : Math.round(salesRatio * 0.7 + soldRatio * 0.3);
+      var grade = score >= 80 ? 'S' : (score >= 60 ? 'A' : (score >= 40 ? 'B' : 'C'));
+      return Object.assign({}, r, { rankScore: score, rankGrade: grade });
+    }).sort(function (a, b) {
+      if (b.rankScore !== a.rankScore) return b.rankScore - a.rankScore;
+      return b.amount - a.amount;
+    }).map(function (r, idx) {
+      return Object.assign({}, r, { rank: idx + 1 });
+    });
+
+    var totalAmount = 0;
+    var totalSoldQty = 0;
+    var totalShippedQty = 0;
+    cropRows.forEach(function (c) {
+      totalAmount += c.amount;
+      totalSoldQty += c.soldQty;
+      if (c.shippedQty != null) totalShippedQty += c.shippedQty;
+    });
+    var overallSellRate = totalShippedQty > 0 ? Math.round((totalSoldQty / totalShippedQty) * 1000) / 10 : null;
+    var overallAvgPrice = totalSoldQty > 0 ? Math.round((totalAmount / totalSoldQty) * 10) / 10 : 0;
+
+    var dailyRows = Object.keys(dayMap).map(function (d) { return dayMap[d]; })
+      .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+
+    return {
+      totalAmount: Math.round(totalAmount),
+      totalSoldQty: Math.round(totalSoldQty * 1000) / 1000,
+      totalShippedQty: totalShippedQty > 0 ? Math.round(totalShippedQty * 1000) / 1000 : null,
+      overallSellRate: overallSellRate,
+      overallAvgPrice: overallAvgPrice,
+      cropRows: cropRows,
+      storeRows: storeRows,
+      cropStoreRows: cropStoreRows,
+      dailyRows: dailyRows
+    };
+  }
+
+  function renderSukitokuDailySvg(dailyRows) {
+    if (!dailyRows || !dailyRows.length) {
+      return '<div class="shipacc-empty">日別売上データがありません</div>';
+    }
+    var w = Math.max(360, dailyRows.length * 42 + 44);
+    var h = 150;
+    var padL = 16;
+    var padR = 16;
+    var padT = 22;
+    var padB = 34;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+    var maxAmt = dailyRows.reduce(function (m, d) { return Math.max(m, d.amount); }, 0) || 1;
+    var step = plotW / dailyRows.length;
+    var barW = Math.min(28, Math.max(12, step * 0.62));
+
+    var bars = dailyRows.map(function (d, idx) {
+      var bh = Math.max(2, Math.round((d.amount / maxAmt) * plotH));
+      var x = Math.round(padL + idx * step + (step - barW) / 2);
+      var y = padT + (plotH - bh);
+      var md = d.date.slice(5).replace('-', '/');
+      var amtLbl = d.amount >= 1000 ? (Math.round(d.amount / 100) / 10 + 'k') : String(d.amount);
+      return '<g>' +
+        '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + bh + '" rx="4" fill="#16a34a"></rect>' +
+        '<text x="' + (x + barW / 2) + '" y="' + (y - 4) + '" text-anchor="middle" font-size="9" font-weight="700" fill="#15803d">' + esc(amtLbl) + '</text>' +
+        '<text x="' + (x + barW / 2) + '" y="' + (h - 14) + '" text-anchor="middle" font-size="9" fill="#475569">' + esc(md) + '</text>' +
+      '</g>';
+    }).join('');
+
+    return '<div class="shipacc-svg-chart-wrap">' +
+      '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="日別売上推移グラフ">' +
+        '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="#cbd5e1" stroke-width="1"></line>' +
+        bars +
+      '</svg>' +
+    '</div>';
+  }
+
+  function renderSukitokuTab() {
+    var ui = state.sukitokuUi;
+    var st = state.sukitokuStatus || {};
+    var analytics = computeSukitokuAnalytics();
+
+    var statusBadge = st.configured
+      ? '<span class="shipacc-badge shipacc-badge-loc">✅ 接続設定済み（ID: ' + esc(st.loginId) + '）</span>'
+      : '<span class="shipacc-badge shipacc-badge-receipt">⚠️ ID・パスワード未設定</span>';
+
+    var credPanel = !ui.credOpen ? '' :
+      '<div class="shipacc-loc-box" style="margin-top:10px;">' +
+        '<div style="font-size:13px;font-weight:800;margin-bottom:6px;">🔐 すきとくログイン設定（暗号化保存）</div>' +
+        '<div class="shipacc-grid">' +
+          '<div class="shipacc-field"><label>ログインID *</label><input type="text" class="shipacc-input" placeholder="すきとく会員ID" data-sukitoku-ui="loginId" value="' + esc(ui.loginId || st.loginId || '') + '"></div>' +
+          '<div class="shipacc-field"><label>パスワード' + (st.configured ? '（変更時のみ入力）' : ' *') + '</label><input type="password" class="shipacc-input" placeholder="••••••••" data-sukitoku-ui="password" value="' + esc(ui.password || '') + '"></div>' +
+          '<div class="shipacc-field"><label>レポートURL</label><input type="url" class="shipacc-input" placeholder="https://sukitoku.com/report/detail/?" data-sukitoku-ui="reportUrl" value="' + esc(ui.reportUrl || st.reportUrl || 'https://sukitoku.com/report/detail/?') + '"></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">' +
+          (st.configured ? '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="sukitoku-clear-cred">設定を削除</button>' : '') +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="sukitoku-save-cred"' + (state.saving ? ' disabled' : '') + '>💾 認証情報を保存</button>' +
+        '</div>' +
+      '</div>';
+
+    var importPanel = !ui.importOpen ? '' :
+      '<div class="shipacc-loc-box" style="margin-top:10px;">' +
+        '<div style="font-size:13px;font-weight:800;margin-bottom:4px;">📋 すきとくレポート表コピペ / CSV取込</div>' +
+        '<div style="font-size:11px;color:#475569;margin-bottom:6px;">https://sukitoku.com/report/detail/? の表をそのままコピーして貼り付けるか、CSV（日付, 店舗, 作物, 出荷数, 販売個数, 金額）を入力してください。</div>' +
+        '<textarea class="shipacc-textarea" rows="5" placeholder="日付\t店舗\t作物\t出荷数\t販売個数\t金額&#10;2026-12-09\t福島\tキャベツ\t12\t10\t2100" data-sukitoku-ui="importText">' + esc(ui.importText) + '</textarea>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="sukitoku-toggle-import">閉じる</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="sukitoku-import-text"' + (state.saving ? ' disabled' : '') + '>📥 明細を取り込む</button>' +
+        '</div>' +
+      '</div>';
+
+    var diagHtml = ui.lastDiagnostics
+      ? '<div class="shipacc-diag-box">' +
+          '<b>同期診断:</b> URL=' + esc(ui.lastDiagnostics.finalUrl || '') +
+          (ui.lastDiagnostics.pageTitle ? (' / タイトル=' + esc(ui.lastDiagnostics.pageTitle)) : '') +
+          ' / 検出テーブル=' + (ui.lastDiagnostics.tableCount || 0) +
+          (ui.lastDiagnostics.detectedHeaders && ui.lastDiagnostics.detectedHeaders.length
+            ? (' / 列=' + esc(ui.lastDiagnostics.detectedHeaders.join(', '))) : '') +
+        '</div>'
+      : '';
+
+    var kpiHtml = '<div class="shipacc-kpi-grid4">' +
+      '<div class="shipacc-kpi-card is-sales">' +
+        '<div class="shipacc-kpi-label">すきとく総売上</div>' +
+        '<div class="shipacc-kpi-val">' + esc(yen(analytics.totalAmount)) + '</div>' +
+        '<div class="shipacc-kpi-sub">' + state.sukitokuRecords.length + '件の明細</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card is-ship">' +
+        '<div class="shipacc-kpi-label">販売 / 出荷個数</div>' +
+        '<div class="shipacc-kpi-val">' + esc(fmtQty(analytics.totalSoldQty)) + ' / ' + (analytics.totalShippedQty != null ? esc(fmtQty(analytics.totalShippedQty)) : '—') + '</div>' +
+        '<div class="shipacc-kpi-sub">出荷記録・配分連動</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card is-profit">' +
+        '<div class="shipacc-kpi-label">全体販売率</div>' +
+        '<div class="shipacc-kpi-val">' + (analytics.overallSellRate != null ? (analytics.overallSellRate + '%') : '—') + '</div>' +
+        '<div class="shipacc-kpi-sub">' + (analytics.overallSellRate != null ? '消化率ベース' : '出荷数連携で自動算出') + '</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card">' +
+        '<div class="shipacc-kpi-label">全体平均単価</div>' +
+        '<div class="shipacc-kpi-val">' + esc(yen(analytics.overallAvgPrice)) + '</div>' +
+        '<div class="shipacc-kpi-sub">販売1個あたり平均</div>' +
+      '</div>' +
+    '</div>';
+
+    var maxCropAmt = analytics.cropRows.reduce(function (m, r) { return Math.max(m, r.amount); }, 0) || 1;
+    var cropChartHtml = !analytics.cropRows.length
+      ? '<div class="shipacc-empty">データがありません</div>'
+      : '<div class="shipacc-bar-chart">' + analytics.cropRows.slice(0, 12).map(function (c) {
+          var amtPct = Math.round((c.amount / maxCropAmt) * 100);
+          var ratePct = c.sellRate != null ? Math.min(100, Math.round(c.sellRate)) : 0;
+          return '<div class="shipacc-bar-row">' +
+            '<div>' +
+              '<div style="font-weight:800;font-size:13px;">' + esc(c.cropName) + '</div>' +
+              '<div style="font-size:11px;color:#64748b;">平均 ' + esc(yen(c.avgPrice)) + '</div>' +
+            '</div>' +
+            '<div class="shipacc-bar-dual">' +
+              '<div style="display:flex;align-items:center;gap:6px;font-size:11px;">' +
+                '<div class="shipacc-bar-track-lg"><div class="shipacc-bar-fill-sales" style="width:' + amtPct + '%;"></div></div>' +
+                '<span style="min-width:66px;text-align:right;font-weight:800;color:#15803d;">' + esc(yen(c.amount)) + '</span>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:6px;font-size:11px;">' +
+                '<div class="shipacc-bar-track-lg"><div class="shipacc-bar-fill-rate" style="width:' + ratePct + '%;"></div></div>' +
+                '<span style="min-width:66px;text-align:right;font-weight:700;color:#1d4ed8;">' + (c.sellRate != null ? (c.sellRate + '%') : '—') + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div><span class="shipacc-price-rec is-' + c.rec.action + '">' + esc(c.rec.label) + '</span></div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    var maxStoreAmt = analytics.storeRows.reduce(function (m, r) { return Math.max(m, r.amount); }, 0) || 1;
+    var storeChartHtml = !analytics.storeRows.length
+      ? '<div class="shipacc-empty">店舗別データがありません</div>'
+      : '<div class="shipacc-bar-chart">' + analytics.storeRows.slice(0, 15).map(function (s) {
+          var amtPct = Math.round((s.amount / maxStoreAmt) * 100);
+          var ratePct = s.sellRate != null ? Math.min(100, Math.round(s.sellRate)) : 0;
+          return '<div class="shipacc-bar-row">' +
+            '<div style="display:flex;align-items:center;gap:6px;">' +
+              '<span class="shipacc-rank-badge is-' + s.rankGrade + '">' + s.rank + '位 ' + s.rankGrade + '</span>' +
+              '<div style="min-width:0;"><div style="font-weight:800;font-size:13px;">' + esc(s.storeName) + '</div>' +
+              '<div style="font-size:11px;color:#64748b;">販売 ' + esc(fmtQty(s.soldQty)) + '個</div></div>' +
+            '</div>' +
+            '<div class="shipacc-bar-dual">' +
+              '<div style="display:flex;align-items:center;gap:6px;font-size:11px;">' +
+                '<div class="shipacc-bar-track-lg"><div class="shipacc-bar-fill-sales" style="width:' + amtPct + '%;"></div></div>' +
+                '<span style="min-width:66px;text-align:right;font-weight:800;color:#15803d;">' + esc(yen(s.amount)) + '</span>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:6px;font-size:11px;">' +
+                '<div class="shipacc-bar-track-lg"><div class="shipacc-bar-fill-rate" style="width:' + ratePct + '%;"></div></div>' +
+                '<span style="min-width:66px;text-align:right;font-weight:700;color:#1d4ed8;">' + (s.sellRate != null ? (s.sellRate + '%') : '—') + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div style="font-size:11px;font-weight:700;color:#475569;">スコア ' + s.rankScore + '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    var cropTableHtml = !analytics.cropRows.length
+      ? '<div class="shipacc-empty">作物別データがありません</div>'
+      : '<div class="shipacc-table-wrap"><table class="shipacc-table"><thead><tr><th>作物</th><th class="is-num">出荷数</th><th class="is-num">販売数</th><th class="is-num">販売率</th><th class="is-num">売上金額</th><th class="is-num">平均価格</th><th>推奨価格</th><th class="is-num">推奨目安</th></tr></thead><tbody>' +
+        analytics.cropRows.map(function (c) {
+          return '<tr>' +
+            '<td><b>' + esc(c.cropName) + '</b></td>' +
+            '<td class="is-num">' + (c.shippedQty != null ? esc(fmtQty(c.shippedQty)) : '—') + '</td>' +
+            '<td class="is-num">' + esc(fmtQty(c.soldQty)) + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#1d4ed8;">' + (c.sellRate != null ? (c.sellRate + '%') : '—') + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#15803d;">' + esc(yen(c.amount)) + '</td>' +
+            '<td class="is-num">' + esc(yen(c.avgPrice)) + '</td>' +
+            '<td><span class="shipacc-price-rec is-' + c.rec.action + '">' + esc(c.rec.label) + '</span></td>' +
+            '<td class="is-num" style="font-weight:800;">' + (c.rec.recommendedPrice != null ? esc(yen(c.rec.recommendedPrice)) : '—') + '</td>' +
+          '</tr>';
+        }).join('') + '</tbody></table></div>';
+
+    var sortedStores = analytics.storeRows.slice().sort(function (a, b) {
+      if (ui.storeSort === 'sales') return b.amount - a.amount;
+      if (ui.storeSort === 'rate') return (b.sellRate != null ? b.sellRate : -1) - (a.sellRate != null ? a.sellRate : -1);
+      if (ui.storeSort === 'qty') return b.soldQty - a.soldQty;
+      return a.rank - b.rank;
+    });
+    var storeSortChips = [
+      { id: 'rank', lbl: 'ランク順' },
+      { id: 'sales', lbl: '売上順' },
+      { id: 'rate', lbl: '販売率順' },
+      { id: 'qty', lbl: '販売数順' }
+    ].map(function (s) {
+      return '<button type="button" class="shipacc-chip is-blue' + (ui.storeSort === s.id ? ' is-active' : '') + '" data-action="sukitoku-store-sort" data-sort="' + s.id + '">' + esc(s.lbl) + '</button>';
+    }).join('');
+
+    var storeTableHtml = !sortedStores.length
+      ? '<div class="shipacc-empty">店舗別データがありません</div>'
+      : '<div class="shipacc-table-wrap"><table class="shipacc-table"><thead><tr><th>順位</th><th>ランク</th><th>店舗</th><th class="is-num">出荷数</th><th class="is-num">販売数</th><th class="is-num">販売率</th><th class="is-num">売上金額</th><th class="is-num">平均単価</th><th class="is-num">スコア</th></tr></thead><tbody>' +
+        sortedStores.map(function (s) {
+          return '<tr>' +
+            '<td><b>' + s.rank + '位</b></td>' +
+            '<td><span class="shipacc-rank-badge is-' + s.rankGrade + '">' + s.rankGrade + '</span></td>' +
+            '<td><b>' + esc(s.storeName) + '</b></td>' +
+            '<td class="is-num">' + (s.shippedQty != null ? esc(fmtQty(s.shippedQty)) : '—') + '</td>' +
+            '<td class="is-num">' + esc(fmtQty(s.soldQty)) + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#1d4ed8;">' + (s.sellRate != null ? (s.sellRate + '%') : '—') + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#15803d;">' + esc(yen(s.amount)) + '</td>' +
+            '<td class="is-num">' + esc(yen(s.avgPrice)) + '</td>' +
+            '<td class="is-num">' + s.rankScore + '</td>' +
+          '</tr>';
+        }).join('') + '</tbody></table></div>';
+
+    var cropOpts = '<option value="ALL">すべての作物</option>' +
+      analytics.cropRows.filter(function (c) { return c.soldQty > 0 || c.amount > 0; }).map(function (c) {
+        return '<option value="' + esc(c.cropBase) + '"' + (ui.cropFilter === c.cropBase ? ' selected' : '') + '>' + esc(c.cropName) + '</option>';
+      }).join('');
+    var storeOpts = '<option value="ALL">すべての店舗</option>' +
+      analytics.storeRows.map(function (s) {
+        return '<option value="' + esc(s.storeName) + '"' + (ui.storeFilter === s.storeName ? ' selected' : '') + '>' + esc(s.storeName) + '</option>';
+      }).join('');
+    var filteredCS = analytics.cropStoreRows.filter(function (r) {
+      if (ui.cropFilter !== 'ALL' && r.cropBase !== ui.cropFilter) return false;
+      if (ui.storeFilter !== 'ALL' && r.storeName !== ui.storeFilter) return false;
+      return true;
+    });
+
+    var csTableHtml = !filteredCS.length
+      ? '<div class="shipacc-empty">条件に一致する作物×店舗データがありません</div>'
+      : '<div class="shipacc-table-wrap"><table class="shipacc-table"><thead><tr><th>作物</th><th>店舗</th><th class="is-num">出荷数</th><th class="is-num">販売数</th><th class="is-num">販売率</th><th class="is-num">売上</th><th class="is-num">平均価格</th><th>推奨価格</th></tr></thead><tbody>' +
+        filteredCS.slice(0, 100).map(function (r) {
+          return '<tr>' +
+            '<td><b>' + esc(r.cropName) + '</b></td>' +
+            '<td>' + esc(r.storeName) + '</td>' +
+            '<td class="is-num">' + (r.shippedQty != null ? esc(fmtQty(r.shippedQty)) : '—') + '</td>' +
+            '<td class="is-num">' + esc(fmtQty(r.soldQty)) + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#1d4ed8;">' + (r.sellRate != null ? (r.sellRate + '%') : '—') + '</td>' +
+            '<td class="is-num" style="font-weight:800;color:#15803d;">' + esc(yen(r.amount)) + '</td>' +
+            '<td class="is-num">' + esc(yen(r.avgPrice)) + '</td>' +
+            '<td><span class="shipacc-price-rec is-' + r.rec.action + '">' + esc(r.rec.label) + '</span></td>' +
+          '</tr>';
+        }).join('') + '</tbody></table></div>';
+
+    var rawListHtml = !state.sukitokuRecords.length
+      ? '<div class="shipacc-empty">すきとく明細がまだありません。「⚙️ ID・パスワード設定」後に「🔄 すきとくから自動取得」または「📋 表コピペ / CSV取込」で取り込めます。</div>'
+      : '<div class="shipacc-list">' + state.sukitokuRecords.slice(0, 80).map(function (r) {
+          return '<div class="shipacc-entry">' +
+            '<div class="shipacc-entry-main">' +
+              '<div class="shipacc-entry-head">' +
+                '<span class="shipacc-badge shipacc-badge-sale">' + esc(r.storeName) + '</span>' +
+                '<span class="shipacc-entry-title">' + esc(r.cropName) + '</span>' +
+                '<span style="font-size:12px;color:#475569;">' + esc(formatYmdWithWeekday(r.saleDate)) + '</span>' +
+              '</div>' +
+              '<div class="shipacc-entry-meta">' +
+                '販売 ' + esc(fmtQty(r.soldQty)) + '個 × ' + esc(yen(r.unitPrice)) +
+                (r.shippedQty != null ? (' ／ 出荷 ' + esc(fmtQty(r.shippedQty)) + '個') : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="shipacc-entry-right">' +
+              '<div class="shipacc-amount is-sale">' + esc(yen(r.amount)) + '</div>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="sukitoku-delete-rec" data-id="' + esc(r.id) + '" data-ym="' + esc(r.saleDate.slice(0, 7)) + '">削除</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    return '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title">' +
+          '<span>📈 すきとく自動集計・連携（' + esc(formatYmLabel(state.ym)) + '）</span>' +
+          statusBadge +
+        '</div>' +
+        '<div style="font-size:11px;color:#475569;margin-bottom:8px;">' +
+          '取得先: <code>' + esc(st.reportUrl || 'https://sukitoku.com/report/detail/?') + '</code>' +
+          (st.lastSyncAt ? (' ／ 最終同期: ' + esc(st.lastSyncAt.slice(0, 16).replace('T', ' ')) + ' (' + (st.lastSyncCount || 0) + '件)') : '') +
+          (st.lastSyncError ? ('<div style="color:#b91c1c;margin-top:4px;font-weight:700;">⚠️ ' + esc(st.lastSyncError) + '</div>') : '') +
+        '</div>' +
+        '<div class="shipacc-add-actions">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="sukitoku-sync"' + (ui.syncing ? ' disabled' : '') + '>' + (ui.syncing ? '⏳ 取得中...' : '🔄 すきとくから自動取得') + '</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="sukitoku-toggle-cred">⚙️ ID・パスワード設定</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="sukitoku-toggle-import">📋 表コピペ / CSV取込</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-blue shipacc-btn-sm" data-action="sukitoku-to-sales">💴 会計の売上へ反映</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="sukitoku-export-csv">📥 分析CSV</button>' +
+        '</div>' +
+        credPanel +
+        importPanel +
+        diagHtml +
+      '</div>' +
+      kpiHtml +
+      '<div class="shipacc-chart-card">' +
+        '<div class="shipacc-card-title"><span>📊 作物別 売上・販売率・推奨価格（↑↓）</span></div>' +
+        cropChartHtml +
+      '</div>' +
+      '<div class="shipacc-chart-card">' +
+        '<div class="shipacc-card-title"><span>🏆 店舗別 売上・販売率・ランクチャート</span></div>' +
+        storeChartHtml +
+      '</div>' +
+      '<div class="shipacc-chart-card">' +
+        '<div class="shipacc-card-title"><span>📅 日別 売上推移グラフ</span></div>' +
+        renderSukitokuDailySvg(analytics.dailyRows) +
       '</div>' +
       '<div class="shipacc-card">' +
-        '<div class="shipacc-card-title"><span>📚 全取引履歴（' + timeline.length + '件）</span></div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">' +
-          '<div class="shipacc-chips">' + filterChips + '</div>' +
-          '<input type="search" class="shipacc-input" style="flex:1;min-width:160px;padding:7px 10px;font-size:14px;" placeholder="🔍 品目・出荷先・支払先・メモ..." data-summary-search value="' + esc(sf.q) + '">' +
+        '<div class="shipacc-card-title"><span>🥬 作物別 販売率・平均価格・推奨価格</span></div>' +
+        cropTableHtml +
+      '</div>' +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title"><span>🏪 店舗別 販売率・ランク付け</span></div>' +
+        '<div class="shipacc-chips" style="margin-bottom:8px;">' + storeSortChips + '</div>' +
+        storeTableHtml +
+      '</div>' +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title"><span>🔎 作物 × 店舗別 詳細</span></div>' +
+        '<div class="shipacc-grid" style="margin-bottom:8px;">' +
+          '<div class="shipacc-field"><label>作物フィルタ</label><select class="shipacc-select" data-sukitoku-filter="cropFilter">' + cropOpts + '</select></div>' +
+          '<div class="shipacc-field"><label>店舗フィルタ</label><select class="shipacc-select" data-sukitoku-filter="storeFilter">' + storeOpts + '</select></div>' +
         '</div>' +
-        timelineHtml +
+        csTableHtml +
+      '</div>' +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title">' +
+          '<span>📃 取り込み明細一覧（' + state.sukitokuRecords.length + '件）</span>' +
+          (state.sukitokuRecords.length && state.ym !== 'ALL'
+            ? '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="sukitoku-clear-month">対象月を全削除</button>'
+            : '') +
+        '</div>' +
+        rawListHtml +
       '</div>';
   }
 
@@ -2066,14 +3157,20 @@
     var html = renderDatalists();
     if (state.section === 'shipping') {
       if (state.shipTab === 'summary') html += renderShipSummaryTab();
+      else if (state.shipTab === 'sukitoku') html += renderSukitokuTab();
+      else if (state.shipTab === 'partners') html += renderPartnersTab();
       else if (state.shipTab === 'presets') html += renderShipPresetsTab();
-      else html += renderShipEntryTab();
+      else if (state.shipView === 'add') html += renderShipAddView();
+      else html += renderShipListView();
     } else {
-      if (state.tab === 'sales') html += renderSalesTab();
-      else if (state.tab === 'expenses') html += renderExpensesTab();
-      else if (state.tab === 'labor') html += renderLaborTab();
+      if (state.tab === 'summary') html += renderSummaryTab();
+      else if (state.tab === 'sukitoku') html += renderSukitokuTab();
       else if (state.tab === 'units') html += renderUnitsTab();
-      else html += renderSummaryTab();
+      else if (state.tab === 'partners') html += renderPartnersTab();
+      else if (state.accView === 'add-sale') html += renderSalesFormView();
+      else if (state.accView === 'add-expense') html += renderExpenseFormView();
+      else if (state.accView === 'add-labor') html += renderLaborFormView();
+      else html += renderAccListView();
     }
     host.innerHTML = html;
   }
@@ -2087,7 +3184,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Sub-modals (Photo Lightbox / Shipment & Sale & Labor Edit)
+  // Sub-modals (Photo Lightbox / Quick Partner / Shipment & Sale & Labor Edit)
   // ------------------------------------------------------------------
   function closeSubModal() {
     var el = document.getElementById(SUBMODAL_ID);
@@ -2104,6 +3201,437 @@
     document.body.appendChild(m);
   }
 
+  function applyQuickPartnerSelection(targetKey, partner, draftObj) {
+    var name = partner.name;
+    var pid = partner.id || '';
+    if (targetKey === 'ship') {
+      state.shipForm.destination = name;
+      state.shipForm.partnerId = pid;
+      renderBody();
+    } else if (targetKey === 'sale') {
+      state.salesForm.destination = name;
+      state.salesForm.partnerId = pid;
+      renderBody();
+    } else if (targetKey === 'preset') {
+      state.packPresetForm.destination = name;
+      renderBody();
+    } else if (targetKey === 'unit') {
+      state.unitForm.destination = name;
+      renderBody();
+    } else if (targetKey === 'edit-ship' && draftObj) {
+      draftObj.destination = name;
+      draftObj.partnerId = pid;
+      openShipmentEditModal(draftObj);
+    } else if (targetKey === 'edit-sale' && draftObj) {
+      draftObj.destination = name;
+      draftObj.partnerId = pid;
+      openSaleEditModal(draftObj);
+    } else if (targetKey === 'partner') {
+      resetPartnerForm(partner);
+      renderBody();
+    } else {
+      renderBody();
+    }
+  }
+
+  function openSanchokuTenantModal(preset, targetKey) {
+    closeSubModal();
+    var m = document.createElement('div');
+    m.id = SUBMODAL_ID;
+    m.className = 'shipacc-submodal';
+    m.innerHTML =
+      '<div class="shipacc-subbox" onclick="event.stopPropagation()">' +
+        '<h4>🏪 産直市（テナント登録・選択）</h4>' +
+        '<div style="font-size:12px;color:#475569;margin-bottom:10px;">産直市のテナント名（店舗名）を入力すると、「産直市（テナント名）」として取引先マスタに登録して選択します。</div>' +
+        '<div class="shipacc-field" style="margin-bottom:8px;">' +
+          '<label>テナント名（店舗名） *</label>' +
+          '<input type="text" id="shipaccSanchokuTenant" class="shipacc-input" placeholder="例: みはらし / 福島 / 藍住">' +
+        '</div>' +
+        '<div id="shipaccSanchokuPreview" style="font-size:12px;font-weight:800;color:#15803d;margin-bottom:10px;">登録名: 産直市（...）</div>' +
+        '<div class="shipacc-field" style="margin-bottom:8px;">' +
+          '<label>住所・場所メモ（任意）</label>' +
+          '<input type="text" id="shipaccSanchokuAddr" class="shipacc-input" placeholder="例: 徳島市〇〇町">' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">' +
+          '<button type="button" class="shipacc-btn" id="shipaccSanchokuCancel">キャンセル</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-primary" id="shipaccSanchokuSubmit">登録して選択</button>' +
+        '</div>' +
+      '</div>';
+
+    var tenantInp = m.querySelector('#shipaccSanchokuTenant');
+    var previewEl = m.querySelector('#shipaccSanchokuPreview');
+    function resolveFullName() {
+      var raw = String((tenantInp && tenantInp.value) || '').trim();
+      if (!raw) return '';
+      if (raw.indexOf('産直市') === 0) return raw;
+      return (preset && preset.namePrefix ? preset.namePrefix : '産直市') + '（' + raw + '）';
+    }
+    if (tenantInp && previewEl) {
+      tenantInp.addEventListener('input', function () {
+        var n = resolveFullName();
+        previewEl.textContent = '登録名: ' + (n || '産直市（...）');
+      });
+    }
+    m.querySelector('#shipaccSanchokuCancel').addEventListener('click', closeSubModal);
+    m.querySelector('#shipaccSanchokuSubmit').addEventListener('click', async function () {
+      var fullName = resolveFullName();
+      if (!fullName) {
+        toast('テナント名を入力してください', true);
+        if (tenantInp) tenantInp.focus();
+        return;
+      }
+      var existing = findPartnerByName(fullName);
+      if (existing) {
+        closeSubModal();
+        toast('既存の出荷先「' + existing.name + '」を選択しました');
+        applyQuickPartnerSelection(targetKey, existing);
+        return;
+      }
+      var btn = m.querySelector('#shipaccSanchokuSubmit');
+      btn.disabled = true;
+      btn.textContent = '登録中...';
+      try {
+        var addr = String((m.querySelector('#shipaccSanchokuAddr') || {}).value || '').trim();
+        var res = await callApi('shipAcc_savePartner', {
+          userName: currentUserName(),
+          partner: {
+            name: fullName,
+            category: (preset && preset.category) || '産直市',
+            address: addr
+          }
+        });
+        var saved = (res && res.partner) ? res.partner : { id: '', name: fullName, category: '産直市', address: addr };
+        var idx = state.partners.findIndex(function (p) { return p.id === saved.id || p.name === saved.name; });
+        if (idx >= 0) state.partners[idx] = saved;
+        else state.partners.push(saved);
+        if (state.destinations.indexOf(saved.name) < 0) state.destinations.push(saved.name);
+        closeSubModal();
+        toast('クイック登録: 「' + saved.name + '」を追加しました');
+        applyQuickPartnerSelection(targetKey, saved);
+      } catch (e) {
+        toast(e.message || String(e), true);
+        btn.disabled = false;
+        btn.textContent = '登録して選択';
+      }
+    });
+    m.addEventListener('click', closeSubModal);
+    document.body.appendChild(m);
+    setTimeout(function () {
+      if (tenantInp) tenantInp.focus();
+    }, 30);
+  }
+
+  async function handleQuickDestPreset(presetKey, targetKey) {
+    var preset = QUICK_DEST_PRESETS.find(function (p) { return p.key === presetKey; });
+    if (!preset) return;
+    if (preset.promptTenant) {
+      openSanchokuTenantModal(preset, targetKey);
+      return;
+    }
+    var existing = findPartnerByName(preset.name);
+    if (!existing && preset.key === 'sukitoku') {
+      existing = findPartnerByName('すきとく市');
+    }
+    if (existing) {
+      toast('出荷先「' + existing.name + '」を選択しました');
+      applyQuickPartnerSelection(targetKey, existing);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      var res = await callApi('shipAcc_savePartner', {
+        userName: currentUserName(),
+        partner: {
+          name: preset.name,
+          category: preset.category || ''
+        }
+      });
+      var saved = (res && res.partner) ? res.partner : { id: '', name: preset.name, category: preset.category || '' };
+      var idx = state.partners.findIndex(function (p) { return p.id === saved.id || p.name === saved.name; });
+      if (idx >= 0) state.partners[idx] = saved;
+      else state.partners.push(saved);
+      if (state.destinations.indexOf(saved.name) < 0) state.destinations.push(saved.name);
+      toast('クイック登録: 「' + saved.name + '」を追加しました');
+      applyQuickPartnerSelection(targetKey, saved);
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function openPartnerMapPickerModal(initialLat, initialLng, onConfirm) {
+    closeSubModal();
+    var hasInit = initialLat != null && initialLng != null && Number.isFinite(Number(initialLat)) && Number.isFinite(Number(initialLng));
+    var defLat = 34.0703;
+    var defLng = 134.5548;
+    if (!hasInit && global.map && typeof global.map.getCenter === 'function') {
+      try {
+        var c = global.map.getCenter();
+        if (c && typeof c.lat === 'function') {
+          defLat = Math.round(c.lat() * 1e6) / 1e6;
+          defLng = Math.round(c.lng() * 1e6) / 1e6;
+        }
+      } catch (e) {}
+    }
+    var picked = hasInit
+      ? { lat: Math.round(Number(initialLat) * 1e6) / 1e6, lng: Math.round(Number(initialLng) * 1e6) / 1e6 }
+      : { lat: defLat, lng: defLng };
+
+    var m = document.createElement('div');
+    m.id = SUBMODAL_ID;
+    m.className = 'shipacc-submodal';
+    m.innerHTML =
+      '<div class="shipacc-subcard" style="width:min(540px,95vw);">' +
+        '<div class="shipacc-subhead"><span>🗺️ 取引先の位置を地図で指定</span><span style="cursor:pointer;font-size:22px;" data-sub-close>×</span></div>' +
+        '<div class="shipacc-subbody">' +
+          '<div id="shipaccMapCanvas" class="shipacc-map-canvas"></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' +
+            '<span id="shipaccMapCoordLabel" style="font-size:12px;font-weight:700;color:#0f172a;">座標: ' + picked.lat.toFixed(6) + ', ' + picked.lng.toFixed(6) + '</span>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-sm shipacc-btn-primary" id="shipaccMapGeoBtn">📍 現在地へ移動</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" style="flex:1;" data-sub-close>キャンセル</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-blue" style="flex:1;" id="shipaccMapConfirmBtn">✅ この位置を決定</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    m.addEventListener('click', function (ev) {
+      if (ev.target === m || ev.target.hasAttribute('data-sub-close')) closeSubModal();
+    });
+
+    document.body.appendChild(m);
+
+    var canvas = m.querySelector('#shipaccMapCanvas');
+    var labelEl = m.querySelector('#shipaccMapCoordLabel');
+    var confirmBtn = m.querySelector('#shipaccMapConfirmBtn');
+    var geoBtn = m.querySelector('#shipaccMapGeoBtn');
+    var hasGoogleMaps = !!(global.google && global.google.maps && global.google.maps.Map);
+    var gmap = null;
+    var marker = null;
+
+    var updateLabel = function (lat, lng) {
+      picked = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+      if (labelEl) labelEl.textContent = '座標: ' + picked.lat.toFixed(6) + ', ' + picked.lng.toFixed(6);
+    };
+
+    if (hasGoogleMaps && canvas) {
+      try {
+        gmap = new global.google.maps.Map(canvas, {
+          center: picked,
+          zoom: 16,
+          mapTypeControl: true,
+          streetViewControl: false
+        });
+        marker = new global.google.maps.Marker({
+          position: picked,
+          map: gmap,
+          draggable: true
+        });
+        gmap.addListener('click', function (ev) {
+          if (!ev || !ev.latLng) return;
+          var pos = { lat: ev.latLng.lat(), lng: ev.latLng.lng() };
+          marker.setPosition(pos);
+          updateLabel(pos.lat, pos.lng);
+        });
+        marker.addListener('dragend', function () {
+          var p = marker.getPosition();
+          if (p) updateLabel(p.lat(), p.lng());
+        });
+      } catch (e) {
+        hasGoogleMaps = false;
+      }
+    }
+
+    if (!hasGoogleMaps && canvas) {
+      canvas.innerHTML = '<div class="shipacc-empty" style="padding:40px 16px;">地図コンポーネントが利用できないため、GoogleマップURL貼り付けまたは現在地取得をご利用ください。</div>';
+      if (!hasInit) {
+        picked = null;
+        if (labelEl) labelEl.textContent = '座標未指定';
+        if (confirmBtn) confirmBtn.disabled = true;
+      }
+    }
+
+    if (geoBtn) {
+      geoBtn.addEventListener('click', async function () {
+        geoBtn.disabled = true;
+        geoBtn.textContent = '取得中...';
+        try {
+          var pos = await getCurrentPositionOnce();
+          updateLabel(pos.lat, pos.lng);
+          if (gmap && marker) {
+            gmap.setCenter(pos);
+            marker.setPosition(pos);
+          }
+          if (confirmBtn) confirmBtn.disabled = false;
+        } catch (e) {
+          toast(e.message || String(e), true);
+        } finally {
+          geoBtn.disabled = false;
+          geoBtn.textContent = '📍 現在地へ移動';
+        }
+      });
+    }
+
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', function () {
+        if (!picked) return;
+        closeSubModal();
+        if (typeof onConfirm === 'function') onConfirm(picked);
+      });
+    }
+  }
+
+  function openQuickPartnerModal(targetKey, restoreDraft) {
+    closeSubModal();
+    var pickedCat = '';
+    var qpLat = null;
+    var qpLng = null;
+    var catChips = PARTNER_CATEGORIES.map(function (c) {
+      return '<button type="button" class="shipacc-chip is-blue" data-qp-cat="' + esc(c) + '">' + esc(c) + '</button>';
+    }).join('');
+
+    var m = document.createElement('div');
+    m.id = SUBMODAL_ID;
+    m.className = 'shipacc-submodal';
+    m.innerHTML =
+      '<div class="shipacc-subcard">' +
+        '<div class="shipacc-subhead"><span>🏪 取引先（出荷先）を追加</span><span style="cursor:pointer;font-size:22px;" data-sub-close>×</span></div>' +
+        '<div class="shipacc-subbody">' +
+          '<div style="font-size:12px;color:#475569;margin-bottom:10px;">取引先を登録すると出荷記録・会計の両方で選べます。位置情報も任意で登録できます。</div>' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>取引先名（出荷先名）*</label><input type="text" id="shipaccQpName" class="shipacc-input" placeholder="例: すきとく市、JA直売所"></div>' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>区分（任意）</label><input type="text" id="shipaccQpCat" class="shipacc-input" placeholder="例: 直売所、市場"></div>' +
+          '<div class="shipacc-chips" style="margin-bottom:8px;">' + catChips + '</div>' +
+          '<div class="shipacc-loc-box" style="margin-bottom:8px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;">' +
+              '<span style="font-size:12px;font-weight:800;color:#0f172a;">📍 位置情報（任意）</span>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-sm shipacc-btn-primary" id="shipaccQpGeoBtn">📍 現在地を取得</button>' +
+            '</div>' +
+            '<div class="shipacc-field" style="margin-bottom:6px;"><label>住所</label><input type="text" id="shipaccQpAddr" class="shipacc-input" placeholder="例: 徳島県〇〇市..."></div>' +
+            '<div class="shipacc-field" style="margin-bottom:4px;"><label>GoogleマップURL</label><input type="url" id="shipaccQpMapUrl" class="shipacc-input" placeholder="https://maps.app.goo.gl/..."></div>' +
+            '<div id="shipaccQpLocStatus" style="font-size:11px;color:#64748b;">座標未取得</div>' +
+          '</div>' +
+          '<div class="shipacc-field" style="margin-bottom:12px;"><label>備考（任意）</label><input type="text" id="shipaccQpNote" class="shipacc-input" placeholder="メモなど"></div>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" style="flex:1;" data-sub-close>キャンセル</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" style="flex:1;" id="shipaccQpSave">登録して選択</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var cancelOrRestore = function () {
+      closeSubModal();
+      if (targetKey === 'edit-ship' && restoreDraft) openShipmentEditModal(restoreDraft);
+      else if (targetKey === 'edit-sale' && restoreDraft) openSaleEditModal(restoreDraft);
+    };
+
+    m.addEventListener('click', function (ev) {
+      if (ev.target === m || ev.target.hasAttribute('data-sub-close')) {
+        cancelOrRestore();
+        return;
+      }
+      var chip = ev.target && ev.target.closest ? ev.target.closest('[data-qp-cat]') : null;
+      if (chip) {
+        pickedCat = chip.getAttribute('data-qp-cat') || '';
+        m.querySelector('#shipaccQpCat').value = pickedCat;
+        Array.prototype.forEach.call(m.querySelectorAll('[data-qp-cat]'), function (el) {
+          el.classList.toggle('is-active', el.getAttribute('data-qp-cat') === pickedCat);
+        });
+      }
+    });
+
+    var qpGeoBtn = m.querySelector('#shipaccQpGeoBtn');
+    var qpLocStatus = m.querySelector('#shipaccQpLocStatus');
+    if (qpGeoBtn) {
+      qpGeoBtn.addEventListener('click', async function () {
+        qpGeoBtn.disabled = true;
+        qpGeoBtn.textContent = '取得中...';
+        try {
+          var pos = await getCurrentPositionOnce();
+          qpLat = pos.lat;
+          qpLng = pos.lng;
+          if (qpLocStatus) qpLocStatus.textContent = '取得済み: ' + qpLat + ', ' + qpLng;
+          toast('現在地を取得しました');
+        } catch (e) {
+          toast(e.message || String(e), true);
+        } finally {
+          qpGeoBtn.disabled = false;
+          qpGeoBtn.textContent = '📍 現在地を取得';
+        }
+      });
+    }
+
+    m.querySelector('#shipaccQpSave').addEventListener('click', async function () {
+      var nameEl = m.querySelector('#shipaccQpName');
+      var name = String(nameEl.value || '').trim();
+      if (!name) {
+        toast('取引先名を入力してください', true);
+        nameEl.focus();
+        return;
+      }
+      var mapUrlVal = String((m.querySelector('#shipaccQpMapUrl') || {}).value || '').trim();
+      if (qpLat == null && qpLng == null && mapUrlVal) {
+        var parsed = parseLatLngFromText(mapUrlVal);
+        if (parsed) {
+          qpLat = parsed.lat;
+          qpLng = parsed.lng;
+        }
+      }
+      var btn = m.querySelector('#shipaccQpSave');
+      btn.disabled = true;
+      btn.textContent = '保存中...';
+      try {
+        var res = await callApi('shipAcc_savePartner', {
+          userName: currentUserName(),
+          partner: {
+            name: name,
+            category: String(m.querySelector('#shipaccQpCat').value || '').trim(),
+            address: String((m.querySelector('#shipaccQpAddr') || {}).value || '').trim(),
+            lat: qpLat,
+            lng: qpLng,
+            googleMapsUrl: mapUrlVal,
+            note: String(m.querySelector('#shipaccQpNote').value || '').trim()
+          }
+        });
+        var saved = (res && res.partner) ? res.partner : { id: '', name: name };
+        var idx = state.partners.findIndex(function (p) { return p.id === saved.id || p.name === saved.name; });
+        if (idx >= 0) state.partners[idx] = saved;
+        else state.partners.push(saved);
+        if (state.destinations.indexOf(saved.name) < 0) state.destinations.push(saved.name);
+        closeSubModal();
+        toast('取引先「' + saved.name + '」を登録しました');
+        applyQuickPartnerSelection(targetKey, saved, restoreDraft);
+      } catch (e) {
+        toast(e.message || String(e), true);
+        btn.disabled = false;
+        btn.textContent = '登録して選択';
+      }
+    });
+
+    document.body.appendChild(m);
+    setTimeout(function () {
+      var inp = m.querySelector('#shipaccQpName');
+      if (inp) inp.focus();
+    }, 30);
+  }
+
+  function buildPartnerOptionsHtml(currentDest, emptyLabel) {
+    var cur = String(currentDest || '').trim();
+    var cands = allDestinationCandidates();
+    if (cur && cands.indexOf(cur) < 0) cands.unshift(cur);
+    var partnerByName = {};
+    (state.partners || []).forEach(function (p) { partnerByName[p.name] = p; });
+    return (emptyLabel ? '<option value="">' + esc(emptyLabel) + '</option>' : '') +
+      cands.map(function (name) {
+        var pt = partnerByName[name];
+        var lbl = pt && pt.category ? (name + '（' + pt.category + '）') : name;
+        return '<option value="' + esc(name) + '"' + (cur === name ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+      }).join('');
+  }
+
   function openShipmentEditModal(ship) {
     closeSubModal();
     var m = document.createElement('div');
@@ -2115,7 +3643,12 @@
         '<div class="shipacc-subbody">' +
           '<div class="shipacc-grid">' +
             '<div class="shipacc-field"><label>出荷日 *</label><input type="date" id="shipaccEditShipDate" class="shipacc-input" value="' + esc(ship.shipDate) + '"></div>' +
-            '<div class="shipacc-field"><label>出荷先 *</label><input type="text" id="shipaccEditShipDest" list="shipaccDestList" class="shipacc-input" value="' + esc(ship.destination) + '"></div>' +
+            '<div class="shipacc-field"><label>出荷先（取引先）*</label>' +
+              '<div class="shipacc-dest-picker">' +
+                '<select id="shipaccEditShipDest" class="shipacc-select">' + buildPartnerOptionsHtml(ship.destination, '取引先を選択...') + '</select>' +
+                '<button type="button" class="shipacc-btn shipacc-btn-sm" id="shipaccEditShipAddPartner">＋ 追加</button>' +
+              '</div>' +
+            '</div>' +
           '</div>' +
           '<div class="shipacc-field" style="margin-bottom:8px;"><label>作物名 *</label><input type="text" id="shipaccEditShipCrop" list="shipaccCropList" class="shipacc-input" value="' + esc(ship.cropName) + '"></div>' +
           '<div class="shipacc-grid">' +
@@ -2147,18 +3680,33 @@
     };
     qtyEl.addEventListener('input', updatePreview);
     packEl.addEventListener('input', updatePreview);
+    m.querySelector('#shipaccEditShipAddPartner').addEventListener('click', function () {
+      var draft = Object.assign({}, ship, {
+        shipDate: m.querySelector('#shipaccEditShipDate').value,
+        destination: m.querySelector('#shipaccEditShipDest').value,
+        cropName: m.querySelector('#shipaccEditShipCrop').value,
+        quantity: m.querySelector('#shipaccEditShipQty').value,
+        unitLabel: m.querySelector('#shipaccEditShipUnit').value,
+        packCount: m.querySelector('#shipaccEditShipPack').value,
+        note: m.querySelector('#shipaccEditShipNote').value
+      });
+      openQuickPartnerModal('edit-ship', draft);
+    });
     m.querySelector('#shipaccEditShipSave').addEventListener('click', async function () {
       try {
         var btn = m.querySelector('#shipaccEditShipSave');
         btn.disabled = true;
         btn.textContent = '保存中...';
+        var destVal = m.querySelector('#shipaccEditShipDest').value;
+        var pt = findPartnerByName(destVal);
         await callApi('shipAcc_updateShipment', {
           id: ship.id,
           settingKey: ship.settingKey,
           userName: currentUserName(),
           shipment: {
             shipDate: m.querySelector('#shipaccEditShipDate').value,
-            destination: m.querySelector('#shipaccEditShipDest').value,
+            destination: destVal,
+            partnerId: pt ? pt.id : '',
             cropName: m.querySelector('#shipaccEditShipCrop').value,
             quantity: m.querySelector('#shipaccEditShipQty').value,
             unitLabel: m.querySelector('#shipaccEditShipUnit').value,
@@ -2197,7 +3745,12 @@
             '<div class="shipacc-field"><label>販売個数 *</label><input type="number" inputmode="decimal" min="0" step="any" id="shipaccEditSaleQty" class="shipacc-input shipacc-input-num" value="' + esc(sale.quantity) + '"></div>' +
             '<div class="shipacc-field"><label>単位</label><input type="text" id="shipaccEditSaleUnit" class="shipacc-input" value="' + esc(sale.unitLabel) + '"></div>' +
           '</div>' +
-          '<div class="shipacc-field" style="margin-bottom:8px;"><label>出荷先</label><input type="text" id="shipaccEditSaleDest" list="shipaccDestList" class="shipacc-input" value="' + esc(sale.destination) + '"></div>' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>出荷先（取引先）</label>' +
+            '<div class="shipacc-dest-picker">' +
+              '<select id="shipaccEditSaleDest" class="shipacc-select">' + buildPartnerOptionsHtml(sale.destination, '指定なし') + '</select>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-sm" id="shipaccEditSaleAddPartner">＋ 追加</button>' +
+            '</div>' +
+          '</div>' +
           '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考</label><input type="text" id="shipaccEditSaleNote" class="shipacc-input" value="' + esc(sale.note) + '"></div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
             '<span style="font-size:13px;font-weight:700;">売上金額</span>' +
@@ -2222,11 +3775,26 @@
     };
     priceEl.addEventListener('input', updatePreview);
     qtyEl.addEventListener('input', updatePreview);
+    m.querySelector('#shipaccEditSaleAddPartner').addEventListener('click', function () {
+      var draft = Object.assign({}, sale, {
+        saleDate: m.querySelector('#shipaccEditSaleDate').value,
+        slipNo: m.querySelector('#shipaccEditSaleSlip').value,
+        itemName: m.querySelector('#shipaccEditSaleItem').value,
+        unitPrice: m.querySelector('#shipaccEditSalePrice').value,
+        quantity: m.querySelector('#shipaccEditSaleQty').value,
+        unitLabel: m.querySelector('#shipaccEditSaleUnit').value,
+        destination: m.querySelector('#shipaccEditSaleDest').value,
+        note: m.querySelector('#shipaccEditSaleNote').value
+      });
+      openQuickPartnerModal('edit-sale', draft);
+    });
     m.querySelector('#shipaccEditSaleSave').addEventListener('click', async function () {
       try {
         var btn = m.querySelector('#shipaccEditSaleSave');
         btn.disabled = true;
         btn.textContent = '保存中...';
+        var destVal = m.querySelector('#shipaccEditSaleDest').value;
+        var pt = findPartnerByName(destVal);
         await callApi('shipAcc_updateSale', {
           id: sale.id,
           settingKey: sale.settingKey,
@@ -2239,7 +3807,8 @@
             unitPrice: m.querySelector('#shipaccEditSalePrice').value,
             quantity: m.querySelector('#shipaccEditSaleQty').value,
             unitLabel: m.querySelector('#shipaccEditSaleUnit').value,
-            destination: m.querySelector('#shipaccEditSaleDest').value,
+            destination: destVal,
+            partnerId: pt ? pt.id : '',
             note: m.querySelector('#shipaccEditSaleNote').value
           }
         });
@@ -2340,12 +3909,27 @@
       state.expenses = (res && res.expenses) || [];
       state.packPresets = (res && res.packPresets) || [];
       state.shipments = (res && res.shipments) || [];
+      state.partners = (res && res.partners) || [];
+      state.sukitokuRecords = (res && res.sukitokuRecords) || [];
+      if (res && res.sukitokuStatus) {
+        state.sukitokuStatus = res.sukitokuStatus;
+        if (!state.sukitokuUi.loginId && res.sukitokuStatus.loginId) {
+          state.sukitokuUi.loginId = res.sukitokuStatus.loginId;
+        }
+        if (!state.sukitokuUi.reportUrl && res.sukitokuStatus.reportUrl) {
+          state.sukitokuUi.reportUrl = res.sukitokuStatus.reportUrl;
+        }
+      }
+      state.shipMstConfig = (res && res.shipMstConfig) || null;
+      state.shipMstHolidays = (res && res.shipMstHolidays) || { dates: {} };
+      state.shipMstPlansByDate = (res && res.shipMstPlansByDate) || {};
       state.memberSalaries = (res && res.memberSalaries) || [];
       state.members = (res && res.members) || [];
       state.crops = (res && res.crops) || [];
       state.destinations = (res && res.destinations) || [];
       if (!state.shipForm) resetShipForm();
       if (!state.packPresetForm) resetPackPresetForm();
+      if (!state.partnerForm) resetPartnerForm();
       if (!state.salesForm) resetSalesForm();
       if (!state.expenseForm) resetExpenseForm();
       if (!state.unitForm) resetUnitForm();
@@ -2387,6 +3971,62 @@
     if (tmpEl) tmpEl.textContent = '小計: ' + yen(tAmt);
   }
 
+  async function handleSavePartner() {
+    var pf = state.partnerForm;
+    var name = String(pf.name || '').trim();
+    if (!name) {
+      toast('取引先名（出荷先名）を入力してください', true);
+      return;
+    }
+    var gUrl = String(pf.googleMapsUrl || '').trim();
+    var lat = parseNum(pf.lat);
+    var lng = parseNum(pf.lng);
+    if (lat == null && lng == null && gUrl) {
+      var parsed = parseLatLngFromText(gUrl);
+      if (parsed) {
+        lat = parsed.lat;
+        lng = parsed.lng;
+      }
+    }
+    if ((lat == null) !== (lng == null)) {
+      toast('緯度と経度は両方入力するか両方空欄にしてください', true);
+      return;
+    }
+    if (lat != null && (lat < -90 || lat > 90 || lng < -180 || lng > 180)) {
+      toast('緯度(-90〜90)・経度(-180〜180)の範囲が不正です', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_savePartner', {
+        userName: currentUserName(),
+        partner: {
+          id: pf.id,
+          name: name,
+          category: pf.category,
+          contactName: pf.contactName,
+          phone: pf.phone,
+          address: pf.address,
+          lat: lat,
+          lng: lng,
+          googleMapsUrl: gUrl,
+          note: pf.note,
+          createdAt: pf.createdAt
+        }
+      });
+      var wasEdit = !!pf.id;
+      resetPartnerForm();
+      toast(wasEdit ? '取引先を更新しました' : '取引先を登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
   async function handleSaveShipments() {
     var sf = state.shipForm;
     var dest = String(sf.destination || '').trim();
@@ -2396,7 +4036,7 @@
       return;
     }
     if (!dest) {
-      toast('出荷先を入力または選択してください', true);
+      toast('出荷先（取引先）を選択してください', true);
       return;
     }
     if (draft.invalidError) {
@@ -2407,12 +4047,14 @@
       toast('出荷数を1つ以上入力してください', true);
       return;
     }
+    var pt = findPartnerByName(dest);
     state.saving = true;
     renderAll();
     try {
       await callApi('shipAcc_recordShipmentsBatch', {
         shipDate: sf.shipDate,
         destination: dest,
+        partnerId: pt ? pt.id : (sf.partnerId || ''),
         note: sf.note,
         lines: draft.lines,
         userName: currentUserName()
@@ -2421,6 +4063,7 @@
       resetShipForm(true);
       state.shipForm.shipDate = savedDate;
       state.ym = savedDate.slice(0, 7);
+      state.shipView = 'list';
       toast('出荷を記録しました（総合計 ' + fmtQty(draft.totalPieces) + '個）');
       await reloadData();
     } catch (e) {
@@ -2477,16 +4120,18 @@
       toast('対象の出荷記録が見つかりませんでした', true);
       return;
     }
-    // 出荷先が未選択で、出荷記録の出荷先が1種類だけなら自動セット
     if (!String(sf.destination || '').trim()) {
       var uniqDests = {};
       matched.forEach(function (s) { if (s.destination) uniqDests[s.destination] = true; });
       var destKeys = Object.keys(uniqDests);
-      if (destKeys.length === 1) sf.destination = destKeys[0];
+      if (destKeys.length === 1) {
+        sf.destination = destKeys[0];
+        var pt = findPartnerByName(destKeys[0]);
+        sf.partnerId = pt ? pt.id : '';
+      }
     }
 
     var activeDest = String(sf.destination || '').trim();
-    // 作物 × 単位 ごとに合算
     var groups = {};
     matched.forEach(function (s) {
       var k = (s.cropName || '') + '\t' + (s.unitLabel || '個');
@@ -2495,7 +4140,6 @@
       groups[k].piecesSum += Number(s.totalPieces) || 0;
     });
 
-    // 最新の過去販売単価をヒント用に集計
     var latestPriceByCrop = {};
     (state.sales || []).forEach(function (s) {
       var key = (s.cropName || s.itemName || '').trim();
@@ -2507,14 +4151,12 @@
     var matchedCount = 0;
     var customCount = 0;
 
-    // 空の初期自由入力行は整理する
     sf.customLines = (sf.customLines || []).filter(function (c) {
       return String(c.itemName || '').trim() || String(c.quantity || '').trim();
     });
 
     Object.keys(groups).forEach(function (gk) {
       var g = groups[gk];
-      // 単価マスタから最も一致するものを探す（出荷先一致優先）
       var candidates = (state.unitPrices || []).filter(function (u) {
         var nameMatch = (u.cropName && u.cropName === g.cropName) || u.itemName === g.cropName;
         if (!nameMatch) return false;
@@ -2563,6 +4205,7 @@
       toast('販売個数と単価を1つ以上入力してください', true);
       return;
     }
+    var pt = findPartnerByName(sf.destination);
     state.saving = true;
     renderAll();
     try {
@@ -2570,6 +4213,7 @@
         saleDate: sf.saleDate,
         slipNo: sf.slipNo,
         destination: sf.destination,
+        partnerId: pt ? pt.id : (sf.partnerId || ''),
         note: sf.note,
         photos: sf.photos,
         lines: slip.lines,
@@ -2579,6 +4223,7 @@
       resetSalesForm(true);
       state.salesForm.saleDate = savedDate;
       state.ym = savedDate.slice(0, 7);
+      state.accView = 'list';
       toast('売上を記録しました（' + yen(slip.total) + '）');
       await reloadData();
     } catch (e) {
@@ -2623,6 +4268,7 @@
       resetExpenseForm();
       state.expenseForm.expenseDate = savedDate;
       state.ym = savedDate.slice(0, 7);
+      state.accView = 'list';
       toast(wasEdit ? '経費を更新しました' : '経費を記録しました（' + yen(amt) + '）');
       await reloadData();
     } catch (e) {
@@ -2655,6 +4301,7 @@
       });
       var savedDate = lf.expenseDate;
       state.ym = savedDate.slice(0, 7);
+      state.accView = 'list';
       toast('人件費を記録しました（' + draft.entries.length + '名 / ' + yen(draft.total) + '）');
       await reloadData();
       state.laborForm.expenseDate = savedDate;
@@ -2815,6 +4462,260 @@
     downloadCsvFile('出荷会計_' + state.ym + '.csv', rows);
   }
 
+  async function handleSukitokuSaveCred() {
+    var ui = state.sukitokuUi;
+    var st = state.sukitokuStatus || {};
+    var loginId = String(ui.loginId || st.loginId || '').trim();
+    var password = String(ui.password || '');
+    var reportUrl = String(ui.reportUrl || st.reportUrl || 'https://sukitoku.com/report/detail/?').trim();
+    if (!loginId) {
+      toast('すきとくのログインIDを入力してください', true);
+      return;
+    }
+    if (!st.configured && !password) {
+      toast('パスワードを入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderBody();
+    try {
+      var status = await callApi('shipAcc_sukitokuSaveCredentials', {
+        loginId: loginId,
+        password: password,
+        reportUrl: reportUrl
+      });
+      if (status && typeof status === 'object') {
+        state.sukitokuStatus = status;
+      }
+      ui.password = '';
+      ui.credOpen = false;
+      toast('すきとくログイン設定を保存しました');
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderBody();
+    }
+  }
+
+  async function handleSukitokuClearCred() {
+    if (!confirm('すきとくのID・パスワード設定を削除しますか？（取り込み済みの集計データは残ります）')) return;
+    state.saving = true;
+    renderBody();
+    try {
+      var status = await callApi('shipAcc_sukitokuClearCredentials', {});
+      state.sukitokuStatus = (status && typeof status === 'object') ? status : {
+        configured: false,
+        loginId: '',
+        reportUrl: 'https://sukitoku.com/report/detail/?',
+        lastSyncAt: '',
+        lastSyncCount: 0,
+        lastSyncError: ''
+      };
+      state.sukitokuUi.loginId = '';
+      state.sukitokuUi.password = '';
+      toast('すきとくログイン設定を削除しました');
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderBody();
+    }
+  }
+
+  async function handleSukitokuSync() {
+    var ui = state.sukitokuUi;
+    var st = state.sukitokuStatus || {};
+    if (!st.configured) {
+      ui.credOpen = true;
+      toast('先に「ID・パスワード設定」を行ってください', true);
+      renderBody();
+      return;
+    }
+    ui.syncing = true;
+    renderBody();
+    try {
+      var ymTarget = (state.ym && state.ym !== 'ALL') ? state.ym : jstNow().ym;
+      var res = await callApi('shipAcc_sukitokuSync', {
+        ym: ymTarget,
+        dateFrom: ui.dateFrom || '',
+        dateTo: ui.dateTo || ''
+      });
+      if (res && res.diagnostics) ui.lastDiagnostics = res.diagnostics;
+      if (res && res.status) state.sukitokuStatus = res.status;
+      var syncedCount = (res && Number(res.syncedCount)) || 0;
+      if (syncedCount > 0) {
+        toast('すきとくから ' + syncedCount + '件の明細を取得しました');
+        await reloadData();
+      } else {
+        toast('取得できましたが明細行が見つかりませんでした。下の「表コピペ / CSV取込」もご利用いただけます。', true);
+        renderBody();
+      }
+    } catch (e) {
+      toast('すきとく同期エラー: ' + (e.message || String(e)), true);
+      renderBody();
+    } finally {
+      ui.syncing = false;
+      renderBody();
+    }
+  }
+
+  async function handleSukitokuImportText() {
+    var ui = state.sukitokuUi;
+    var raw = String(ui.importText || '').trim();
+    if (!raw) {
+      toast('貼り付ける表データまたはCSVを入力してください', true);
+      return;
+    }
+    var fbYm = (state.ym && state.ym !== 'ALL') ? state.ym : jstNow().ym;
+    var parsed = parseSukitokuTableText(raw, fbYm, jstNow().ymd);
+    if (!parsed.length) {
+      toast('取り込める行を認識できませんでした（日付・店舗・作物・販売個数・金額の列をご確認ください）', true);
+      return;
+    }
+    state.saving = true;
+    renderBody();
+    try {
+      var res = await callApi('shipAcc_sukitokuImportRecords', {
+        userName: currentUserName(),
+        records: parsed
+      });
+      ui.importText = '';
+      ui.importOpen = false;
+      toast('すきとく明細 ' + ((res && res.importedCount) || parsed.length) + '件を取り込みました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderBody();
+    }
+  }
+
+  async function handleSyncSukitokuToSales() {
+    var recs = (state.sukitokuRecords || []).filter(function (r) { return (Number(r.soldQty) || 0) > 0; });
+    if (!recs.length) {
+      toast('売上に反映できる販売個数(>0)のすきとく明細がありません', true);
+      return;
+    }
+    var byDate = {};
+    recs.forEach(function (r) {
+      var dt = String(r.saleDate || '').trim();
+      var crop = String(r.cropName || '').trim();
+      if (!dt || !crop) return;
+      if (!byDate[dt]) byDate[dt] = { crops: {}, stores: {} };
+      if (r.storeName && r.storeName !== '未指定') byDate[dt].stores[r.storeName] = true;
+      if (!byDate[dt].crops[crop]) byDate[dt].crops[crop] = { cropName: crop, soldQty: 0, amount: 0 };
+      byDate[dt].crops[crop].soldQty += Number(r.soldQty) || 0;
+      byDate[dt].crops[crop].amount += Number(r.amount) || 0;
+    });
+    var dates = Object.keys(byDate).sort();
+    if (!dates.length) {
+      toast('有効な日付・作物データがありません', true);
+      return;
+    }
+    if (!confirm('すきとく明細（' + recs.length + '件 / ' + dates.length + '日分）を会計の売上（出荷先: すきとく）へ一括登録しますか？')) return;
+
+    var pt = findPartnerByName('すきとく') || findPartnerByName('すきとく市');
+    var destName = pt ? pt.name : 'すきとく';
+    var partnerId = pt ? pt.id : '';
+
+    state.saving = true;
+    renderAll();
+    try {
+      var savedCount = 0;
+      for (var i = 0; i < dates.length; i++) {
+        var dt = dates[i];
+        var dayBucket = byDate[dt];
+        var storeList = Object.keys(dayBucket.stores);
+        var lines = Object.keys(dayBucket.crops).map(function (ck) {
+          var c = dayBucket.crops[ck];
+          var qty = Math.round(c.soldQty * 1000) / 1000;
+          var price = qty > 0 ? Math.round((c.amount / qty) * 100) / 100 : 0;
+          return {
+            itemName: c.cropName,
+            cropName: c.cropName,
+            unitLabel: '個',
+            unitPrice: price,
+            quantity: qty
+          };
+        }).filter(function (l) { return l.quantity > 0; });
+        if (!lines.length) continue;
+
+        await callApi('shipAcc_recordSalesBatch', {
+          saleDate: dt,
+          slipNo: 'SUKITOKU-' + dt,
+          destination: destName,
+          partnerId: partnerId,
+          note: 'すきとく分析から反映' + (storeList.length ? ('（' + storeList.slice(0, 5).join('・') + (storeList.length > 5 ? ' 他' : '') + '）') : ''),
+          photos: [],
+          lines: lines,
+          userName: currentUserName()
+        });
+        savedCount += lines.length;
+      }
+      toast('会計の売上へ ' + savedCount + '件を反映しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function exportSukitokuCsv() {
+    var analytics = computeSukitokuAnalytics();
+    var rows = [['【作物別集計】', '作物', '出荷数', '販売数', '販売率(%)', '売上金額(円)', '平均価格(円)', '推奨判定', '推奨理由', '推奨価格目安(円)']];
+    analytics.cropRows.forEach(function (c) {
+      rows.push([
+        '作物別',
+        c.cropName,
+        c.shippedQty != null ? fmtQty(c.shippedQty) : '',
+        fmtQty(c.soldQty),
+        c.sellRate != null ? c.sellRate : '',
+        c.amount,
+        c.avgPrice,
+        c.rec.label,
+        c.rec.reason,
+        c.rec.recommendedPrice != null ? c.rec.recommendedPrice : ''
+      ]);
+    });
+    rows.push([]);
+    rows.push(['【店舗別ランク】', '順位', 'ランク', '店舗', '出荷数', '販売数', '販売率(%)', '売上金額(円)', '平均単価(円)', '総合スコア']);
+    analytics.storeRows.forEach(function (s) {
+      rows.push([
+        '店舗別',
+        s.rank,
+        s.rankGrade,
+        s.storeName,
+        s.shippedQty != null ? fmtQty(s.shippedQty) : '',
+        fmtQty(s.soldQty),
+        s.sellRate != null ? s.sellRate : '',
+        s.amount,
+        s.avgPrice,
+        s.rankScore
+      ]);
+    });
+    rows.push([]);
+    rows.push(['【作物×店舗詳細】', '作物', '店舗', '出荷数', '販売数', '販売率(%)', '売上金額(円)', '平均価格(円)', '推奨判定', '推奨価格目安(円)']);
+    analytics.cropStoreRows.forEach(function (r) {
+      rows.push([
+        '作物×店舗',
+        r.cropName,
+        r.storeName,
+        r.shippedQty != null ? fmtQty(r.shippedQty) : '',
+        fmtQty(r.soldQty),
+        r.sellRate != null ? r.sellRate : '',
+        r.amount,
+        r.avgPrice,
+        r.rec.label,
+        r.rec.recommendedPrice != null ? r.rec.recommendedPrice : ''
+      ]);
+    });
+    downloadCsvFile('すきとく分析_' + state.ym + '.csv', rows);
+  }
+
   // ------------------------------------------------------------------
   // Event Delegation
   // ------------------------------------------------------------------
@@ -2842,15 +4743,115 @@
       await reloadData();
     } else if (act === 'switch-section') {
       state.section = target.getAttribute('data-section') === 'accounting' ? 'accounting' : 'shipping';
+      if (state.section === 'shipping' && state.shipTab === 'list') state.shipView = 'list';
+      if (state.section === 'accounting' && state.tab === 'list') state.accView = 'list';
       renderAll();
     } else if (act === 'switch-ship-tab') {
       state.section = 'shipping';
-      state.shipTab = target.getAttribute('data-tab') || 'entry';
+      state.shipTab = target.getAttribute('data-tab') || 'list';
+      if (state.shipTab === 'list') state.shipView = 'list';
       renderAll();
     } else if (act === 'switch-tab') {
       state.section = 'accounting';
-      state.tab = target.getAttribute('data-tab') || 'sales';
+      state.tab = target.getAttribute('data-tab') || 'list';
+      if (state.tab === 'list') state.accView = 'list';
       renderAll();
+    } else if (act === 'open-ship-add') {
+      state.section = 'shipping';
+      state.shipTab = 'list';
+      state.shipView = 'add';
+      renderAll();
+    } else if (act === 'close-ship-add') {
+      state.shipView = 'list';
+      renderAll();
+    } else if (act === 'open-acc-add-sale') {
+      state.section = 'accounting';
+      state.tab = 'list';
+      state.accView = 'add-sale';
+      renderAll();
+    } else if (act === 'open-acc-add-expense') {
+      resetExpenseForm();
+      state.section = 'accounting';
+      state.tab = 'list';
+      state.accView = 'add-expense';
+      renderAll();
+    } else if (act === 'open-acc-add-labor') {
+      state.section = 'accounting';
+      state.tab = 'list';
+      state.accView = 'add-labor';
+      renderAll();
+    } else if (act === 'close-acc-add') {
+      state.accView = 'list';
+      renderAll();
+    } else if (act === 'open-quick-partner') {
+      openQuickPartnerModal(target.getAttribute('data-target') || '');
+    } else if (act === 'quick-dest-preset') {
+      await handleQuickDestPreset(
+        target.getAttribute('data-preset') || '',
+        target.getAttribute('data-target') || ''
+      );
+    } else if (act === 'pick-partner-cat') {
+      state.partnerForm.category = target.getAttribute('data-cat') || '';
+      renderBody();
+    } else if (act === 'partner-get-geo') {
+      try {
+        var pos = await getCurrentPositionOnce();
+        state.partnerForm.lat = String(pos.lat);
+        state.partnerForm.lng = String(pos.lng);
+        renderBody();
+        toast('現在地を取得しました（' + pos.lat + ', ' + pos.lng + '）');
+      } catch (e) {
+        toast(e.message || String(e), true);
+      }
+    } else if (act === 'partner-pick-map') {
+      var curLat = parseNum(state.partnerForm.lat);
+      var curLng = parseNum(state.partnerForm.lng);
+      openPartnerMapPickerModal(curLat, curLng, function (picked) {
+        state.partnerForm.lat = String(picked.lat);
+        state.partnerForm.lng = String(picked.lng);
+        renderBody();
+        toast('地図で位置を指定しました（' + picked.lat + ', ' + picked.lng + '）');
+      });
+    } else if (act === 'partner-parse-url') {
+      var rawUrl = state.partnerForm.googleMapsUrl;
+      if (!String(rawUrl || '').trim()) {
+        toast('GoogleマップURLを入力してください', true);
+        return;
+      }
+      var coords = await resolveMapUrlCoords(rawUrl);
+      if (!coords) {
+        toast('URLから座標を取得できませんでした。フルURLや座標付きのURLをお試しください', true);
+        return;
+      }
+      state.partnerForm.lat = String(coords.lat);
+      state.partnerForm.lng = String(coords.lng);
+      renderBody();
+      toast('URLから座標を取得しました（' + coords.lat + ', ' + coords.lng + '）');
+    } else if (act === 'partner-clear-loc') {
+      state.partnerForm.address = '';
+      state.partnerForm.lat = '';
+      state.partnerForm.lng = '';
+      state.partnerForm.googleMapsUrl = '';
+      renderBody();
+    } else if (act === 'save-partner') {
+      await handleSavePartner();
+    } else if (act === 'edit-partner') {
+      var pt = state.partners.find(function (p) { return p.id === id; });
+      if (pt) {
+        resetPartnerForm(pt);
+        renderBody();
+      }
+    } else if (act === 'cancel-edit-partner') {
+      resetPartnerForm();
+      renderBody();
+    } else if (act === 'delete-partner') {
+      var dpt = state.partners.find(function (p) { return p.id === id; });
+      if (!dpt || !confirm('取引先「' + dpt.name + '」を削除しますか？（過去の出荷・売上記録は残ります）')) return;
+      try {
+        await callApi('shipAcc_deletePartner', { id: dpt.id, userName: currentUserName() });
+        toast('取引先を削除しました');
+        await reloadData();
+      } catch (e) { toast(e.message || String(e), true); }
     } else if (act === 'zoom-photo') {
       var src = target.getAttribute('data-src');
       if (src) openPhotoZoom(src);
@@ -2864,7 +4865,10 @@
       }
     // --- 出荷記録アクション ---
     } else if (act === 'pick-ship-dest') {
-      state.shipForm.destination = target.getAttribute('data-dest') || '';
+      var sDest = target.getAttribute('data-dest') || '';
+      var sPt = findPartnerByName(sDest);
+      state.shipForm.destination = sDest;
+      state.shipForm.partnerId = sPt ? sPt.id : '';
       renderBody();
     } else if (act === 'step-ship-qty') {
       var deltaShip = Number(target.getAttribute('data-delta')) || 0;
@@ -2902,7 +4906,7 @@
     } else if (act === 'save-shipments') {
       await handleSaveShipments();
     } else if (act === 'ship-list-dest') {
-      state.shipForm.listDestFilter = target.getAttribute('data-dest') || 'ALL';
+      state.shipListFilter.destination = target.getAttribute('data-dest') || 'ALL';
       renderBody();
     } else if (act === 'edit-shipment') {
       var ship = state.shipments.find(function (s) { return s.id === id; });
@@ -2942,12 +4946,18 @@
         toast('プリセットを削除しました');
         await reloadData();
       } catch (e) { toast(e.message || String(e), true); }
-    // --- 会計（販売・経費・人件費・単価）アクション ---
-    } else if (act === 'pick-sale-dest') {
-      state.salesForm.destination = target.getAttribute('data-dest') || '';
+    // --- 会計（記録一覧・販売・経費・人件費・単価）アクション ---
+    } else if (act === 'acc-list-kind') {
+      state.accListFilter.kind = target.getAttribute('data-kind') || 'all';
       renderBody();
-    } else if (act === 'sale-list-dest') {
-      state.salesForm.listDestFilter = target.getAttribute('data-dest') || 'ALL';
+    } else if (act === 'acc-list-dest') {
+      state.accListFilter.destination = target.getAttribute('data-dest') || 'ALL';
+      renderBody();
+    } else if (act === 'pick-sale-dest') {
+      var saleDest = target.getAttribute('data-dest') || '';
+      var salePt = findPartnerByName(saleDest);
+      state.salesForm.destination = saleDest;
+      state.salesForm.partnerId = salePt ? salePt.id : '';
       renderBody();
     } else if (act === 'import-shipments-to-sales') {
       handleImportShipmentsToSales();
@@ -2995,6 +5005,7 @@
       await handleSaveExpense();
     } else if (act === 'cancel-edit-expense') {
       resetExpenseForm();
+      state.accView = 'list';
       renderBody();
     } else if (act === 'edit-expense') {
       var exp = state.expenses.find(function (e) { return e.id === id; });
@@ -3004,7 +5015,8 @@
       } else {
         resetExpenseForm(exp);
         state.section = 'accounting';
-        state.tab = 'expenses';
+        state.tab = 'list';
+        state.accView = 'add-expense';
         renderAll();
       }
     } else if (act === 'delete-expense') {
@@ -3077,9 +5089,47 @@
         toast('単価を削除しました');
         await reloadData();
       } catch (e) { toast(e.message || String(e), true); }
-    } else if (act === 'summary-kind') {
-      state.summaryFilter.kind = target.getAttribute('data-kind') || 'all';
+    } else if (act === 'sukitoku-toggle-cred') {
+      state.sukitokuUi.credOpen = !state.sukitokuUi.credOpen;
       renderBody();
+    } else if (act === 'sukitoku-toggle-import') {
+      state.sukitokuUi.importOpen = !state.sukitokuUi.importOpen;
+      renderBody();
+    } else if (act === 'sukitoku-save-cred') {
+      await handleSukitokuSaveCred();
+    } else if (act === 'sukitoku-clear-cred') {
+      await handleSukitokuClearCred();
+    } else if (act === 'sukitoku-sync') {
+      await handleSukitokuSync();
+    } else if (act === 'sukitoku-import-text') {
+      await handleSukitokuImportText();
+    } else if (act === 'sukitoku-to-sales') {
+      await handleSyncSukitokuToSales();
+    } else if (act === 'sukitoku-export-csv') {
+      exportSukitokuCsv();
+    } else if (act === 'sukitoku-store-sort') {
+      state.sukitokuUi.storeSort = target.getAttribute('data-sort') || 'rank';
+      renderBody();
+    } else if (act === 'sukitoku-delete-rec') {
+      var skId = target.getAttribute('data-id') || '';
+      var skYm = target.getAttribute('data-ym') || (state.ym !== 'ALL' ? state.ym : jstNow().ym);
+      if (!skId || !confirm('このすきとく明細を削除しますか？')) return;
+      try {
+        await callApi('shipAcc_sukitokuDeleteRecord', { id: skId, ym: skYm, userName: currentUserName() });
+        toast('明細を削除しました');
+        await reloadData();
+      } catch (e) { toast(e.message || String(e), true); }
+    } else if (act === 'sukitoku-clear-month') {
+      if (!state.ym || state.ym === 'ALL') {
+        toast('対象月（YYYY-MM）を選択してから削除してください', true);
+        return;
+      }
+      if (!confirm(formatYmLabel(state.ym) + ' のすきとく取り込み明細をすべて削除しますか？')) return;
+      try {
+        await callApi('shipAcc_sukitokuDeleteRecord', { id: '__CLEAR_MONTH__', ym: state.ym, userName: currentUserName() });
+        toast(formatYmLabel(state.ym) + ' のすきとく明細を削除しました');
+        await reloadData();
+      } catch (e) { toast(e.message || String(e), true); }
     } else if (act === 'export-csv') {
       exportCsv();
     }
@@ -3089,8 +5139,29 @@
     var t = ev.target;
     if (!t) return;
 
+    if (t.hasAttribute('data-partner-field')) {
+      var ptKey = t.getAttribute('data-partner-field');
+      state.partnerForm[ptKey] = t.value;
+      if (ptKey === 'filter') {
+        var ptPos = t.selectionStart;
+        renderBody();
+        var ptRe = document.querySelector('[data-partner-field="filter"]');
+        if (ptRe) { ptRe.focus(); try { ptRe.setSelectionRange(ptPos, ptPos); } catch (e) {} }
+      }
+    } else if (t.hasAttribute('data-ship-list-search')) {
+      state.shipListFilter.q = t.value;
+      var slPos = t.selectionStart;
+      renderBody();
+      var slRe = document.querySelector('[data-ship-list-search]');
+      if (slRe) { slRe.focus(); try { slRe.setSelectionRange(slPos, slPos); } catch (e) {} }
+    } else if (t.hasAttribute('data-acc-list-search')) {
+      state.accListFilter.q = t.value;
+      var alPos = t.selectionStart;
+      renderBody();
+      var alRe = document.querySelector('[data-acc-list-search]');
+      if (alRe) { alRe.focus(); try { alRe.setSelectionRange(alPos, alPos); } catch (e) {} }
     // --- 出荷記録入力 ---
-    if (t.hasAttribute('data-ship-preset-field')) {
+    } else if (t.hasAttribute('data-ship-preset-field')) {
       var pf = t.getAttribute('data-ship-preset-field');
       var pid = t.getAttribute('data-id');
       var preset = state.packPresets.find(function (p) { return p.id === pid; });
@@ -3232,12 +5303,8 @@
         var ure = document.querySelector('[data-unit-field="filter"]');
         if (ure) { ure.focus(); try { ure.setSelectionRange(upos, upos); } catch (e) {} }
       }
-    } else if (t.hasAttribute('data-summary-search')) {
-      state.summaryFilter.q = t.value;
-      var spos = t.selectionStart;
-      renderBody();
-      var sre = document.querySelector('[data-summary-search]');
-      if (sre) { sre.focus(); try { sre.setSelectionRange(spos, spos); } catch (e) {} }
+    } else if (t.hasAttribute('data-sukitoku-ui')) {
+      state.sukitokuUi[t.getAttribute('data-sukitoku-ui')] = t.value;
     }
   }
 
@@ -3258,18 +5325,33 @@
       } catch (e) {
         toast(e.message || String(e), true);
       }
+    } else if (t.hasAttribute('data-ship-dest-select')) {
+      var sdVal = t.value || '';
+      var sPt = findPartnerByName(sdVal);
+      state.shipForm.destination = sdVal;
+      state.shipForm.partnerId = sPt ? sPt.id : '';
+      renderBody();
+    } else if (t.hasAttribute('data-sales-dest-select')) {
+      var adVal = t.value || '';
+      var aPt = findPartnerByName(adVal);
+      state.salesForm.destination = adVal;
+      state.salesForm.partnerId = aPt ? aPt.id : '';
+      renderBody();
+    } else if (t.hasAttribute('data-preset-dest-select')) {
+      state.packPresetForm.destination = t.value || '';
+    } else if (t.hasAttribute('data-unit-dest-select')) {
+      state.unitForm.destination = t.value || '';
+    } else if (t.hasAttribute('data-ship-meta')) {
+      var smChg = t.getAttribute('data-ship-meta');
+      state.shipForm[smChg] = t.value;
+    } else if (t.hasAttribute('data-sales-meta')) {
+      var sfChg = t.getAttribute('data-sales-meta');
+      state.salesForm[sfChg] = t.value;
+      if (sfChg === 'saleDate') renderBody();
     } else if (t.hasAttribute('data-labor-check')) {
       var rk = t.getAttribute('data-labor-check');
       state.laborForm.checks[rk] = !!t.checked;
       renderBody();
-    } else if (t.hasAttribute('data-ship-meta')) {
-      var smChg = t.getAttribute('data-ship-meta');
-      state.shipForm[smChg] = t.value;
-      if (smChg === 'destination') renderBody();
-    } else if (t.hasAttribute('data-sales-meta')) {
-      var sfChg = t.getAttribute('data-sales-meta');
-      state.salesForm[sfChg] = t.value;
-      if (sfChg === 'destination' || sfChg === 'saleDate') renderBody();
     } else if (t.hasAttribute('data-ship-meta-check')) {
       state.shipForm[t.getAttribute('data-ship-meta-check')] = !!t.checked;
       renderBody();
@@ -3284,6 +5366,9 @@
       var uid = t.getAttribute('data-uid');
       var line = (state.salesForm.customLines || []).find(function (c) { return c.uid === uid; });
       if (line) line[t.getAttribute('data-custom-field')] = !!t.checked;
+    } else if (t.hasAttribute('data-sukitoku-filter')) {
+      state.sukitokuUi[t.getAttribute('data-sukitoku-filter')] = t.value;
+      renderBody();
     }
   }
 
@@ -3297,14 +5382,59 @@
       state.section = opts.section;
     }
     if (opts.tab) {
-      if (opts.tab === 'entry' || opts.tab === 'presets') {
+      if (opts.tab === 'entry') {
         state.section = 'shipping';
-        state.shipTab = opts.tab;
-      } else if (opts.section === 'shipping' && opts.tab === 'summary') {
-        state.shipTab = 'summary';
-      } else if (['sales', 'expenses', 'labor', 'units', 'summary'].indexOf(opts.tab) >= 0) {
+        state.shipTab = 'list';
+        state.shipView = 'add';
+      } else if (opts.tab === 'presets') {
+        state.section = 'shipping';
+        state.shipTab = 'presets';
+      } else if (opts.tab === 'partners') {
+        if (state.section === 'accounting') state.tab = 'partners';
+        else state.shipTab = 'partners';
+      } else if (opts.tab === 'sales') {
         state.section = 'accounting';
-        state.tab = opts.tab;
+        state.tab = 'list';
+        state.accView = 'add-sale';
+      } else if (opts.tab === 'expenses') {
+        state.section = 'accounting';
+        state.tab = 'list';
+        state.accView = 'add-expense';
+      } else if (opts.tab === 'labor') {
+        state.section = 'accounting';
+        state.tab = 'list';
+        state.accView = 'add-labor';
+      } else if (opts.tab === 'units') {
+        state.section = 'accounting';
+        state.tab = 'units';
+      } else if (opts.tab === 'summary') {
+        if (opts.section === 'shipping') state.shipTab = 'summary';
+        else {
+          state.section = 'accounting';
+          state.tab = 'summary';
+        }
+      } else if (opts.tab === 'sukitoku') {
+        if (state.section === 'accounting') state.tab = 'sukitoku';
+        else state.shipTab = 'sukitoku';
+      } else if (opts.tab === 'list') {
+        if (state.section === 'accounting') {
+          state.tab = 'list';
+          state.accView = 'list';
+        } else {
+          state.shipTab = 'list';
+          state.shipView = 'list';
+        }
+      }
+    } else {
+      state.shipView = 'list';
+      state.accView = 'list';
+      if (!opts.section) {
+        state.shipTab = 'list';
+        state.tab = 'list';
+      } else if (opts.section === 'shipping') {
+        state.shipTab = 'list';
+      } else if (opts.section === 'accounting') {
+        state.tab = 'list';
       }
     }
     if (opts.ym) state.ym = opts.ym;
@@ -3326,6 +5456,9 @@
   global.PassionMapShippingAccounting = {
     open: openShippingAccountingModal,
     close: closeShippingAccountingModal,
-    reload: reloadData
+    reload: reloadData,
+    computeSukitokuAnalytics: computeSukitokuAnalytics,
+    parseSukitokuTableText: parseSukitokuTableText,
+    calcPriceRecommendation: calcPriceRecommendation
   };
 })(typeof window !== 'undefined' ? window : this);

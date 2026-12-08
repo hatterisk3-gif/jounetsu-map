@@ -314,6 +314,7 @@
   cursor: pointer;
   white-space: nowrap;
   line-height: 1.25;
+  text-decoration: none;
 }
 
 .shipacc-btn:hover {
@@ -1022,7 +1023,261 @@
   color: #fff;
 }
 
+/* 一覧トップアクションバー・フォームナビ・取引先ピッカー */
+.shipacc-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.shipacc-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shipacc-form-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+
+.shipacc-form-nav-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.shipacc-dest-picker {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.shipacc-dest-picker .shipacc-select,
+.shipacc-dest-picker .shipacc-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.shipacc-badge-partner {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.shipacc-badge-loc {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+/* 取引先位置情報セクション・地図ピッカー */
+.shipacc-loc-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.shipacc-loc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.shipacc-map-canvas {
+  width: 100%;
+  height: 320px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+/* クイック出荷先バー */
+.shipacc-quick-dest-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+
+.shipacc-quick-dest-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.shipacc-quick-dest-btn {
+  padding: 5px 11px;
+  border: 1px solid #86efac;
+  border-radius: 999px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.shipacc-quick-dest-btn:hover {
+  background: #dcfce7;
+}
+
+.shipacc-quick-dest-btn.is-active {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+}
+
+/* すきとく分析：KPI 4列・チャート・推奨価格・店舗ランク */
+.shipacc-kpi-grid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.shipacc-chart-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.shipacc-bar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shipacc-bar-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #f1f5f9;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.shipacc-bar-dual {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shipacc-bar-track-lg {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.shipacc-bar-fill-sales {
+  height: 100%;
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+  border-radius: 999px;
+}
+
+.shipacc-bar-fill-rate {
+  height: 100%;
+  background: linear-gradient(90deg, #2563eb, #38bdf8);
+  border-radius: 999px;
+}
+
+.shipacc-svg-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding-top: 4px;
+}
+
+.shipacc-price-rec {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.shipacc-price-rec.is-up {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.shipacc-price-rec.is-keep {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.shipacc-price-rec.is-down {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.shipacc-price-rec.is-none {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.shipacc-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+}
+
+.shipacc-rank-badge.is-S { background: #d97706; }
+.shipacc-rank-badge.is-A { background: #16a34a; }
+.shipacc-rank-badge.is-B { background: #2563eb; }
+.shipacc-rank-badge.is-C { background: #64748b; }
+
+.shipacc-diag-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: #475569;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+
 @media screen and (max-width: 640px) {
+  .shipacc-kpi-grid4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .shipacc-bar-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
   .shipacc-dialog {
     width: 100vw;
     height: 100dvh;
@@ -1060,6 +1315,14 @@
 
   .shipacc-body {
     padding: 10px 10px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .shipacc-add-actions {
+    width: 100%;
+  }
+
+  .shipacc-add-actions .shipacc-btn {
+    flex: 1 1 auto;
   }
 
   .shipacc-slip-row {
