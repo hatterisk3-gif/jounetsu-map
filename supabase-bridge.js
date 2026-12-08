@@ -18927,6 +18927,57 @@
     };
   }
 
+  function shipAccNormalizePackPreset_(v, settingKey) {
+    v = (v && typeof v === 'object') ? v : {};
+    var packCount = shipAccNum_(v.packCount);
+    if (packCount == null || packCount <= 0) packCount = 1;
+    return {
+      id: String(v.id || '').trim(),
+      settingKey: String(settingKey || v.settingKey || '').trim(),
+      cropName: String(v.cropName || '').trim(),
+      destination: String(v.destination || '').trim(),
+      unitLabel: String(v.unitLabel || '個').trim() || '個',
+      packCount: Math.round(packCount * 1000) / 1000,
+      sortOrder: Number(v.sortOrder) || 0,
+      note: String(v.note || '').trim(),
+      isActive: v.isActive !== false,
+      createdAt: String(v.createdAt || ''),
+      updatedAt: String(v.updatedAt || ''),
+      updatedBy: String(v.updatedBy || '')
+    };
+  }
+
+  function shipAccNormalizeShipment_(v, settingKey) {
+    v = (v && typeof v === 'object') ? v : {};
+    var packCount = shipAccNum_(v.packCount);
+    if (packCount == null || packCount <= 0) packCount = 1;
+    packCount = Math.round(packCount * 1000) / 1000;
+    var quantity = shipAccNum_(v.quantity);
+    if (quantity == null || quantity < 0) quantity = 0;
+    quantity = Math.round(quantity * 1000) / 1000;
+    var calcPieces = Math.round(quantity * packCount * 1000) / 1000;
+    var rawPieces = shipAccNum_(v.totalPieces);
+    var totalPieces = (rawPieces != null && rawPieces > 0 && Math.abs(rawPieces - calcPieces) < 0.01)
+      ? Math.round(rawPieces * 1000) / 1000
+      : calcPieces;
+    return {
+      id: String(v.id || '').trim(),
+      settingKey: String(settingKey || v.settingKey || '').trim(),
+      shipDate: shipAccYmd_(v.shipDate),
+      destination: String(v.destination || '').trim(),
+      cropName: String(v.cropName || '').trim(),
+      packPresetId: String(v.packPresetId || '').trim(),
+      unitLabel: String(v.unitLabel || '個').trim() || '個',
+      packCount: packCount,
+      quantity: quantity,
+      totalPieces: totalPieces,
+      note: String(v.note || '').trim(),
+      recordedBy: String(v.recordedBy || '').trim(),
+      createdAt: String(v.createdAt || ''),
+      updatedAt: String(v.updatedAt || '')
+    };
+  }
+
   function registerShippingAccountingHandlers_() {
     registerAction('shipAcc_getBundle', async function (params) {
       params = params || {};
@@ -18935,6 +18986,7 @@
       var ym = shipAccYm_(params.ym);
       var saleLike = ym === 'ALL' ? 'shipacc.sale.*' : ('shipacc.sale.' + ym + '.*');
       var expLike = ym === 'ALL' ? 'shipacc.exp.*' : ('shipacc.exp.' + ym + '.*');
+      var shipLike = ym === 'ALL' ? 'shipacc.ship.*' : ('shipacc.ship.' + ym + '.*');
 
       var fetched = await Promise.all([
         restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.unit.*') + '&select=setting_key,value'),
@@ -18942,7 +18994,9 @@
         restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(expLike) + '&select=setting_key,value'),
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipacc.member.salaries') + '&select=value&limit=1').catch(function () { return []; }),
         restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,department,location,role'),
-        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=in.(crop,delivery_destination)&is_active=eq.true&select=master_type,name,data&order=sort_order.asc')
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=in.(crop,delivery_destination)&is_active=eq.true&select=master_type,name,data&order=sort_order.asc'),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.pack.*') + '&select=setting_key,value'),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(shipLike) + '&select=setting_key,value')
       ]);
 
       var unitPrices = (fetched[0] || [])
@@ -18969,6 +19023,22 @@
           return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
         });
 
+      var packPresets = (fetched[6] || [])
+        .map(function (r) { return shipAccNormalizePackPreset_(r.value, r.setting_key); })
+        .filter(function (p) { return p.id && p.cropName && p.isActive !== false; })
+        .sort(function (a, b) {
+          if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+          return a.cropName.localeCompare(b.cropName, 'ja');
+        });
+
+      var shipments = (fetched[7] || [])
+        .map(function (r) { return shipAccNormalizeShipment_(r.value, r.setting_key); })
+        .filter(function (s) { return s.id && s.shipDate; })
+        .sort(function (a, b) {
+          if (a.shipDate !== b.shipDate) return a.shipDate < b.shipDate ? 1 : -1;
+          return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+        });
+
       var salRow = (Array.isArray(fetched[3]) && fetched[3].length && fetched[3][0].value) ? fetched[3][0].value : {};
       var memberSalaries = Array.isArray(salRow.salaries) ? salRow.salaries : [];
 
@@ -18987,20 +19057,42 @@
       var seenCrop = {};
       var destinations = [];
       var seenDest = {};
+      function addCropCand_(val) {
+        var cn = String(val || '').trim();
+        if (cn && !seenCrop[cn]) {
+          seenCrop[cn] = true;
+          crops.push(cn);
+        }
+      }
+      function addDestCand_(val) {
+        var dn = String(val || '').trim();
+        if (dn && !seenDest[dn]) {
+          seenDest[dn] = true;
+          destinations.push(dn);
+        }
+      }
       (fetched[5] || []).forEach(function (m) {
         if (m.master_type === 'crop') {
-          var cn = String(m.name || '').trim();
-          if (cn && !seenCrop[cn]) {
-            seenCrop[cn] = true;
-            crops.push(cn);
-          }
+          addCropCand_(m.name);
         } else if (m.master_type === 'delivery_destination') {
-          var dn = String((m.data && m.data.name) || m.name || '').trim();
-          if (dn && !seenDest[dn]) {
-            seenDest[dn] = true;
-            destinations.push(dn);
-          }
+          addDestCand_((m.data && m.data.name) || m.name);
         }
+      });
+      unitPrices.forEach(function (u) {
+        addCropCand_(u.cropName);
+        addDestCand_(u.destination);
+      });
+      sales.forEach(function (s) {
+        addCropCand_(s.cropName);
+        addDestCand_(s.destination);
+      });
+      packPresets.forEach(function (p) {
+        addCropCand_(p.cropName);
+        addDestCand_(p.destination);
+      });
+      shipments.forEach(function (s) {
+        addCropCand_(s.cropName);
+        addDestCand_(s.destination);
       });
 
       return {
@@ -19009,6 +19101,8 @@
         unitPrices: unitPrices,
         sales: sales,
         expenses: expenses,
+        packPresets: packPresets,
+        shipments: shipments,
         memberSalaries: memberSalaries,
         members: members,
         crops: crops,
@@ -19427,6 +19521,216 @@
         members.push({ memberId: mid, userName: uname });
       });
       return { success: true, date: date, members: members };
+    });
+
+    registerAction('shipAcc_savePackPreset', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var src = (params.item && typeof params.item === 'object') ? params.item : {};
+      var cropName = String(src.cropName || '').trim().slice(0, 80);
+      if (!cropName) throw new Error('作物名を入力してください');
+      var packCount = shipAccNum_(src.packCount);
+      if (packCount == null || packCount <= 0) throw new Error('入り数は0より大きい数値で入力してください');
+      var unitLabel = String(src.unitLabel || '個').trim().slice(0, 20) || '個';
+
+      var nowIso = new Date().toISOString();
+      var id = String(src.id || '').trim() || ('sp-' + genUuid_());
+      var settingKey = 'shipacc.pack.' + id;
+      var value = {
+        id: id,
+        settingKey: settingKey,
+        cropName: cropName,
+        destination: String(src.destination || '').trim().slice(0, 80),
+        unitLabel: unitLabel,
+        packCount: Math.round(packCount * 1000) / 1000,
+        sortOrder: Number(src.sortOrder) || 0,
+        note: String(src.note || '').trim().slice(0, 200),
+        isActive: true,
+        createdAt: String(src.createdAt || nowIso),
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
+
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: value,
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, src.id ? '出荷単位入り数編集' : '出荷単位入り数登録', cropName, '1' + unitLabel + ' = ' + value.packCount + '個');
+      return { success: true, item: shipAccNormalizePackPreset_(value, settingKey) };
+    });
+
+    registerAction('shipAcc_deletePackPreset', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('削除するプリセットIDが指定されていません');
+      var settingKey = 'shipacc.pack.' + id;
+      await shipAccDeleteSetting_(orgId, settingKey);
+      await invWriteAudit_(orgId, params.userName, '出荷単位入り数削除', id, '');
+      return { success: true, id: id };
+    });
+
+    registerAction('shipAcc_recordShipmentsBatch', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var shipDate = shipAccYmd_(params.shipDate);
+      if (!shipDate) throw new Error('出荷日を選択してください');
+      var destination = String(params.destination || '').trim().slice(0, 80);
+      if (!destination) throw new Error('出荷先を入力または選択してください');
+      var ym = shipDate.slice(0, 7);
+      var commonNote = String(params.note || '').trim().slice(0, 300);
+
+      var rawLines = Array.isArray(params.lines) ? params.lines : [];
+      var validLines = [];
+      for (var i = 0; i < rawLines.length; i++) {
+        var l = rawLines[i] || {};
+        var qty = shipAccNum_(l.quantity);
+        if (qty == null || qty <= 0) continue;
+        var cropName = String(l.cropName || '').trim().slice(0, 80);
+        if (!cropName) throw new Error('作物名が空の行があります');
+        var packCount = shipAccNum_(l.packCount);
+        if (packCount == null) packCount = 1;
+        if (packCount <= 0) throw new Error('「' + cropName + '」の入り数は0より大きい数値にしてください');
+        var unitLabel = String(l.unitLabel || '個').trim().slice(0, 20) || '個';
+        validLines.push({
+          packPresetId: String(l.packPresetId || '').trim(),
+          cropName: cropName,
+          destination: String(l.destination || destination).trim().slice(0, 80) || destination,
+          unitLabel: unitLabel,
+          packCount: Math.round(packCount * 1000) / 1000,
+          quantity: Math.round(qty * 1000) / 1000,
+          note: String(l.note || commonNote || '').trim().slice(0, 300),
+          saveToPreset: !!l.saveToPreset
+        });
+      }
+      if (!validLines.length) {
+        throw new Error('出荷数が1以上の作物を入力してください');
+      }
+
+      var nowIso = new Date().toISOString();
+      var upsertRows = [];
+      var createdPackPresets = [];
+      var createdShipments = [];
+
+      validLines.forEach(function (ln) {
+        var presetId = ln.packPresetId;
+        if (ln.saveToPreset && !presetId) {
+          presetId = 'sp-' + genUuid_();
+          var presetKey = 'shipacc.pack.' + presetId;
+          var presetVal = {
+            id: presetId,
+            settingKey: presetKey,
+            cropName: ln.cropName,
+            destination: ln.destination,
+            unitLabel: ln.unitLabel,
+            packCount: ln.packCount,
+            sortOrder: 0,
+            note: '',
+            isActive: true,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            updatedBy: userName
+          };
+          upsertRows.push({ setting_key: presetKey, value: presetVal, updated_by: userName });
+          createdPackPresets.push(shipAccNormalizePackPreset_(presetVal, presetKey));
+        }
+
+        var shipId = 'sr-' + genUuid_();
+        var shipKey = 'shipacc.ship.' + ym + '.' + shipId;
+        var totalPieces = Math.round(ln.quantity * ln.packCount * 1000) / 1000;
+        var shipVal = {
+          id: shipId,
+          settingKey: shipKey,
+          shipDate: shipDate,
+          destination: ln.destination,
+          cropName: ln.cropName,
+          packPresetId: presetId,
+          unitLabel: ln.unitLabel,
+          packCount: ln.packCount,
+          quantity: ln.quantity,
+          totalPieces: totalPieces,
+          note: ln.note,
+          recordedBy: userName,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+        upsertRows.push({ setting_key: shipKey, value: shipVal, updated_by: userName });
+        createdShipments.push(shipAccNormalizeShipment_(shipVal, shipKey));
+      });
+
+      await shipAccUpsertSettings_(orgId, upsertRows);
+      var grandPieces = createdShipments.reduce(function (acc, s) { return acc + s.totalPieces; }, 0);
+      await invWriteAudit_(orgId, userName, '出荷記録登録', shipDate + ' ' + destination + '（' + createdShipments.length + '件）', '総合計 ' + (Math.round(grandPieces * 1000) / 1000) + '個');
+      return { success: true, shipments: createdShipments, createdPackPresets: createdPackPresets };
+    });
+
+    registerAction('shipAcc_updateShipment', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var id = String(params.id || '').trim();
+      var existingRow = await shipAccFindByPrefixAndId_(orgId, 'shipacc.ship.', id, params.settingKey);
+      if (!existingRow) throw new Error('対象の出荷記録が見つかりません');
+
+      var prev = shipAccNormalizeShipment_(existingRow.value, existingRow.setting_key);
+      var src = (params.shipment && typeof params.shipment === 'object') ? params.shipment : {};
+      var shipDate = shipAccYmd_(src.shipDate || prev.shipDate);
+      if (!shipDate) throw new Error('出荷日を入力してください');
+      var destination = String(src.destination != null ? src.destination : prev.destination).trim().slice(0, 80);
+      if (!destination) throw new Error('出荷先を入力してください');
+      var cropName = String(src.cropName != null ? src.cropName : prev.cropName).trim().slice(0, 80);
+      if (!cropName) throw new Error('作物名を入力してください');
+      var packCount = shipAccNum_(src.packCount != null ? src.packCount : prev.packCount);
+      var quantity = shipAccNum_(src.quantity != null ? src.quantity : prev.quantity);
+      if (packCount == null || packCount <= 0) throw new Error('入り数は0より大きい数値にしてください');
+      if (quantity == null || quantity <= 0) throw new Error('出荷数は0より大きい数値にしてください');
+      var unitLabel = String(src.unitLabel != null ? src.unitLabel : prev.unitLabel).trim().slice(0, 20) || '個';
+
+      var newYm = shipDate.slice(0, 7);
+      var newKey = 'shipacc.ship.' + newYm + '.' + prev.id;
+      var nowIso = new Date().toISOString();
+      var normPack = Math.round(packCount * 1000) / 1000;
+      var normQty = Math.round(quantity * 1000) / 1000;
+      var totalPieces = Math.round(normQty * normPack * 1000) / 1000;
+
+      var nextVal = {
+        id: prev.id,
+        settingKey: newKey,
+        shipDate: shipDate,
+        destination: destination,
+        cropName: cropName,
+        packPresetId: String(src.packPresetId != null ? src.packPresetId : prev.packPresetId).trim(),
+        unitLabel: unitLabel,
+        packCount: normPack,
+        quantity: normQty,
+        totalPieces: totalPieces,
+        note: String(src.note != null ? src.note : prev.note).trim().slice(0, 300),
+        recordedBy: prev.recordedBy || userName,
+        createdAt: prev.createdAt || nowIso,
+        updatedAt: nowIso
+      };
+
+      await shipAccUpsertSettings_(orgId, { setting_key: newKey, value: nextVal, updated_by: userName });
+      if (existingRow.setting_key !== newKey) {
+        await shipAccDeleteSetting_(orgId, existingRow.setting_key);
+      }
+      await invWriteAudit_(orgId, userName, '出荷記録編集', cropName + '（' + destination + '）', shipDate + ' ' + totalPieces + '個');
+      return { success: true, shipment: shipAccNormalizeShipment_(nextVal, newKey) };
+    });
+
+    registerAction('shipAcc_deleteShipment', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var id = String(params.id || '').trim();
+      var existingRow = await shipAccFindByPrefixAndId_(orgId, 'shipacc.ship.', id, params.settingKey);
+      if (!existingRow) return { success: true, id: id };
+      await shipAccDeleteSetting_(orgId, existingRow.setting_key);
+      var prev = shipAccNormalizeShipment_(existingRow.value, existingRow.setting_key);
+      await invWriteAudit_(orgId, params.userName, '出荷記録削除', prev.cropName || id, prev.shipDate + ' ' + prev.destination + ' ' + prev.totalPieces + '個');
+      return { success: true, id: prev.id || id };
     });
   }
 
