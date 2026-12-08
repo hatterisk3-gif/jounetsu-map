@@ -19016,18 +19016,30 @@
     var sold = shipAccNum_(v.soldQty);
     var price = shipAccNum_(v.unitPrice);
     var amt = shipAccNum_(v.amount);
+    var cost = shipAccNum_(v.costAmount);
+    var dQty = shipAccNum_(v.discountQty);
+    var dAmt = shipAccNum_(v.discountAmount);
+    var wQty = shipAccNum_(v.wasteQty);
+    var wAmt = shipAccNum_(v.wasteAmount);
     if (sold == null || sold < 0) sold = 0;
     if (amt == null || amt < 0) amt = (price != null && price > 0 && sold > 0) ? Math.round(price * sold) : 0;
     if (price == null || price < 0) price = (amt > 0 && sold > 0) ? Math.round((amt / sold) * 100) / 100 : 0;
     return {
       id: String(v.id || '').trim(),
       saleDate: shipAccYmd_(v.saleDate),
+      clientName: String(v.clientName || '').trim(),
       storeName: String(v.storeName || '未指定').trim() || '未指定',
+      productCode: String(v.productCode || '').trim(),
       cropName: String(v.cropName || '').trim(),
       shippedQty: (shipped != null && shipped >= 0) ? Math.round(shipped * 1000) / 1000 : null,
       soldQty: Math.round(sold * 1000) / 1000,
       unitPrice: Math.round(price * 100) / 100,
       amount: Math.round(amt),
+      costAmount: cost != null ? Math.round(cost) : null,
+      discountQty: dQty != null ? dQty : null,
+      discountAmount: dAmt != null ? Math.round(dAmt) : null,
+      wasteQty: wQty != null ? wQty : null,
+      wasteAmount: wAmt != null ? Math.round(wAmt) : null,
       source: String(v.source || 'manual').trim(),
       updatedAt: String(v.updatedAt || '')
     };

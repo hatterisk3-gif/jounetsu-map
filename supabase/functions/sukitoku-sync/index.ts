@@ -44,12 +44,19 @@ interface StoredCred {
 interface SukitokuRecord {
   id: string;
   saleDate: string;
+  clientName?: string;
   storeName: string;
+  productCode?: string;
   cropName: string;
   shippedQty: number | null;
   soldQty: number;
   unitPrice: number;
   amount: number;
+  costAmount?: number | null;
+  discountQty?: number | null;
+  discountAmount?: number | null;
+  wasteQty?: number | null;
+  wasteAmount?: number | null;
   source: string;
   updatedAt: string;
 }
@@ -285,12 +292,25 @@ function toPublicCredStatus(cred: StoredCred | null) {
 }
 
 // ========================================================================
-// Cookie Jar 付き HTTP クライアント & 文字コードデコード
+// Domain/Path 対応 Cookie Jar & 文字コードデコード
 // ========================================================================
-class CookieJar {
-  private cookies = new Map<string, string>();
+interface CookieEntry {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+}
 
-  capture(headers: Headers) {
+class CookieJar {
+  private cookies: CookieEntry[] = [];
+
+  capture(headers: Headers, requestUrl: string) {
+    let reqHost = "";
+    try {
+      reqHost = new URL(requestUrl).hostname.toLowerCase();
+    } catch {
+      reqHost = "";
+    }
     const rawList: string[] = [];
     const anyHeaders = headers as unknown as { getSetCookie?: () => string[] };
     if (typeof anyHeaders.getSetCookie === "function") {
@@ -300,22 +320,57 @@ class CookieJar {
       if (single) rawList.push(single);
     }
     for (const raw of rawList) {
-      const first = String(raw || "").split(";")[0];
-      const eq = first.indexOf("=");
-      if (eq > 0) {
-        const k = first.slice(0, eq).trim();
-        const v = first.slice(eq + 1).trim();
-        if (k) this.cookies.set(k, v);
+      const parts = String(raw || "")
+        .split(";")
+        .map((s) => s.trim());
+      if (!parts.length) continue;
+      const eq = parts[0].indexOf("=");
+      if (eq <= 0) continue;
+      const name = parts[0].slice(0, eq).trim();
+      const value = parts[0].slice(eq + 1).trim();
+      if (!name) continue;
+
+      let domain = reqHost;
+      let path = "/";
+      let expired = false;
+      for (let i = 1; i < parts.length; i++) {
+        const idx = parts[i].indexOf("=");
+        const k = (idx >= 0 ? parts[i].slice(0, idx) : parts[i]).trim().toLowerCase();
+        const v = idx >= 0 ? parts[i].slice(idx + 1).trim() : "";
+        if (k === "domain" && v) {
+          domain = v.replace(/^\./, "").toLowerCase();
+        } else if (k === "path" && v) {
+          path = v.startsWith("/") ? v : "/";
+        } else if (k === "max-age" && Number(v) <= 0) {
+          expired = true;
+        }
+      }
+
+      this.cookies = this.cookies.filter(
+        (c) => !(c.name === name && c.domain === domain && c.path === path),
+      );
+      if (!expired && value && value !== "deleted") {
+        this.cookies.push({ name, value, domain, path });
       }
     }
   }
 
-  headerValue(): string {
-    const pairs: string[] = [];
-    for (const [k, v] of this.cookies.entries()) {
-      pairs.push(`${k}=${v}`);
+  headerValue(requestUrl: string): string {
+    let u: URL;
+    try {
+      u = new URL(requestUrl);
+    } catch {
+      return "";
     }
-    return pairs.join("; ");
+    const host = u.hostname.toLowerCase();
+    return this.cookies
+      .filter(
+        (c) =>
+          (host === c.domain || host.endsWith("." + c.domain)) &&
+          u.pathname.startsWith(c.path),
+      )
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
   }
 }
 
@@ -327,7 +382,7 @@ function decodeHtmlBytes(bytes: Uint8Array, contentType: string): string {
 
   if (!charset) {
     const asciiHead = new TextDecoder("latin1").decode(bytes.slice(0, 4096));
-    const metaMatch = asciiHead.match(/charset=["']?\s*([a-z0-9\-_]+)/i);
+    const metaMatch = asciiHead.match(/(?:charset|encoding)=["']?\s*([a-z0-9\-_]+)/i);
     if (metaMatch) charset = metaMatch[1].toLowerCase();
   }
 
@@ -342,6 +397,53 @@ function decodeHtmlBytes(bytes: Uint8Array, contentType: string): string {
     } catch { /* fallback */ }
   }
   return new TextDecoder("utf-8").decode(bytes);
+}
+
+const HALF_KANA_MAP: Record<string, string> = {
+  "ｱ": "ア", "ｲ": "イ", "ｳ": "ウ", "ｴ": "エ", "ｵ": "オ",
+  "ｶ": "カ", "ｷ": "キ", "ｸ": "ク", "ｹ": "ケ", "ｺ": "コ",
+  "ｻ": "サ", "ｼ": "シ", "ｽ": "ス", "ｾ": "セ", "ｿ": "ソ",
+  "ﾀ": "タ", "ﾁ": "チ", "ﾂ": "ツ", "ﾃ": "テ", "ﾄ": "ト",
+  "ﾅ": "ナ", "ﾆ": "ニ", "ﾇ": "ヌ", "ﾈ": "ネ", "ﾉ": "ノ",
+  "ﾊ": "ハ", "ﾋ": "ヒ", "ﾌ": "フ", "ﾍ": "ヘ", "ﾎ": "ホ",
+  "ﾏ": "マ", "ﾐ": "ミ", "ﾑ": "ム", "ﾒ": "メ", "ﾓ": "モ",
+  "ﾔ": "ヤ", "ﾕ": "ユ", "ﾖ": "ヨ",
+  "ﾗ": "ラ", "ﾘ": "リ", "ﾙ": "ル", "ﾚ": "レ", "ﾛ": "ロ",
+  "ﾜ": "ワ", "ｦ": "ヲ", "ﾝ": "ン",
+  "ｧ": "ァ", "ｨ": "ィ", "ｩ": "ゥ", "ｪ": "ェ", "ｫ": "ォ",
+  "ｯ": "ッ", "ｬ": "ャ", "ｭ": "ュ", "ｮ": "ョ",
+  "｡": "。", "｢": "「", "｣": "」", "､": "、", "･": "・", "ｰ": "ー",
+};
+const DAKUTEN_MAP: Record<string, string> = {
+  "ｶ": "ガ", "ｷ": "ギ", "ｸ": "グ", "ｹ": "ゲ", "ｺ": "ゴ",
+  "ｻ": "ザ", "ｼ": "ジ", "ｽ": "ズ", "ｾ": "ゼ", "ｿ": "ゾ",
+  "ﾀ": "ダ", "ﾁ": "ヂ", "ﾂ": "ヅ", "ﾃ": "デ", "ﾄ": "ド",
+  "ﾊ": "バ", "ﾋ": "ビ", "ﾌ": "ブ", "ﾍ": "ベ", "ﾎ": "ボ",
+  "ｳ": "ヴ", "ﾜ": "ヷ", "ｦ": "ヺ",
+};
+const HANDAKUTEN_MAP: Record<string, string> = {
+  "ﾊ": "パ", "ﾋ": "ピ", "ﾌ": "プ", "ﾍ": "ペ", "ﾎ": "ポ",
+};
+
+function toFullWidthKana(str: string): string {
+  const s = String(str || "");
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (next === "ﾞ" && DAKUTEN_MAP[ch]) {
+      out += DAKUTEN_MAP[ch];
+      i++;
+      continue;
+    }
+    if (next === "ﾟ" && HANDAKUTEN_MAP[ch]) {
+      out += HANDAKUTEN_MAP[ch];
+      i++;
+      continue;
+    }
+    out += HALF_KANA_MAP[ch] ?? ch;
+  }
+  return out;
 }
 
 async function fetchWithCookies(
@@ -366,7 +468,7 @@ async function fetchWithCookies(
       "Accept-Language": "ja,en;q=0.8",
       ...customHeaders,
     };
-    const cookieHeader = jar.headerValue();
+    const cookieHeader = jar.headerValue(currentUrl);
     if (cookieHeader) headers["Cookie"] = cookieHeader;
 
     const controller = new AbortController();
@@ -384,7 +486,7 @@ async function fetchWithCookies(
       clearTimeout(timer);
     }
 
-    jar.capture(res.headers);
+    jar.capture(res.headers, currentUrl);
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
@@ -443,7 +545,14 @@ function parseAttrMap(tagStr: string): Record<string, string> {
   return attrs;
 }
 
-function extractLoginForm(html: string, baseUrl: string) {
+interface ParsedForm {
+  actionUrl: string;
+  method: string;
+  inputs: Array<Record<string, string>>;
+}
+
+function parseForms(html: string, baseUrl: string): ParsedForm[] {
+  const forms: ParsedForm[] = [];
   const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
   let m: RegExpExecArray | null;
   while ((m = formRe.exec(html)) !== null) {
@@ -455,34 +564,76 @@ function extractLoginForm(html: string, baseUrl: string) {
     while ((im = inputRe.exec(inner)) !== null) {
       inputs.push(parseAttrMap(im[1]));
     }
-    const passInput = inputs.find((inp) => (inp.type || "").toLowerCase() === "password" && inp.name);
+    const actionRaw = formAttrs.action || baseUrl;
+    const actionUrl = new URL(actionRaw, baseUrl).toString();
+    const method = (formAttrs.method || "POST").toUpperCase();
+    forms.push({ actionUrl, method, inputs });
+  }
+  return forms;
+}
+
+function extractLoginForm(html: string, baseUrl: string) {
+  for (const form of parseForms(html, baseUrl)) {
+    const passInput = form.inputs.find(
+      (inp) => (inp.type || "").toLowerCase() === "password" && inp.name,
+    );
     if (!passInput) continue;
 
     const userInput =
-      inputs.find((inp) => {
+      form.inputs.find((inp) => {
         const t = (inp.type || "text").toLowerCase();
         return (t === "text" || t === "email" || t === "tel" || t === "") && !!inp.name;
       }) ||
-      inputs.find((inp) => (inp.name || "").toLowerCase().match(/id|user|login|mail|code|account/));
+      form.inputs.find((inp) =>
+        (inp.name || "").toLowerCase().match(/id|user|login|mail|code|account/),
+      );
 
     const fields: Record<string, string> = {};
-    for (const inp of inputs) {
+    for (const inp of form.inputs) {
       const t = (inp.type || "text").toLowerCase();
       if (!inp.name) continue;
       if (t === "hidden" || t === "submit") {
         fields[inp.name] = inp.value ?? "";
       }
     }
-    const actionRaw = formAttrs.action || baseUrl;
-    const actionUrl = new URL(actionRaw, baseUrl).toString();
-    const method = (formAttrs.method || "POST").toUpperCase();
     return {
-      actionUrl,
-      method,
+      actionUrl: form.actionUrl,
+      method: form.method,
       userFieldName: userInput?.name || "login_id",
       passFieldName: passInput.name,
       fields,
     };
+  }
+  return null;
+}
+
+function extractSamlForm(html: string, baseUrl: string) {
+  for (const form of parseForms(html, baseUrl)) {
+    const samlInp = form.inputs.find((inp) => inp.name === "SAMLResponse");
+    if (!samlInp) continue;
+    const fields: Record<string, string> = {};
+    for (const inp of form.inputs) {
+      if (inp.name) fields[inp.name] = inp.value ?? "";
+    }
+    return { actionUrl: form.actionUrl, method: form.method, fields };
+  }
+  return null;
+}
+
+function extractDetailQueryForm(html: string, baseUrl: string) {
+  for (const form of parseForms(html, baseUrl)) {
+    const hasStart = form.inputs.some((inp) => inp.name === "start");
+    const hasEnd = form.inputs.some((inp) => inp.name === "end");
+    if (!hasStart || !hasEnd) continue;
+    const fields: Record<string, string> = {};
+    for (const inp of form.inputs) {
+      const t = (inp.type || "text").toLowerCase();
+      if (!inp.name || inp.name === "cancel" || inp.name === "paging") continue;
+      if (t === "checkbox" && inp.checked === undefined) continue;
+      if (t === "radio" && inp.checked === undefined) continue;
+      fields[inp.name] = inp.value ?? "";
+    }
+    return { actionUrl: form.actionUrl, method: form.method, fields };
   }
   return null;
 }
@@ -520,24 +671,40 @@ function normalizeDateYmd(raw: string, fallbackYm: string): string {
 
 function mapColumns(headers: string[]) {
   const idx = {
+    rowNo: -1,
     date: -1,
+    client: -1,
     store: -1,
+    productCode: -1,
     crop: -1,
     shipped: -1,
     sold: -1,
     price: -1,
     amount: -1,
+    cost: -1,
+    discountQty: -1,
+    discountAmt: -1,
+    wasteQty: -1,
+    wasteAmt: -1,
   };
   headers.forEach((h, i) => {
-    const t = String(h || "").replace(/\s+/g, "");
+    const t = String(h || "").replace(/[\s　]+/g, "");
     if (!t) return;
-    if (idx.date < 0 && /(日付|売上日|販売日|出荷日|年月日|日時)/.test(t)) idx.date = i;
+    if (idx.rowNo < 0 && /^(no\.?|番号|通番)$/i.test(t)) idx.rowNo = i;
+    else if (idx.date < 0 && /(日付|売上日|販売日|出荷日|年月日|日時)/.test(t)) idx.date = i;
+    else if (idx.client < 0 && /^(取引先|企業|チェーン)$/.test(t)) idx.client = i;
     else if (idx.store < 0 && /(店舗|店名|売場|納品先|出荷先|拠点)/.test(t)) idx.store = i;
+    else if (idx.productCode < 0 && /(商品コード|コード|jan)/.test(t.toLowerCase())) idx.productCode = i;
     else if (idx.crop < 0 && /(作物|品目|商品名|商品|品名|名称)/.test(t)) idx.crop = i;
     else if (idx.shipped < 0 && /(出荷数|出荷個数|出荷量|納品数|入荷数)/.test(t)) idx.shipped = i;
     else if (idx.sold < 0 && /(販売数|販売個数|売上数|売上個数|数量|個数|点数|売数)/.test(t)) idx.sold = i;
     else if (idx.price < 0 && /(単価|売価|価格)/.test(t)) idx.price = i;
-    else if (idx.amount < 0 && /(売上金額|販売金額|金額|売上|小計|合計)/.test(t)) idx.amount = i;
+    else if (idx.amount < 0 && /(店舗売上計|売上金額|販売金額|金額|売上計|売上|小計)/.test(t)) idx.amount = i;
+    else if (idx.cost < 0 && /^原価$/.test(t)) idx.cost = i;
+    else if (idx.discountQty < 0 && /^見切$/.test(t)) idx.discountQty = i;
+    else if (idx.discountAmt < 0 && /^見切合計$/.test(t)) idx.discountAmt = i;
+    else if (idx.wasteQty < 0 && /^廃棄$/.test(t)) idx.wasteQty = i;
+    else if (idx.wasteAmt < 0 && /^廃棄合計$/.test(t)) idx.wasteAmt = i;
   });
   return idx;
 }
@@ -590,15 +757,44 @@ function parseCsvLines(text: string): string[][] {
   });
 }
 
+function extractProducerNameFromHtml(html: string): string {
+  const m = String(html || "").match(/【([^】]+)】/);
+  return m ? stripTags(m[1]) : "";
+}
+
+function stripProducerPrefix(rawCrop: string, producerName: string): string {
+  const crop = cleanStr(rawCrop, 100);
+  if (!crop || !producerName) return crop;
+  const prodNorm = producerName.replace(/[\s　]+/g, "");
+  if (!prodNorm) return crop;
+  let pos = 0;
+  let matched = 0;
+  while (pos < crop.length && matched < prodNorm.length) {
+    if (/[\s　]/.test(crop[pos])) {
+      pos++;
+      continue;
+    }
+    if (crop[pos] !== prodNorm[matched]) return crop;
+    pos++;
+    matched++;
+  }
+  if (matched === prodNorm.length) {
+    const rest = crop.slice(pos).replace(/^[\s　]+/, "").trim();
+    return rest || crop;
+  }
+  return crop;
+}
+
 async function parseRowsToRecords(
   rows: string[][],
   fallbackYm: string,
   fallbackDate: string,
+  producerName = "",
 ): Promise<{ records: SukitokuRecord[]; detectedHeaders: string[] }> {
   if (rows.length < 2) return { records: [], detectedHeaders: [] };
   let headerIdx = -1;
   let cols = mapColumns(rows[0]);
-  for (let r = 0; r < Math.min(5, rows.length); r++) {
+  for (let r = 0; r < Math.min(20, rows.length); r++) {
     const c = mapColumns(rows[r]);
     if (c.crop >= 0 && (c.sold >= 0 || c.amount >= 0)) {
       headerIdx = r;
@@ -616,42 +812,79 @@ async function parseRowsToRecords(
   for (let r = headerIdx + 1; r < rows.length; r++) {
     const row = rows[r];
     if (!row || !row.length) continue;
+    const col0Compact = (row[0] || "").replace(/[\s　]+/g, "").trim();
     const joined = row.join(" ");
-    if (/^(合計|小計|総計|計)$/.test((row[0] || "").trim()) || /\b(小計|総計)\b/.test(joined)) {
+    if (
+      /^(合計|小計|総計|計|徳島合計|関西合計|ページ合計)$/.test(col0Compact) ||
+      /(ページ合計|徳島合計|関西合計|\b総\s*計\b|\b小計\b)/.test(joined)
+    ) {
       continue;
     }
 
-    const cropName = cols.crop >= 0 ? cleanStr(row[cols.crop], 80) : "";
-    if (!cropName || /^(合計|小計|総計|計)$/.test(cropName)) continue;
+    const rawCrop = cols.crop >= 0 ? cleanStr(row[cols.crop], 100) : "";
+    const cropName = toFullWidthKana(stripProducerPrefix(rawCrop, producerName));
+    if (!cropName || /^(合計|小計|総計|計|ページ合計)$/.test(cropName.replace(/[\s　]+/g, ""))) {
+      continue;
+    }
 
     let saleDate = cols.date >= 0 ? normalizeDateYmd(row[cols.date] || "", fallbackYm) : "";
     if (saleDate) lastDate = saleDate;
     else saleDate = lastDate;
     if (!saleDate) continue;
 
-    const storeName = cols.store >= 0 ? cleanStr(row[cols.store], 80) : "";
+    const clientName = cols.client >= 0 ? toFullWidthKana(cleanStr(row[cols.client], 40)) : "";
+    const rawStore = cols.store >= 0 ? toFullWidthKana(cleanStr(row[cols.store], 80)) : "";
+    const storeName =
+      clientName && rawStore && clientName !== rawStore
+        ? `${clientName} ${rawStore}`
+        : rawStore || clientName || "未指定";
+    const productCode = cols.productCode >= 0 ? cleanStr(row[cols.productCode], 40) : "";
+
     const shippedQty = cols.shipped >= 0 ? parseHalfNum(row[cols.shipped] || "") : null;
     const soldQty = (cols.sold >= 0 ? parseHalfNum(row[cols.sold] || "") : null) ?? 0;
     let amount = (cols.amount >= 0 ? parseHalfNum(row[cols.amount] || "") : null) ?? 0;
     let unitPrice = (cols.price >= 0 ? parseHalfNum(row[cols.price] || "") : null) ?? 0;
+    const costAmount = cols.cost >= 0 ? parseHalfNum(row[cols.cost] || "") : null;
+    const discountQty = cols.discountQty >= 0 ? parseHalfNum(row[cols.discountQty] || "") : null;
+    const discountAmount = cols.discountAmt >= 0 ? parseHalfNum(row[cols.discountAmt] || "") : null;
+    const wasteQty = cols.wasteQty >= 0 ? parseHalfNum(row[cols.wasteQty] || "") : null;
+    const wasteAmount = cols.wasteAmt >= 0 ? parseHalfNum(row[cols.wasteAmt] || "") : null;
 
     if (amount === 0 && unitPrice > 0 && soldQty > 0) {
       amount = Math.round(unitPrice * soldQty);
     } else if (unitPrice === 0 && amount > 0 && soldQty > 0) {
       unitPrice = Math.round((amount / soldQty) * 100) / 100;
     }
-    if (soldQty <= 0 && amount <= 0 && (shippedQty == null || shippedQty <= 0)) continue;
+    if (
+      soldQty <= 0 &&
+      amount <= 0 &&
+      (shippedQty == null || shippedQty <= 0) &&
+      (discountQty == null || discountQty <= 0) &&
+      (wasteQty == null || wasteQty <= 0)
+    ) {
+      continue;
+    }
 
-    const hash = await sha256ShortHex(`${saleDate}|${storeName}|${cropName}|${soldQty}|${amount}`);
+    const rowNo = cols.rowNo >= 0 ? cleanStr(row[cols.rowNo], 20) : String(r);
+    const hash = await sha256ShortHex(
+      `${saleDate}|${storeName}|${productCode}|${cropName}|${soldQty}|${amount}|${discountQty ?? ""}|${wasteQty ?? ""}|${rowNo}`,
+    );
     out.push({
       id: "sk-" + hash,
       saleDate,
-      storeName: storeName || "未指定",
+      ...(clientName ? { clientName } : {}),
+      storeName,
+      ...(productCode ? { productCode } : {}),
       cropName,
       shippedQty: shippedQty != null && shippedQty >= 0 ? Math.round(shippedQty * 1000) / 1000 : null,
       soldQty: Math.round(soldQty * 1000) / 1000,
       unitPrice,
       amount: Math.round(amount),
+      ...(costAmount != null ? { costAmount: Math.round(costAmount) } : {}),
+      ...(discountQty != null ? { discountQty } : {}),
+      ...(discountAmount != null ? { discountAmount: Math.round(discountAmount) } : {}),
+      ...(wasteQty != null ? { wasteQty } : {}),
+      ...(wasteAmount != null ? { wasteAmount: Math.round(wasteAmount) } : {}),
       source: "sukitoku_auto",
       updatedAt: nowIso,
     });
@@ -774,7 +1007,19 @@ Deno.serve(async (req: Request) => {
       const jstNow = new Date(Date.now() + 9 * 3600 * 1000);
       const todayYmd = `${jstNow.getUTCFullYear()}-${String(jstNow.getUTCMonth() + 1).padStart(2, "0")}-${String(jstNow.getUTCDate()).padStart(2, "0")}`;
       const fallbackYm = /^\d{4}-\d{2}$/.test(ymParam) ? ymParam : todayYmd.slice(0, 7);
-      const fallbackDate = dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom) ? dateFrom : todayYmd;
+      const startDate =
+        dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)
+          ? dateFrom
+          : `${fallbackYm}-01`;
+      let endDate = "";
+      if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+        endDate = dateTo;
+      } else {
+        const [yy, mm] = fallbackYm.split("-").map(Number);
+        const lastDay = yy && mm ? new Date(Date.UTC(yy, mm, 0)).getUTCDate() : 31;
+        endDate = `${fallbackYm}-${String(lastDay).padStart(2, "0")}`;
+      }
+      const fallbackDate = startDate;
 
       const jar = new CookieJar();
       let page = await fetchWithCookies(reportUrl, jar);
@@ -816,31 +1061,70 @@ Deno.serve(async (req: Request) => {
           throw new HttpError(401, errCred.lastSyncError);
         }
 
-        // ログイン後の遷移先がレポートURLでない場合は改めて取得
-        const targetUrlObj = new URL(reportUrl);
-        if (dateFrom) targetUrlObj.searchParams.set("from", dateFrom);
-        if (dateTo) targetUrlObj.searchParams.set("to", dateTo);
-        if (!page.finalUrl.includes("/report/")) {
-          page = await fetchWithCookies(targetUrlObj.toString(), jar);
+        // SAML2 HTTP-POST Binding（login.sukitoku.com → sukitoku.com/report/saml/acs.php）
+        for (let samlHop = 0; samlHop < 2; samlHop++) {
+          const samlForm = extractSamlForm(page.text, page.finalUrl);
+          if (!samlForm) break;
+          const sp = new URLSearchParams();
+          for (const [k, v] of Object.entries(samlForm.fields)) sp.set(k, v);
+          page = await fetchWithCookies(samlForm.actionUrl, jar, {
+            method: samlForm.method === "GET" ? "GET" : "POST",
+            body: samlForm.method === "GET" ? undefined : sp.toString(),
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              Referer: page.finalUrl,
+            },
+          });
         }
+
+        // SAML完了後は /report/menu/? に遷移するため目的の reportUrl を再取得
+        page = await fetchWithCookies(reportUrl, jar, {
+          headers: { Referer: page.finalUrl },
+        });
+      }
+
+      // 売上明細の期間指定フォームがあれば全件表示（pagingなし）でPOST実行
+      const detailForm = extractDetailQueryForm(page.text, page.finalUrl);
+      if (detailForm) {
+        const dp = new URLSearchParams();
+        for (const [k, v] of Object.entries(detailForm.fields)) {
+          dp.set(k, v);
+        }
+        dp.set("start", startDate);
+        dp.set("end", endDate);
+        if (!dp.has("sort")) dp.set("sort", "date");
+        if (!dp.has("display_discount")) dp.set("display_discount", "1");
+        dp.set("submit", "実行");
+        page = await fetchWithCookies(detailForm.actionUrl, jar, {
+          method: detailForm.method === "GET" ? "GET" : "POST",
+          body: detailForm.method === "GET" ? undefined : dp.toString(),
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Referer: page.finalUrl,
+          },
+        });
       }
 
       const titleMatch = page.text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
       const pageTitle = titleMatch ? stripTags(titleMatch[1]) : "";
+      const producerName = extractProducerNameFromHtml(page.text);
+      const noSalesNotice = page.text.includes("該当する売上情報がありませんでした")
+        ? `ログイン成功：指定期間（${startDate}〜${endDate}）に該当する売上情報がありませんでした`
+        : "";
       let records: SukitokuRecord[] = [];
       let detectedHeaders: string[] = [];
       let tableCount = 0;
 
       if (page.contentType.toLowerCase().includes("text/csv") || !page.text.includes("<table")) {
         const csvRows = parseCsvLines(page.text);
-        const parsed = await parseRowsToRecords(csvRows, fallbackYm, fallbackDate);
+        const parsed = await parseRowsToRecords(csvRows, fallbackYm, fallbackDate, producerName);
         records = parsed.records;
         detectedHeaders = parsed.detectedHeaders;
       } else {
         const tables = extractTablesFromHtml(page.text);
         tableCount = tables.length;
         for (const tbl of tables) {
-          const parsed = await parseRowsToRecords(tbl, fallbackYm, fallbackDate);
+          const parsed = await parseRowsToRecords(tbl, fallbackYm, fallbackDate, producerName);
           if (parsed.records.length > 0) {
             records.push(...parsed.records);
             if (!detectedHeaders.length) detectedHeaders = parsed.detectedHeaders;
@@ -859,7 +1143,10 @@ Deno.serve(async (req: Request) => {
         ...cred,
         lastSyncAt: new Date().toISOString(),
         lastSyncCount: records.length,
-        lastSyncError: records.length === 0 ? "明細行が見つかりませんでした（期間やページ構造をご確認ください）" : "",
+        lastSyncError:
+          records.length === 0
+            ? noSalesNotice || "明細行が見つかりませんでした（期間やページ構造をご確認ください）"
+            : "",
       };
       await writeSetting(admin, orgId, CRED_KEY, updatedCred, actorName);
 
@@ -876,6 +1163,9 @@ Deno.serve(async (req: Request) => {
             hasPasswordForm: loginAttempted,
             tableCount,
             detectedHeaders,
+            dateRange: `${startDate}〜${endDate}`,
+            producerName,
+            notice: noSalesNotice,
           },
         },
       });

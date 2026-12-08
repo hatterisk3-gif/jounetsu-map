@@ -2427,9 +2427,55 @@
   // ==================================================================
   // 📈 すきとく分析エンジン & UI
   // ==================================================================
+  var HALF_KANA_TO_FULL = {
+    'ｱ': 'ア', 'ｲ': 'イ', 'ｳ': 'ウ', 'ｴ': 'エ', 'ｵ': 'オ',
+    'ｶ': 'カ', 'ｷ': 'キ', 'ｸ': 'ク', 'ｹ': 'ケ', 'ｺ': 'コ',
+    'ｻ': 'サ', 'ｼ': 'シ', 'ｽ': 'ス', 'ｾ': 'セ', 'ｿ': 'ソ',
+    'ﾀ': 'タ', 'ﾁ': 'チ', 'ﾂ': 'ツ', 'ﾃ': 'テ', 'ﾄ': 'ト',
+    'ﾅ': 'ナ', 'ﾆ': 'ニ', 'ﾇ': 'ヌ', 'ﾈ': 'ネ', 'ﾉ': 'ノ',
+    'ﾊ': 'ハ', 'ﾋ': 'ヒ', 'ﾌ': 'フ', 'ﾍ': 'ヘ', 'ﾎ': 'ホ',
+    'ﾏ': 'マ', 'ﾐ': 'ミ', 'ﾑ': 'ム', 'ﾒ': 'メ', 'ﾓ': 'モ',
+    'ﾔ': 'ヤ', 'ﾕ': 'ユ', 'ﾖ': 'ヨ',
+    'ﾗ': 'ラ', 'ﾘ': 'リ', 'ﾙ': 'ル', 'ﾚ': 'レ', 'ﾛ': 'ロ',
+    'ﾜ': 'ワ', 'ｦ': 'ヲ', 'ﾝ': 'ン',
+    'ｧ': 'ァ', 'ｨ': 'ィ', 'ｩ': 'ゥ', 'ｪ': 'ェ', 'ｫ': 'ォ',
+    'ｯ': 'ッ', 'ｬ': 'ャ', 'ｭ': 'ュ', 'ｮ': 'ョ',
+    '｡': '。', '｢': '「', '｣': '」', '､': '、', '･': '・', 'ｰ': 'ー'
+  };
+  var HALF_DAKUTEN = {
+    'ｶ': 'ガ', 'ｷ': 'ギ', 'ｸ': 'グ', 'ｹ': 'ゲ', 'ｺ': 'ゴ',
+    'ｻ': 'ザ', 'ｼ': 'ジ', 'ｽ': 'ズ', 'ｾ': 'ゼ', 'ｿ': 'ゾ',
+    'ﾀ': 'ダ', 'ﾁ': 'ヂ', 'ﾂ': 'ヅ', 'ﾃ': 'デ', 'ﾄ': 'ド',
+    'ﾊ': 'バ', 'ﾋ': 'ビ', 'ﾌ': 'ブ', 'ﾍ': 'ベ', 'ﾎ': 'ボ',
+    'ｳ': 'ヴ', 'ﾜ': 'ヷ', 'ｦ': 'ヺ'
+  };
+  var HALF_HANDAKUTEN = {
+    'ﾊ': 'パ', 'ﾋ': 'ピ', 'ﾌ': 'プ', 'ﾍ': 'ペ', 'ﾎ': 'ポ'
+  };
+
+  function toFullWidthKana(str) {
+    var s = String(str == null ? '' : str);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      var next = s[i + 1];
+      if (next === 'ﾞ' && HALF_DAKUTEN[ch]) {
+        out += HALF_DAKUTEN[ch];
+        i++;
+        continue;
+      }
+      if (next === 'ﾟ' && HALF_HANDAKUTEN[ch]) {
+        out += HALF_HANDAKUTEN[ch];
+        i++;
+        continue;
+      }
+      out += HALF_KANA_TO_FULL[ch] || ch;
+    }
+    return out;
+  }
+
   function normTextCommon(s) {
-    return String(s == null ? '' : s)
-      .trim()
+    return toFullWidthKana(String(s == null ? '' : s).trim())
       .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) {
         return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
       })
@@ -2503,24 +2549,26 @@
     });
 
     var findCols = function (hdr) {
-      var idx = { date: -1, store: -1, crop: -1, shipped: -1, sold: -1, price: -1, amount: -1 };
+      var idx = { date: -1, client: -1, store: -1, productCode: -1, crop: -1, shipped: -1, sold: -1, price: -1, amount: -1 };
       hdr.forEach(function (h, i) {
-        var t = String(h || '').replace(/\s+/g, '');
+        var t = String(h || '').replace(/[\s　]+/g, '');
         if (!t) return;
         if (idx.date < 0 && /(日付|売上日|販売日|出荷日|年月日)/.test(t)) idx.date = i;
+        else if (idx.client < 0 && /^(取引先|企業|チェーン)$/.test(t)) idx.client = i;
         else if (idx.store < 0 && /(店舗|店名|売場|納品先|出荷先|拠点)/.test(t)) idx.store = i;
+        else if (idx.productCode < 0 && /(商品コード|コード|jan)/.test(t.toLowerCase())) idx.productCode = i;
         else if (idx.crop < 0 && /(作物|品目|商品名|商品|品名|名称)/.test(t)) idx.crop = i;
         else if (idx.shipped < 0 && /(出荷数|出荷個数|出荷量|納品数|入荷数)/.test(t)) idx.shipped = i;
         else if (idx.sold < 0 && /(販売数|販売個数|売上数|売上個数|数量|個数|点数|売数)/.test(t)) idx.sold = i;
         else if (idx.price < 0 && /(単価|売価|価格)/.test(t)) idx.price = i;
-        else if (idx.amount < 0 && /(売上金額|販売金額|金額|売上|小計|合計)/.test(t)) idx.amount = i;
+        else if (idx.amount < 0 && /(店舗売上計|売上金額|販売金額|金額|売上計|売上|小計)/.test(t)) idx.amount = i;
       });
       return idx;
     };
 
     var headerIdx = -1;
     var cols = null;
-    for (var r = 0; r < Math.min(5, rows.length); r++) {
+    for (var r = 0; r < Math.min(20, rows.length); r++) {
       var c = findCols(rows[r]);
       if (c.crop >= 0 && (c.sold >= 0 || c.amount >= 0)) {
         headerIdx = r;
@@ -2533,13 +2581,33 @@
     if (!cols) {
       var firstLen = rows[0].length;
       if (firstLen >= 6) {
-        cols = { date: 0, store: 1, crop: 2, shipped: 3, sold: 4, price: -1, amount: 5 };
+        cols = { date: 0, client: -1, store: 1, productCode: -1, crop: 2, shipped: 3, sold: 4, price: -1, amount: 5 };
       } else if (firstLen === 5) {
-        cols = { date: 0, store: 1, crop: 2, shipped: -1, sold: 3, price: -1, amount: 4 };
+        cols = { date: 0, client: -1, store: 1, productCode: -1, crop: 2, shipped: -1, sold: 3, price: -1, amount: 4 };
       } else {
         return [];
       }
     }
+
+    var producerMatch = String(rawText || '').match(/【([^】]+)】/);
+    var producerNorm = producerMatch ? producerMatch[1].replace(/[\s　]+/g, '') : '';
+    var stripProd = function (rawCrop) {
+      var cp = String(rawCrop || '').trim();
+      if (!cp || !producerNorm) return cp;
+      var pos = 0;
+      var mLen = 0;
+      while (pos < cp.length && mLen < producerNorm.length) {
+        if (/[\s　]/.test(cp[pos])) { pos++; continue; }
+        if (cp[pos] !== producerNorm[mLen]) return cp;
+        pos++;
+        mLen++;
+      }
+      if (mLen === producerNorm.length) {
+        var rest = cp.slice(pos).replace(/^[\s　]+/, '').trim();
+        return rest || cp;
+      }
+      return cp;
+    };
 
     var fbDate = fallbackDate || jstNow().ymd;
     var fbYear = (fallbackYm && /^\d{4}/.test(fallbackYm)) ? fallbackYm.slice(0, 4) : fbDate.slice(0, 4);
@@ -2561,15 +2629,18 @@
     for (var i = startRow; i < rows.length; i++) {
       var row = rows[i];
       if (!row || !row.length) continue;
-      if (/^(合計|小計|総計|計)$/.test(String(row[0] || '').trim())) continue;
-      var crop = cols.crop >= 0 ? String(row[cols.crop] || '').trim() : '';
-      if (!crop || /^(合計|小計|総計|計)$/.test(crop)) continue;
+      var col0Compact = String(row[0] || '').replace(/[\s　]+/g, '').trim();
+      if (/^(合計|小計|総計|計|徳島合計|関西合計|ページ合計)$/.test(col0Compact)) continue;
+      var crop = cols.crop >= 0 ? toFullWidthKana(stripProd(row[cols.crop] || '')) : '';
+      if (!crop || /^(合計|小計|総計|計|ページ合計)$/.test(crop.replace(/[\s　]+/g, ''))) continue;
 
       var d = cols.date >= 0 ? normYmd(row[cols.date]) : '';
       if (d) lastDate = d;
       else d = lastDate;
 
-      var store = cols.store >= 0 ? String(row[cols.store] || '').trim() : '';
+      var client = (cols.client >= 0 && cols.client != null) ? toFullWidthKana(String(row[cols.client] || '').trim()) : '';
+      var rawStore = cols.store >= 0 ? toFullWidthKana(String(row[cols.store] || '').trim()) : '';
+      var store = (client && rawStore && client !== rawStore) ? (client + ' ' + rawStore) : (rawStore || client);
       var shipped = cols.shipped >= 0 ? cleanNum(row[cols.shipped]) : null;
       var sold = (cols.sold >= 0 ? cleanNum(row[cols.sold]) : null) || 0;
       var amt = (cols.amount >= 0 ? cleanNum(row[cols.amount]) : null) || 0;
@@ -2580,6 +2651,7 @@
 
       out.push({
         saleDate: d,
+        ...(client ? { clientName: client } : {}),
         storeName: store || '未指定',
         cropName: crop,
         shippedQty: (shipped != null && shipped >= 0) ? Math.round(shipped * 1000) / 1000 : null,
@@ -2614,16 +2686,23 @@
           if (!alloc || !Array.isArray(alloc.rows)) return;
           alloc.rows.forEach(function (r) {
             var sName = r.store && r.store.storeName ? r.store.storeName : '';
-            var sKey = normStoreKey(sName);
-            if (!sKey || !r.qtys) return;
+            var cChain = r.store && r.store.chainName ? r.store.chainName : '';
+            var keys = [];
+            var k1 = normStoreKey(sName);
+            if (k1) keys.push(k1);
+            var k2 = cChain ? normStoreKey(cChain + sName) : '';
+            if (k2 && k2 !== k1) keys.push(k2);
+            if (!keys.length || !r.qtys) return;
             Object.keys(r.qtys).forEach(function (cName) {
               var q = Number(r.qtys[cName]) || 0;
               if (q <= 0) return;
               var cb = normCropBase(cName).base;
-              var csKey = sKey + '|' + cb;
-              mstStoreCrop[csKey] = (mstStoreCrop[csKey] || 0) + q;
               mstCrop[cb] = (mstCrop[cb] || 0) + q;
-              mstStore[sKey] = (mstStore[sKey] || 0) + q;
+              keys.forEach(function (sKey) {
+                var csKey = sKey + '|' + cb;
+                mstStoreCrop[csKey] = (mstStoreCrop[csKey] || 0) + q;
+                mstStore[sKey] = (mstStore[sKey] || 0) + q;
+              });
             });
           });
         } catch (e) {}
@@ -2902,11 +2981,14 @@
 
     var diagHtml = ui.lastDiagnostics
       ? '<div class="shipacc-diag-box">' +
-          '<b>同期診断:</b> URL=' + esc(ui.lastDiagnostics.finalUrl || '') +
+          '<b>同期診断:</b> ' +
+          (ui.lastDiagnostics.dateRange ? ('期間=' + esc(ui.lastDiagnostics.dateRange) + ' / ') : '') +
+          'URL=' + esc(ui.lastDiagnostics.finalUrl || '') +
           (ui.lastDiagnostics.pageTitle ? (' / タイトル=' + esc(ui.lastDiagnostics.pageTitle)) : '') +
           ' / 検出テーブル=' + (ui.lastDiagnostics.tableCount || 0) +
           (ui.lastDiagnostics.detectedHeaders && ui.lastDiagnostics.detectedHeaders.length
             ? (' / 列=' + esc(ui.lastDiagnostics.detectedHeaders.join(', '))) : '') +
+          (ui.lastDiagnostics.notice ? ('<div style="color:#b45309;font-weight:700;margin-top:4px;">ℹ️ ' + esc(ui.lastDiagnostics.notice) + '</div>') : '') +
         '</div>'
       : '';
 
@@ -3093,6 +3175,10 @@
           '取得先: <code>' + esc(st.reportUrl || 'https://sukitoku.com/report/detail/?') + '</code>' +
           (st.lastSyncAt ? (' ／ 最終同期: ' + esc(st.lastSyncAt.slice(0, 16).replace('T', ' ')) + ' (' + (st.lastSyncCount || 0) + '件)') : '') +
           (st.lastSyncError ? ('<div style="color:#b91c1c;margin-top:4px;font-weight:700;">⚠️ ' + esc(st.lastSyncError) + '</div>') : '') +
+        '</div>' +
+        '<div class="shipacc-grid" style="margin-bottom:8px;">' +
+          '<div class="shipacc-field"><label>取得開始日（空欄で表示月1日〜）</label><input type="date" class="shipacc-input" data-sukitoku-ui="dateFrom" value="' + esc(ui.dateFrom || '') + '"></div>' +
+          '<div class="shipacc-field"><label>取得終了日（空欄で月末まで）</label><input type="date" class="shipacc-input" data-sukitoku-ui="dateTo" value="' + esc(ui.dateTo || '') + '"></div>' +
         '</div>' +
         '<div class="shipacc-add-actions">' +
           '<button type="button" class="shipacc-btn shipacc-btn-primary shipacc-btn-sm" data-action="sukitoku-sync"' + (ui.syncing ? ' disabled' : '') + '>' + (ui.syncing ? '⏳ 取得中...' : '🔄 すきとくから自動取得') + '</button>' +
@@ -4545,10 +4631,17 @@
       if (res && res.status) state.sukitokuStatus = res.status;
       var syncedCount = (res && Number(res.syncedCount)) || 0;
       if (syncedCount > 0) {
+        var ymKeys = res && res.ymMap ? Object.keys(res.ymMap).sort() : [];
+        if (ymKeys.length && state.ym !== 'ALL' && ymKeys.indexOf(state.ym) < 0) {
+          state.ym = ymKeys[ymKeys.length - 1];
+        }
         toast('すきとくから ' + syncedCount + '件の明細を取得しました');
         await reloadData();
       } else {
-        toast('取得できましたが明細行が見つかりませんでした。下の「表コピペ / CSV取込」もご利用いただけます。', true);
+        var noticeMsg = (res && res.diagnostics && res.diagnostics.notice)
+          ? res.diagnostics.notice
+          : '取得できましたが明細行が見つかりませんでした。開始日・終了日を変えるか「表コピペ / CSV取込」をご利用ください。';
+        toast(noticeMsg, true);
         renderBody();
       }
     } catch (e) {
