@@ -691,6 +691,15 @@
       case 'reload': load().catch(() => {}); break;
       case 'settings': if (isSettingsAllowed()) openSettings(); break;
       case 'new': openItemForm(null, currentCategoryFilter() ? { category: currentCategoryFilter() } : null); break;
+      case 'register-query': {
+        const q = String(state.query || '').trim();
+        const prefill = {};
+        if (q) prefill.name = q;
+        const cat = currentCategoryFilter();
+        if (cat) prefill.category = cat;
+        openItemForm(null, Object.keys(prefill).length ? prefill : null);
+        break;
+      }
       case 'scan-search': scanForSearch(); break;
       case 'filter':
         state.filter = el.getAttribute('data-filter');
@@ -843,7 +852,16 @@
       return;
     }
     if (!state.items.length) {
-      list.innerHTML = `
+      const q0 = String(state.query || '').trim();
+      list.innerHTML = q0
+        ? `
+        <div class="invm-empty">
+          <div class="invm-empty-icon">📦</div>
+          <p>まだ資材が登録されていません。</p>
+          <p class="invm-help">「${esc(q0)}」をそのまま登録できます。</p>
+          <button type="button" class="invm-btn is-primary invm-mt6" data-act="register-query">＋ この資材を登録する</button>
+        </div>`
+        : `
         <div class="invm-empty">
           <div class="invm-empty-icon">📦</div>
           <p>まだ資材が登録されていません。</p>
@@ -852,9 +870,22 @@
       return;
     }
     const items = filteredItems();
-    list.innerHTML = items.length
-      ? items.map(cardHtml).join('')
-      : '<div class="invm-empty"><p>条件に合う資材がありません。</p></div>';
+    if (items.length) {
+      list.innerHTML = items.map(cardHtml).join('');
+      return;
+    }
+    const q = String(state.query || '').trim();
+    if (q) {
+      list.innerHTML = `
+        <div class="invm-empty">
+          <div class="invm-empty-icon">🔍</div>
+          <p>「${esc(q)}」に合う資材がありません。</p>
+          <p class="invm-help">未登録なら、検索した名前のまま登録できます。</p>
+          <button type="button" class="invm-btn is-primary invm-mt6" data-act="register-query">＋ この資材を登録する</button>
+        </div>`;
+      return;
+    }
+    list.innerHTML = '<div class="invm-empty"><p>条件に合う資材がありません。</p></div>';
   }
 
   function renderError(err) {

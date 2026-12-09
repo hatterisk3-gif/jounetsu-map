@@ -565,9 +565,10 @@
     await ensureGoogleGsiScript_();
     var scope = String(opts.scope || 'openid email profile').trim();
     var promptMode = (typeof opts.prompt === 'string') ? opts.prompt : '';
+    var hintEmail = (promptMode !== 'select_account' && opts.hint) ? String(opts.hint).trim() : '';
     return new Promise(function (resolve, reject) {
       try {
-        var tokenClient = window.google.accounts.oauth2.initTokenClient({
+        var clientConfig = {
           client_id: clientId,
           scope: scope,
           callback: function (resp) {
@@ -585,14 +586,88 @@
             });
           },
           error_callback: function (err) {
+            if (err && err.type === 'popup_failed_to_open') {
+              var blockErr = new Error('ポップアップがブロックされました。下のボタンからもう一度お試しください。');
+              blockErr.popupBlocked = true;
+              reject(blockErr);
+              return;
+            }
             if (err && err.type === 'popup_closed') {
               reject(new Error('Googleログイン画面が閉じられました'));
               return;
             }
             reject(new Error((err && err.message) || 'Google認証ポップアップを開けませんでした'));
           }
-        });
+        };
+        if (hintEmail) {
+          clientConfig.hint = hintEmail;
+        }
+        var tokenClient = window.google.accounts.oauth2.initTokenClient(clientConfig);
         tokenClient.requestAccessToken({ prompt: promptMode });
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  async function requestAuthorizationCode_(opts) {
+    opts = opts || {};
+    var clientId = await resolveGoogleClientId_(true);
+    if (!clientId) {
+      throw new Error('Google OAuth クライアントIDが未設定です');
+    }
+    await ensureGoogleGsiScript_();
+    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2 || typeof window.google.accounts.oauth2.initCodeClient !== 'function') {
+      throw new Error('Google認可コード取得機能が読み込まれていません');
+    }
+    var scope = String(opts.scope || 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly openid email').trim();
+    var selectAccount = !!opts.selectAccount;
+    var promptMode = (typeof opts.prompt === 'string')
+      ? opts.prompt
+      : (selectAccount ? 'select_account consent' : 'consent');
+    var hintEmail = (!selectAccount && opts.hint) ? String(opts.hint).trim() : '';
+    return new Promise(function (resolve, reject) {
+      try {
+        var clientConfig = {
+          client_id: clientId,
+          scope: scope,
+          ux_mode: 'popup',
+          redirect_uri: 'postmessage',
+          select_account: selectAccount,
+          prompt: promptMode,
+          callback: function (resp) {
+            if (!resp || resp.error) {
+              reject(new Error((resp && (resp.error_description || resp.error)) || 'Google認証がキャンセルされました'));
+              return;
+            }
+            if (!resp.code) {
+              reject(new Error('Google認可コードを取得できませんでした'));
+              return;
+            }
+            resolve({
+              code: resp.code,
+              scope: resp.scope || scope
+            });
+          },
+          error_callback: function (err) {
+            if (err && err.type === 'popup_failed_to_open') {
+              var blockErr = new Error('ポップアップがブロックされました。下のボタンからもう一度お試しください。');
+              blockErr.popupBlocked = true;
+              reject(blockErr);
+              return;
+            }
+            if (err && err.type === 'popup_closed') {
+              reject(new Error('Googleログイン画面が閉じられました'));
+              return;
+            }
+            reject(new Error((err && err.message) || 'Google認証ポップアップを開けませんでした'));
+          }
+        };
+        if (hintEmail) {
+          clientConfig.hint = hintEmail;
+        }
+        var codeClient = window.google.accounts.oauth2.initCodeClient(clientConfig);
+        codeClient.requestCode();
       } catch (e) {
         reject(e);
       }
@@ -611,7 +686,8 @@
     ensureGsiScript: ensureGoogleGsiScript_,
     getClientId: resolveGoogleClientId_,
     requestAccessToken: requestGoogleAccessToken_,
-    requestScopedAccessToken: requestScopedAccessToken_
+    requestScopedAccessToken: requestScopedAccessToken_,
+    requestAuthorizationCode: requestAuthorizationCode_
   };
 
   var DEFAULT_LINE_CHANNEL_ID = '2012460474';
@@ -843,19 +919,17 @@
   // 🌈 全画面共通: Googleフォトから選択 (Photos Picker API)
   // ==========================================
   var GPHOTOS_SCOPE = 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly';
+  var GPHOTOS_LINK_SCOPE = GPHOTOS_SCOPE + ' openid email';
+  var GPHOTOS_CLIENT_TOKEN_KEY_ = 'pmGPhotosClientToken_v1';
   var GPHOTOS_SVG_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0;">' +
     '<path fill="#F4B400" d="M12 12H5.5a4.5 4.5 0 0 1 4.5-4.5c1.1 0 2 .9 2 2V12z"/>' +
     '<path fill="#DB4437" d="M12 12V5.5A4.5 4.5 0 0 1 16.5 10c0 1.1-.9 2-2 2H12z"/>' +
     '<path fill="#4285F4" d="M12 12h6.5a4.5 4.5 0 0 1-4.5 4.5c-1.1 0-2-.9-2-2V12z"/>' +
     '<path fill="#0F9D58" d="M12 12v6.5A4.5 4.5 0 0 1 7.5 14c0-1.1.9-2 2-2H12z"/>' +
     '</svg>';
-  var gphotosTokenCache_ = { token: '', expMs: 0 };
+  var gphotosTokenCache_ = { userSub: '', token: '', expMs: 0 };
+  var gphotosStatusCache_ = null;
   var activeGPhotosRun_ = null;
-
-  function clearGPhotosTokenCache_() {
-    gphotosTokenCache_.token = '';
-    gphotosTokenCache_.expMs = 0;
-  }
 
   function getSupabaseEdgeConfig_() {
     var cfg = window.PASSION_MAP_BACKEND_CONFIG;
@@ -878,6 +952,67 @@
       } catch (e) { }
     }
     return { supabaseUrl: supabaseUrl, anonKey: anonKey, accessToken: accessToken };
+  }
+
+  function getCurrentSupabaseUserSub_() {
+    try {
+      var tok = getSupabaseEdgeConfig_().accessToken;
+      if (!tok) return '';
+      var parts = tok.split('.');
+      if (parts.length < 2) return '';
+      var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      var payload = JSON.parse(atob(b64));
+      return String((payload && payload.sub) || '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function readValidClientToken_(userSub) {
+    var sub = String(userSub || '');
+    if (gphotosTokenCache_.token && Date.now() < gphotosTokenCache_.expMs && (!sub || !gphotosTokenCache_.userSub || gphotosTokenCache_.userSub === sub)) {
+      return gphotosTokenCache_.token;
+    }
+    try {
+      var raw = localStorage.getItem(GPHOTOS_CLIENT_TOKEN_KEY_);
+      if (!raw) return '';
+      var entry = JSON.parse(raw);
+      if (!entry || !entry.token || !entry.expMs) return '';
+      if (Date.now() >= Number(entry.expMs) - 60000) {
+        localStorage.removeItem(GPHOTOS_CLIENT_TOKEN_KEY_);
+        return '';
+      }
+      if (sub && entry.userSub && entry.userSub !== sub) {
+        return '';
+      }
+      gphotosTokenCache_.userSub = String(entry.userSub || sub);
+      gphotosTokenCache_.token = String(entry.token);
+      gphotosTokenCache_.expMs = Number(entry.expMs);
+      return gphotosTokenCache_.token;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function writeClientToken_(userSub, token, expMs) {
+    gphotosTokenCache_.userSub = String(userSub || '');
+    gphotosTokenCache_.token = String(token || '');
+    gphotosTokenCache_.expMs = Number(expMs) || 0;
+    try {
+      localStorage.setItem(GPHOTOS_CLIENT_TOKEN_KEY_, JSON.stringify({
+        userSub: gphotosTokenCache_.userSub,
+        token: gphotosTokenCache_.token,
+        expMs: gphotosTokenCache_.expMs
+      }));
+    } catch (e) { }
+  }
+
+  function clearGPhotosTokenCache_() {
+    gphotosTokenCache_.userSub = '';
+    gphotosTokenCache_.token = '';
+    gphotosTokenCache_.expMs = 0;
+    try { localStorage.removeItem(GPHOTOS_CLIENT_TOKEN_KEY_); } catch (e) { }
   }
 
   async function callGooglePhotosProxy_(bodyObj, expectBlob, _retried) {
@@ -919,17 +1054,90 @@
       var err = new Error((json && (json.error || json.message)) || ('Googleフォト通信エラー (' + res.status + ')'));
       err.httpStatus = res.status;
       err.googleStatus = json && json.googleStatus ? Number(json.googleStatus) : 0;
+      err.needsAuth = !!(json && json.needsAuth);
+      err.reason = (json && json.reason) ? String(json.reason) : '';
+      err.code = (json && json.code) ? String(json.code) : '';
+      err.needsConsent = !!(json && json.needsConsent);
+      if (json && typeof json.serverOAuthEnabled === 'boolean') {
+        err.serverOAuthEnabled = json.serverOAuthEnabled;
+      }
       throw err;
     }
     return json || {};
   }
 
+  async function fetchGPhotosStatus_(force) {
+    var userSub = getCurrentSupabaseUserSub_();
+    if (!force && gphotosStatusCache_ && gphotosStatusCache_.userSub === userSub && (Date.now() - gphotosStatusCache_.fetchedAt) < 5 * 60 * 1000) {
+      return gphotosStatusCache_;
+    }
+    var res = await callGooglePhotosProxy_({ op: 'status' }, false);
+    gphotosStatusCache_ = {
+      userSub: userSub,
+      fetchedAt: Date.now(),
+      serverOAuthEnabled: !!res.serverOAuthEnabled,
+      linked: !!res.linked,
+      googleEmail: String(res.googleEmail || '').trim(),
+      memberEmail: String(res.memberEmail || '').trim(),
+      migrationRequired: !!res.migrationRequired
+    };
+    return gphotosStatusCache_;
+  }
+
   function parsePollIntervalMs_(pollingConfig) {
     var raw = pollingConfig && pollingConfig.pollInterval ? String(pollingConfig.pollInterval) : '';
     var m = raw.match(/([\d.]+)/);
-    var sec = m ? parseFloat(m[1]) : 3;
-    if (!isFinite(sec) || sec <= 0) sec = 3;
-    return Math.min(10000, Math.max(2000, Math.round(sec * 1000)));
+    var sec = m ? parseFloat(m[1]) : 2;
+    if (!isFinite(sec) || sec <= 0) sec = 2;
+    return Math.min(5000, Math.max(1500, Math.round(sec * 1000)));
+  }
+
+  function isStandaloneDisplay_() {
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      if (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) return true;
+    } catch (e) { }
+    return !!(window.navigator && window.navigator.standalone);
+  }
+
+  function isIosDevice_() {
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod/i.test(ua)) return true;
+    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  }
+
+  function buildAutoClosePickerUrl_(pickerUri) {
+    var raw = String(pickerUri || '').trim();
+    if (!raw) return '';
+    try {
+      var u = new URL(raw);
+      var path = u.pathname.replace(/\/autoclose\/?$/i, '').replace(/\/+$/, '');
+      u.pathname = path + '/autoclose';
+      return u.toString();
+    } catch (e) {
+      return raw.replace(/\/autoclose\/?$/i, '').replace(/\/+$/, '') + '/autoclose';
+    }
+  }
+
+  function openGPhotosBlankPopup_() {
+    try {
+      var w = window.open('', 'pmGPhotosPicker');
+      if (w) {
+        try {
+          w.document.open();
+          w.document.write(
+            '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<title>Googleフォトを開いています...</title>' +
+            '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#f8f9fa;color:#202124;text-align:center;padding:24px;box-sizing:border-box;}</style>' +
+            '</head><body><div><div style="font-size:16px;font-weight:bold;margin-bottom:8px;">Googleフォトを開いています...</div><div style="font-size:13px;color:#5f6368;">そのままお待ちください。</div></div></body></html>'
+          );
+          w.document.close();
+        } catch (eDoc) { }
+      }
+      return w || null;
+    } catch (e) {
+      return null;
+    }
   }
 
   function ensureGooglePhotosModal_() {
@@ -945,9 +1153,14 @@
           '<button type="button" id="pmGPhotosCloseX" aria-label="閉じる" style="border:none; background:transparent; font-size:20px; line-height:1; color:#5f6368; cursor:pointer; padding:2px 6px;">×</button>' +
         '</div>' +
         '<div style="padding:18px 16px 16px; text-align:center;">' +
+          '<div id="pmGPhotosAccountBar" style="display:none; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; margin-bottom:12px; background:#f8f9fa; border:1px solid #e8eaed; border-radius:8px; font-size:11px; color:#5f6368; text-align:left;">' +
+            '<span id="pmGPhotosAccountText" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>' +
+            '<button type="button" id="pmGPhotosUnlinkBtn" style="flex-shrink:0; border:1px solid #dadce0; background:#fff; color:#5f6368; border-radius:6px; padding:3px 7px; font-size:11px; cursor:pointer;">連携解除</button>' +
+          '</div>' +
           '<div id="pmGPhotosStatus" style="font-size:14px; font-weight:bold; color:#202124; line-height:1.5; margin-bottom:8px;">準備中...</div>' +
           '<div id="pmGPhotosSub" style="font-size:12px; color:#5f6368; line-height:1.5; margin-bottom:14px;"></div>' +
-          '<a id="pmGPhotosOpenLink" href="#" target="_blank" rel="noopener noreferrer" style="display:none; width:100%; box-sizing:border-box; padding:12px 14px; background:#1a73e8; color:#fff; border-radius:9px; text-decoration:none; font-weight:bold; font-size:14px; margin-bottom:10px; box-shadow:0 2px 6px rgba(26,115,232,0.3);">Googleフォトを開く</a>' +
+          '<a id="pmGPhotosOpenLink" href="#" target="_blank" style="display:none; width:100%; box-sizing:border-box; padding:12px 14px; background:#1a73e8; color:#fff; border-radius:9px; text-decoration:none; font-weight:bold; font-size:14px; margin-bottom:10px; box-shadow:0 2px 6px rgba(26,115,232,0.3);">Googleフォトを開く</a>' +
+          '<button type="button" id="pmGPhotosActionBtn" style="display:none; width:100%; box-sizing:border-box; padding:11px 14px; background:#1a73e8; color:#fff; border:none; border-radius:9px; font-weight:bold; font-size:13px; margin-bottom:10px; cursor:pointer;"></button>' +
           '<div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:4px;">' +
             '<button type="button" id="pmGPhotosSwitchBtn" style="flex:1; min-width:130px; padding:9px 10px; border:1px solid #dadce0; background:#fff; color:#3c4043; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">別のアカウント</button>' +
             '<button type="button" id="pmGPhotosCancelBtn" style="flex:1; min-width:100px; padding:9px 10px; border:none; background:#f1f3f4; color:#3c4043; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">キャンセル</button>' +
@@ -971,20 +1184,127 @@
     return msg;
   }
 
-  async function obtainGPhotosToken_(forceSelectAccount) {
-    if (!forceSelectAccount && gphotosTokenCache_.token && Date.now() < gphotosTokenCache_.expMs) {
-      return gphotosTokenCache_.token;
+  function waitForActionButtonClick_(actionBtn, run, labelText, styleCss) {
+    return new Promise(function (resolve, reject) {
+      if (!actionBtn) {
+        reject(new Error('操作ボタンが見つかりません'));
+        return;
+      }
+      var settled = false;
+      var prevAbort = run.onAbortCallback;
+      run.onAbortCallback = function (err) {
+        if (!settled) {
+          settled = true;
+          actionBtn.onclick = null;
+          actionBtn.style.display = 'none';
+          reject(err || new Error('__CANCELLED__'));
+        }
+        if (typeof prevAbort === 'function') prevAbort(err);
+      };
+      actionBtn.style.cssText = styleCss || 'display:block; width:100%; box-sizing:border-box; padding:12px 14px; background:#1a73e8; color:#fff; border:none; border-radius:9px; font-weight:bold; font-size:14px; margin-bottom:10px; cursor:pointer; box-shadow:0 2px 6px rgba(26,115,232,0.3);';
+      actionBtn.textContent = labelText;
+      actionBtn.style.display = 'block';
+      actionBtn.onclick = function (ev) {
+        ev.preventDefault();
+        if (settled) return;
+        settled = true;
+        actionBtn.onclick = null;
+        actionBtn.style.display = 'none';
+        run.onAbortCallback = prevAbort || null;
+        resolve();
+      };
+    });
+  }
+
+  async function obtainGPhotosToken_(forceSelectAccount, hintEmail, run, setUiFn, actionBtn) {
+    var userSub = getCurrentSupabaseUserSub_();
+    if (!forceSelectAccount) {
+      var cached = readValidClientToken_(userSub);
+      if (cached) return cached;
     }
     if (!window.PassionMapGoogleAuth || typeof window.PassionMapGoogleAuth.requestScopedAccessToken !== 'function') {
       throw new Error('Google認証機能が読み込まれていません');
     }
-    var tokenResp = await window.PassionMapGoogleAuth.requestScopedAccessToken({
-      scope: GPHOTOS_SCOPE,
-      prompt: forceSelectAccount ? 'select_account' : ''
-    });
-    gphotosTokenCache_.token = tokenResp.accessToken;
-    gphotosTokenCache_.expMs = Date.now() + Math.max(60, (tokenResp.expiresIn || 3500) - 90) * 1000;
+    var tokenResp;
+    try {
+      tokenResp = await window.PassionMapGoogleAuth.requestScopedAccessToken({
+        scope: GPHOTOS_SCOPE,
+        prompt: forceSelectAccount ? 'select_account' : '',
+        hint: forceSelectAccount ? '' : (hintEmail || '')
+      });
+    } catch (err) {
+      if (err && err.popupBlocked && actionBtn && run && !run.aborted) {
+        if (setUiFn) {
+          setUiFn('Googleアカウントの確認が必要です', '下のボタンを押してGoogleフォトの許可を完了してください。', '');
+        }
+        await waitForActionButtonClick_(actionBtn, run, 'Googleアカウントで続行');
+        if (run.aborted) throw new Error('__CANCELLED__');
+        tokenResp = await window.PassionMapGoogleAuth.requestScopedAccessToken({
+          scope: GPHOTOS_SCOPE,
+          prompt: forceSelectAccount ? 'select_account' : '',
+          hint: forceSelectAccount ? '' : (hintEmail || '')
+        });
+      } else {
+        throw err;
+      }
+    }
+    var expMs = Date.now() + Math.max(60, (tokenResp.expiresIn || 3500) - 90) * 1000;
+    writeClientToken_(userSub, tokenResp.accessToken, expMs);
     return tokenResp.accessToken;
+  }
+
+  async function ensureServerLinked_(status, forceSelect, run, setUiFn, actionBtn) {
+    if (!window.PassionMapGoogleAuth || typeof window.PassionMapGoogleAuth.requestAuthorizationCode !== 'function') {
+      throw new Error('Googleアカウント連携機能が読み込まれていません');
+    }
+    var hintEmail = forceSelect ? '' : String((status && (status.googleEmail || status.memberEmail)) || '').trim();
+    var reqOpts = {
+      scope: GPHOTOS_LINK_SCOPE,
+      selectAccount: !!forceSelect,
+      prompt: forceSelect ? 'select_account consent' : 'consent',
+      hint: hintEmail
+    };
+    if (setUiFn) {
+      setUiFn(
+        forceSelect ? 'Googleアカウントを選び直してください' : '初回のみGoogleアカウントを連携します',
+        '情熱MAPのアカウントに紐づけると、次回からログインなしで開けます。',
+        ''
+      );
+    }
+    var codeResp;
+    try {
+      codeResp = await window.PassionMapGoogleAuth.requestAuthorizationCode(reqOpts);
+    } catch (err) {
+      if (err && err.popupBlocked && actionBtn && run && !run.aborted) {
+        if (setUiFn) {
+          setUiFn('Googleアカウント連携を開きます', '下のボタンを押してGoogleフォトの許可を完了してください（初回のみ）。', '');
+        }
+        await waitForActionButtonClick_(actionBtn, run, 'Googleアカウントを連携する');
+        if (run.aborted) throw new Error('__CANCELLED__');
+        codeResp = await window.PassionMapGoogleAuth.requestAuthorizationCode(reqOpts);
+      } else {
+        throw err;
+      }
+    }
+    if (run && run.aborted) throw new Error('__CANCELLED__');
+    if (setUiFn) {
+      setUiFn('Googleアカウントを連携中...', '情熱MAPアカウントに紐づけています。', '');
+    }
+    var linkRes = await callGooglePhotosProxy_({
+      op: 'link_code',
+      code: codeResp.code
+    }, false);
+    var userSub = getCurrentSupabaseUserSub_();
+    gphotosStatusCache_ = {
+      userSub: userSub,
+      fetchedAt: Date.now(),
+      serverOAuthEnabled: true,
+      linked: !!linkRes.linked,
+      googleEmail: String(linkRes.googleEmail || '').trim(),
+      memberEmail: String((status && status.memberEmail) || '').trim(),
+      migrationRequired: false
+    };
+    return gphotosStatusCache_;
   }
 
   function buildSafePhotoFile_(blob, mediaItem, index) {
@@ -1017,366 +1337,6 @@
     return f;
   }
 
-  var GPHOTOS_PENDING_KEY_ = 'pmGPhotosPending';
-  var gphotosResumeLock_ = false;
-
-  function isStandaloneDisplay_() {
-    try {
-      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
-      if (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) return true;
-    } catch (e) { }
-    return !!(window.navigator && window.navigator.standalone);
-  }
-
-  function isIosDevice_() {
-    var ua = navigator.userAgent || '';
-    if (/iPhone|iPad|iPod/i.test(ua)) return true;
-    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
-  }
-
-  function preferGPhotosInSameWindow_(opts) {
-    if (isIosDevice_() && isStandaloneDisplay_()) return false;
-    if (isStandaloneDisplay_()) return true;
-    if (/Android/i.test(navigator.userAgent || '')) return true;
-    var inp = opts && opts.targetInput;
-    var modal = document.getElementById('machineItemEditorModal');
-    return !!(inp && modal && typeof modal.contains === 'function' && modal.contains(inp));
-  }
-
-  function gphotosDb_() {
-    return new Promise(function (resolve, reject) {
-      if (!window.indexedDB) {
-        reject(new Error('IndexedDBが使えません'));
-        return;
-      }
-      var req = indexedDB.open('passionMapGPhotos', 1);
-      req.onupgradeneeded = function () {
-        if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv');
-      };
-      req.onsuccess = function () { resolve(req.result); };
-      req.onerror = function () { reject(req.error || new Error('IndexedDBを開けません')); };
-    });
-  }
-
-  function gphotosIdbPut_(key, value) {
-    return gphotosDb_().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var tx = db.transaction('kv', 'readwrite');
-        tx.objectStore('kv').put(value, key);
-        tx.oncomplete = function () { try { db.close(); } catch (e) { } resolve(); };
-        tx.onerror = function () { try { db.close(); } catch (e2) { } reject(tx.error); };
-      });
-    });
-  }
-
-  function gphotosIdbGet_(key) {
-    return gphotosDb_().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var tx = db.transaction('kv', 'readonly');
-        var req = tx.objectStore('kv').get(key);
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error); };
-        tx.oncomplete = function () { try { db.close(); } catch (e) { } };
-      });
-    }).catch(function () { return null; });
-  }
-
-  function gphotosIdbDel_(key) {
-    return gphotosDb_().then(function (db) {
-      return new Promise(function (resolve) {
-        var tx = db.transaction('kv', 'readwrite');
-        tx.objectStore('kv').delete(key);
-        tx.oncomplete = function () { try { db.close(); } catch (e) { } resolve(); };
-        tx.onerror = function () { try { db.close(); } catch (e2) { } resolve(); };
-      });
-    }).catch(function () { });
-  }
-
-  function clearGPhotosPending_() {
-    try { sessionStorage.removeItem(GPHOTOS_PENDING_KEY_); } catch (e) { }
-    gphotosIdbDel_('draft');
-  }
-
-  function readGPhotosPending_() {
-    try {
-      var raw = sessionStorage.getItem(GPHOTOS_PENDING_KEY_);
-      if (!raw) return null;
-      var pending = JSON.parse(raw);
-      if (!pending || !pending.sessionId || !pending.token) return null;
-      if (pending.startedAt && Date.now() - pending.startedAt > 15 * 60 * 1000) {
-        clearGPhotosPending_();
-        return null;
-      }
-      return pending;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function writeGPhotosPending_(pending) {
-    sessionStorage.setItem(GPHOTOS_PENDING_KEY_, JSON.stringify(pending));
-  }
-
-  function samePageHref_(a, b) {
-    try {
-      var ua = new URL(a, location.href);
-      var ub = new URL(b, location.href);
-      return ua.origin === ub.origin && ua.pathname === ub.pathname && ua.search === ub.search;
-    } catch (e) {
-      return String(a || '').split('#')[0] === String(b || '').split('#')[0];
-    }
-  }
-
-  function sleepMs_(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-
-  function assignGPhotosInApp_(url) {
-    window.__pmSuppressExitGuard = true;
-    setTimeout(function () { window.__pmSuppressExitGuard = false; }, 4000);
-    location.assign(url);
-  }
-
-  function wireSameWindowOpenLink_(linkEl, pickerUri, pending) {
-    if (!linkEl) return;
-    linkEl.href = pickerUri;
-    linkEl.target = '_self';
-    linkEl.style.display = 'block';
-    linkEl.textContent = 'Googleフォトを開く';
-    linkEl.onclick = async function (ev) {
-      ev.preventDefault();
-      if (pending) {
-        pending.startedAt = Date.now();
-        pending.draftRestored = false;
-        try { writeGPhotosPending_(pending); } catch (e) { }
-        if (pending.slot === 'mie' && typeof window.exportMachineItemEditorGPhotosDraft_ === 'function') {
-          try {
-            var draft = window.exportMachineItemEditorGPhotosDraft_();
-            if (draft) await gphotosIdbPut_('draft', draft);
-          } catch (e2) { }
-        }
-      }
-      assignGPhotosInApp_(pickerUri);
-    };
-  }
-
-  async function restoreGPhotosDraftOnce_(pending) {
-    if (!pending || pending.slot !== 'mie' || pending.draftRestored) return;
-    if (typeof window.restoreMachineItemEditorGPhotosDraft_ !== 'function') return;
-    var editor = document.getElementById('machineItemEditorModal');
-    var stillOpen = editor && editor.style.display && editor.style.display !== 'none';
-    if (!stillOpen) {
-      try {
-        var draft = await gphotosIdbGet_('draft');
-        if (draft) window.restoreMachineItemEditorGPhotosDraft_(draft);
-      } catch (e) { }
-    }
-    pending.draftRestored = true;
-    try { writeGPhotosPending_(pending); } catch (e2) { }
-  }
-
-  async function saveGPhotosHandoff_(run, pickerUri, opts) {
-    var inp = opts && opts.targetInput;
-    var modal = document.getElementById('machineItemEditorModal');
-    var slot = 'other';
-    if (inp && modal && typeof modal.contains === 'function' && modal.contains(inp)) {
-      slot = 'mie';
-    } else if (inp) {
-      slot = inp.getAttribute('data-pm-photo-slot') || ('pmphoto_' + Date.now().toString(36));
-      inp.setAttribute('data-pm-photo-slot', slot);
-    }
-    var pending = {
-      sessionId: run.sessionId,
-      token: run.googleToken,
-      tokenExpMs: gphotosTokenCache_.expMs || (Date.now() + 20 * 60 * 1000),
-      multiple: !!(opts && opts.multiple),
-      pickerUri: String(pickerUri || '').replace(/\/autoclose\/?$/, ''),
-      href: location.href,
-      slot: slot,
-      startedAt: Date.now(),
-      draftRestored: false
-    };
-    writeGPhotosPending_(pending);
-    if (slot === 'mie' && typeof window.exportMachineItemEditorGPhotosDraft_ === 'function') {
-      try {
-        var draft = window.exportMachineItemEditorGPhotosDraft_();
-        if (draft) await gphotosIdbPut_('draft', draft);
-      } catch (e) { }
-    }
-    return pending;
-  }
-
-  async function downloadGPhotosFiles_(token, sessionId, multiple) {
-    var listRes = await callGooglePhotosProxy_({
-      op: 'list_items',
-      googleAccessToken: token,
-      sessionId: sessionId
-    }, false);
-    var allItems = Array.isArray(listRes.mediaItems) ? listRes.mediaItems : [];
-    var photoItems = allItems.filter(function (it) {
-      if (!it || !it.mediaFile || !it.mediaFile.baseUrl) return false;
-      var t = String(it.type || '').toUpperCase();
-      var mt = String(it.mediaFile.mimeType || '').toLowerCase();
-      return t === 'PHOTO' || mt.indexOf('image/') === 0;
-    });
-    if (!multiple && photoItems.length > 1) photoItems = photoItems.slice(0, 1);
-    var files = [];
-    for (var i = 0; i < photoItems.length; i++) {
-      var blob = await callGooglePhotosProxy_({
-        op: 'download',
-        googleAccessToken: token,
-        baseUrl: photoItems[i].mediaFile.baseUrl
-      }, true);
-      files.push(buildSafePhotoFile_(blob, photoItems[i], i));
-    }
-    return files;
-  }
-
-  async function deliverGPhotosFiles_(pending, files) {
-    if (!files || !files.length) {
-      notifyPaste_('写真が見つかりませんでした（動画は非対応です）。写真を選んでお試しください。', true);
-      closeGooglePhotosModal_();
-      return;
-    }
-    if (pending.slot === 'mie' && typeof window.addMachineItemEditorPhotoFiles_ === 'function') {
-      var editor = document.getElementById('machineItemEditorModal');
-      var editorOpen = editor && editor.style.display && editor.style.display !== 'none';
-      if (!editorOpen && typeof window.restoreMachineItemEditorGPhotosDraft_ === 'function') {
-        try {
-          var draft = await gphotosIdbGet_('draft');
-          if (draft) window.restoreMachineItemEditorGPhotosDraft_(draft);
-        } catch (e) { }
-      }
-      if (document.getElementById('machineItemEditorModal')) {
-        await window.addMachineItemEditorPhotoFiles_(files);
-        notifyPaste_('Googleフォトから' + files.length + '枚の写真を取り込みました', false);
-        closeGooglePhotosModal_();
-        return;
-      }
-    }
-    var inp = null;
-    var safeSlot = String(pending.slot || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    if (safeSlot && safeSlot !== 'mie' && safeSlot !== 'other') {
-      inp = document.querySelector('[data-pm-photo-slot="' + safeSlot + '"]');
-    }
-    if (!inp) inp = findTargetImageInput_(null);
-    if (inp && applyImageFilesToInput_(inp, files, 'Googleフォトから' + files.length + '枚の写真を取り込みました')) {
-      closeGooglePhotosModal_();
-      return;
-    }
-    var modal = ensureGooglePhotosModal_();
-    var statusEl = document.getElementById('pmGPhotosStatus');
-    var subEl = document.getElementById('pmGPhotosSub');
-    var openLinkEl = document.getElementById('pmGPhotosOpenLink');
-    if (statusEl) statusEl.textContent = 'Googleフォトから' + files.length + '枚取り込めます';
-    if (subEl) subEl.textContent = '写真を入れる画面を開いてから「この画面に入れる」を押してください。';
-    if (openLinkEl) {
-      openLinkEl.style.display = 'block';
-      openLinkEl.href = '#';
-      openLinkEl.target = '_self';
-      openLinkEl.textContent = 'この画面に入れる';
-      openLinkEl.onclick = function (ev) {
-        ev.preventDefault();
-        var target = findTargetImageInput_(null);
-        if (!target) {
-          notifyPaste_('写真を入れる欄が見つかりません。写真の選択を開いてから押してください。', true);
-          return;
-        }
-        if (applyImageFilesToInput_(target, files, 'Googleフォトから' + files.length + '枚の写真を取り込みました')) {
-          closeGooglePhotosModal_();
-        }
-      };
-    }
-    modal.style.display = 'flex';
-  }
-
-  function bindGPhotosResumeCancel_(token, sessionId) {
-    var cancel = function () {
-      clearGPhotosPending_();
-      if (token && sessionId) {
-        callGooglePhotosProxy_({ op: 'delete_session', googleAccessToken: token, sessionId: sessionId }, false).catch(function () { });
-      }
-      closeGooglePhotosModal_();
-    };
-    var cancelBtn = document.getElementById('pmGPhotosCancelBtn');
-    var closeXBtn = document.getElementById('pmGPhotosCloseX');
-    var switchBtn = document.getElementById('pmGPhotosSwitchBtn');
-    if (cancelBtn) cancelBtn.onclick = cancel;
-    if (closeXBtn) closeXBtn.onclick = cancel;
-    if (switchBtn) {
-      switchBtn.onclick = function () {
-        clearGPhotosTokenCache_();
-        cancel();
-        notifyPaste_('もう一度「Googleフォト」を押し、アカウントを選び直してください。', false);
-      };
-    }
-  }
-
-  async function resumeGPhotosPending_() {
-    if (gphotosResumeLock_) return;
-    var pending = readGPhotosPending_();
-    if (!pending) return;
-    if (activeGPhotosRun_ && !activeGPhotosRun_.handedOff) return;
-    if (pending.href && !samePageHref_(pending.href, location.href)) return;
-    gphotosResumeLock_ = true;
-    var modal = ensureGooglePhotosModal_();
-    var statusEl = document.getElementById('pmGPhotosStatus');
-    var subEl = document.getElementById('pmGPhotosSub');
-    modal.style.display = 'flex';
-    if (statusEl) statusEl.textContent = 'Googleフォトの選択結果を確認しています...';
-    if (subEl) subEl.textContent = '';
-    var token = pending.token;
-    if (pending.tokenExpMs) {
-      gphotosTokenCache_.token = token;
-      gphotosTokenCache_.expMs = pending.tokenExpMs;
-    }
-    try {
-      await restoreGPhotosDraftOnce_(pending);
-      var st = null;
-      var deadline = Date.now() + 20000;
-      while (Date.now() < deadline) {
-        try {
-          st = await callGooglePhotosProxy_({
-            op: 'get_session',
-            googleAccessToken: token,
-            sessionId: pending.sessionId
-          }, false);
-        } catch (pollErr) {
-          if (pollErr && pollErr.googleStatus === 401) {
-            clearGPhotosTokenCache_();
-            token = await obtainGPhotosToken_(false);
-            pending.token = token;
-            pending.tokenExpMs = gphotosTokenCache_.expMs;
-            writeGPhotosPending_(pending);
-            continue;
-          }
-          throw pollErr;
-        }
-        if (st && st.mediaItemsSet) break;
-        await sleepMs_(2000);
-      }
-      if (!st || !st.mediaItemsSet) {
-        if (statusEl) statusEl.textContent = '写真の選択がまだ完了していません';
-        if (subEl) subEl.textContent = 'Googleフォトで写真を選び、右上の「完了」を押してから戻ってください。';
-        wireSameWindowOpenLink_(document.getElementById('pmGPhotosOpenLink'), pending.pickerUri, pending);
-        bindGPhotosResumeCancel_(token, pending.sessionId);
-        return;
-      }
-      if (statusEl) statusEl.textContent = '選択した写真を取り込んでいます...';
-      var files = await downloadGPhotosFiles_(token, pending.sessionId, pending.multiple);
-      clearGPhotosPending_();
-      callGooglePhotosProxy_({ op: 'delete_session', googleAccessToken: token, sessionId: pending.sessionId }, false).catch(function () { });
-      await deliverGPhotosFiles_(pending, files);
-    } catch (err) {
-      clearGPhotosPending_();
-      if (statusEl) statusEl.textContent = '写真を取り込めませんでした';
-      if (subEl) subEl.textContent = formatGPhotosErrorMessage_(err);
-      bindGPhotosResumeCancel_('', '');
-    } finally {
-      gphotosResumeLock_ = false;
-    }
-  }
-
   async function pickImagesFromGooglePhotos_(opts) {
     opts = opts || {};
     var maxItems = opts.multiple ? 20 : 1;
@@ -1388,6 +1348,10 @@
     var statusEl = document.getElementById('pmGPhotosStatus');
     var subEl = document.getElementById('pmGPhotosSub');
     var openLinkEl = document.getElementById('pmGPhotosOpenLink');
+    var actionBtn = document.getElementById('pmGPhotosActionBtn');
+    var accountBar = document.getElementById('pmGPhotosAccountBar');
+    var accountTextEl = document.getElementById('pmGPhotosAccountText');
+    var unlinkBtn = document.getElementById('pmGPhotosUnlinkBtn');
     var switchBtn = document.getElementById('pmGPhotosSwitchBtn');
     var cancelBtn = document.getElementById('pmGPhotosCancelBtn');
     var closeXBtn = document.getElementById('pmGPhotosCloseX');
@@ -1396,15 +1360,22 @@
       aborted: false,
       sessionId: '',
       googleToken: '',
+      useServerAuth: false,
       popup: null,
       timerId: null,
+      popupWatchId: null,
       cleanupListeners: null,
-      abort: function (closeUi) {
+      onAbortCallback: null,
+      abort: function (closeUi, abortErr) {
         if (this.aborted) return;
         this.aborted = true;
         if (this.timerId) {
           clearTimeout(this.timerId);
           this.timerId = null;
+        }
+        if (this.popupWatchId) {
+          clearInterval(this.popupWatchId);
+          this.popupWatchId = null;
         }
         if (typeof this.cleanupListeners === 'function') {
           try { this.cleanupListeners(); } catch (e) { }
@@ -1413,10 +1384,18 @@
         if (this.popup && !this.popup.closed) {
           try { this.popup.close(); } catch (e2) { }
         }
-        if (this.sessionId && this.googleToken && !this.keepSession) {
+        if (typeof this.onAbortCallback === 'function') {
+          var cb = this.onAbortCallback;
+          this.onAbortCallback = null;
+          try { cb(abortErr || new Error('__CANCELLED__')); } catch (e3) { }
+        }
+        if (this.sessionId && (this.useServerAuth || this.googleToken) && !this.keepSession) {
           var sid = this.sessionId;
-          var tok = this.googleToken;
-          callGooglePhotosProxy_({ op: 'delete_session', googleAccessToken: tok, sessionId: sid }, false).catch(function () { });
+          var delPayload = { op: 'delete_session', sessionId: sid };
+          if (!this.useServerAuth && this.googleToken) {
+            delPayload.googleAccessToken = this.googleToken;
+          }
+          callGooglePhotosProxy_(delPayload, false).catch(function () { });
           this.sessionId = '';
         }
         if (closeUi !== false) closeGooglePhotosModal_();
@@ -1427,9 +1406,14 @@
     function setUi(statusText, subText, openHref) {
       if (statusEl) statusEl.textContent = statusText || '';
       if (subEl) subEl.textContent = subText || '';
+      if (actionBtn) {
+        actionBtn.style.display = 'none';
+        actionBtn.onclick = null;
+      }
       if (openLinkEl) {
         openLinkEl.onclick = null;
         openLinkEl.target = '_blank';
+        openLinkEl.removeAttribute('rel');
         openLinkEl.textContent = 'Googleフォトを開く';
         if (openHref) {
           openLinkEl.href = openHref;
@@ -1441,51 +1425,157 @@
       }
     }
 
+    function updateAccountBar(emailText, canUnlink) {
+      if (!accountBar || !accountTextEl || !unlinkBtn) return;
+      if (canUnlink) {
+        accountTextEl.textContent = emailText ? ('連携中: ' + emailText) : 'Googleアカウント連携済み';
+        accountBar.style.display = 'flex';
+        unlinkBtn.disabled = false;
+        unlinkBtn.onclick = async function (ev) {
+          ev.preventDefault();
+          unlinkBtn.disabled = true;
+          try {
+            await callGooglePhotosProxy_({ op: 'unlink' }, false);
+          } catch (e) { }
+          gphotosStatusCache_ = null;
+          clearGPhotosTokenCache_();
+          run.keepSession = false;
+          var errCancel = new Error('__CANCELLED__');
+          run.abort(true, errCancel);
+          if (cancelRejectFn) cancelRejectFn(errCancel);
+          notifyPaste_('Googleフォトのアカウント連携を解除しました', false);
+        };
+      } else {
+        accountBar.style.display = 'none';
+        unlinkBtn.onclick = null;
+      }
+    }
+
+    // ユーザータップ同期内でポップアップを事前確保（認証不要と見込まれる場合）
+    var curSub = getCurrentSupabaseUserSub_();
+    var cachedStatus = (gphotosStatusCache_ && gphotosStatusCache_.userSub === curSub && (Date.now() - gphotosStatusCache_.fetchedAt) < 5 * 60 * 1000)
+      ? gphotosStatusCache_
+      : null;
+    var hasValidClientToken = !!readValidClientToken_(curSub);
+    var canSkipAuth = !opts.forceAccountSelect && (
+      (cachedStatus && cachedStatus.serverOAuthEnabled && cachedStatus.linked) ||
+      (cachedStatus && !cachedStatus.serverOAuthEnabled && hasValidClientToken) ||
+      (!cachedStatus && hasValidClientToken)
+    );
+    var prePopup = null;
+    if (canSkipAuth && !(isIosDevice_() && isStandaloneDisplay_())) {
+      prePopup = openGPhotosBlankPopup_();
+      if (prePopup) run.popup = prePopup;
+    }
+
     var cancelRejectFn = null;
     var onCancelClick = function () {
-      clearGPhotosPending_();
       run.keepSession = false;
-      run.abort(true);
-      if (cancelRejectFn) cancelRejectFn(new Error('__CANCELLED__'));
+      var errCancel = new Error('__CANCELLED__');
+      run.abort(true, errCancel);
+      if (cancelRejectFn) cancelRejectFn(errCancel);
     };
     var onSwitchClick = function () {
       clearGPhotosTokenCache_();
-      clearGPhotosPending_();
       run.keepSession = false;
-      run.abort(true);
-      if (cancelRejectFn) cancelRejectFn(new Error('__SWITCH_ACCOUNT__'));
+      var errSwitch = new Error('__SWITCH_ACCOUNT__');
+      run.abort(true, errSwitch);
+      if (cancelRejectFn) cancelRejectFn(errSwitch);
     };
     if (cancelBtn) cancelBtn.onclick = onCancelClick;
     if (closeXBtn) closeXBtn.onclick = onCancelClick;
     if (switchBtn) switchBtn.onclick = onSwitchClick;
 
+    updateAccountBar('', false);
     modal.style.display = 'flex';
     setUi('Googleアカウントを確認中...', '初回のみGoogleの許可画面が開きます。', '');
 
     try {
-      run.googleToken = await obtainGPhotosToken_(!!opts.forceAccountSelect);
+      var status = cachedStatus || await fetchGPhotosStatus_(false);
       if (run.aborted) return [];
 
-      setUi('Googleフォトの選択画面を準備中...', '', '');
       var sessionRes;
-      try {
-        sessionRes = await callGooglePhotosProxy_({
-          op: 'create_session',
-          googleAccessToken: run.googleToken,
-          maxItemCount: maxItems
-        }, false);
-      } catch (sessErr) {
-        if (sessErr && sessErr.googleStatus === 401 && !run.aborted) {
-          clearGPhotosTokenCache_();
-          run.googleToken = await obtainGPhotosToken_(false);
+      if (status && status.serverOAuthEnabled) {
+        run.useServerAuth = true;
+        if (!status.linked || opts.forceAccountSelect) {
+          if (prePopup && !prePopup.closed) {
+            try { prePopup.close(); } catch (eClose) { }
+            prePopup = null;
+            run.popup = null;
+          }
+          status = await ensureServerLinked_(status, !!opts.forceAccountSelect, run, setUi, actionBtn);
           if (run.aborted) return [];
+        }
+        updateAccountBar(status.googleEmail, !!status.linked);
+        setUi('Googleフォトの選択画面を準備中...', '', '');
+        try {
+          sessionRes = await callGooglePhotosProxy_({
+            op: 'create_session',
+            maxItemCount: maxItems
+          }, false);
+        } catch (sessErr) {
+          if (sessErr && sessErr.needsAuth && !run.aborted) {
+            if (prePopup && !prePopup.closed) {
+              try { prePopup.close(); } catch (eClose2) { }
+              prePopup = null;
+              run.popup = null;
+            }
+            if (gphotosStatusCache_) gphotosStatusCache_.linked = false;
+            status.linked = false;
+            updateAccountBar('', false);
+            status = await ensureServerLinked_(status, false, run, setUi, actionBtn);
+            if (run.aborted) return [];
+            updateAccountBar(status.googleEmail, !!status.linked);
+            setUi('Googleフォトの選択画面を準備中...', '', '');
+            sessionRes = await callGooglePhotosProxy_({
+              op: 'create_session',
+              maxItemCount: maxItems
+            }, false);
+          } else {
+            throw sessErr;
+          }
+        }
+      } else {
+        run.useServerAuth = false;
+        var hintEmail = (status && (status.googleEmail || status.memberEmail)) || '';
+        if (opts.forceAccountSelect && prePopup && !prePopup.closed) {
+          try { prePopup.close(); } catch (eClose3) { }
+          prePopup = null;
+          run.popup = null;
+        }
+        if (!readValidClientToken_(curSub) && prePopup && !prePopup.closed) {
+          try { prePopup.close(); } catch (eClose4) { }
+          prePopup = null;
+          run.popup = null;
+        }
+        run.googleToken = await obtainGPhotosToken_(!!opts.forceAccountSelect, hintEmail, run, setUi, actionBtn);
+        if (run.aborted) return [];
+
+        setUi('Googleフォトの選択画面を準備中...', '', '');
+        try {
           sessionRes = await callGooglePhotosProxy_({
             op: 'create_session',
             googleAccessToken: run.googleToken,
             maxItemCount: maxItems
           }, false);
-        } else {
-          throw sessErr;
+        } catch (sessErr2) {
+          if (sessErr2 && (sessErr2.googleStatus === 401 || sessErr2.needsAuth) && !run.aborted) {
+            clearGPhotosTokenCache_();
+            if (prePopup && !prePopup.closed) {
+              try { prePopup.close(); } catch (eClose5) { }
+              prePopup = null;
+              run.popup = null;
+            }
+            run.googleToken = await obtainGPhotosToken_(false, hintEmail, run, setUi, actionBtn);
+            if (run.aborted) return [];
+            sessionRes = await callGooglePhotosProxy_({
+              op: 'create_session',
+              googleAccessToken: run.googleToken,
+              maxItemCount: maxItems
+            }, false);
+          } else {
+            throw sessErr2;
+          }
         }
       }
       if (run.aborted) return [];
@@ -1496,51 +1586,49 @@
         throw new Error('Googleフォトの選択URLを取得できませんでした');
       }
       run.sessionId = sessionId;
-
-      if (preferGPhotosInSameWindow_(opts)) {
-        var inAppUri = pickerUri.replace(/\/autoclose\/?$/, '').replace(/\/+$/, '');
-        setUi(
-          'Googleフォトをこのアプリの画面で開きます',
-          '写真を選んで右上の「完了」を押したあと、戻る操作で情熱MAPに戻ってください。戻ると自動で取り込まれます。',
-          ''
-        );
-        run.handedOff = true;
-        var pendingInApp = await saveGPhotosHandoff_(run, inAppUri, opts);
-        wireSameWindowOpenLink_(openLinkEl, pendingInApp.pickerUri, pendingInApp);
-        var hid = false;
-        var markHid = function () { hid = true; };
-        window.addEventListener('pagehide', markHid);
-        assignGPhotosInApp_(pendingInApp.pickerUri);
-        await sleepMs_(1200);
-        window.removeEventListener('pagehide', markHid);
-        if (hid || document.visibilityState === 'hidden') {
-          run.keepSession = true;
-          run.abort(false);
-        } else {
-          clearGPhotosPending_();
-          setUi(
-            '画面が切り替わらなかった場合は、下のボタンで開いてください',
-            '写真を選んで「完了」を押したあと、戻る操作で情熱MAPに戻ると取り込まれます。',
-            ''
-          );
-          wireSameWindowOpenLink_(openLinkEl, pendingInApp.pickerUri, pendingInApp);
-        }
-        return [];
+      if (run.useServerAuth && sessionRes.googleEmail) {
+        updateAccountBar(sessionRes.googleEmail, true);
       }
 
-      var openUrl = pickerUri.replace(/\/+$/, '') + '/autoclose';
+      var openUrl = buildAutoClosePickerUrl_(pickerUri);
       var iosHome = isIosDevice_() && isStandaloneDisplay_();
       setUi(
         'Googleフォトで写真を選び、右上の「完了」を押してください',
         iosHome
-          ? 'iPhoneのホーム画面アプリでは、Googleの仕様で選択画面をアプリの中に埋め込めません。Safariが開きます。選び終わって情熱MAPに戻ると取り込まれます。'
-          : '別画面が開かない場合は下の「Googleフォトを開く」を押してください。完了後に戻ると自動で取り込まれます。',
+          ? 'iPhoneのホーム画面アプリでは別画面で開きます。選び終わって「完了」を押したあと、この画面に戻ると自動で取り込まれます。'
+          : '完了を押すと自動で戻ります。自動で開かない場合は下の「Googleフォトを開く」を押してください。',
         openUrl
       );
-      try {
-        run.popup = window.open(openUrl, '_blank');
-      } catch (e) {
-        run.popup = null;
+
+      if (prePopup && !prePopup.closed) {
+        try {
+          prePopup.location.replace(openUrl);
+          prePopup.focus();
+          run.popup = prePopup;
+        } catch (eNav) {
+          run.popup = null;
+        }
+      }
+      if (!run.popup || run.popup.closed) {
+        try {
+          run.popup = window.open(openUrl, 'pmGPhotosPicker');
+        } catch (eOpen) {
+          run.popup = null;
+        }
+      }
+
+      if (openLinkEl) {
+        openLinkEl.onclick = function (ev) {
+          ev.preventDefault();
+          var w = null;
+          try { w = window.open(openUrl, 'pmGPhotosPicker'); } catch (e1) { w = null; }
+          if (w) {
+            run.popup = w;
+            try { w.focus(); } catch (e2) { }
+          } else {
+            window.open(openUrl, '_blank');
+          }
+        };
       }
 
       var pollMs = parsePollIntervalMs_(sessionRes.pollingConfig);
@@ -1548,6 +1636,7 @@
         cancelRejectFn = reject;
         var deadline = Date.now() + 5 * 60 * 1000;
         var checking = false;
+        var popupWasOpen = !!(run.popup && !run.popup.closed);
 
         async function checkOnce() {
           if (run.aborted || checking) return;
@@ -1557,11 +1646,14 @@
           }
           checking = true;
           try {
-            var st = await callGooglePhotosProxy_({
+            var pollPayload = {
               op: 'get_session',
-              googleAccessToken: run.googleToken,
               sessionId: sessionId
-            }, false);
+            };
+            if (!run.useServerAuth) {
+              pollPayload.googleAccessToken = run.googleToken;
+            }
+            var st = await callGooglePhotosProxy_(pollPayload, false);
             if (run.aborted) return;
             if (st && st.mediaItemsSet) {
               resolve(true);
@@ -1571,10 +1663,15 @@
               pollMs = parsePollIntervalMs_(st.pollingConfig);
             }
           } catch (pollErr) {
-            if (pollErr && pollErr.googleStatus === 401 && !run.aborted) {
+            if (pollErr && (pollErr.googleStatus === 401 || pollErr.needsAuth) && !run.aborted) {
               try {
-                clearGPhotosTokenCache_();
-                run.googleToken = await obtainGPhotosToken_(false);
+                if (run.useServerAuth) {
+                  if (gphotosStatusCache_) gphotosStatusCache_.linked = false;
+                  status = await ensureServerLinked_(status, false, run, setUi, actionBtn);
+                } else {
+                  clearGPhotosTokenCache_();
+                  run.googleToken = await obtainGPhotosToken_(false, (status && (status.googleEmail || status.memberEmail)) || '', run, setUi, actionBtn);
+                }
               } catch (reAuthErr) {
                 reject(reAuthErr);
                 return;
@@ -1598,31 +1695,66 @@
           checkOnce();
         }
 
+        if (actionBtn) {
+          actionBtn.style.cssText = 'display:block; width:100%; box-sizing:border-box; padding:10px 14px; background:#eef3fd; color:#1a73e8; border:1px solid #c6dafc; border-radius:9px; font-weight:bold; font-size:13px; margin-bottom:10px; cursor:pointer;';
+          actionBtn.textContent = '選択完了を確認';
+          actionBtn.style.display = 'block';
+          actionBtn.onclick = function (ev) {
+            ev.preventDefault();
+            triggerImmediateCheck();
+          };
+        }
+
+        run.popupWatchId = setInterval(function () {
+          if (run.aborted) return;
+          if (run.popup && !run.popup.closed) {
+            popupWasOpen = true;
+            return;
+          }
+          if (popupWasOpen && run.popup && run.popup.closed) {
+            popupWasOpen = false;
+            triggerImmediateCheck();
+            setTimeout(function () {
+              if (!run.aborted) triggerImmediateCheck();
+            }, 800);
+          }
+        }, 700);
+
         document.addEventListener('visibilitychange', triggerImmediateCheck);
         window.addEventListener('focus', triggerImmediateCheck);
+        window.addEventListener('pageshow', triggerImmediateCheck);
         run.cleanupListeners = function () {
           document.removeEventListener('visibilitychange', triggerImmediateCheck);
           window.removeEventListener('focus', triggerImmediateCheck);
+          window.removeEventListener('pageshow', triggerImmediateCheck);
         };
 
         run.timerId = setTimeout(checkOnce, pollMs);
       });
 
       if (!completed || run.aborted) return [];
+      if (run.popupWatchId) {
+        clearInterval(run.popupWatchId);
+        run.popupWatchId = null;
+      }
       if (typeof run.cleanupListeners === 'function') {
         run.cleanupListeners();
         run.cleanupListeners = null;
       }
       if (run.popup && !run.popup.closed) {
-        try { run.popup.close(); } catch (e) { }
+        try { run.popup.close(); } catch (eCloseDone) { }
       }
+      try { window.focus(); } catch (eFocus) { }
 
       setUi('選択した写真を確認中...', '', '');
-      var listRes = await callGooglePhotosProxy_({
+      var listPayload = {
         op: 'list_items',
-        googleAccessToken: run.googleToken,
         sessionId: sessionId
-      }, false);
+      };
+      if (!run.useServerAuth) {
+        listPayload.googleAccessToken = run.googleToken;
+      }
+      var listRes = await callGooglePhotosProxy_(listPayload, false);
       if (run.aborted) return [];
 
       var allItems = Array.isArray(listRes.mediaItems) ? listRes.mediaItems : [];
@@ -1647,11 +1779,14 @@
       for (var i = 0; i < photoItems.length; i++) {
         if (run.aborted) return [];
         setUi('写真を取り込み中... (' + (i + 1) + ' / ' + photoItems.length + ')', '', '');
-        var blob = await callGooglePhotosProxy_({
+        var dlPayload = {
           op: 'download',
-          googleAccessToken: run.googleToken,
           baseUrl: photoItems[i].mediaFile.baseUrl
-        }, true);
+        };
+        if (!run.useServerAuth) {
+          dlPayload.googleAccessToken = run.googleToken;
+        }
+        var blob = await callGooglePhotosProxy_(dlPayload, true);
         if (run.aborted) return [];
         files.push(buildSafePhotoFile_(blob, photoItems[i], i));
       }
@@ -1676,18 +1811,89 @@
   }
 
   async function openGooglePhotosForInput_(targetInp) {
-    var inp = findTargetImageInput_(targetInp) || targetInp;
-    if (!inp) return;
-    var files = await pickImagesFromGooglePhotos_({ multiple: !!inp.multiple, targetInput: inp });
-    if (files && files.length) {
-      applyImageFilesToInput_(inp, files, 'Googleフォトから' + files.length + '枚の写真を取り込みました');
+    var rawTarget = targetInp || findTargetImageInput_(null);
+    if (!rawTarget) return;
+    var targetId = rawTarget.id ? String(rawTarget.id) : '';
+    var mieModalAtStart = document.getElementById('machineItemEditorModal');
+    var isMachineEditor = !!(mieModalAtStart && typeof mieModalAtStart.contains === 'function' && mieModalAtStart.contains(rawTarget));
+
+    var files = await pickImagesFromGooglePhotos_({ multiple: !!rawTarget.multiple, targetInput: rawTarget });
+    if (!files || !files.length) return;
+
+    if (isMachineEditor && typeof window.addMachineItemEditorPhotoFiles_ === 'function') {
+      var mieModalNow = document.getElementById('machineItemEditorModal');
+      if (mieModalNow && mieModalNow.style.display && mieModalNow.style.display !== 'none') {
+        await window.addMachineItemEditorPhotoFiles_(files);
+        notifyPaste_('Googleフォトから' + files.length + '枚の写真を取り込みました', false);
+        return;
+      }
     }
+
+    var liveInp = (rawTarget && rawTarget.isConnected)
+      ? rawTarget
+      : ((targetId ? document.getElementById(targetId) : null) || findTargetImageInput_(null));
+
+    if (liveInp && applyImageFilesToInput_(liveInp, files, 'Googleフォトから' + files.length + '枚の写真を取り込みました')) {
+      return;
+    }
+
+    var modal = ensureGooglePhotosModal_();
+    var statusEl = document.getElementById('pmGPhotosStatus');
+    var subEl = document.getElementById('pmGPhotosSub');
+    var openLinkEl = document.getElementById('pmGPhotosOpenLink');
+    var actionBtn = document.getElementById('pmGPhotosActionBtn');
+    var accountBar = document.getElementById('pmGPhotosAccountBar');
+    var cancelBtn = document.getElementById('pmGPhotosCancelBtn');
+    var closeXBtn = document.getElementById('pmGPhotosCloseX');
+    if (accountBar) accountBar.style.display = 'none';
+    if (actionBtn) {
+      actionBtn.style.display = 'none';
+      actionBtn.onclick = null;
+    }
+    if (statusEl) statusEl.textContent = 'Googleフォトから' + files.length + '枚取り込めます';
+    if (subEl) subEl.textContent = '写真を入れる画面を開いてから「この画面に入れる」を押してください。';
+    if (openLinkEl) {
+      openLinkEl.style.display = 'block';
+      openLinkEl.href = '#';
+      openLinkEl.target = '_self';
+      openLinkEl.removeAttribute('rel');
+      openLinkEl.textContent = 'この画面に入れる';
+      openLinkEl.onclick = async function (ev) {
+        ev.preventDefault();
+        var mieNow = document.getElementById('machineItemEditorModal');
+        if (mieNow && mieNow.style.display && mieNow.style.display !== 'none' && typeof window.addMachineItemEditorPhotoFiles_ === 'function') {
+          await window.addMachineItemEditorPhotoFiles_(files);
+          notifyPaste_('Googleフォトから' + files.length + '枚の写真を取り込みました', false);
+          closeGooglePhotosModal_();
+          return;
+        }
+        var target = findTargetImageInput_(null);
+        if (!target) {
+          notifyPaste_('写真を入れる欄が見つかりません。写真の選択を開いてから押してください。', true);
+          return;
+        }
+        if (applyImageFilesToInput_(target, files, 'Googleフォトから' + files.length + '枚の写真を取り込みました')) {
+          closeGooglePhotosModal_();
+        }
+      };
+    }
+    var closeFallback = function () { closeGooglePhotosModal_(); };
+    if (cancelBtn) cancelBtn.onclick = closeFallback;
+    if (closeXBtn) closeXBtn.onclick = closeFallback;
+    modal.style.display = 'flex';
   }
 
   window.PassionMapGooglePhotos = {
     pickImages: pickImagesFromGooglePhotos_,
     openForInput: openGooglePhotosForInput_,
-    clearCachedToken: clearGPhotosTokenCache_
+    clearCachedToken: clearGPhotosTokenCache_,
+    getStatus: function (force) { return fetchGPhotosStatus_(!!force); },
+    unlink: async function () {
+      var res = await callGooglePhotosProxy_({ op: 'unlink' }, false);
+      gphotosStatusCache_ = null;
+      clearGPhotosTokenCache_();
+      return res;
+    }
   };
 
   function createGooglePhotosBtn_(targetInp, isRowStyle) {
@@ -1889,14 +2095,22 @@
     obs.observe(document.body, { childList: true, subtree: true });
   }
 
+  function prefetchGPhotosStatus_() {
+    try { sessionStorage.removeItem('pmGPhotosPending'); } catch (e) { }
+    setTimeout(function () {
+      if (!getSupabaseEdgeConfig_().accessToken) return;
+      fetchGPhotosStatus_(false).catch(function () { });
+      if (window.PassionMapGoogleAuth && typeof window.PassionMapGoogleAuth.ensureGsiScript === 'function') {
+        window.PassionMapGoogleAuth.ensureGsiScript().catch(function () { });
+      }
+    }, 800);
+  }
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', startObserver_);
-    document.addEventListener('DOMContentLoaded', resumeGPhotosPending_);
+    document.addEventListener('DOMContentLoaded', prefetchGPhotosStatus_);
   } else {
     startObserver_();
-    setTimeout(resumeGPhotosPending_, 0);
+    prefetchGPhotosStatus_();
   }
-  window.addEventListener('pageshow', function () {
-    resumeGPhotosPending_();
-  });
 })();

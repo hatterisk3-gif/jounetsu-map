@@ -127,7 +127,7 @@
     <ul>
       <li>本サービスは、ユーザーが Google フォトの公式選択画面で<strong>明示的に選択した写真のみ</strong>を取り込み、圃場・農機具・資材・作業記録等の添付写真として保存します。</li>
       <li>ユーザーの Google フォトライブラリ全体へのアクセス、選択していない写真の閲覧・保存、広告配信への利用、第三者への販売・提供は一切行いません。</li>
-      <li>認証により一時取得した Google アクセストークンは、写真取り込み処理のためにのみ使用し、本サービスのサーバーおよびデータベースには保存しません。</li>
+      <li>再ログインの手間を省く自動連携のために発行された Google OAuth トークンは、利用者の情熱MAPアカウントに紐づけてサーバー専用のデータベース領域へ暗号化（AES-256-GCM）して保管し、写真取り込み処理にのみ使用します。ブラウザ側の画面内「連携解除」ボタンからいつでも連携解除およびトークン削除を行えます。</li>
       <li>Google API から受け取った情報の利用および他アプリへの転送は、制限付き使用（Limited Use）要件を含む <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a> に準拠します。</li>
     </ul>
 
