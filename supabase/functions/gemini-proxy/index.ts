@@ -62,42 +62,269 @@ function stripJsonFence(raw: string): string {
   return text;
 }
 
-async function callGeminiApi(apiKey: string, model: string, payload: Record<string, unknown>) {
+const DEFAULT_GEMINI_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+] as const;
+
+const GEMINI_REQUEST_TIMEOUT_MS = 45_000;
+
+interface GeminiApiError extends Error {
+  status?: number;
+  retryable?: boolean;
+  model?: string;
+}
+
+function createGeminiError(
+  message: string,
+  opts: { status?: number; retryable?: boolean; model?: string } = {},
+): GeminiApiError {
+  const err = new Error(message) as GeminiApiError;
+  if (opts.status !== undefined) err.status = opts.status;
+  if (opts.retryable !== undefined) err.retryable = opts.retryable;
+  if (opts.model !== undefined) err.model = opts.model;
+  return err;
+}
+
+function resolveGeminiModels(): string[] {
+  const multiRaw = Deno.env.get("GEMINI_MODELS")?.trim();
+  if (multiRaw) {
+    const parsed = Array.from(
+      new Set(
+        multiRaw
+          .split(",")
+          .map((m) => m.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (parsed.length > 0) return parsed;
+  }
+  const single = Deno.env.get("GEMINI_MODEL")?.trim();
+  if (single) {
+    return Array.from(new Set([single, ...DEFAULT_GEMINI_MODELS]));
+  }
+  return [...DEFAULT_GEMINI_MODELS];
+}
+
+function adaptPayloadForModel(
+  model: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const genCfg = payload.generationConfig;
+  if (!genCfg || typeof genCfg !== "object") return payload;
+  const genCfgObj = genCfg as Record<string, unknown>;
+  const thinkingCfg = genCfgObj.thinkingConfig;
+  if (!thinkingCfg || typeof thinkingCfg !== "object") return payload;
+  const thinkingCfgObj = thinkingCfg as Record<string, unknown>;
+  const level = String(thinkingCfgObj.thinkingLevel || "").trim().toLowerCase();
+  if (level === "minimal" && /^gemini-4(?:\b|[-.])/i.test(model)) {
+    return {
+      ...payload,
+      generationConfig: {
+        ...genCfgObj,
+        thinkingConfig: {
+          ...thinkingCfgObj,
+          thinkingLevel: "low",
+        },
+      },
+    };
+  }
+  return payload;
+}
+
+function isRetryableHttpError(status: number, bodyText: string): boolean {
+  if (status === 401 || status === 403) return false;
+  if (status === 404 || status === 408 || status === 429 || status >= 500) return true;
+  if (status === 400) {
+    return /unsupported|not supported|thinking|not enabled|invalid.*model|tool/i.test(bodyText);
+  }
+  return false;
+}
+
+function shouldFallbackToNextModel(err: unknown): boolean {
+  if (err && typeof err === "object" && "retryable" in err) {
+    return Boolean((err as GeminiApiError).retryable);
+  }
+  return true;
+}
+
+async function fetchGeminiGenerateContent(
+  apiKey: string,
+  model: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, any>> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
-  const bodyText = await res.text();
-  if (!res.ok) {
-    throw new Error(`Gemini API Error: ${res.status} - ${bodyText}`);
-  }
-  const json = JSON.parse(bodyText);
-  if (!json?.candidates?.length) {
-    throw new Error("Geminiから有効な回答が得られませんでした。");
-  }
-  const parts: Array<{ text?: string; thought?: boolean }> =
-    json.candidates[0]?.content?.parts || [];
-  const textPart = parts.find((p) => p.text && !p.thought) || parts.find((p) => p.text);
-  if (!textPart?.text) {
-    throw new Error("Geminiからテキスト回答が得られませんでした。");
+  const adaptedPayload = adaptPayloadForModel(model, payload);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GEMINI_REQUEST_TIMEOUT_MS);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify(adaptedPayload),
+      signal: ctrl.signal,
+    });
+  } catch (err) {
+    const isAbort = (err instanceof DOMException && err.name === "AbortError") ||
+      (err instanceof Error && err.name === "AbortError");
+    if (isAbort) {
+      throw createGeminiError(`Gemini API Timeout (${model})`, {
+        status: 504,
+        retryable: true,
+        model,
+      });
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    throw createGeminiError(`Gemini API Network Error (${model}): ${msg}`, {
+      retryable: true,
+      model,
+    });
+  } finally {
+    clearTimeout(timer);
   }
 
-  const cleaned = stripJsonFence(textPart.text);
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    throw new Error(`Geminiの出力がJSON形式ではありませんでした: ${cleaned}`);
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw createGeminiError(
+      `Gemini API Error (${model}): ${res.status} - ${bodyText.slice(0, 500)}`,
+      {
+        status: res.status,
+        retryable: isRetryableHttpError(res.status, bodyText),
+        model,
+      },
+    );
   }
+
+  try {
+    return JSON.parse(bodyText);
+  } catch {
+    throw createGeminiError(`Gemini API Invalid JSON (${model})`, {
+      status: res.status,
+      retryable: true,
+      model,
+    });
+  }
+}
+
+async function runWithModelFallback<T>(
+  models: string[],
+  actionLabel: string,
+  fn: (model: string) => Promise<T>,
+): Promise<{ result: T; model: string }> {
+  const failures: Array<{ model: string; message: string }> = [];
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    try {
+      const result = await fn(model);
+      if (i > 0) {
+        console.info(
+          `[gemini-proxy fallback succeeded] action=${actionLabel} model=${model} attempt=${i + 1}/${models.length}`,
+        );
+      }
+      return { result, model };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      failures.push({ model, message });
+      if (!shouldFallbackToNextModel(err)) {
+        throw err;
+      }
+      if (i < models.length - 1) {
+        console.warn(
+          `[gemini-proxy fallback] action=${actionLabel} failedModel=${model} nextModel=${models[i + 1]} reason=${message}`,
+        );
+        continue;
+      }
+      if (failures.length > 1) {
+        throw new Error(
+          `すべてのGeminiモデルで処理に失敗しました (${failures.map((f) => `${f.model}: ${f.message}`).join(" / ")})`,
+        );
+      }
+      throw err;
+    }
+  }
+  throw new Error("利用可能なGeminiモデルが設定されていません。");
+}
+
+async function callGeminiApi(
+  apiKey: string,
+  models: string[],
+  actionLabel: string,
+  payload: Record<string, unknown>,
+): Promise<{ data: unknown; model: string }> {
+  const { result, model } = await runWithModelFallback(models, actionLabel, async (m) => {
+    const json = await fetchGeminiGenerateContent(apiKey, m, payload);
+    if (!json?.candidates?.length) {
+      throw createGeminiError("Geminiから有効な回答が得られませんでした。", {
+        retryable: true,
+        model: m,
+      });
+    }
+    const parts: Array<{ text?: string; thought?: boolean }> =
+      json.candidates[0]?.content?.parts || [];
+    const textPart = parts.find((p) => p.text && !p.thought) || parts.find((p) => p.text);
+    if (!textPart?.text) {
+      throw createGeminiError("Geminiからテキスト回答が得られませんでした。", {
+        retryable: true,
+        model: m,
+      });
+    }
+
+    const cleaned = stripJsonFence(textPart.text);
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      throw createGeminiError(`Geminiの出力がJSON形式ではありませんでした: ${cleaned}`, {
+        retryable: true,
+        model: m,
+      });
+    }
+  });
+  return { data: result, model };
+}
+
+async function callGeminiWithGoogleSearch(
+  apiKey: string,
+  models: string[],
+  actionLabel: string,
+  basePayload: Record<string, unknown>,
+): Promise<{ json: Record<string, any>; imageSearch: boolean; model: string }> {
+  const { result, model } = await runWithModelFallback(models, actionLabel, async (m) => {
+    let imageSearch = true;
+    let json: Record<string, any>;
+    try {
+      json = await fetchGeminiGenerateContent(apiKey, m, {
+        ...basePayload,
+        tools: [{ google_search: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
+      });
+    } catch (err) {
+      // 画像検索に対応していないモデルではウェブ検索だけでやり直す
+      if (Number((err as GeminiApiError)?.status) !== 400) throw err;
+      imageSearch = false;
+      json = await fetchGeminiGenerateContent(apiKey, m, {
+        ...basePayload,
+        tools: [{ google_search: {} }],
+      });
+    }
+    if (!json?.candidates?.length) {
+      throw createGeminiError("Geminiから有効な回答が得られませんでした。", {
+        retryable: true,
+        model: m,
+      });
+    }
+    return { json, imageSearch };
+  });
+  return { json: result.json, imageSearch: result.imageSearch, model };
 }
 
 async function handleParseWithGemini(
   apiKey: string,
-  model: string,
+  models: string[],
   params: Record<string, unknown>,
 ) {
   const prompt = `
@@ -131,14 +358,15 @@ ${formatJstTimestamp()}
 }
 `;
 
-  return await callGeminiApi(apiKey, model, {
+  const { data } = await callGeminiApi(apiKey, models, "parseWithGemini", {
     contents: [{ parts: [{ text: prompt }] }],
   });
+  return data;
 }
 
 async function handleParseCropImageWithGemini(
   apiKey: string,
-  model: string,
+  models: string[],
   params: Record<string, unknown>,
 ) {
   const climate = String(params.climate || "一般地");
@@ -174,7 +402,7 @@ JSONのみ:
     });
   }
 
-  return await callGeminiApi(apiKey, model, {
+  const { data } = await callGeminiApi(apiKey, models, "parseCropImageWithGemini", {
     contents: [{ parts: payloadParts }],
     generationConfig: {
       thinkingConfig: { thinkingLevel: "minimal" },
@@ -184,6 +412,7 @@ JSONのみ:
       temperature: 0,
     },
   });
+  return data;
 }
 
 const ANALYSIS_TYPE_DESCRIPTIONS: Record<string, string> = {
@@ -323,7 +552,7 @@ function sanitizePhotoAnalysisResult(raw: unknown, model: string) {
 
 async function handleAnalyzeFieldPhotosWithGemini(
   apiKey: string,
-  model: string,
+  models: string[],
   params: Record<string, unknown>,
 ) {
   const MAX_PHOTOS = 6;
@@ -467,41 +696,27 @@ ${userQuestion ? `【ユーザーからの気になる点・質問】\n${userQue
     });
   }
 
-  const parsed = await callGeminiApi(apiKey, model, {
-    contents: [{ parts: payloadParts }],
-    generationConfig: {
-      responseMimeType: "application/json",
-      maxOutputTokens: 8192,
-      temperature: 0.2,
+  const { data: parsed, model: usedModel } = await callGeminiApi(
+    apiKey,
+    models,
+    "analyzeFieldPhotosWithGemini",
+    {
+      contents: [{ parts: payloadParts }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        maxOutputTokens: 8192,
+        temperature: 0.2,
+      },
     },
-  });
+  );
 
-  return sanitizePhotoAnalysisResult(parsed, model);
+  return sanitizePhotoAnalysisResult(parsed, usedModel);
 }
 
 // ---- 在庫管理: バーコードから商品を調べる（Google 検索グラウンディング） ----
 const PRODUCT_IMAGE_TTL_MS = 30 * 60 * 1000;
 const MAX_PRODUCT_IMAGE_BYTES = 6 * 1024 * 1024;
 const PRODUCT_IMAGE_TIMEOUT_MS = 10000;
-
-async function callGeminiRaw(apiKey: string, model: string, payload: Record<string, unknown>) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
-  const bodyText = await res.text();
-  if (!res.ok) {
-    const err = new Error(`Gemini API Error: ${res.status} - ${bodyText.slice(0, 500)}`) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-  return JSON.parse(bodyText);
-}
 
 function parseLooseJsonObject(raw: string): Record<string, unknown> | null {
   const cleaned = stripJsonFence(raw);
@@ -607,7 +822,7 @@ async function fetchImageSafely(rawUrl: string): Promise<{ bytes: Uint8Array; mi
 
 async function handleLookupProductByBarcode(
   apiKey: string,
-  model: string,
+  models: string[],
   params: Record<string, unknown>,
 ) {
   const barcode = String(params.barcode || "").replace(/[^0-9A-Za-z-]/g, "").slice(0, 64);
@@ -642,19 +857,12 @@ ${hint ? `利用者からの補足: ${hint}\n` : ""}
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0.1, maxOutputTokens: 2048 },
   };
-  let imageSearch = true;
-  let json: Record<string, any>;
-  try {
-    json = await callGeminiRaw(apiKey, model, {
-      ...basePayload,
-      tools: [{ google_search: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
-    });
-  } catch (err) {
-    // 画像検索に対応していないモデルではウェブ検索だけでやり直す
-    if (Number((err as { status?: number }).status) !== 400) throw err;
-    imageSearch = false;
-    json = await callGeminiRaw(apiKey, model, { ...basePayload, tools: [{ google_search: {} }] });
-  }
+  const { json, imageSearch, model: usedModel } = await callGeminiWithGoogleSearch(
+    apiKey,
+    models,
+    "lookupProductByBarcode",
+    basePayload,
+  );
 
   const cand = json?.candidates?.[0] || {};
   const parts: Array<{ text?: string; thought?: boolean }> = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
@@ -701,27 +909,27 @@ ${hint ? `利用者からの補足: ${hint}\n` : ""}
     images,
     searchQueries: (Array.isArray(gm.webSearchQueries) ? gm.webSearchQueries : []).map(String).slice(0, 3),
     imageSearch,
-    model,
+    model: usedModel,
   };
 }
 
-async function searchGroundedImages(apiKey: string, model: string, prompt: string, limit: number) {
+async function searchGroundedImages(
+  apiKey: string,
+  models: string[],
+  actionLabel: string,
+  prompt: string,
+  limit: number,
+) {
   const basePayload = {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0.1, maxOutputTokens: 512 },
   };
-  let imageSearch = true;
-  let json: Record<string, any>;
-  try {
-    json = await callGeminiRaw(apiKey, model, {
-      ...basePayload,
-      tools: [{ google_search: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
-    });
-  } catch (err) {
-    if (Number((err as { status?: number }).status) !== 400) throw err;
-    imageSearch = false;
-    json = await callGeminiRaw(apiKey, model, { ...basePayload, tools: [{ google_search: {} }] });
-  }
+  const { json, imageSearch, model: usedModel } = await callGeminiWithGoogleSearch(
+    apiKey,
+    models,
+    actionLabel,
+    basePayload,
+  );
   const cand = json?.candidates?.[0] || {};
   const gm = cand.groundingMetadata || {};
   const chunks: Array<Record<string, any>> = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];
@@ -740,10 +948,14 @@ async function searchGroundedImages(apiKey: string, model: string, prompt: strin
       sig: await signProductImage(imageUri, exp),
     });
   }
-  return { images, imageSearch };
+  return { images, imageSearch, model: usedModel };
 }
 
-async function handleSearchEquipmentImages(apiKey: string, model: string, params: Record<string, unknown>) {
+async function handleSearchEquipmentImages(
+  apiKey: string,
+  models: string[],
+  params: Record<string, unknown>,
+) {
   const query = String(params.query || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
   if (query.length < 2) throw new Error("型式または機種名を2文字以上入力してください");
   const prompt = `
@@ -752,8 +964,8 @@ async function handleSearchEquipmentImages(apiKey: string, model: string, params
 機体そのものが写っている写真を優先し、図面だけ・人物だけ・無関係な商品は避けてください。
 説明文は不要です。
 `;
-  const found = await searchGroundedImages(apiKey, model, prompt, 12);
-  return { query, images: found.images, imageSearch: found.imageSearch, model };
+  const found = await searchGroundedImages(apiKey, models, "searchEquipmentImages", prompt, 12);
+  return { query, images: found.images, imageSearch: found.imageSearch, model: found.model };
 }
 
 async function handleFetchProductImage(params: Record<string, unknown>) {
@@ -798,7 +1010,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const model = Deno.env.get("GEMINI_MODEL")?.trim() || "gemini-4-hydrogen";
+    const models = resolveGeminiModels();
     const action = String((body as Record<string, unknown>).action || "").trim();
     const rawParams = (body as Record<string, unknown>).params;
     const params: Record<string, unknown> =
@@ -809,19 +1021,19 @@ Deno.serve(async (req: Request) => {
     let data: unknown;
     switch (action) {
       case "parseWithGemini":
-        data = await handleParseWithGemini(apiKey, model, params);
+        data = await handleParseWithGemini(apiKey, models, params);
         break;
       case "parseCropImageWithGemini":
-        data = await handleParseCropImageWithGemini(apiKey, model, params);
+        data = await handleParseCropImageWithGemini(apiKey, models, params);
         break;
       case "analyzeFieldPhotosWithGemini":
-        data = await handleAnalyzeFieldPhotosWithGemini(apiKey, model, params);
+        data = await handleAnalyzeFieldPhotosWithGemini(apiKey, models, params);
         break;
       case "lookupProductByBarcode":
-        data = await handleLookupProductByBarcode(apiKey, model, params);
+        data = await handleLookupProductByBarcode(apiKey, models, params);
         break;
       case "searchEquipmentImages":
-        data = await handleSearchEquipmentImages(apiKey, model, params);
+        data = await handleSearchEquipmentImages(apiKey, models, params);
         break;
       case "fetchProductImage":
         data = await handleFetchProductImage(params);
