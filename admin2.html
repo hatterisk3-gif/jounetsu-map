@@ -259,6 +259,7 @@
           <div style="display:flex; gap:5px;">
             <button type="button" id="cadMakuraPickBtn" onclick="cadBeginMakuraEdgePick()" style="flex:1; background:#333; color:#fdba74; border:1px solid #ea580c; padding:8px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">辺を選ぶ</button>
             <button type="button" id="cadMakuraGenBtn" onclick="cadGenerateMakuraFromSelectedEdges()" disabled style="flex:1.1; background:#ea580c; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; opacity:0.45;">生成</button>
+            <button type="button" id="cadMakuraPartialBtn" onclick="cadToggleMakuraPartialMode()" title="選択した辺を1本ずつ外します" style="flex:0.9; background:#333; color:#7dd3fc; border:1px solid #0ea5e9; padding:8px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">部分解除</button>
             <button type="button" onclick="cadClearMakuraEdgePick()" style="flex:0.7; background:#555; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">解除</button>
           </div>
         </div>
@@ -706,7 +707,7 @@
   <script src="supabase-bridge.js?v=1788600000586" defer></script>
   <script src="admin2.js?v=1788600000563" defer></script>
   <script src="tracking.js?v=1788600000586" defer></script>
-  <script src="cad.js?v=1788600000586" defer></script>
+  <script src="cad.js?v=1788600000587" defer></script>
   <script src="cad-planting.js?v=1788600000540" defer></script>
   <script type="importmap">
   {

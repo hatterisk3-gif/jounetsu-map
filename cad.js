@@ -6380,6 +6380,37 @@ window.cadCollectSameFacingEdges = (ring, edgeIndex) => {
     return indexes;
 };
 
+/** 枕用: 同じ向き（内側方向が同じ）かつ、基準辺の直線から近い（段差程度）辺だけをまとめる */
+window.CAD_MAKURA_GROUP_MAX_OFFSET_M = 6;
+window.cadCollectMakuraGroupEdges_ = (ring, edgeIndex) => {
+    const base = window.cadRingEdgeInfo(ring, edgeIndex);
+    if (!base) return [edgeIndex];
+    const n = window.cadRingVertexCount(ring);
+    let tPoly = null, center = null;
+    try { tPoly = turf.polygon([ring]); center = turf.center(tPoly).geometry.coordinates; } catch (e) { }
+    const canInward = center && tPoly && typeof window.cadInwardBearingForEdge === 'function';
+    const baseInward = canInward ? window.cadInwardBearingForEdge(base, center, tPoly) : null;
+    const maxOff = window.CAD_MAKURA_GROUP_MAX_OFFSET_M > 0 ? window.CAD_MAKURA_GROUP_MAX_OFFSET_M : 6;
+    const indexes = [];
+    for (let i = 0; i < n; i++) {
+        const info = window.cadRingEdgeInfo(ring, i);
+        if (!info || info.len < 0.2) continue;
+        const diff = window.cadBearingDiff(info.bearing, base.bearing);
+        if (Math.min(diff, Math.abs(180 - diff)) > 22) continue;
+        if (baseInward != null) {
+            const inw = window.cadInwardBearingForEdge(info, center, tPoly);
+            if (window.cadBearingDiff(inw, baseInward) > 45) continue;
+        }
+        // 基準辺の直線からの垂直距離（両端とも）が離れすぎていれば除外
+        const offA = Math.abs(window.cadMetersAlongBearing_(base.a, info.a, base.bearing + 90));
+        const offB = Math.abs(window.cadMetersAlongBearing_(base.a, info.b, base.bearing + 90));
+        if (Math.min(offA, offB) > maxOff) continue;
+        indexes.push(i);
+    }
+    if (indexes.indexOf(edgeIndex) < 0) indexes.push(edgeIndex);
+    return indexes;
+};
+
 /** 同じ直線上の辺（段差のない同一ライン）のみをまとめる。段違いの辺は個別に選択・解除できるようにする */
 window.cadCollectCollinearFrontEdges_ = (ring, edgeIndex) => {
     const base = window.cadRingEdgeInfo(ring, edgeIndex);
@@ -7179,9 +7210,12 @@ window.cadBuildInwardCorridor = (info, tPoly, depthM) => {
 window.cadUpdateMakuraPickUi = () => {
     const n = (window.cadMakuraSelectedEdges || []).length;
     const picking = window.cadPinMode === 'makura_edge';
+    const partial = !!window.cadMakuraPartialMode;
     const hint = document.getElementById('cadMakuraHint');
     if (hint) {
-        if (picking) {
+        if (picking && partial) {
+            hint.textContent = '部分解除：外したい辺を1本ずつタップ（未選択の辺は1本だけ追加）';
+        } else if (picking) {
             hint.textContent = n
                 ? `選択中 ${n} 辺。生成を押すと、その方角の辺に枕畝を作ります。`
                 : '辺をタップすると、同じ方角の辺をまとめて選びます。';
@@ -7199,6 +7233,13 @@ window.cadUpdateMakuraPickUi = () => {
         pickBtn.style.border = picking ? 'none' : '1px solid #ea580c';
         if (!picking) pickBtn.style.color = '#fdba74';
     }
+    const partialBtn = document.getElementById('cadMakuraPartialBtn');
+    if (partialBtn) {
+        partialBtn.textContent = partial ? '部分解除中' : '部分解除';
+        partialBtn.style.background = partial ? '#0ea5e9' : '#333';
+        partialBtn.style.color = partial ? '#fff' : '#7dd3fc';
+        partialBtn.style.border = partial ? 'none' : '1px solid #0ea5e9';
+    }
     const genBtn = document.getElementById('cadMakuraGenBtn');
     if (genBtn) {
         genBtn.disabled = n === 0;
@@ -7207,8 +7248,13 @@ window.cadUpdateMakuraPickUi = () => {
     }
     const msg = document.getElementById('cadPinModeMsg');
     if (msg && picking) {
-        msg.innerText = n ? `枕畝：${n} 辺を選択中。生成を押してください。` : '枕畝：作りたい辺をタップ（複数可）';
-        msg.style.color = '#ea580c';
+        if (partial) {
+            msg.innerText = '部分解除：外したい辺を1本ずつタップ（未選択の辺は1本だけ追加）';
+            msg.style.color = '#0ea5e9';
+        } else {
+            msg.innerText = n ? `枕畝：${n} 辺を選択中。生成を押してください。` : '枕畝：作りたい辺をタップ（複数可）';
+            msg.style.color = '#ea580c';
+        }
     }
 };
 
@@ -7277,18 +7323,17 @@ window.cadDrawMakuraEdgeOverlay = () => {
 };
 
 window.cadToggleMakuraEdge = (index) => {
-    const ring = window.cadGetFieldRingCoords();
-    const group = (ring && typeof window.cadCollectSameFacingEdges === 'function')
-        ? window.cadCollectSameFacingEdges(ring, index)
-        : [index];
     const arr = window.cadMakuraSelectedEdges || (window.cadMakuraSelectedEdges = []);
-    const allOn = group.every((i) => arr.indexOf(i) >= 0);
-    if (allOn) {
-        window.cadMakuraSelectedEdges = arr.filter((i) => group.indexOf(i) < 0);
+    if (window.cadMakuraPartialMode) {
+        const k = arr.indexOf(index);
+        if (k >= 0) arr.splice(k, 1); else arr.push(index);
     } else {
-        group.forEach((i) => {
-            if (arr.indexOf(i) < 0) arr.push(i);
-        });
+        const ring = window.cadGetFieldRingCoords();
+        const group = (ring && typeof window.cadCollectMakuraGroupEdges_ === 'function')
+            ? window.cadCollectMakuraGroupEdges_(ring, index) : [index];
+        const allOn = group.every((i) => arr.indexOf(i) >= 0);
+        if (allOn) window.cadMakuraSelectedEdges = arr.filter((i) => group.indexOf(i) < 0);
+        else group.forEach((i) => { if (arr.indexOf(i) < 0) arr.push(i); });
     }
     window.cadUpdateMakuraPickUi();
     if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay({ light: true });
@@ -7325,6 +7370,7 @@ window.cadToggleMakuraEdgeNearLatLng = (latLng) => {
 window.cadBeginMakuraEdgePick = () => {
     if (window.cadPinMode === 'makura_edge') {
         window.cadPinMode = null;
+        window.cadMakuraPartialMode = false;
         window.cadUpdateMakuraPickUi();
         const msg = document.getElementById('cadPinModeMsg');
         if (msg) {
@@ -7344,8 +7390,16 @@ window.cadBeginMakuraEdgePick = () => {
     if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay({ light: true });
 };
 
+window.cadToggleMakuraPartialMode = () => {
+    window.cadMakuraPartialMode = !window.cadMakuraPartialMode;
+    if (window.cadMakuraPartialMode && window.cadPinMode !== 'makura_edge') window.cadBeginMakuraEdgePick();
+    window.cadUpdateMakuraPickUi();
+    if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay({ light: true });
+};
+
 window.cadClearMakuraEdgePick = () => {
     window.cadMakuraSelectedEdges = [];
+    window.cadMakuraPartialMode = false;
     const wasPicking = window.cadPinMode === 'makura_edge' || window.cadPinMode === 'makuraune';
     if (wasPicking) window.cadPinMode = null;
     window.cadUpdateMakuraPickUi();
@@ -7448,7 +7502,7 @@ window.cadCreateMakuraFromEdges = (ring, tPoly, edgeIndexes, widthM, opts) => {
         const diff = window.cadBearingDiff(a, b);
         return Math.min(diff, Math.abs(180 - diff));
     };
-    const features = [];
+    let features = [];
     items.forEach((start) => {
         if (used[start.ei]) return;
         const group = [start.ei];
