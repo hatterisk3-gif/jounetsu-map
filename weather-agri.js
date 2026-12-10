@@ -1520,83 +1520,110 @@
     return '曇り';
   }
 
-  function renderPastWeatherTableHtml() {
+  function renderWeatherMetricSubHtml_(pcpText, sunHours, windText) {
+    return `<div class="yw-w-sub">` +
+      `<span class="yw-w-rain">降水 ${escHtml_(pcpText)}</span>` +
+      `<span class="yw-w-sun">日照 ${escHtml_(sunHours)}</span>` +
+      `<span class="yw-w-wind">風 ${escHtml_(windText)}</span>` +
+      `</div>`;
+  }
+
+  function formatDailyWeatherRowParts_(daily, i, opts) {
+    opts = opts || {};
+    const wdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const descFn = typeof global.getWeatherDescription === 'function' ? global.getWeatherDescription : fallbackWeatherDesc_;
+    const dateStr = String((daily && daily.time && daily.time[i]) || '').slice(0, 10);
+    const d = new Date(dateStr + 'T12:00:00');
+    const wDay = isNaN(d.getTime()) ? 0 : d.getDay();
+    const wColorCls = wDay === 6 ? 'yw-hero-sat' : (wDay === 0 ? 'yw-hero-sun' : '');
+    let dateLabel = isNaN(d.getTime())
+      ? dateStr
+      : `${d.getMonth() + 1}/${d.getDate()}(<span class="${wColorCls}">${wdays[wDay]}</span>)`;
+    if (opts.mark) dateLabel += '<span class="yw-w-mark">★</span>';
+
+    const code = (daily.weathercode && daily.weathercode[i] != null) ? daily.weathercode[i] : 0;
+    const maxRaw = daily.temperature_2m_max ? daily.temperature_2m_max[i] : null;
+    const minRaw = daily.temperature_2m_min ? daily.temperature_2m_min[i] : null;
+    const maxFmt = (maxRaw != null && isFinite(Number(maxRaw))) ? `${Math.round(Number(maxRaw))}℃` : '--';
+    const minFmt = (minRaw != null && isFinite(Number(minRaw))) ? `${Math.round(Number(minRaw))}℃` : '--';
+
+    const rainSum = (daily.precipitation_sum && daily.precipitation_sum[i] != null && isFinite(Number(daily.precipitation_sum[i])))
+      ? Number(daily.precipitation_sum[i])
+      : null;
+    const pcpText = rainSum != null ? fmtWeatherMm_(rainSum) : '-';
+    const sunSec = daily.sunshine_duration ? daily.sunshine_duration[i] : null;
+    const sunHours = (sunSec != null && isFinite(Number(sunSec))) ? `${(Number(sunSec) / 3600).toFixed(1)}h` : '-';
+    const windVal = daily.wind_speed_10m_max ? daily.wind_speed_10m_max[i] : null;
+    const windText = (windVal != null && isFinite(Number(windVal))) ? `${Math.round(Number(windVal))}m/s` : '-';
+    const iconHtml = renderYahooWeatherSvg_(code, 34, { isDailyHero: true, withCloud: true });
+    const titleDesc = escHtml_(descFn(code));
+    const rowCls = 'yw-w-row' + (opts.highlight ? ' is-today' : '');
+
+    return `<div class="${rowCls}">` +
+      `<div class="yw-w-main is-hist">` +
+        `<div class="yw-w-date">${dateLabel}</div>` +
+        `<div class="yw-w-icon" title="${titleDesc}">${iconHtml}</div>` +
+        `<div class="yw-w-temps"><span class="yw-w-hi">${maxFmt}</span><span class="yw-w-lo">${minFmt}</span></div>` +
+      `</div>` +
+      renderWeatherMetricSubHtml_(pcpText, sunHours, windText) +
+    `</div>`;
+  }
+
+  function renderPastWeatherSectionHtml_() {
     const st = global.weatherSunshineState;
     const daily = st && st.data && st.data.daily;
     if (!daily || !Array.isArray(daily.time) || daily.time.length === 0) return '';
     let todayStr = st.todayStr;
-    if (!todayStr) {
-      const now = new Date();
-      todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-    }
+    if (!todayStr) todayStr = weatherYmd_(new Date());
     let todayIndex = daily.time.indexOf(todayStr);
     if (todayIndex < 0) {
-      todayIndex = daily.time.findIndex(function (t) { return t >= todayStr; });
+      todayIndex = daily.time.findIndex(function (t) { return String(t || '') >= todayStr; });
       if (todayIndex < 0) todayIndex = daily.time.length;
     }
     if (todayIndex <= 0) return '';
 
-    const wdays = ['日', '月', '火', '水', '木', '金', '土'];
-    const emojiFn = typeof global.getWeatherEmoji === 'function' ? global.getWeatherEmoji : fallbackWeatherEmoji_;
-    const descFn = typeof global.getWeatherDescription === 'function' ? global.getWeatherDescription : fallbackWeatherDesc_;
     const pastCount = todayIndex;
-
-    let html = '<div id="pastWeatherSection" style="margin-top:16px;">';
-    html += `<div style="font-weight:bold; color:#333; margin-bottom:5px;">🕰️ 過去の天気（過去${pastCount}日・新しい順）</div>`;
-    html += '<div style="max-height:300px; overflow-y:auto; border:1px solid #e0e0e0; border-radius:6px;">';
-    html += '<table style="width:100%; border-collapse:collapse; font-size:13px;">';
-    html += '<thead><tr style="position:sticky; top:0; z-index:1; background:#f0f0f0; border-bottom:1px solid #ccc;">' +
-      '<th style="padding:6px 4px; text-align:left;">日付</th>' +
-      '<th style="padding:6px 4px; text-align:center;">天気</th>' +
-      '<th style="padding:6px 4px; text-align:right;">最高/最低 (前日差)</th>' +
-      '<th style="padding:6px 4px; text-align:right;">降水</th>' +
-      '<th style="padding:6px 4px; text-align:right;">日照</th>' +
-      '<th style="padding:6px 4px; text-align:right;">風速</th>' +
-      '</tr></thead><tbody>';
-
+    let rowsHtml = '';
+    let rowCount = 0;
     for (let i = todayIndex - 1; i >= 0; i--) {
-      const dateStr = daily.time[i];
-      const d = new Date(dateStr + 'T12:00:00');
-      const shortDate = `${d.getMonth() + 1}/${d.getDate()}(${wdays[d.getDay()]})`;
-      const code = daily.weathercode ? daily.weathercode[i] : 0;
-      const maxT = daily.temperature_2m_max ? daily.temperature_2m_max[i] : undefined;
-      const minT = daily.temperature_2m_min ? daily.temperature_2m_min[i] : undefined;
-      const pcp = (daily.precipitation_sum && daily.precipitation_sum[i] !== undefined && daily.precipitation_sum[i] !== null) ? daily.precipitation_sum[i] + 'mm' : '-';
-      const sunSec = daily.sunshine_duration ? daily.sunshine_duration[i] : null;
-      const sunHours = (sunSec !== null && sunSec !== undefined) ? (sunSec / 3600).toFixed(1) + 'h' : '-';
-      const wind = (daily.wind_speed_10m_max && daily.wind_speed_10m_max[i] !== undefined && daily.wind_speed_10m_max[i] !== null) ? daily.wind_speed_10m_max[i] + 'm/s' : '-';
-      const dEmoji = emojiFn(code);
-      const dDesc = descFn(code);
-
-      const prevMax = (i > 0 && daily.temperature_2m_max) ? daily.temperature_2m_max[i - 1] : undefined;
-      const prevMin = (i > 0 && daily.temperature_2m_min) ? daily.temperature_2m_min[i - 1] : undefined;
-      let diffMaxInline = '';
-      let diffMinInline = '';
-      if (prevMax !== undefined && maxT !== undefined) {
-        const dm = Math.round((maxT - prevMax) * 10) / 10;
-        if (dm > 0) diffMaxInline = `<span style="font-size:10px; color:#d32f2f;">(+${dm})</span>`;
-        else if (dm < 0) diffMaxInline = `<span style="font-size:10px; color:#1976d2;">(${dm})</span>`;
-      }
-      if (prevMin !== undefined && minT !== undefined) {
-        const dn = Math.round((minT - prevMin) * 10) / 10;
-        if (dn > 0) diffMinInline = `<span style="font-size:10px; color:#d32f2f;">(+${dn})</span>`;
-        else if (dn < 0) diffMinInline = `<span style="font-size:10px; color:#1976d2;">(${dn})</span>`;
-      }
-
-      const maxStr = maxT !== undefined ? maxT : '-';
-      const minStr = minT !== undefined ? minT : '-';
-      const rowBg = (i === todayIndex - 1) ? 'background:#f5f9ff;' : '';
-      html += `<tr style="border-bottom:1px solid #eee; ${rowBg}">` +
-        `<td style="padding:6px 4px; text-align:left; white-space:nowrap;">${shortDate}</td>` +
-        `<td style="padding:6px 4px; text-align:center;" title="${dDesc}">${dEmoji}</td>` +
-        `<td style="padding:6px 4px; text-align:right;"><span style="color:#F44336;">${maxStr}</span>${diffMaxInline} / <span style="color:#1976D2;">${minStr}</span>${diffMinInline}℃</td>` +
-        `<td style="padding:6px 4px; text-align:right; color:#2196F3;">${pcp}</td>` +
-        `<td style="padding:6px 4px; text-align:right; color:#FF9800;">${sunHours}</td>` +
-        `<td style="padding:6px 4px; text-align:right; color:#4CAF50;">${wind}</td>` +
-        `</tr>`;
+      rowsHtml += formatDailyWeatherRowParts_(daily, i, { highlight: i === todayIndex - 1 });
+      rowCount++;
     }
-    html += '</tbody></table></div></div>';
-    return html;
+    if (!rowCount) return '';
+    return `<div id="pastWeatherSection" class="yw-weekly-wrap" data-yw-weekly-past="1">` +
+      `<div class="yw-weekly-head"><span>🕰️ 過去の天気（過去${pastCount}日・新しい順）</span><span class="yw-weekly-head-sub">実績値</span></div>` +
+      `<div class="yw-weekly-list is-scroll">${rowsHtml}</div>` +
+      `<div class="yw-weekly-foot"><span>Data: Open-Meteo</span></div>` +
+    `</div>`;
+  }
+
+  function renderPastWeatherTableHtml() {
+    // 過去天気は enhanceWeatherForecastHistoryTabs_ で「過去の天気」タブへ移すため、ここでは埋め込まない
+    return '';
+  }
+
+  function renderHistoryWeatherSectionHtml_() {
+    const st = global.weatherSunshineState || {};
+    const historyData = st.historyData;
+    const daily = historyData && historyData.daily;
+    if (!daily || !Array.isArray(daily.time) || !daily.time.length) {
+      return `<div class="yw-empty-msg">昨年のデータが取得できませんでした。</div>`;
+    }
+    const markStr = String(st.lastYearTodayStr || '').slice(0, 10);
+    let rowsHtml = '';
+    let rowCount = 0;
+    for (let i = 0; i < daily.time.length; i++) {
+      const dateStr = String(daily.time[i] || '').slice(0, 10);
+      const isMark = !!(markStr && dateStr === markStr);
+      rowsHtml += formatDailyWeatherRowParts_(daily, i, { highlight: isMark, mark: isMark });
+      rowCount++;
+    }
+    if (!rowCount) return `<div class="yw-empty-msg">昨年のデータが取得できませんでした。</div>`;
+    return `<div class="yw-weekly-wrap" data-yw-weekly-history="1">` +
+      `<div class="yw-weekly-head"><span>📅 昨年の天気（本日±1ヶ月）</span><span class="yw-weekly-head-sub">★:本日の同日</span></div>` +
+      `<div class="yw-weekly-list is-scroll">${rowsHtml}</div>` +
+      `<div class="yw-weekly-foot"><span>Historical Data: Open-Meteo</span></div>` +
+    `</div>`;
   }
 
   const WEATHER_PLACE_STORAGE_KEY = 'passionMapWeatherPlaces.v1';
@@ -1799,8 +1826,7 @@
       '#weatherModal.yw-modal > div > div:first-child span{color:#cbd5e1!important;font-size:24px;}',
       '#weatherModal.yw-modal #weatherContent{padding:0!important;background:#0e1116;color:#f1f5f9;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;}',
       '#weatherModal.yw-modal #weatherContent::-webkit-scrollbar{display:none;width:0;height:0;}',
-      '#weatherModal.yw-modal #pastWeatherSection > div{scrollbar-width:none;-ms-overflow-style:none;}',
-      '#weatherModal.yw-modal #pastWeatherSection > div::-webkit-scrollbar{display:none;width:0;height:0;}',
+      '#weatherModal.yw-modal #pastWeatherSection .yw-weekly-list.is-scroll{scrollbar-width:thin;}',
       '#weatherModal.yw-modal #weatherContent > div{padding:0!important;}',
       '.yw-place-bar{display:flex;align-items:stretch;background:#132136;border-bottom:1px solid #1f3352;overflow-x:auto;scrollbar-width:none;}',
       '.yw-place-bar::-webkit-scrollbar{display:none;}',
@@ -1870,11 +1896,8 @@
       '.yw-radar-btn{margin-top:8px;width:100%;padding:10px 12px;border:1px solid #2b8aff;background:linear-gradient(180deg,#1e3a5f,#162a45);color:#e0f2fe;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;}',
       '#weatherModal.yw-modal [data-weather-main-panel="weather"]{background:#0e1116;color:#e2e8f0;}',
       '#weatherModal.yw-modal [data-weather-main-panel="weather"] > *:not([data-weather-yahoo-ui="1"]){margin-left:10px!important;margin-right:10px!important;}',
-      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #tabForecast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #tabHistory{color:#94a3b8;}',
-      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentHistory{background:#181c22;border:1px solid #282e38;border-radius:10px;padding:10px;margin-bottom:12px;}',
-      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast table,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentHistory table,#weatherModal.yw-modal [data-weather-main-panel="weather"] #pastWeatherSection table{color:#e2e8f0;background:transparent;}',
-      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast th,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentHistory th,#weatherModal.yw-modal [data-weather-main-panel="weather"] #pastWeatherSection th{background:#232832!important;color:#cbd5e1!important;border-bottom:1px solid #343b48!important;}',
-      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast tr,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentHistory tr,#weatherModal.yw-modal [data-weather-main-panel="weather"] #pastWeatherSection tr{border-bottom:1px solid #262c36!important;background:transparent!important;}',
+      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #tabForecast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #tabPast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #tabHistory{color:#94a3b8;}',
+      '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentPast,#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentHistory{background:#181c22;border:1px solid #282e38;border-radius:10px;padding:10px;margin-bottom:12px;}',
       '#weatherModal.yw-modal [data-weather-main-panel="weather"] #contentForecast > div:first-child button[onclick*="openRadarModal"]{display:none;}',
       '#weatherModal.yw-modal [data-weather-main-panel="weather"] [style*="background:#fff"],#weatherModal.yw-modal [data-weather-main-panel="weather"] [style*="background:#ffffff"],#weatherModal.yw-modal [data-weather-main-panel="weather"] [style*="background:#f8f9fa"],#weatherModal.yw-modal [data-weather-main-panel="weather"] [style*="background:#fff8e1"]{color:#1f2937;}',
       '#weatherModal.yw-modal [data-weather-main-panel="weather"] [style*="color:#333"]{color:#cbd5e1!important;}',
@@ -1887,11 +1910,16 @@
       '.yw-weekly-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:0 2px;font-size:13px;font-weight:700;color:#f1f5f9;}',
       '.yw-weekly-head-sub{font-size:11px;font-weight:600;color:#94a3b8;}',
       '.yw-weekly-list{display:flex;flex-direction:column;}',
+      '.yw-weekly-list.is-scroll{max-height:min(52vh,420px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#3f4856 transparent;}',
+      '.yw-weekly-list.is-scroll::-webkit-scrollbar{width:4px;}',
+      '.yw-weekly-list.is-scroll::-webkit-scrollbar-thumb{background:#3f4856;border-radius:999px;}',
       '.yw-w-row{display:flex;flex-direction:column;gap:2px;padding:8px 4px;border-bottom:1px solid #262c36;}',
       '.yw-w-row:last-child{border-bottom:none;}',
       '.yw-w-row.is-today{background:rgba(43,138,255,0.08);border-radius:6px;}',
       '.yw-w-main{display:grid;grid-template-columns:66px 42px 1fr 40px 26px;align-items:center;gap:4px;}',
+      '.yw-w-main.is-hist{grid-template-columns:78px 42px 1fr;}',
       '.yw-w-date{font-size:13px;font-weight:600;color:#f1f5f9;white-space:nowrap;font-variant-numeric:tabular-nums;}',
+      '.yw-w-mark{margin-left:2px;color:#fbbf24;font-size:11px;}',
       '.yw-w-icon{display:flex;align-items:center;justify-content:center;height:36px;}',
       '.yw-w-temps{display:flex;align-items:baseline;justify-content:flex-end;gap:10px;padding-right:4px;font-variant-numeric:tabular-nums;white-space:nowrap;}',
       '.yw-w-hi{color:#ff5b4d;font-size:15px;font-weight:700;min-width:34px;text-align:right;}',
@@ -1902,7 +1930,10 @@
       '.yw-w-rel.is-a{background:#94a3b8;color:#0f172a;}',
       '.yw-w-rel.is-b{background:#64748b;color:#f8fafc;}',
       '.yw-w-rel.is-c{background:#3f4856;color:#cbd5e1;}',
-      '.yw-w-sub{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:10px;color:#94a3b8;font-variant-numeric:tabular-nums;padding-right:2px;}',
+      '.yw-w-sub{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:10px;font-variant-numeric:tabular-nums;padding-right:2px;}',
+      '.yw-w-rain{color:#3b82f6;font-weight:600;}',
+      '.yw-w-sun{color:#f59e0b;font-weight:600;}',
+      '.yw-w-wind{color:#22c55e;font-weight:600;}',
       '.yw-weekly-foot{margin-top:6px;padding-top:6px;border-top:1px solid #262c36;font-size:10px;color:#94a3b8;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}',
       '#weatherModal.yw-modal.yw-theme-light > div{background:#f1f5f9!important;color:#0f172a!important;border:1px solid #cbd5e1;box-shadow:0 12px 36px rgba(15,23,42,0.22)!important;}',
       '#weatherModal.yw-modal.yw-theme-light > div > div:first-child{background:#ffffff;border-bottom:1px solid #e2e8f0;}',
@@ -1956,18 +1987,17 @@
       '#weatherModal.yw-modal.yw-theme-light .yw-rain-banner.is-clear{background:#f1f5f9;color:#334155;border-color:#cbd5e1;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-radar-btn{border-color:#2563eb;background:linear-gradient(180deg,#2563eb,#1d4ed8);color:#ffffff;}',
       '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"]{background:#f1f5f9;color:#1e293b;}',
-      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #tabForecast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #tabHistory{color:#64748b;}',
-      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentForecast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentHistory{background:#ffffff;border-color:#e2e8f0;}',
-      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentForecast table,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentHistory table,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #pastWeatherSection table{color:#1e293b;}',
-      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentForecast th,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentHistory th,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #pastWeatherSection th{background:#f1f5f9!important;color:#334155!important;border-bottom-color:#cbd5e1!important;}',
-      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentForecast tr,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentHistory tr,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #pastWeatherSection tr{border-bottom-color:#e2e8f0!important;}',
+      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #tabForecast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #tabPast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #tabHistory{color:#64748b;}',
+      '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentForecast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentPast,#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] #contentHistory{background:#ffffff;border-color:#e2e8f0;}',
       '#weatherModal.yw-modal.yw-theme-light [data-weather-main-panel="weather"] [style*="color:#333"]{color:#334155!important;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-place-msg,#weatherModal.yw-modal.yw-theme-light .yw-empty-msg{color:#475569;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-weekly-head{color:#0f172a;}',
-      '#weatherModal.yw-modal.yw-theme-light .yw-weekly-head-sub,#weatherModal.yw-modal.yw-theme-light .yw-w-sub,#weatherModal.yw-modal.yw-theme-light .yw-weekly-foot{color:#64748b;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-weekly-head-sub,#weatherModal.yw-modal.yw-theme-light .yw-weekly-foot{color:#64748b;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-weekly-list.is-scroll{scrollbar-color:#cbd5e1 #f1f5f9;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-row{border-bottom-color:#e2e8f0;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-row.is-today{background:rgba(37,99,235,0.06);}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-date{color:#0f172a;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-w-mark{color:#d97706;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-hi{color:#e53935;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-lo{color:#1976d2;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-prob{color:#334155;}',
@@ -1975,6 +2005,9 @@
       '#weatherModal.yw-modal.yw-theme-light .yw-w-rel.is-a{background:#475569;color:#ffffff;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-rel.is-b{background:#94a3b8;color:#ffffff;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-w-rel.is-c{background:#cbd5e1;color:#334155;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-w-rain{color:#2563eb;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-w-sun{color:#d97706;}',
+      '#weatherModal.yw-modal.yw-theme-light .yw-w-wind{color:#16a34a;}',
       '#weatherModal.yw-modal.yw-theme-light .yw-weekly-foot{border-top-color:#e2e8f0;}'
     ].join('');
     document.head.appendChild(style);
@@ -2084,6 +2117,8 @@
       weatherBody = stripBalancedHostBlock_(weatherBody, '本日の予想気温');
       weatherBody = replaceWeeklyForecastBlock_(weatherBody);
     }
+    weatherBody = enhanceWeatherForecastHistoryTabs_(weatherBody);
+    installWeatherSubTabSwitcher_();
     const outerClose = closingMatch[0];
     const st = global.weatherSunshineState || {};
     const insights = st.agriInsights || null;
@@ -2499,7 +2534,7 @@
           `<div class="${probCls}">${probText}</div>` +
           `<div class="${relCls}" title="${escHtml_(rel.title)}">${rel.grade}</div>` +
         `</div>` +
-        `<div class="yw-w-sub"><span>降水 ${escHtml_(pcpText)}</span><span>日照 ${escHtml_(sunHours)}</span><span>風 ${escHtml_(windText)}</span></div>` +
+        renderWeatherMetricSubHtml_(pcpText, sunHours, windText) +
       `</div>`;
       rowCount++;
     }
@@ -2524,6 +2559,109 @@
     const weeklyHtml = renderWeeklyForecastSectionHtml_(st.data, st.todayStr);
     if (!weeklyHtml) return weatherBody;
     return weatherBody.slice(0, openDivIdx) + weeklyHtml + weatherBody.slice(tableEndIdx + '</table>'.length);
+  }
+
+  function replaceBalancedDivById_(html, id, replacementHtml) {
+    if (!html || !id) return html;
+    const openToken = `id="${id}"`;
+    const idIdx = html.indexOf(openToken);
+    if (idIdx < 0) return html;
+    const openIdx = html.lastIndexOf('<div', idIdx);
+    if (openIdx < 0) return html;
+    let depth = 0;
+    let closeEnd = -1;
+    const re = /<\/?div\b[^>]*>/gi;
+    re.lastIndex = openIdx;
+    let match;
+    while ((match = re.exec(html)) !== null) {
+      if (match[0].slice(0, 2).toLowerCase() === '</') depth--;
+      else depth++;
+      if (depth <= 0) {
+        closeEnd = match.index + match[0].length;
+        break;
+      }
+    }
+    if (closeEnd < 0) return html;
+    return html.slice(0, openIdx) + String(replacementHtml || '') + html.slice(closeEnd);
+  }
+
+  function enhanceWeatherForecastHistoryTabs_(weatherBody) {
+    if (!weatherBody || typeof weatherBody !== 'string') return weatherBody;
+    if (weatherBody.indexOf('id="tabForecast"') < 0) return weatherBody;
+    if (weatherBody.indexOf('data-yw-subtabs="1"') >= 0) return weatherBody;
+
+    weatherBody = stripBalancedHostBlock_(weatherBody, 'id="pastWeatherSection"');
+    weatherBody = stripBalancedHostBlock_(weatherBody, '🕰️ 過去の天気');
+
+    const pastInner = renderPastWeatherSectionHtml_() ||
+      '<div class="yw-empty-msg">過去の天気データがありません</div>';
+    const historyInner = renderHistoryWeatherSectionHtml_();
+
+    const tabBar = `<div data-yw-subtabs="1" style="display:flex; margin-bottom:15px; border-bottom:1px solid #ccc;">` +
+      `<div id="tabForecast" onclick="switchWeatherTab('forecast')" style="flex:1; text-align:center; padding:10px 4px; font-weight:bold; cursor:pointer; border-bottom:3px solid #2196F3; color:#2196F3; font-size:13px;">週間予報</div>` +
+      `<div id="tabPast" onclick="switchWeatherTab('past')" style="flex:1; text-align:center; padding:10px 4px; font-weight:bold; cursor:pointer; border-bottom:3px solid transparent; color:#999; font-size:13px;">過去の天気</div>` +
+      `<div id="tabHistory" onclick="switchWeatherTab('history')" style="flex:1; text-align:center; padding:10px 4px; font-weight:bold; cursor:pointer; border-bottom:3px solid transparent; color:#999; font-size:13px;">昨年同時期</div>` +
+      `</div>`;
+
+    const tabForecastIdx = weatherBody.indexOf('id="tabForecast"');
+    if (tabForecastIdx >= 0) {
+      const tabForecastOpen = weatherBody.lastIndexOf('<div', tabForecastIdx);
+      // タブ自身ではなく、親の flex コンテナを置換する
+      const tabBarOpen = tabForecastOpen > 0 ? weatherBody.lastIndexOf('<div', tabForecastOpen - 1) : -1;
+      if (tabBarOpen >= 0) {
+        let depth = 0;
+        let tabBarCloseEnd = -1;
+        const re = /<\/?div\b[^>]*>/gi;
+        re.lastIndex = tabBarOpen;
+        let match;
+        while ((match = re.exec(weatherBody)) !== null) {
+          if (match[0].slice(0, 2).toLowerCase() === '</') depth--;
+          else depth++;
+          if (depth <= 0) {
+            tabBarCloseEnd = match.index + match[0].length;
+            break;
+          }
+        }
+        if (tabBarCloseEnd >= 0) {
+          weatherBody = weatherBody.slice(0, tabBarOpen) + tabBar + weatherBody.slice(tabBarCloseEnd);
+        }
+      }
+    }
+
+    weatherBody = replaceBalancedDivById_(
+      weatherBody,
+      'contentHistory',
+      `<div id="contentHistory" style="display:none;">${historyInner}</div>`
+    );
+
+    if (weatherBody.indexOf('id="contentPast"') < 0) {
+      weatherBody = weatherBody.replace(
+        '<div id="contentHistory"',
+        `<div id="contentPast" style="display:none;">${pastInner}</div><div id="contentHistory"`
+      );
+    }
+
+    return weatherBody;
+  }
+
+  function switchWeatherSubTab_(tabName) {
+    const names = ['forecast', 'past', 'history'];
+    const active = names.indexOf(tabName) >= 0 ? tabName : 'forecast';
+    const tabIds = { forecast: 'tabForecast', past: 'tabPast', history: 'tabHistory' };
+    const contentIds = { forecast: 'contentForecast', past: 'contentPast', history: 'contentHistory' };
+    names.forEach(function (name) {
+      const t = document.getElementById(tabIds[name]);
+      const c = document.getElementById(contentIds[name]);
+      if (!t || !c) return;
+      const on = name === active;
+      t.style.borderBottom = on ? '3px solid #2196F3' : '3px solid transparent';
+      t.style.color = on ? '#2196F3' : '#999';
+      c.style.display = on ? 'block' : 'none';
+    });
+  }
+
+  function installWeatherSubTabSwitcher_() {
+    global.switchWeatherTab = switchWeatherSubTab_;
   }
 
   function renderHeroDiffSpan_(curVal, prevVal) {
@@ -2882,6 +3020,7 @@
 
   function paintOpenWeatherModal_(html) {
     ensureYahooWeatherStyle_();
+    installWeatherSubTabSwitcher_();
     const content = document.getElementById('weatherContent');
     const modal = document.getElementById('weatherModal');
     if (!content || !modal) return;
@@ -2920,6 +3059,10 @@
 
   function finishWeatherFetch(ctx, html) {
     html = wrapWeatherHtmlWithMainTabs_(html);
+    if (html && html.indexOf('id="tabForecast"') >= 0 && html.indexOf('data-yw-subtabs="1"') < 0) {
+      html = enhanceWeatherForecastHistoryTabs_(html);
+    }
+    installWeatherSubTabSwitcher_();
     if (!ctx || ctx.skip) {
       global.cachedWeatherHtml = html;
       return;
@@ -2979,6 +3122,7 @@
     const fresh = !!(sameSpot && weatherHtmlHasPlaceTabs_(bundle.html) && (Date.now() - bundle.at) < WEATHER_PLACE_FRESH_MS);
     if (fresh && !opts.force) {
       applyWeatherBundle_(bundle);
+      installWeatherSubTabSwitcher_();
       if (modal) syncWeatherModalTheme_(modal);
       if (modalOpen) {
         content.innerHTML = bundle.html;
@@ -3593,6 +3737,7 @@
 
   function presentWeatherModal(opts) {
     ensureYahooWeatherStyle_();
+    installWeatherSubTabSwitcher_();
     if (opts && (opts.tab === 'agri' || opts.tab === 'weather')) {
       activeWeatherMainTab_ = opts.tab;
     }
@@ -6293,7 +6438,10 @@
 
   global.computeAgriWeatherInsights = computeAgriWeatherInsights;
   global.renderPastWeatherTableHtml = renderPastWeatherTableHtml;
+  global.renderPastWeatherSectionHtml = renderPastWeatherSectionHtml_;
+  global.renderHistoryWeatherSectionHtml = renderHistoryWeatherSectionHtml_;
   global.renderAgriWeatherPanelHtml = renderAgriWeatherPanelHtml;
+  installWeatherSubTabSwitcher_();
   global.beginWeatherFetch = beginWeatherFetch;
   global.holdWeatherFetch = holdWeatherFetch;
   global.finishWeatherFetch = finishWeatherFetch;

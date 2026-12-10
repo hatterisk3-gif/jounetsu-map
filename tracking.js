@@ -357,7 +357,9 @@
     menu.style.top = Math.round(rect.bottom + 6) + 'px';
     menu.style.left = '0px';
     const mw = Math.max(menu.offsetWidth || 160, 160);
-    let left = Math.round(rect.right - mw);
+    // 左寄りボタンは左端基準、右寄りボタンは右端基準で開き、画面外にはみ出さないようクランプ
+    const preferLeft = rect.left < (window.innerWidth * 0.45);
+    let left = preferLeft ? Math.round(rect.left) : Math.round(rect.right - mw);
     const maxLeft = Math.max(8, window.innerWidth - mw - 8);
     if (left < 8) left = 8;
     if (left > maxLeft) left = maxLeft;

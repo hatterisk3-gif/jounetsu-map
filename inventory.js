@@ -146,7 +146,7 @@
     if (btn && btn.getAttribute('data-inventory-settings') === 'false') return false;
     if (document.getElementById('workerTopBar')) return false;
     try {
-      if (/\/worker2?\.html$/i.test(String(location.pathname || ''))) return false;
+      if (/\/worker\.html$/i.test(String(location.pathname || ''))) return false;
     } catch (e) { /* ignore */ }
     return true;
   }

@@ -159,8 +159,8 @@ body {
 #accountMenuDropdown {
   display: none;
   position: absolute;
-  left: auto;
-  right: 0;
+  left: 0;
+  right: auto;
   top: calc(100% + 8px);
   min-width: 180px;
   background: #fff;

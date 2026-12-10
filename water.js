@@ -1236,20 +1236,22 @@ function sumSunshineHours(daily, startIdx, endIdx) {
 }
 
 window.switchWeatherTab = function(tabName) {
-    let tF = document.getElementById('tabForecast');
-    let tH = document.getElementById('tabHistory');
-    let cF = document.getElementById('contentForecast');
-    let cH = document.getElementById('contentHistory');
-    if (!tF || !tH || !cF || !cH) return;
-    if (tabName === 'forecast') {
-        tF.style.borderBottom = '3px solid #2196F3'; tF.style.color = '#2196F3';
-        tH.style.borderBottom = '3px solid transparent'; tH.style.color = '#999';
-        cF.style.display = 'block'; cH.style.display = 'none';
-    } else {
-        tH.style.borderBottom = '3px solid #2196F3'; tH.style.color = '#2196F3';
-        tF.style.borderBottom = '3px solid transparent'; tF.style.color = '#999';
-        cH.style.display = 'block'; cF.style.display = 'none';
-    }
+    const names = ['forecast', 'past', 'history'];
+    const active = names.indexOf(tabName) >= 0 ? tabName : 'forecast';
+    const tabIds = { forecast: 'tabForecast', past: 'tabPast', history: 'tabHistory' };
+    const contentIds = { forecast: 'contentForecast', past: 'contentPast', history: 'contentHistory' };
+    const tF = document.getElementById('tabForecast');
+    const cF = document.getElementById('contentForecast');
+    if (!tF || !cF) return;
+    names.forEach(function (name) {
+        const t = document.getElementById(tabIds[name]);
+        const c = document.getElementById(contentIds[name]);
+        if (!t || !c) return;
+        const on = name === active;
+        t.style.borderBottom = on ? '3px solid #2196F3' : '3px solid transparent';
+        t.style.color = on ? '#2196F3' : '#999';
+        c.style.display = on ? 'block' : 'none';
+    });
 };
 
 window.weatherSunshineState = window.weatherSunshineState || { data: null, historyData: null, todayStr: '', lastYearTodayStr: '', activeDays: 7 };

@@ -2586,26 +2586,22 @@ function sumSunshineHours(daily, startIdx, endIdx) {
 }
 
 window.switchWeatherTab = function (tabName) {
-  let tF = document.getElementById('tabForecast');
-  let tH = document.getElementById('tabHistory');
-  let cF = document.getElementById('contentForecast');
-  let cH = document.getElementById('contentHistory');
-  if (!tF || !tH || !cF || !cH) return;
-  if (tabName === 'forecast') {
-    tF.style.borderBottom = '3px solid #2196F3';
-    tF.style.color = '#2196F3';
-    tH.style.borderBottom = '3px solid transparent';
-    tH.style.color = '#999';
-    cF.style.display = 'block';
-    cH.style.display = 'none';
-  } else {
-    tH.style.borderBottom = '3px solid #2196F3';
-    tH.style.color = '#2196F3';
-    tF.style.borderBottom = '3px solid transparent';
-    tF.style.color = '#999';
-    cH.style.display = 'block';
-    cF.style.display = 'none';
-  }
+  const names = ['forecast', 'past', 'history'];
+  const active = names.indexOf(tabName) >= 0 ? tabName : 'forecast';
+  const tabIds = { forecast: 'tabForecast', past: 'tabPast', history: 'tabHistory' };
+  const contentIds = { forecast: 'contentForecast', past: 'contentPast', history: 'contentHistory' };
+  const tF = document.getElementById('tabForecast');
+  const cF = document.getElementById('contentForecast');
+  if (!tF || !cF) return;
+  names.forEach(function (name) {
+    const t = document.getElementById(tabIds[name]);
+    const c = document.getElementById(contentIds[name]);
+    if (!t || !c) return;
+    const on = name === active;
+    t.style.borderBottom = on ? '3px solid #2196F3' : '3px solid transparent';
+    t.style.color = on ? '#2196F3' : '#999';
+    c.style.display = on ? 'block' : 'none';
+  });
 };
 
 window.weatherSunshineState = window.weatherSunshineState || {
@@ -5102,6 +5098,43 @@ async function loadFieldPhotoSowingRecords_(force) {
   return p;
 }
 
+/** この圃場に定植登録（作業記録・栽培歴）があるか */
+function fieldHasPlantingRegistration_(polyId) {
+  const pid = String(polyId || activePolyId || '').trim();
+  if (!pid) return false;
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[pid] : null;
+  if (p && Array.isArray(p.photos)) {
+    for (let i = 0; i < p.photos.length; i++) {
+      const item = p.photos[i];
+      if (!item || typeof item !== 'object') continue;
+      const d = (item.data && typeof item.data === 'object') ? item.data : {};
+      if (d.plantingRecord && typeof d.plantingRecord === 'object') {
+        const pr = d.plantingRecord;
+        if (pr.plantingDate || pr.plantDate || pr.cropName || pr.tag || pr.count || pr.plantCount) return true;
+      }
+      const workName = String(d.workName || item.workName || '').trim();
+      if (typeof window.isPlantingWorkName === 'function' && window.isPlantingWorkName(workName)) return true;
+      if (workName === '定植' || workName.indexOf('定植') === 0 || workName.indexOf('植付') >= 0) return true;
+    }
+  }
+  const cultRecords = Array.isArray(window.pdlCultivationRecords) ? window.pdlCultivationRecords : [];
+  for (let i = 0; i < cultRecords.length; i++) {
+    const r = cultRecords[i];
+    if (!r || String(r.fieldId || '') !== pid) continue;
+    // 栽培歴は定植登録。播種アンカーのみのものは除外
+    if (r.anchorLabel === 'sowing') continue;
+    if (r.plantDate || r.cropName) return true;
+  }
+  return false;
+}
+
+function shouldShowFieldPhotoSowingSection_(polyId) {
+  if (fieldHasPlantingRegistration_(polyId)) return true;
+  // 編集中・下書きで既に播種紐付けがある場合は操作できるよう残す
+  if (normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing)) return true;
+  return false;
+}
+
 function collectFieldPhotoSowingCandidates_(polyId) {
   const pid = String(polyId || activePolyId || '');
   const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons && pid) ? loadedPolygons[pid] : null;
@@ -6076,6 +6109,329 @@ function showFieldPhotoDedupToast_(acceptedCount, skippedCount, sourceMsg) {
     show(sourceMsg, 'ok');
   }
 }
+
+// ──────────────────────────────────────────────────────────────
+// 🖼️ フォルダ写真のアプリ内選択（送信済みは一覧に出さない）
+// ──────────────────────────────────────────────────────────────
+window._fieldPhotoFolderSelectState = window._fieldPhotoFolderSelectState || null;
+
+function revokeFieldPhotoFolderSelectUrls_(items) {
+  (Array.isArray(items) ? items : []).forEach((it) => {
+    if (it && it.previewUrl) {
+      try { URL.revokeObjectURL(it.previewUrl); } catch (e) { }
+      it.previewUrl = '';
+    }
+  });
+}
+
+function isImageFileForFolderSelect_(file) {
+  if (!file) return false;
+  const type = String(file.type || '').toLowerCase();
+  if (type.indexOf('image/') === 0) return true;
+  return /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(file.name || ''));
+}
+
+async function collectImagesFromDirectoryHandle_(dirHandle) {
+  const files = [];
+  if (!dirHandle || typeof dirHandle.values !== 'function') return files;
+  for await (const entry of dirHandle.values()) {
+    if (!entry) continue;
+    if (entry.kind === 'file') {
+      try {
+        const f = await entry.getFile();
+        if (isImageFileForFolderSelect_(f)) files.push(f);
+      } catch (e) { }
+    } else if (entry.kind === 'directory' && typeof entry.values === 'function') {
+      // 1階層だけ潜る（アルバム風フォルダ向け）
+      try {
+        for await (const child of entry.values()) {
+          if (!child || child.kind !== 'file') continue;
+          try {
+            const f2 = await child.getFile();
+            if (isImageFileForFolderSelect_(f2)) files.push(f2);
+          } catch (e2) { }
+        }
+      } catch (eDir) { }
+    }
+  }
+  return files;
+}
+
+window.ensureFieldPhotoFolderSelectModal_ = () => {
+  let modal = document.getElementById('fieldPhotoFolderSelectModal');
+  if (modal) return modal;
+  modal = document.createElement('div');
+  modal.id = 'fieldPhotoFolderSelectModal';
+  modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.62); z-index:28000; justify-content:center; align-items:center; padding:10px; box-sizing:border-box;';
+  modal.innerHTML = `
+    <div style="width:100%; max-width:560px; max-height:92vh; background:#fff; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 32px rgba(0,0,0,0.35);">
+      <div style="background:#1976D2; color:#fff; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <div style="font-weight:bold; font-size:15px;">🖼️ フォルダから写真を選ぶ</div>
+          <div style="font-size:11px; opacity:0.92; margin-top:2px;">この圃場に送信済みの写真は一覧に出しません</div>
+        </div>
+        <button type="button" id="fp_folder_sel_close" style="background:transparent; border:none; color:#fff; font-size:24px; cursor:pointer; line-height:1;">×</button>
+      </div>
+      <div id="fp_folder_sel_banner" style="display:none; background:#FFF8E1; border-bottom:1px solid #FFE082; color:#E65100; font-size:12px; font-weight:bold; padding:8px 12px;"></div>
+      <div id="fp_folder_sel_status" style="padding:10px 12px 0; font-size:12px; color:#546E7A;"></div>
+      <div id="fp_folder_sel_grid" style="flex:1; overflow-y:auto; padding:12px; display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:10px; align-content:start; background:#fafafa; min-height:180px;"></div>
+      <div style="padding:10px 12px 12px; border-top:1px solid #e0e0e0; background:#fff; display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="fp_folder_sel_reload" style="flex:1; min-width:120px; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:9px; font-size:12px; font-weight:bold; cursor:pointer;">📂 別のフォルダを開く</button>
+          <button type="button" id="fp_folder_sel_all" style="flex:1; min-width:100px; background:#f5f5f5; color:#333; border:1px solid #ccc; border-radius:8px; padding:9px; font-size:12px; font-weight:bold; cursor:pointer;">すべて選択</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="fp_folder_sel_apply" style="flex:2; background:#1976D2; color:#fff; border:none; border-radius:8px; padding:11px; font-weight:bold; font-size:13px; cursor:pointer;">選択した写真を追加</button>
+          <button type="button" id="fp_folder_sel_cancel" style="flex:1; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; font-size:13px; cursor:pointer;">キャンセル</button>
+        </div>
+      </div>
+      <input type="file" id="fp_folder_sel_file_input" accept="image/*" multiple style="display:none;">
+    </div>`;
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) window.closeFieldPhotoFolderSelectModal_();
+  });
+  document.body.appendChild(modal);
+  modal.querySelector('#fp_folder_sel_close').addEventListener('click', () => window.closeFieldPhotoFolderSelectModal_());
+  modal.querySelector('#fp_folder_sel_cancel').addEventListener('click', () => window.closeFieldPhotoFolderSelectModal_());
+  modal.querySelector('#fp_folder_sel_reload').addEventListener('click', () => window.pickFieldPhotoFolderSources_({ keepOpen: true }));
+  modal.querySelector('#fp_folder_sel_all').addEventListener('click', () => {
+    const st = window._fieldPhotoFolderSelectState;
+    const items = st && Array.isArray(st.items) ? st.items : [];
+    const allOn = items.length > 0 && items.every(it => it && it.selected);
+    window.toggleAllFieldPhotoFolderSelect_(!allOn);
+  });
+  modal.querySelector('#fp_folder_sel_apply').addEventListener('click', () => window.applyFieldPhotoFolderSelect_());
+  modal.querySelector('#fp_folder_sel_file_input').addEventListener('change', async (ev) => {
+    const input = ev.target;
+    const files = input && input.files ? Array.from(input.files) : [];
+    input.value = '';
+    if (files.length) await window.loadFieldPhotoFolderSelectFiles_(files);
+  });
+  return modal;
+};
+
+window.closeFieldPhotoFolderSelectModal_ = () => {
+  const st = window._fieldPhotoFolderSelectState;
+  if (st) revokeFieldPhotoFolderSelectUrls_(st.items);
+  window._fieldPhotoFolderSelectState = null;
+  const modal = document.getElementById('fieldPhotoFolderSelectModal');
+  if (modal) modal.style.display = 'none';
+};
+
+window.renderFieldPhotoFolderSelectGrid_ = () => {
+  const st = window._fieldPhotoFolderSelectState;
+  const grid = document.getElementById('fp_folder_sel_grid');
+  const banner = document.getElementById('fp_folder_sel_banner');
+  const status = document.getElementById('fp_folder_sel_status');
+  const applyBtn = document.getElementById('fp_folder_sel_apply');
+  if (!st || !grid) return;
+
+  const items = Array.isArray(st.items) ? st.items : [];
+  const selectedCount = items.filter(it => it && it.selected).length;
+  if (status) {
+    status.textContent = items.length
+      ? `表示 ${items.length}枚 ／ 選択中 ${selectedCount}枚`
+      : (st.loading ? '写真を読み込み中...' : 'フォルダを選ぶと、送信済み以外の写真がここに出ます');
+  }
+  if (banner) {
+    if (st.hiddenCount > 0) {
+      banner.style.display = 'block';
+      banner.textContent = `✅ 送信済み（または追加済み）の写真 ${st.hiddenCount}枚 は一覧から外しています`;
+    } else {
+      banner.style.display = 'none';
+      banner.textContent = '';
+    }
+  }
+  if (applyBtn) {
+    applyBtn.textContent = selectedCount > 0 ? `選択した ${selectedCount}枚を追加` : '選択した写真を追加';
+    applyBtn.disabled = selectedCount === 0 || !!st.loading;
+    applyBtn.style.opacity = applyBtn.disabled ? '0.55' : '1';
+  }
+
+  if (st.loading) {
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:36px 10px; color:#1565C0; font-size:13px; font-weight:bold;">🔍 送信済み写真を除外して読み込み中...</div>';
+    return;
+  }
+  if (!items.length) {
+    const emptyMsg = st.hiddenCount > 0
+      ? '選べる写真がありません（読み込んだ写真はすべて送信済みでした）'
+      : 'まだ写真がありません。「別のフォルダを開く」から選んでください';
+    grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:36px 10px; color:#888; font-size:13px; font-weight:bold;">${emptyMsg}</div>`;
+    return;
+  }
+
+  const esc = escapeHtmlFieldPhoto_;
+  grid.innerHTML = items.map((it, idx) => {
+    const border = it.selected ? '3px solid #1976D2' : '1px solid #e0e0e0';
+    const bg = it.selected ? '#E3F2FD' : '#fff';
+    const check = it.selected
+      ? '<div style="position:absolute; top:4px; right:4px; background:#1976D2; color:#fff; width:22px; height:22px; border-radius:50%; font-size:13px; font-weight:bold; display:flex; align-items:center; justify-content:center;">✓</div>'
+      : '<div style="position:absolute; top:4px; right:4px; background:rgba(255,255,255,0.9); color:#90A4AE; width:22px; height:22px; border-radius:50%; border:1px solid #B0BEC5;"></div>';
+    return `<button type="button" data-fp-folder-idx="${idx}" style="position:relative; background:${bg}; border:${border}; border-radius:10px; padding:4px; cursor:pointer; text-align:left;">
+      <img src="${esc(it.previewUrl)}" alt="${esc(it.file && it.file.name)}" style="width:100%; height:92px; object-fit:cover; border-radius:6px; display:block; background:#eee;">
+      ${check}
+      <div style="font-size:10px; color:#607D8B; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc((it.file && it.file.name) || '写真')}</div>
+    </button>`;
+  }).join('');
+
+  grid.querySelectorAll('[data-fp-folder-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-fp-folder-idx'));
+      const cur = window._fieldPhotoFolderSelectState;
+      if (!cur || !cur.items || !cur.items[idx]) return;
+      cur.items[idx].selected = !cur.items[idx].selected;
+      window.renderFieldPhotoFolderSelectGrid_();
+    });
+  });
+};
+
+window.toggleAllFieldPhotoFolderSelect_ = (selected) => {
+  const st = window._fieldPhotoFolderSelectState;
+  if (!st || !Array.isArray(st.items)) return;
+  const next = selected !== false;
+  st.items.forEach(it => { if (it) it.selected = next; });
+  window.renderFieldPhotoFolderSelectGrid_();
+};
+
+window.loadFieldPhotoFolderSelectFiles_ = async (files) => {
+  const modal = window.ensureFieldPhotoFolderSelectModal_();
+  modal.style.display = 'flex';
+  const list = (Array.isArray(files) ? files : []).filter(isImageFileForFolderSelect_);
+  const prev = window._fieldPhotoFolderSelectState;
+  if (prev) revokeFieldPhotoFolderSelectUrls_(prev.items);
+
+  const polyId = activePolyId ? String(activePolyId) : '';
+  window._fieldPhotoFolderSelectState = {
+    loading: true,
+    hiddenCount: 0,
+    items: [],
+    polyId: polyId
+  };
+  window.renderFieldPhotoFolderSelectGrid_();
+
+  if (!list.length) {
+    window._fieldPhotoFolderSelectState.loading = false;
+    window.renderFieldPhotoFolderSelectGrid_();
+    return;
+  }
+
+  const currentPendingFps = (Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles : [])
+    .map(it => it && (it.originalFingerprint || it.fingerprint))
+    .filter(Boolean);
+
+  let result = { accepted: list.map(f => ({ file: f, fp: null })), skipped: [] };
+  try {
+    if (typeof window.filterDuplicateFieldPhotos_ === 'function') {
+      result = await window.filterDuplicateFieldPhotos_({
+        files: list,
+        polyIds: polyId ? [polyId] : [],
+        currentPendingFps: currentPendingFps,
+        editingRecordId: window.fieldPhotoEditingRecordId || null,
+        keptUrls: Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls : []
+      });
+    }
+  } catch (e) {
+    result = { accepted: list.map(f => ({ file: f, fp: null })), skipped: [] };
+  }
+
+  if (!window._fieldPhotoFolderSelectState) return;
+
+  const items = (result.accepted || []).map((entry) => {
+    const f = entry.file;
+    return {
+      file: f,
+      fp: entry.fp || null,
+      previewUrl: URL.createObjectURL(f),
+      selected: true
+    };
+  });
+
+  window._fieldPhotoFolderSelectState = {
+    loading: false,
+    hiddenCount: (result.skipped || []).length,
+    items: items,
+    polyId: polyId
+  };
+  window.renderFieldPhotoFolderSelectGrid_();
+};
+
+window.pickFieldPhotoFolderSources_ = async (opts) => {
+  opts = opts || {};
+  window.ensureFieldPhotoFolderSelectModal_();
+  if (!opts.keepOpen) {
+    const prev = window._fieldPhotoFolderSelectState;
+    if (prev) revokeFieldPhotoFolderSelectUrls_(prev.items);
+    window._fieldPhotoFolderSelectState = {
+      loading: false,
+      hiddenCount: 0,
+      items: [],
+      polyId: activePolyId ? String(activePolyId) : ''
+    };
+    const modal = document.getElementById('fieldPhotoFolderSelectModal');
+    if (modal) modal.style.display = 'flex';
+    window.renderFieldPhotoFolderSelectGrid_();
+  }
+
+  // Chromium系: フォルダごと読み込み → 送信済みを除外した一覧をアプリ内で見せる
+  if (typeof window.showDirectoryPicker === 'function') {
+    try {
+      const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+      const status = document.getElementById('fp_folder_sel_status');
+      if (status) status.textContent = 'フォルダ内の写真を集めています...';
+      const files = await collectImagesFromDirectoryHandle_(dirHandle);
+      await window.loadFieldPhotoFolderSelectFiles_(files);
+      return;
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) {
+        if (!opts.keepOpen && !(window._fieldPhotoFolderSelectState && window._fieldPhotoFolderSelectState.items && window._fieldPhotoFolderSelectState.items.length)) {
+          window.closeFieldPhotoFolderSelectModal_();
+        }
+        return;
+      }
+      // 非対応・失敗時は通常の複数ファイル選択へ
+    }
+  }
+
+  const input = document.getElementById('fp_folder_sel_file_input');
+  if (input) input.click();
+};
+
+window.openFieldPhotoFolderSelectModal_ = () => {
+  const polyId = activePolyId ? String(activePolyId) : '';
+  if (polyId && typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    window.prefetchFieldPhotoFingerprints_([polyId]);
+  }
+  window.pickFieldPhotoFolderSources_({ keepOpen: false });
+};
+
+window.applyFieldPhotoFolderSelect_ = () => {
+  const st = window._fieldPhotoFolderSelectState;
+  if (!st || !Array.isArray(st.items)) return;
+  const picked = st.items.filter(it => it && it.selected && it.file);
+  if (!picked.length) {
+    if (typeof customAlert === 'function') customAlert('追加する写真を選んでください');
+    return;
+  }
+  const formGen = window._fieldPhotoFormGen || 0;
+  picked.forEach(it => appendFieldPhotoPendingItem_(it.file, it.fp || null));
+  // previewUrl は pending 側で作り直すので、モーダル側だけ解放
+  revokeFieldPhotoFolderSelectUrls_(st.items);
+  window._fieldPhotoFolderSelectState = null;
+  const modal = document.getElementById('fieldPhotoFolderSelectModal');
+  if (modal) modal.style.display = 'none';
+
+  if ((window._fieldPhotoFormGen || 0) !== formGen || !document.getElementById('field_photos_preview_box')) return;
+  renderFieldPhotoPreviews();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+  const noticeEl = document.getElementById('field_photo_dedup_notice');
+  if (noticeEl) noticeEl.innerHTML = '';
+  const hiddenCount = st.hiddenCount || 0;
+  showFieldPhotoDedupToast_(
+    picked.length,
+    hiddenCount,
+    picked.length ? `📷 ${picked.length}枚を追加しました` : ''
+  );
+};
 
 function escapeJsSingleFieldPhoto_(str) {
   return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -8904,9 +9260,16 @@ function buildFieldPhotoSowingOrgListHtml_(orgCandidates, selectedKey, jsPolyId)
 window.renderFieldPhotoSowingSelector = (polyId) => {
   const pid = String(polyId || activePolyId || '');
   const jsPolyId = escapeJsSingleFieldPhoto_(pid);
+  const section = document.getElementById('field_photo_sowing_section');
+  const showSection = shouldShowFieldPhotoSowingSection_(pid);
+  if (section) section.style.display = showSection ? '' : 'none';
   window.renderFieldPhotoSowingSelectedBadge_();
   const wrap = document.getElementById('field_photo_sowing_candidates_wrap');
   if (!wrap) return;
+  if (!showSection) {
+    wrap.innerHTML = '';
+    return;
+  }
 
   const { fieldCandidates, orgCandidates } = collectFieldPhotoSowingCandidates_(pid);
   const selected = normalizeFieldPhotoSowingLink_(window.fieldPhotoSelectedSowing);
@@ -9113,6 +9476,8 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
         📍 ${window.fieldPhotoEditingRecordId ? '編集中' : '登録対象'}: ${escapeHtmlFieldPhoto_(p.name)}
       </div>
 
+      <div id="field_photo_ridge_locator" style="display:none; margin-bottom:14px;"></div>
+
       <!-- タイトル入力欄 -->
       <label class="form-label" style="margin-top:0; color:#333; font-size:14px; font-weight:bold;">
         📌 タイトル <span style="color:#888; font-size:11px; font-weight:normal;">(任意)</span>
@@ -9136,8 +9501,33 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
         </div>
       </div>
 
-      <!-- 🌱 いつ播種した分か（播種分の紐付け） -->
-      <div style="margin-bottom:16px; background:#F4FBF9; border:1px solid #B2DFDB; border-radius:10px; padding:11px 12px;">
+      <!-- 写真選択ボタン -->
+      <label class="form-label" style="margin-top:0; color:#2E7D32; font-size:14px; font-weight:bold;">
+        📷 写真を選択 / 撮影 <span style="color:#d32f2f; font-size:11px;">(必須)</span>
+      </label>
+      <div style="display:flex; gap:10px; margin-bottom:8px;">
+        <label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
+          📸 カメラ
+          <input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
+        </label>
+        <button type="button" onclick="openFieldPhotoFolderSelectModal_()" style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px; border:none;">
+          🖼️ フォルダ
+        </button>
+      </div>
+
+      <div id="field_photo_dedup_notice"></div>
+
+      <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
+        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます
+      </div>
+
+      <!-- プレビュー表示 -->
+      <div id="field_photos_preview_box" style="display:flex; gap:12px; overflow-x:auto; padding:10px 8px; min-height:55px; margin-bottom:16px; border:2px dashed #C8E6C9; border-radius:8px; background:#FAFAFA; align-items:center;">
+        <span style="color:#999; font-size:12px; width:100%; text-align:center;">ここに撮影または選択した写真が表示されます</span>
+      </div>
+
+      <!-- 🌱 いつ播種した分か（定植登録がある圃場のみ表示・写真選択の下） -->
+      <div id="field_photo_sowing_section" style="display:none; margin-bottom:16px; background:#F4FBF9; border:1px solid #B2DFDB; border-radius:10px; padding:11px 12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
           <label class="form-label" style="color:#00695C; font-size:14px; font-weight:bold; margin:0;">
             🌱 いつ播種した分か <span style="color:#607D8B; font-size:11px; font-weight:normal;">(任意・タグ紐付け)</span>
@@ -9154,32 +9544,6 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
           </div>
           ${cropDatalistHtml}
         </div>
-      </div>
-
-      <!-- 写真選択ボタン -->
-      <label class="form-label" style="margin-top:0; color:#2E7D32; font-size:14px; font-weight:bold;">
-        📷 写真を選択 / 撮影 <span style="color:#d32f2f; font-size:11px;">(必須)</span>
-      </label>
-      <div style="display:flex; gap:10px; margin-bottom:8px;">
-        <label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
-          📸 カメラ
-          <input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
-        </label>
-        <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
-          🖼️ フォルダ
-          <input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
-        </label>
-      </div>
-
-      <div id="field_photo_dedup_notice"></div>
-
-      <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
-        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます
-      </div>
-
-      <!-- プレビュー表示 -->
-      <div id="field_photos_preview_box" style="display:flex; gap:12px; overflow-x:auto; padding:10px 8px; min-height:55px; margin-bottom:16px; border:2px dashed #C8E6C9; border-radius:8px; background:#FAFAFA; align-items:center;">
-        <span style="color:#999; font-size:12px; width:100%; text-align:center;">ここに撮影または選択した写真が表示されます</span>
       </div>
 
       <!-- メモ入力欄 -->
@@ -9213,21 +9577,24 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
   window.renderFieldPhotoTagSelector();
   window.renderFieldPhotoSowingSelector(polyId);
   window.renderFieldPhotoPreviews();
+  if (typeof window.initFieldPhotoRidgeLocator_ === 'function') window.initFieldPhotoRidgeLocator_(polyId);
   if (typeof captureFieldPhotoFormBaseline_ === 'function') captureFieldPhotoFormBaseline_();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true });
 
   const sowingFetchGen = window._fieldPhotoFormGen;
-  loadFieldPhotoSowingRecords_(false).then(() => {
-    if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && document.getElementById('field_photo_sowing_candidates_wrap')) {
-      window.renderFieldPhotoSowingSelector(polyId);
-    }
-  });
-  if (typeof window.refreshFieldMenuCultivationSchedules_ === 'function') {
-    window.refreshFieldMenuCultivationSchedules_(polyId, false).then(() => {
+  if (shouldShowFieldPhotoSowingSection_(polyId)) {
+    loadFieldPhotoSowingRecords_(false).then(() => {
       if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && document.getElementById('field_photo_sowing_candidates_wrap')) {
         window.renderFieldPhotoSowingSelector(polyId);
       }
-    }).catch(() => {});
+    });
+    if (typeof window.refreshFieldMenuCultivationSchedules_ === 'function') {
+      window.refreshFieldMenuCultivationSchedules_(polyId, false).then(() => {
+        if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && document.getElementById('field_photo_sowing_candidates_wrap')) {
+          window.renderFieldPhotoSowingSelector(polyId);
+        }
+      }).catch(() => {});
+    }
   }
 
   const footerEl = document.getElementById('rightPanelFooter');
@@ -9237,11 +9604,8 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     const saveBtnBg = window.fieldPhotoEditingRecordId ? '#1565C0' : '#2E7D32';
     footerEl.innerHTML = `
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button id="submitFieldPhotoBtn" type="button" onclick="submitFieldPhotoRecord('${jsPolyId}')" style="background:${saveBtnBg}; color:white; flex:1; min-width:118px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 3px 6px rgba(0,0,0,0.2);">
+        <button id="submitFieldPhotoBtn" type="button" onclick="submitFieldPhotoRecord('${jsPolyId}')" style="background:${saveBtnBg}; color:white; flex:1; min-width:140px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 3px 6px rgba(0,0,0,0.2);">
           ${saveBtnLabel}
-        </button>
-        <button id="submitFieldPhotoAiBtn" type="button" onclick="submitFieldPhotoRecord('${jsPolyId}', { launchAiInstruction: true })" style="background:linear-gradient(135deg, #5E35B1 0%, #3949AB 100%); color:white; flex:1.35; min-width:165px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:13.5px; box-shadow:0 3px 6px rgba(94,53,177,0.3);">
-          🤖 保存してAI分析・作業指示
         </button>
         <button type="button" onclick="leaveFieldPhotoForm_('${jsPolyId}')" style="background:#eee; color:#333; padding:13px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:13.5px;">
           戻る
@@ -9249,6 +9613,381 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       </div>
     `;
   }
+};
+
+// ===== 写真追加：GPS現在地 × 畝CAD で「何畝目か」を表示 =====
+window._fieldPhotoRidgeCache = window._fieldPhotoRidgeCache || {};
+window._fieldPhotoRidgeWatchId = null;
+window._fieldPhotoRidgeState = null;
+
+function fieldPhotoRidgeLatLng_(pt) {
+  if (!pt) return null;
+  let lat;
+  let lng;
+  if (Array.isArray(pt) && pt.length >= 2) {
+    lat = parseFloat(pt[0]);
+    lng = parseFloat(pt[1]);
+  } else if (typeof pt === 'object') {
+    lat = parseFloat(typeof pt.lat === 'function' ? pt.lat() : pt.lat);
+    lng = parseFloat(typeof pt.lng === 'function' ? pt.lng() : pt.lng);
+  }
+  if (!isFinite(lat) || !isFinite(lng)) return null;
+  return { lat, lng };
+}
+
+window.getFieldPhotoRidgeShapes_ = async (polyId) => {
+  const id = String(polyId || '').trim();
+  if (!id || typeof loadedPolygons === 'undefined') return [];
+  const p = loadedPolygons[id];
+  if (!p || p.isMarker) return [];
+
+  if (typeof window.getWorkCadRidgeShapes === 'function') {
+    const direct = window.getWorkCadRidgeShapes(p);
+    if (direct && direct.length > 0) return direct;
+  }
+
+  const cached = window._fieldPhotoRidgeCache && window._fieldPhotoRidgeCache[id];
+  if (cached && (Date.now() - cached.loadedAt) < 10 * 60 * 1000) {
+    return cached.shapes || [];
+  }
+
+  let shapes = [];
+  try {
+    if (typeof callGAS === 'function') {
+      const hist = await callGAS('getPolygonDrawingHistory', { id });
+      const raw = hist && hist[0] && hist[0].data;
+      if (raw && typeof window.getWorkCadRidgeShapes === 'function') {
+        shapes = window.getWorkCadRidgeShapes({ uneSimData: raw }) || [];
+      }
+    }
+  } catch (e) {
+    console.warn('getFieldPhotoRidgeShapes_', id, e);
+  }
+
+  window._fieldPhotoRidgeCache[id] = {
+    shapes,
+    loadedAt: Date.now()
+  };
+  return shapes;
+};
+
+function fieldPhotoRidgeToLocalMeters_(pt, origin) {
+  const ll = fieldPhotoRidgeLatLng_(pt);
+  if (!ll || !origin) return null;
+  const cosLat = Math.cos((origin.lat * Math.PI) / 180);
+  return {
+    x: (ll.lng - origin.lng) * 111320 * cosLat,
+    y: (ll.lat - origin.lat) * 110540
+  };
+}
+
+function fieldPhotoRidgeDistToSegmentOrigin_(a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 0) return Math.hypot(a.x, a.y);
+  let t = -(a.x * dx + a.y * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const px = a.x + t * dx;
+  const py = a.y + t * dy;
+  return Math.hypot(px, py);
+}
+
+function fieldPhotoRidgeDistToPolygon_(pts) {
+  if (!Array.isArray(pts) || pts.length < 3) return Infinity;
+  let inside = false;
+  let minDist = Infinity;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[j];
+    const b = pts[i];
+    if (((a.y > 0) !== (b.y > 0)) && (0 < ((b.x - a.x) * (0 - a.y)) / (b.y - a.y) + a.x)) {
+      inside = !inside;
+    }
+    const d = fieldPhotoRidgeDistToSegmentOrigin_(a, b);
+    if (d < minDist) minDist = d;
+  }
+  return inside ? 0 : minDist;
+}
+
+window.computeFieldPhotoRidgePosition_ = (shapes, pos, accuracyM) => {
+  if (!Array.isArray(shapes) || shapes.length === 0) return null;
+  const origin = fieldPhotoRidgeLatLng_(pos);
+  if (!origin) return null;
+
+  const scored = [];
+  shapes.forEach((entry, seqIdx) => {
+    if (!entry || !Array.isArray(entry.coords)) return;
+    const localPts = entry.coords.map(c => fieldPhotoRidgeToLocalMeters_(c, origin)).filter(Boolean);
+    if (localPts.length < 3) return;
+    const idx = (entry.index != null) ? entry.index : seqIdx;
+    scored.push({
+      index: idx,
+      une: entry.une,
+      dist: fieldPhotoRidgeDistToPolygon_(localPts)
+    });
+  });
+  if (scored.length === 0) return null;
+
+  scored.sort((a, b) => a.dist - b.dist || a.index - b.index);
+  const best = scored[0];
+  const rawAcc = Number(accuracyM);
+  const tol = Math.max(1, Math.min(30, isFinite(rawAcc) && rawAcc > 0 ? rawAcc : 0));
+
+  let rangeMin = best.index + 1;
+  let rangeMax = best.index + 1;
+  scored.forEach(item => {
+    if (item.dist <= best.dist + tol) {
+      const n = item.index + 1;
+      if (n < rangeMin) rangeMin = n;
+      if (n > rangeMax) rangeMax = n;
+    }
+  });
+
+  return {
+    best,
+    total: shapes.length,
+    rangeMin,
+    rangeMax
+  };
+};
+
+window.renderFieldPhotoRidgeLocator_ = () => {
+  const box = document.getElementById('field_photo_ridge_locator');
+  const st = window._fieldPhotoRidgeState;
+  if (!box) return;
+  if (!st) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+
+  const esc = (typeof escapeHtmlFieldPhoto_ === 'function')
+    ? escapeHtmlFieldPhoto_
+    : (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  if (st.loading) {
+    box.style.display = 'block';
+    box.innerHTML = `<div style="background:#E0F2F1; border:1px solid #80CBC4; color:#00695C; border-radius:8px; padding:10px 12px; font-size:12px; font-weight:bold;">🛤️ 畝CADを読み込み中…</div>`;
+    return;
+  }
+
+  if (!Array.isArray(st.shapes) || st.shapes.length === 0) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+
+  box.style.display = 'block';
+
+  const headerHtml = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+      <div style="font-size:12px; font-weight:bold; color:#00695C;">🛤️ 現在地の畝（GPS × 畝CAD）</div>
+      <button type="button" onclick="refreshFieldPhotoRidgeLocator_()" style="background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:14px; padding:3px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">🔄 更新</button>
+    </div>
+  `;
+
+  if (!st.pos) {
+    const statusMsg = st.error ? esc(st.error) : '📡 現在地を取得中…';
+    box.innerHTML = `
+      <div style="background:#E0F2F1; border:1px solid #80CBC4; color:#00695C; border-radius:10px; padding:10px 12px;">
+        ${headerHtml}
+        <div style="font-size:12.5px; font-weight:bold; color:#004D40;">${statusMsg}</div>
+      </div>
+    `;
+    return;
+  }
+
+  const res = window.computeFieldPhotoRidgePosition_(st.shapes, st.pos, st.accuracy);
+  if (!res || !res.best) {
+    box.innerHTML = `
+      <div style="background:#E0F2F1; border:1px solid #80CBC4; color:#00695C; border-radius:10px; padding:10px 12px;">
+        ${headerHtml}
+        <div style="font-size:12.5px; color:#004D40;">畝位置を計算できませんでした</div>
+      </div>
+    `;
+    return;
+  }
+
+  const bestNum = res.best.index + 1;
+  const cadLabel = (typeof window.getWorkCadRidgeLabel === 'function')
+    ? window.getWorkCadRidgeLabel(res.best.une, res.best.index)
+    : ('畝' + bestNum);
+  const showCadLabel = cadLabel && cadLabel !== ('畝' + bestNum);
+
+  let mainHtml = '';
+  if (res.best.dist > 15) {
+    const distRound = Math.round(res.best.dist);
+    mainHtml = `<div style="font-size:13px; font-weight:bold; color:#004D40;">圃場の畝から約${esc(distRound)}m離れています（最寄り: ${esc(bestNum)}畝目）</div>`;
+  } else {
+    mainHtml = `
+      <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:22px; font-weight:bold; color:#004D40; line-height:1.1;">${esc(bestNum)}畝目</span>
+        <span style="font-size:13px; font-weight:bold; color:#00695C;">/ 全${esc(res.total)}畝</span>
+        ${showCadLabel ? `<span style="font-size:11.5px; color:#00695C;">（CAD表示: ${esc(cadLabel)}）</span>` : ''}
+      </div>
+    `;
+  }
+
+  const rangeHtml = (res.rangeMin !== res.rangeMax)
+    ? `<div style="font-size:12px; color:#00695C; margin-top:4px;">GPS誤差を考えると ${esc(res.rangeMin)}〜${esc(res.rangeMax)}畝目のあたり</div>`
+    : '';
+
+  const secAgo = st.updatedAt ? Math.max(0, Math.round((Date.now() - st.updatedAt) / 1000)) : 0;
+  const footerText = st.stale
+    ? '前回の位置'
+    : `精度 ±${Math.round(Number(st.accuracy) || 0)}m・${secAgo}秒前`;
+  const errorBit = st.error ? `（${esc(st.error)}）` : '';
+
+  box.innerHTML = `
+    <div style="background:#E0F2F1; border:1px solid #80CBC4; color:#00695C; border-radius:10px; padding:10px 12px;">
+      ${headerHtml}
+      ${mainHtml}
+      ${rangeHtml}
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+        <div style="font-size:11px; color:#00796B;">${esc(footerText)}${errorBit}</div>
+        <button type="button" onclick="insertFieldPhotoRidgeToMemo_()" style="background:#00695C; color:#fff; border:none; border-radius:8px; padding:5px 10px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">📝 メモに追記</button>
+      </div>
+    </div>
+  `;
+};
+
+window.insertFieldPhotoRidgeToMemo_ = () => {
+  const st = window._fieldPhotoRidgeState;
+  const memoEl = document.getElementById('field_photo_memo_input');
+  if (!st || !st.pos || !Array.isArray(st.shapes) || !memoEl) return;
+  const res = window.computeFieldPhotoRidgePosition_(st.shapes, st.pos, st.accuracy);
+  if (!res || !res.best) return;
+
+  const bestNum = res.best.index + 1;
+  const tagText = (res.rangeMin !== res.rangeMax)
+    ? `[位置: ${bestNum}畝目付近(${res.rangeMin}〜${res.rangeMax})]`
+    : `[位置: ${bestNum}畝目付近]`;
+
+  const cur = String(memoEl.value || '');
+  if (cur.indexOf(tagText) < 0) {
+    memoEl.value = cur.trim() ? `${cur.replace(/\s+$/, '')}\n${tagText}` : tagText;
+    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_();
+  }
+  if (typeof window.showRecordSyncToast === 'function') {
+    window.showRecordSyncToast(`📝 ${tagText} をメモに追記しました`, 'ok');
+  }
+};
+
+window.stopFieldPhotoRidgeLocator_ = () => {
+  if (window._fieldPhotoRidgeWatchId != null && navigator.geolocation) {
+    try { navigator.geolocation.clearWatch(window._fieldPhotoRidgeWatchId); } catch (e) { }
+  }
+  window._fieldPhotoRidgeWatchId = null;
+};
+
+window.initFieldPhotoRidgeLocator_ = async (polyId) => {
+  window.stopFieldPhotoRidgeLocator_();
+  const gen = window._fieldPhotoFormGen || 0;
+  const st = {
+    polyId: String(polyId || ''),
+    loading: true,
+    shapes: [],
+    pos: null,
+    accuracy: null,
+    updatedAt: null,
+    stale: false,
+    error: ''
+  };
+  window._fieldPhotoRidgeState = st;
+
+  const alive = () => (
+    window._fieldPhotoRidgeState === st
+    && (window._fieldPhotoFormGen || 0) === gen
+    && !!document.getElementById('field_photo_ridge_locator')
+  );
+
+  window.renderFieldPhotoRidgeLocator_();
+
+  const shapes = await window.getFieldPhotoRidgeShapes_(polyId);
+  if (!alive()) return;
+  st.loading = false;
+  st.shapes = Array.isArray(shapes) ? shapes : [];
+
+  if (st.shapes.length === 0) {
+    window.renderFieldPhotoRidgeLocator_();
+    return;
+  }
+
+  if (typeof latestUserPos !== 'undefined' && latestUserPos && isFinite(latestUserPos.lat) && isFinite(latestUserPos.lng)) {
+    st.pos = { lat: latestUserPos.lat, lng: latestUserPos.lng };
+    st.accuracy = null;
+    st.updatedAt = Date.now();
+    st.stale = true;
+  }
+  window.renderFieldPhotoRidgeLocator_();
+
+  if (!navigator.geolocation) {
+    st.error = 'この端末では位置情報が使えません';
+    window.renderFieldPhotoRidgeLocator_();
+    return;
+  }
+
+  const onSuccess = (p) => {
+    if (!alive()) {
+      window.stopFieldPhotoRidgeLocator_();
+      return;
+    }
+    st.pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+    st.accuracy = p.coords.accuracy;
+    st.updatedAt = Date.now();
+    st.stale = false;
+    st.error = '';
+    window.renderFieldPhotoRidgeLocator_();
+  };
+
+  const onError = (err) => {
+    if (!alive()) {
+      window.stopFieldPhotoRidgeLocator_();
+      return;
+    }
+    st.error = (err && err.code === 1) ? '位置情報の許可がありません' : '現在地を取得できません';
+    window.renderFieldPhotoRidgeLocator_();
+  };
+
+  window._fieldPhotoRidgeWatchId = navigator.geolocation.watchPosition(
+    onSuccess,
+    onError,
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+  );
+};
+
+window.refreshFieldPhotoRidgeLocator_ = () => {
+  const st = window._fieldPhotoRidgeState;
+  if (!st) return;
+  const gen = window._fieldPhotoFormGen || 0;
+  const alive = () => (
+    window._fieldPhotoRidgeState === st
+    && (window._fieldPhotoFormGen || 0) === gen
+    && !!document.getElementById('field_photo_ridge_locator')
+  );
+  if (!navigator.geolocation) {
+    st.error = 'この端末では位置情報が使えません';
+    window.renderFieldPhotoRidgeLocator_();
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      if (!alive()) return;
+      st.pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+      st.accuracy = p.coords.accuracy;
+      st.updatedAt = Date.now();
+      st.stale = false;
+      st.error = '';
+      window.renderFieldPhotoRidgeLocator_();
+    },
+    (err) => {
+      if (!alive()) return;
+      st.error = (err && err.code === 1) ? '位置情報の許可がありません' : '現在地を取得できません';
+      window.renderFieldPhotoRidgeLocator_();
+    },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+  );
 };
 
 function appendFieldPhotoPendingItem_(f, fp) {
@@ -11651,14 +12390,13 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
   }
 };
 
-window.submitFieldPhotoRecord = async (id, opts) => {
+window.submitFieldPhotoRecord = async (id) => {
   const polyId = id || activePolyId;
   const p = loadedPolygons[polyId];
   if (!p) {
     customAlert("圃場情報が見つかりません。");
     return;
   }
-  const launchAi = !!(opts && opts.launchAiInstruction);
 
   const editingId = window.fieldPhotoEditingRecordId || null;
   const keptUrls = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.filter(Boolean) : [];
@@ -11691,30 +12429,6 @@ window.submitFieldPhotoRecord = async (id, opts) => {
         source: 'manual'
       });
       if (sowingLink) saveFieldPhotoManualSowing_(sowingLink, polyId);
-    }
-  }
-
-  let preResizedList = null;
-  if (launchAi) {
-    const aiBtn = document.getElementById('submitFieldPhotoAiBtn');
-    const saveBtn = document.getElementById('submitFieldPhotoBtn');
-    if (aiBtn) { aiBtn.disabled = true; aiBtn.textContent = '⏳ 写真を準備中...'; }
-    if (saveBtn) saveBtn.disabled = true;
-    try {
-      preResizedList = await Promise.all(pendingItems.map(async (it, i) => {
-        const b64 = it.resizePromise
-          ? await it.resizePromise
-          : (typeof resizeImg === 'function' ? await resizeImg(it.file || it) : '');
-        return {
-          filename: it.filename || ('photo_' + i + '.jpg'),
-          base64: b64
-        };
-      }));
-    } catch (prepErr) {
-      if (aiBtn) { aiBtn.disabled = false; aiBtn.textContent = '🤖 保存してAI分析・作業指示'; }
-      if (saveBtn) saveBtn.disabled = false;
-      customAlert("写真の準備に失敗しました: " + (prepErr.message || prepErr));
-      return;
     }
   }
 
@@ -11756,7 +12470,7 @@ window.submitFieldPhotoRecord = async (id, opts) => {
     window.recordSentPhotoFingerprints_([polyId], cleanNewFps, []);
   }
 
-  // 楽観的UI更新：押した瞬間に一覧（またはAI分析画面）へ切り替えてユーザーを待たせない
+  // 楽観的UI更新：押した瞬間に一覧へ切り替えてユーザーを待たせない
   pendingItems.forEach(it => { it.keepPreviewUrl = true; });
   const tempUrls = pendingItems.map(it => it.previewUrl).filter(Boolean);
   const formattedDate = dateVal ? dateVal.replace(/-/g, '/') : '';
@@ -11813,22 +12527,18 @@ window.submitFieldPhotoRecord = async (id, opts) => {
   window.fieldPhotoActiveFilterSowing = 'ALL';
   if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
 
-  if (!launchAi) {
-    renderFieldPhotosTable(polyId);
-  }
+  renderFieldPhotosTable(polyId);
 
   if (typeof window.showRecordSyncToast === 'function') {
     window.showRecordSyncToast(
-      launchAi
-        ? "⏳ 写真を保存しつつAIで作業判断を開始します..."
-        : (editingId ? "⏳ 写真の編集内容を保存中..." : "⏳ 写真をバックグラウンドで保存中..."),
+      editingId ? "⏳ 写真の編集内容を保存中..." : "⏳ 写真をバックグラウンドで保存中...",
       "info"
     );
   }
 
-  const runSavePromise = (async () => {
+  (async () => {
     try {
-      const resizedList = preResizedList || await Promise.all(pendingItems.map(async (it, i) => {
+      const resizedList = await Promise.all(pendingItems.map(async (it, i) => {
         const b64 = it.resizePromise
           ? await it.resizePromise
           : (typeof resizeImg === 'function' ? await resizeImg(it.file || it) : '');
@@ -11891,20 +12601,6 @@ window.submitFieldPhotoRecord = async (id, opts) => {
         }
       }
 
-      if (savedItem && window.fieldPhotoAnalysisState && window.fieldPhotoAnalysisState._sourceTempId === tempId) {
-        const realId = String(savedItem.id || '');
-        const realUrls = (Array.isArray(savedItem.urls) && savedItem.urls.length)
-          ? savedItem.urls
-          : (savedItem.url ? [savedItem.url] : []);
-        window.fieldPhotoAnalysisState.items.forEach((aiIt, idx) => {
-          if (realId) aiIt.recordId = realId;
-          if (realUrls[idx]) {
-            aiIt.url = String(realUrls[idx]);
-            aiIt.fullUrl = String(realUrls[idx]).replace('sz=w800', 'sz=w1600');
-          }
-        });
-      }
-
       if (typeof window.updateInitDataCacheWithLocalRecords_ === 'function') {
         window.updateInitDataCacheWithLocalRecords_();
       }
@@ -11939,45 +12635,6 @@ window.submitFieldPhotoRecord = async (id, opts) => {
       customAlert("写真の保存に失敗しました: " + (e.message || e));
     }
   })();
-
-  if (launchAi) {
-    const aiUrls = [
-      ...keptUrls,
-      ...(preResizedList || []).map((r, i) => (r && r.base64) || tempUrls[i] || '').filter(Boolean)
-    ].slice(0, FIELD_PHOTO_MAX_AI_PHOTOS_);
-    const aiItems = aiUrls.map((u, idx) => ({
-      key: String(tempId) + '::' + idx,
-      recordId: editingId ? String(editingId) : String(tempId),
-      urlIndex: idx,
-      url: String(u),
-      fullUrl: String(u).indexOf('data:') === 0 ? String(u) : String(u).replace('sz=w800', 'sz=w1600'),
-      date: formattedDate || '',
-      time: timeVal || '',
-      author: currentUser || '',
-      title: photoTitle,
-      tags: tags.slice(),
-      sowingLink: sowingLink || null,
-      memo: memo
-    }));
-    window.fieldPhotoSelectMode = false;
-    window.fieldPhotoSelectedItems = aiItems;
-    window.fieldPhotoAnalysisState = {
-      polyId: polyId,
-      items: aiItems,
-      analysisType: 'work_instruction',
-      includeMemo: true,
-      userQuestion: '',
-      loading: false,
-      progressText: '',
-      error: '',
-      result: null,
-      editTitle: '',
-      saveNote: '',
-      _sourceTempId: tempId,
-      _pendingPhotoSavePromise: runSavePromise
-    };
-    window.runFieldPhotoAiAnalysis_(polyId);
-  }
 };
 
 window.deleteFieldPhotoRecord = async (recordId, polyId) => {
@@ -34149,6 +34806,8 @@ window.toDriveThumbUrl = (url) => {
 
 window.getMachinePhotoUrl = (item) => {
   if (!item) return '';
+  // 選択画面用写真を明示的に非表示にしている場合は出さない（登録写真自体は残る）
+  if (item.hidePickerPhoto) return '';
   let raw = '';
   if (item.photo && typeof item.photo === 'string' && item.photo.trim()) raw = item.photo.trim();
   else if (item.photo2 && typeof item.photo2 === 'string' && item.photo2.trim()) raw = item.photo2.split(',')[0].trim();

@@ -11625,7 +11625,11 @@ window.cadPickDrawingMeta_ = (opts) => {
         });
 
         let existingNamesSet = new Set();
-        let userEditedName = false;
+        // 図面名は基本ロック（自動生成）。「手動登録」で解除して編集可能にする
+        let nameLocked = true;
+        // 既存図面の編集時は、作物を変えるまで初期図面名を維持する
+        const initCropKey = Array.from(selectedSet).slice().sort().join('\u0001');
+        let cropsChangedFromInit = false;
         const fiscalYearLabel = window.cadGetCurrentFiscalYearLabel_();
 
         const overlay = document.createElement('div');
@@ -11643,18 +11647,9 @@ window.cadPickDrawingMeta_ = (opts) => {
             </div>
             <div style="overflow-y:auto; flex:1; padding-right:2px; display:flex; flex-direction:column; gap:14px;">
                 <div>
-                    <label style="display:block; font-size:13px; font-weight:bold; color:#37474f; margin-bottom:6px;">
-                        📝 図面名 <span style="font-size:11px; font-weight:normal; color:#78909c;">(作物を選ぶと「${fiscalYearLabel} 作物名」を自動入力)</span>
-                    </label>
-                    <input type="text" id="cadMetaDrawingNameInput"
-                        placeholder="例: ${fiscalYearLabel} キャベツ"
-                        style="width:100%; box-sizing:border-box; padding:10px 12px; font-size:14px; border:1px solid #cfd8dc; border-radius:8px; outline:none;"
-                    />
-                </div>
-                <div>
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                         <label style="font-size:13px; font-weight:bold; color:#37474f; display:flex; align-items:center; gap:4px;">
-                            <span>🌱</span> 対象作物 <span style="font-size:11px; font-weight:normal; color:#78909c;">(複数選択可)</span>
+                            <span>🌱</span> 対象作物 <span style="font-size:11px; font-weight:normal; color:#78909c;">(最初に選択・複数可)</span>
                         </label>
                         <div style="display:flex; gap:8px; align-items:center;">
                             <span id="cadMetaSelectedCount" style="font-size:11px; color:#2e7d32; font-weight:bold;">0件選択中</span>
@@ -11674,6 +11669,22 @@ window.cadPickDrawingMeta_ = (opts) => {
                     <div id="cadMetaCropsContainer" style="max-height:200px; overflow-y:auto; display:flex; flex-wrap:wrap; gap:6px; padding:6px; border:1px solid #eceff1; border-radius:8px; background-color:#fafafa;">
                     </div>
                 </div>
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+                        <label style="font-size:13px; font-weight:bold; color:#37474f; margin:0;">
+                            📝 図面名 <span id="cadMetaNameLockHint" style="font-size:11px; font-weight:normal; color:#78909c;">(作物から自動生成・ロック中)</span>
+                        </label>
+                        <button type="button" id="cadMetaManualNameBtn"
+                            style="background:#fff3e0; color:#e65100; border:1px solid #ffcc80; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
+                            🔓 手動登録
+                        </button>
+                    </div>
+                    <input type="text" id="cadMetaDrawingNameInput"
+                        placeholder="例: ${fiscalYearLabel} キャベツ"
+                        readonly
+                        style="width:100%; box-sizing:border-box; padding:10px 12px; font-size:14px; border:1px solid #cfd8dc; border-radius:8px; outline:none; background:#eceff1; color:#546e7a; cursor:default;"
+                    />
+                </div>
             </div>
             <div style="display:flex; gap:10px; margin-top:14px; border-top:1px solid #eee; padding-top:12px;">
                 <button type="button" id="cadMetaCancelBtn" style="flex:1; background:#eceff1; color:#455a64; border:none; padding:12px; border-radius:8px; font-weight:bold; font-size:14px; cursor:pointer;">
@@ -11689,6 +11700,8 @@ window.cadPickDrawingMeta_ = (opts) => {
         document.body.appendChild(overlay);
 
         const nameInput = panel.querySelector('#cadMetaDrawingNameInput');
+        const nameLockHint = panel.querySelector('#cadMetaNameLockHint');
+        const manualNameBtn = panel.querySelector('#cadMetaManualNameBtn');
         const newCropInput = panel.querySelector('#cadMetaNewCropInput');
         const addCropBtn = panel.querySelector('#cadMetaAddCropBtn');
         const countEl = panel.querySelector('#cadMetaSelectedCount');
@@ -11712,9 +11725,51 @@ window.cadPickDrawingMeta_ = (opts) => {
             return window.cadMakeUniqueDrawingName_(raw, existingNamesSet);
         };
 
+        const applyNameLockUi = () => {
+            if (!nameInput) return;
+            if (nameLocked) {
+                nameInput.readOnly = true;
+                nameInput.style.background = '#eceff1';
+                nameInput.style.color = '#546e7a';
+                nameInput.style.cursor = 'default';
+                nameInput.style.borderColor = '#cfd8dc';
+                if (nameLockHint) nameLockHint.textContent = '(作物から自動生成・ロック中)';
+                if (manualNameBtn) {
+                    manualNameBtn.style.display = '';
+                    manualNameBtn.textContent = '🔓 手動登録';
+                    manualNameBtn.style.background = '#fff3e0';
+                    manualNameBtn.style.color = '#e65100';
+                    manualNameBtn.style.borderColor = '#ffcc80';
+                }
+            } else {
+                nameInput.readOnly = false;
+                nameInput.style.background = '#fff';
+                nameInput.style.color = '#333';
+                nameInput.style.cursor = 'text';
+                nameInput.style.borderColor = '#ff9800';
+                if (nameLockHint) nameLockHint.textContent = '(手動編集中)';
+                if (manualNameBtn) {
+                    manualNameBtn.textContent = '🔒 自動に戻す';
+                    manualNameBtn.style.background = '#e3f2fd';
+                    manualNameBtn.style.color = '#1565c0';
+                    manualNameBtn.style.borderColor = '#90caf9';
+                }
+            }
+        };
+
+        const markCropsChangedIfNeeded = () => {
+            const key = Array.from(selectedSet).slice().sort().join('\u0001');
+            cropsChangedFromInit = (key !== initCropKey);
+        };
+
         const syncAutoDrawingName = (forceIfAuto) => {
             if (!nameInput) return;
-            if (userEditedName) return;
+            if (!nameLocked) return;
+            // 既存名があり、まだ作物を変えていない場合は初期名を保つ
+            // （「自動に戻す」や作物変更後は forceIfAuto=true で自動名へ）
+            if (initName && !cropsChangedFromInit && !forceIfAuto) {
+                return;
+            }
             const auto = buildAutoName();
             if (auto) {
                 nameInput.value = auto;
@@ -11723,15 +11778,41 @@ window.cadPickDrawingMeta_ = (opts) => {
             }
         };
 
+        const unlockNameForManual = () => {
+            nameLocked = false;
+            applyNameLockUi();
+            if (nameInput) {
+                if (!nameInput.value.trim()) {
+                    const auto = buildAutoName();
+                    if (auto) nameInput.value = auto;
+                }
+                setTimeout(() => {
+                    nameInput.focus();
+                    try { nameInput.select(); } catch (e) { }
+                }, 40);
+            }
+        };
+
+        const relockNameToAuto = () => {
+            nameLocked = true;
+            applyNameLockUi();
+            syncAutoDrawingName(true);
+        };
+
+        if (manualNameBtn) {
+            manualNameBtn.onclick = () => {
+                if (nameLocked) unlockNameForManual();
+                else relockNameToAuto();
+            };
+        }
+
         if (nameInput) {
             if (initName) {
                 nameInput.value = initName;
             } else if (selectedSet.size > 0) {
                 syncAutoDrawingName(true);
             }
-            nameInput.addEventListener('input', () => {
-                userEditedName = nameInput.value.trim().length > 0;
-            });
+            applyNameLockUi();
         }
 
         const updateCount = () => {
@@ -11765,6 +11846,7 @@ window.cadPickDrawingMeta_ = (opts) => {
                 btn.onclick = () => {
                     if (selectedSet.has(name)) selectedSet.delete(name);
                     else selectedSet.add(name);
+                    markCropsChangedIfNeeded();
                     renderCrops();
                     syncAutoDrawingName(true);
                 };
@@ -11778,11 +11860,24 @@ window.cadPickDrawingMeta_ = (opts) => {
         // 既存図面名一覧を取得して重複回避（2以降を自動付与）を反映
         const existingReadyPromise = (async () => {
             existingNamesSet = await window.cadGetExistingDrawingNames_(fieldId, excludeRow);
-            if (!userEditedName && nameInput) {
-                const curVal = nameInput.value.trim();
-                if (!curVal && selectedSet.size > 0) {
+            if (!nameInput) return;
+            if (nameLocked) {
+                if (initName && !cropsChangedFromInit) {
+                    // 編集時の初期名は維持しつつ、他図面と重複する場合のみ連番付与
+                    if (existingNamesSet.has(initName)) {
+                        nameInput.value = window.cadMakeUniqueDrawingName_(initName, existingNamesSet);
+                    }
+                } else if (selectedSet.size > 0) {
                     nameInput.value = buildAutoName();
-                } else if (curVal && existingNamesSet.has(curVal)) {
+                } else {
+                    const curVal = nameInput.value.trim();
+                    if (curVal && existingNamesSet.has(curVal)) {
+                        nameInput.value = window.cadMakeUniqueDrawingName_(curVal, existingNamesSet);
+                    }
+                }
+            } else {
+                const curVal = nameInput.value.trim();
+                if (curVal && existingNamesSet.has(curVal)) {
                     nameInput.value = window.cadMakeUniqueDrawingName_(curVal, existingNamesSet);
                 }
             }
@@ -11797,6 +11892,7 @@ window.cadPickDrawingMeta_ = (opts) => {
             }
             if (masterCrops.includes(raw)) {
                 selectedSet.add(raw);
+                markCropsChangedIfNeeded();
                 newCropInput.value = '';
                 renderCrops();
                 syncAutoDrawingName(true);
@@ -11813,6 +11909,7 @@ window.cadPickDrawingMeta_ = (opts) => {
                         masterCrops.push(res.name);
                     }
                     selectedSet.add(res.name);
+                    markCropsChangedIfNeeded();
                     newCropInput.value = '';
                     renderCrops();
                     syncAutoDrawingName(true);
@@ -11843,6 +11940,7 @@ window.cadPickDrawingMeta_ = (opts) => {
         if (clearBtn) {
             clearBtn.onclick = () => {
                 selectedSet.clear();
+                markCropsChangedIfNeeded();
                 renderCrops();
                 syncAutoDrawingName(true);
             };
@@ -11885,7 +11983,9 @@ window.cadPickDrawingMeta_ = (opts) => {
         }
 
         setTimeout(() => {
-            if (nameInput) nameInput.focus();
+            // 最初は作物選択を促す（フィルタ or 新規追加欄へフォーカス）
+            if (filterInput && filterInput.style.display !== 'none') filterInput.focus();
+            else if (newCropInput) newCropInput.focus();
         }, 80);
     });
 };

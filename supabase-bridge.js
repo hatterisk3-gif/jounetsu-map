@@ -152,7 +152,6 @@
       var lower = file.toLowerCase();
       var map = {
         'worker.html': '作業画面',
-        'worker2.html': '作業画面',
         'schedule.html': 'スケジュール',
         'admin.html': '管理画面',
         'admin2.html': '管理画面',

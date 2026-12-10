@@ -1,6 +1,6 @@
 /**
  * 車両（軽トラ等）翌日利用予約 & 配車共通モジュール
- * worker.html / worker2.html / schedule.html 共通
+ * worker.html / schedule.html 共通
  */
 (function (global) {
   'use strict';

@@ -19,7 +19,7 @@ description: 変更内容の差分分析・要約コミットを行い、GitHub�
        2. `release-notes.js` の `window.PASSION_MAP_RELEASES` 先頭 `id` に `+1` した新エントリ追加（`date` は本日 JST、手動で入れる場合も形式同一）
        3. 変更された `.js` / `.css`（`supabase-bridge.js` / `supabase-config.js` を含む）と `release-notes.js` を参照する全ルート HTML（静的 HTML 17 ファイル＋他 HTML）の `?v=...` 更新、および `schedule.html` の `const cacheBust = '...'` 同期
        4. `supabase/functions/` や `supabase/migrations/`、`コード.js`、非 `main` ブランチ変更時の注意警告
-   - （手動で実施する場合のみ）`release-notes.js` 先頭 `id` を `+1` し、`worker.html`・`worker2.html`・`admin.html` の `release-notes.js?v=...` と `schedule.html` の `cacheBust`、さらに `supabase-bridge.js` / `supabase-config.js` 等変更ファイルの全 HTML 内 `?v=...` を新 `id` へ更新し、`node --check` を実施してください。
+   - （手動で実施する場合のみ）`release-notes.js` 先頭 `id` を `+1` し、`worker.html`・`admin.html` の `release-notes.js?v=...` と `schedule.html` の `cacheBust`、さらに `supabase-bridge.js` / `supabase-config.js` 等変更ファイルの全 HTML 内 `?v=...` を新 `id` へ更新し、`node --check` を実施してください。
 4. **本番デプロイ手順**（現在の本番バックエンドは **Supabase + Cloudflare R2** です）：
    - **A. Supabase SQL マイグレーション（`supabase/migrations/` に新規・変更がある場合のみ）**
      - Supabase Dashboard（SQL Editor）または `npx supabase db push` で本番 DB へ適用済みであることを確認してください。
