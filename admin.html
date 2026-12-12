@@ -232,7 +232,7 @@
           </div>
         </div>
         <div style="margin-bottom:8px;">
-          <label style="font-size:11px; color:#aaa; margin-bottom:4px; display:block;">📏 基準の畝幅(cm)</label>
+          <label style="font-size:11px; color:#aaa; margin-bottom:4px; display:block;">📏 畝間（基準の畝幅）(cm)</label>
           <input type="hidden" id="cadWidth" value="">
           <select id="cadWidthSelect" onchange="cadOnWidthSelectChange()" style="display:none;">
             <option value="">未選択</option>
@@ -240,13 +240,33 @@
           <div id="cadWidthChips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;"></div>
           <div id="cadWidthCustomWrap" style="display:none; margin-top:4px;">
             <div style="display:flex; gap:6px; align-items:center;">
-              <input type="number" id="cadWidthCustom" min="1" step="1" placeholder="その他 畝幅(cm)"
+              <input type="number" id="cadWidthCustom" min="1" step="1" placeholder="その他 畝間(cm)"
                 oninput="cadOnWidthCustomInput()"
                 style="flex:1; padding:6px 10px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
               <span style="font-size:12px; color:#aaa;">cm</span>
             </div>
           </div>
           <div id="cadWidthHint" style="font-size:10px; color:#FF9800; margin-top:4px;">未選択（計画があれば連動）</div>
+        </div>
+        <div style="display:flex; gap:10px; margin-bottom:8px; align-items:flex-end;">
+          <div style="flex:1;">
+            <label for="cadBedTopWidth" style="font-size:11px; color:#aaa; margin-bottom:2px; display:block;">🟫 畝の天面幅(cm)</label>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <input type="number" id="cadBedTopWidth" min="1" step="1" placeholder="例: 90"
+                oninput="cadOnBedOrAisleInput('bedTop')"
+                style="width:100%; padding:6px 8px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
+              <span style="font-size:11px; color:#aaa; flex-shrink:0;">cm</span>
+            </div>
+          </div>
+          <div style="flex:1;">
+            <label for="cadAisleWidth" style="font-size:11px; color:#aaa; margin-bottom:2px; display:block;">🚶 通路幅(cm)</label>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <input type="number" id="cadAisleWidth" min="0" step="1" placeholder="例: 60"
+                oninput="cadOnBedOrAisleInput('aisle')"
+                style="width:100%; padding:6px 8px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
+              <span style="font-size:11px; color:#aaa; flex-shrink:0;">cm</span>
+            </div>
+          </div>
         </div>
 
         <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
@@ -1014,7 +1034,7 @@
 
   <script src="api-client.js?v=1788600000579" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000586" defer></script>
+  <script src="supabase-bridge.js?v=1788600000589" defer></script>
   <script src="location-pin.js?v=1788600000540" defer></script>
   <script src="map-filter.js?v=1788600000503" defer></script>
   <script src="admin.js?v=1788600000574" defer></script>
@@ -1022,10 +1042,10 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000587" defer></script>
+  <script src="release-notes.js?v=1788600000589" defer></script>
   <script src="tracking.js?v=1788600000586" defer></script>
-  <script src="cad.js?v=1788600000587" defer></script>
-  <script src="cad-planting.js?v=1788600000540" defer></script>
+  <script src="cad.js?v=1788600000589" defer></script>
+  <script src="cad-planting.js?v=1788600000589" defer></script>
   <script type="importmap">
   {
     "imports": {

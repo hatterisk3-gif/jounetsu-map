@@ -1355,3 +1355,153 @@
     justify-content: flex-end;
   }
 }
+
+/* ==========================================================================
+   JA伝票（販売品荷受票）撮影・読取・共有
+   ========================================================================== */
+.shipacc-ja-capture-actions,
+.shipacc-ja-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.shipacc-ja-done-actions {
+  margin-top: 10px;
+}
+
+.shipacc-ja-photo {
+  max-width: 160px;
+  max-height: 160px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  display: block;
+}
+
+.shipacc-ja-warn {
+  background: #fef9c3;
+  border: 1px solid #facc15;
+  color: #854d0e;
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.shipacc-ja-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shipacc-ja-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid #e2e8f0;
+  border-bottom: 2px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.shipacc-ja-row.is-uncertain {
+  background: #fef9c3;
+  border-color: #facc15;
+}
+
+.shipacc-ja-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 72px;
+  flex: 1 1 88px;
+}
+
+.shipacc-ja-cell label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.shipacc-ja-cell-grade { flex: 0 1 94px; min-width: 82px; }
+.shipacc-ja-cell-size { flex: 0 1 76px; min-width: 68px; }
+.shipacc-ja-cell-boxes { flex: 0 1 84px; min-width: 74px; }
+.shipacc-ja-cell-pack { flex: 1 1 130px; min-width: 115px; }
+.shipacc-ja-cell-pcs { flex: 0 1 78px; min-width: 64px; }
+.shipacc-ja-cell-price { flex: 0 1 108px; min-width: 92px; }
+.shipacc-ja-cell-sub { flex: 0 1 96px; min-width: 78px; }
+.shipacc-ja-cell-del { flex: 0 0 auto; min-width: auto; }
+
+.shipacc-ja-pack-fixed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.shipacc-ja-val {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.shipacc-ja-val.is-money {
+  color: #15803d;
+}
+
+.shipacc-ja-missing {
+  border: 2px solid #dc2626 !important;
+  background: #fef2f2 !important;
+}
+
+.shipacc-ja-share {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+  font-family: inherit;
+  margin: 0;
+}
+
+.shipacc-jasize-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .shipacc-ja-cell-grade,
+  .shipacc-ja-cell-size,
+  .shipacc-ja-cell-boxes {
+    flex: 1 1 28%;
+  }
+  .shipacc-ja-cell-pack,
+  .shipacc-ja-cell-price {
+    flex: 1 1 44%;
+  }
+  .shipacc-ja-cell-pcs,
+  .shipacc-ja-cell-sub {
+    flex: 1 1 35%;
+  }
+}

@@ -18927,6 +18927,55 @@
     };
   }
 
+  var JA_SIZE_ORDER_ = ['5L', '4L', '3L', '2L', 'L', 'M', 'S', '2S', '3S'];
+
+  function shipAccNormalizeJaSizeStr_(raw) {
+    var half = String(raw || '')
+      .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[\s　]+/g, '')
+      .toUpperCase();
+    if (half === 'LL') return '2L';
+    if (half === 'SS') return '2S';
+    return half.slice(0, 12);
+  }
+
+  function shipAccNormalizeJaSizeList_(sizes) {
+    var map = {};
+    (Array.isArray(sizes) ? sizes : []).forEach(function (entry) {
+      if (!entry || typeof entry !== 'object') return;
+      var sz = shipAccNormalizeJaSizeStr_(entry.size);
+      var pk = shipAccNum_(entry.packCount);
+      if (sz && pk != null && pk > 0) {
+        map[sz] = Math.round(pk * 1000) / 1000;
+      }
+    });
+    return Object.keys(map).map(function (sz) {
+      return { size: sz, packCount: map[sz] };
+    }).sort(function (a, b) {
+      var ia = JA_SIZE_ORDER_.indexOf(a.size);
+      var ib = JA_SIZE_ORDER_.indexOf(b.size);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.size.localeCompare(b.size, 'ja');
+    });
+  }
+
+  function shipAccNormalizeJaSizeMaster_(v, settingKey) {
+    v = (v && typeof v === 'object') ? v : {};
+    return {
+      id: String(v.id || '').trim(),
+      settingKey: String(settingKey || v.settingKey || '').trim(),
+      cropName: String(v.cropName || '').trim(),
+      sizes: shipAccNormalizeJaSizeList_(v.sizes),
+      note: String(v.note || '').trim(),
+      isActive: v.isActive !== false,
+      createdAt: String(v.createdAt || ''),
+      updatedAt: String(v.updatedAt || ''),
+      updatedBy: String(v.updatedBy || '')
+    };
+  }
+
   function shipAccNormalizePackPreset_(v, settingKey) {
     v = (v && typeof v === 'object') ? v : {};
     var packCount = shipAccNum_(v.packCount);
@@ -19072,7 +19121,8 @@
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipacc.sukitoku.cred') + '&select=value&limit=1').catch(function () { return []; }),
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.config') + '&select=value&limit=1').catch(function () { return []; }),
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.holidays') + '&select=value&limit=1').catch(function () { return []; }),
-        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(shipMstPlanLike) + '&select=setting_key,value').catch(function () { return []; })
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(shipMstPlanLike) + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.jasize.*') + '&select=setting_key,value').catch(function () { return []; })
       ]);
 
       var unitPrices = (fetched[0] || [])
@@ -19122,6 +19172,11 @@
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           return a.name.localeCompare(b.name, 'ja');
         });
+
+      var jaSizeMasters = (fetched[14] || [])
+        .map(function (r) { return shipAccNormalizeJaSizeMaster_(r.value, r.setting_key); })
+        .filter(function (j) { return j.id && j.cropName && j.isActive !== false; })
+        .sort(function (a, b) { return a.cropName.localeCompare(b.cropName, 'ja'); });
 
       var salRow = (Array.isArray(fetched[3]) && fetched[3].length && fetched[3][0].value) ? fetched[3][0].value : {};
       var memberSalaries = Array.isArray(salRow.salaries) ? salRow.salaries : [];
@@ -19179,6 +19234,9 @@
         addCropCand_(s.cropName);
         addDestCand_(s.destination);
       });
+      jaSizeMasters.forEach(function (j) {
+        addCropCand_(j.cropName);
+      });
 
       var sukitokuRecords = [];
       (fetched[9] || []).forEach(function (r) {
@@ -19224,6 +19282,7 @@
         sales: sales,
         expenses: expenses,
         packPresets: packPresets,
+        jaSizeMasters: jaSizeMasters,
         shipments: shipments,
         partners: partners,
         sukitokuRecords: sukitokuRecords,
@@ -20046,6 +20105,110 @@
         updated_by: userName
       });
       await invWriteAudit_(orgId, userName, 'すきとく明細削除', ym, id);
+      return { success: true, id: id };
+    });
+
+    registerAction('shipAcc_readJaSlip', async function (params) {
+      params = params || {};
+      var raw = String(params.imageDataUrl || params.base64Data || '').trim();
+      var mimeType = String(params.mimeType || '').trim();
+      var m = raw.match(/^data:([^;]+);base64,(.+)$/);
+      var base64Data = m ? m[2] : raw.replace(/^data:[^,]+,/, '');
+      if (!mimeType && m && m[1]) mimeType = m[1];
+      if (!mimeType) mimeType = 'image/jpeg';
+      base64Data = base64Data.replace(/\s+/g, '');
+      if (!base64Data) throw new Error('伝票画像が指定されていません');
+      if (base64Data.length > 8000000) throw new Error('画像サイズが大きすぎます（8MB以下にしてください）');
+      var cropNames = (Array.isArray(params.cropNames) ? params.cropNames : [])
+        .map(function (x) { return String(x || '').trim(); })
+        .filter(Boolean)
+        .slice(0, 80);
+      var knownSizes = (Array.isArray(params.knownSizes) && params.knownSizes.length)
+        ? params.knownSizes.map(function (x) { return String(x || '').trim(); }).filter(Boolean).slice(0, 20)
+        : JA_SIZE_ORDER_.slice();
+      return await callEdgeFunction_('gemini-proxy', {
+        action: 'readJaShipmentSlip',
+        params: {
+          base64Data: base64Data,
+          mimeType: mimeType,
+          cropNames: cropNames,
+          knownSizes: knownSizes
+        }
+      });
+    });
+
+    registerAction('shipAcc_saveJaSizeMaster', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var src = (params.item && typeof params.item === 'object') ? params.item : {};
+      var cropName = String(src.cropName || '').trim().slice(0, 80);
+      if (!cropName) throw new Error('作物名を入力してください');
+
+      var id = String(src.id || '').trim();
+      var existingVal = null;
+      if (id) {
+        var byId = await shipAccFindByPrefixAndId_(orgId, 'shipacc.jasize.', id, 'shipacc.jasize.' + id);
+        if (byId && byId.value) existingVal = shipAccNormalizeJaSizeMaster_(byId.value, byId.setting_key);
+      } else {
+        var allRows = await restSelectAll_(
+          'org_settings',
+          'org_id=eq.' + encodeURIComponent(orgId) + '&setting_key=like.' + encodeURIComponent('shipacc.jasize.*') + '&select=setting_key,value'
+        ).catch(function () { return []; });
+        var hit = (allRows || []).find(function (r) {
+          var v = r && r.value;
+          return v && v.isActive !== false && String(v.cropName || '').trim() === cropName;
+        });
+        if (hit && hit.value) {
+          existingVal = shipAccNormalizeJaSizeMaster_(hit.value, hit.setting_key);
+          id = existingVal.id;
+        }
+      }
+
+      if (!id) id = 'js-' + genUuid_();
+      var settingKey = 'shipacc.jasize.' + id;
+      var newSizes = shipAccNormalizeJaSizeList_(src.sizes);
+      var finalSizes = newSizes;
+      if (params.merge && existingVal && Array.isArray(existingVal.sizes)) {
+        var merged = {};
+        existingVal.sizes.forEach(function (s) { merged[s.size] = s.packCount; });
+        newSizes.forEach(function (s) { merged[s.size] = s.packCount; });
+        finalSizes = shipAccNormalizeJaSizeList_(Object.keys(merged).map(function (k) {
+          return { size: k, packCount: merged[k] };
+        }));
+      }
+      if (!finalSizes.length) throw new Error('1つ以上のサイズの入り数を入力してください');
+
+      var nowIso = new Date().toISOString();
+      var value = {
+        id: id,
+        settingKey: settingKey,
+        cropName: cropName,
+        sizes: finalSizes,
+        note: String(src.note != null ? src.note : (existingVal ? existingVal.note : '')).trim().slice(0, 200),
+        isActive: true,
+        createdAt: String(src.createdAt || (existingVal && existingVal.createdAt) || nowIso),
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: value,
+        updated_by: userName
+      });
+      var summary = finalSizes.map(function (s) { return s.size + ':' + s.packCount; }).join(' / ');
+      await invWriteAudit_(orgId, userName, 'JA入り数マスタ登録', cropName, summary);
+      return { success: true, item: shipAccNormalizeJaSizeMaster_(value, settingKey) };
+    });
+
+    registerAction('shipAcc_deleteJaSizeMaster', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('削除するIDが指定されていません');
+      var settingKey = 'shipacc.jasize.' + id;
+      await shipAccDeleteSetting_(orgId, settingKey);
+      await invWriteAudit_(orgId, params.userName, 'JA入り数マスタ削除', id, '');
       return { success: true, id: id };
     });
   }

@@ -308,9 +308,15 @@
             seed.ridgePitchCm = cadWidth;
         }
 
+        const cadBedTop = (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() > 0)
+            ? Number(window.getCadBedTopWidthCm())
+            : null;
         if (geo.widthCm && geo.widthCm > 0) {
             const maxTop = Math.max(20, (seed.ridgePitchCm || 150) - 10);
             seed.bedTopWidthCm = Math.min(maxTop, Math.max(20, geo.widthCm));
+        } else if (cadBedTop && cadBedTop > 0) {
+            const maxTop = Math.max(20, (seed.ridgePitchCm || 150) - 10);
+            seed.bedTopWidthCm = Math.min(maxTop, Math.max(20, cadBedTop));
         }
 
         if (plan && typeof plan === 'object') {
@@ -397,12 +403,16 @@
         }
         if (geo.widthCm && geo.widthCm > 0) {
             base.bedTopWidthCm = Math.min(Math.max(20, base.ridgePitchCm - 10), Math.max(20, geo.widthCm));
+        } else if (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() > 0) {
+            const maxTop = Math.max(20, base.ridgePitchCm - 10);
+            base.bedTopWidthCm = Math.min(maxTop, Math.max(20, Number(window.getCadBedTopWidthCm())));
         }
 
         if (Number(planParams.pSpace) > 0) base.plantSpacingCm = Number(planParams.pSpace);
         if (parseInt(planParams.rows, 10) > 0) {
             base.rows = parseInt(planParams.rows, 10);
-            if (!geo.widthCm) {
+            const hasCadBedTop = typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() > 0;
+            if (!geo.widthCm && !hasCadBedTop) {
                 const estBedTop = Math.min(base.ridgePitchCm - 10, Math.max(20, Math.round((base.ridgePitchCm * 0.6) / 5) * 5));
                 base.bedTopWidthCm = o.force ? estBedTop : (base.bedTopWidthCm || estBedTop);
             }
@@ -2521,9 +2531,10 @@
             if (geo.ridgeCount > 0 && (geo.pitchCm || geo.widthCm)) {
                 const pitchTxt = geo.pitchCm ? `${geo.pitchCm}cm` : '—';
                 const widthTxt = geo.widthCm ? `${geo.widthCm}cm` : '—';
-                const settingTxt = geo.cadWidthSettingCm ? `（基準畝幅設定 ${geo.cadWidthSettingCm}cm）` : '';
+                const aisleTxt = (geo.pitchCm && geo.widthCm) ? ` / 通路 <strong>${Math.max(0, Math.round((geo.pitchCm - geo.widthCm) * 10) / 10)}cm</strong>` : '';
+                const settingTxt = geo.cadWidthSettingCm ? `（畝間設定 ${geo.cadWidthSettingCm}cm）` : '';
                 measureBox.innerHTML = `
-                    <div>📐 <strong>CAD図面の実測</strong>：畝 ${geo.ridgeCount}本（枕除く ${geo.measuredRidgeCount}本） / 畝間 <strong>${pitchTxt}</strong> / 畝幅 <strong>${widthTxt}</strong> / 平均長 ${geo.avgLengthM}m ${escapeHtml(settingTxt)}</div>
+                    <div>📐 <strong>CAD図面の実測</strong>：畝 ${geo.ridgeCount}本（枕除く ${geo.measuredRidgeCount}本） / 畝間 <strong>${pitchTxt}</strong> / 天面幅 <strong>${widthTxt}</strong>${aisleTxt} / 平均長 ${geo.avgLengthM}m ${escapeHtml(settingTxt)}</div>
                     <button type="button" id="cadpApplyMeasureBtn" class="cadp-chip" style="align-self:flex-start; background:#1d4ed8; border-color:#60a5fa; color:#fff;">📐 実測値を畝間・畝天面幅に反映</button>
                 `;
                 const mBtn = measureBox.querySelector('#cadpApplyMeasureBtn');

@@ -1598,6 +1598,8 @@ window.saveCadStateToHistory = () => {
     const state = {
         angle: document.getElementById('cadAngle').value,
         width: document.getElementById('cadWidth').value,
+        bedTopWidth: (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() != null) ? window.getCadBedTopWidthCm() : '',
+        aisleWidth: (typeof window.getCadAisleWidthCm === 'function' && window.getCadAisleWidthCm() != null) ? window.getCadAisleWidthCm() : '',
         uneCount: document.getElementById('cadUneCount').value,
         marginSide: document.getElementById('cadMarginSide') ? document.getElementById('cadMarginSide').value : 0,
         marginEnd: document.getElementById('cadMarginEnd') ? document.getElementById('cadMarginEnd').value : 0,
@@ -1640,11 +1642,36 @@ window.loadCadStateFromHistory = (index) => {
     window.cadClearLines(true); // 内部クリア（履歴には残さない）
 
     document.getElementById('cadAngle').value = state.angle || 0;
-    if (typeof window.setCadWidthCm === 'function') {
-        window.cadWidthLinkedFromPlan = false;
-        window.setCadWidthCm(state.width ? parseFloat(state.width) : null, { updatePreview: false });
+    window.cadWidthCustomOpen = false;
+    window.cadRidgeGapRatio = Number.isFinite(Number(state.ridgeGapRatio))
+        ? Math.max(0.02, Math.min(0.9, Number(state.ridgeGapRatio)))
+        : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+    const hasHistBedTop = state.bedTopWidth !== '' && state.bedTopWidth != null && Number(state.bedTopWidth) > 0;
+    const hasHistAisle = state.aisleWidth !== '' && state.aisleWidth != null && Number.isFinite(Number(state.aisleWidth)) && Number(state.aisleWidth) >= 0;
+    if (hasHistBedTop && hasHistAisle && typeof window.setCadBedAndAisleCm === 'function') {
+        window.setCadBedAndAisleCm(Number(state.bedTopWidth), Number(state.aisleWidth), { syncPitch: false, updatePreview: false });
+        if (typeof window.setCadWidthCm === 'function') {
+            window.cadWidthLinkedFromPlan = false;
+            const histPitch = state.width ? parseFloat(state.width) : Math.round(Number(state.bedTopWidth) + Number(state.aisleWidth));
+            window.setCadWidthCm(histPitch, { syncBedAisle: false, fromBedAisle: true, updatePreview: false });
+        }
     } else {
-        document.getElementById('cadWidth').value = state.width || '';
+        if (typeof window.setCadBedAndAisleCm === 'function') {
+            window.setCadBedAndAisleCm(hasHistBedTop ? Number(state.bedTopWidth) : null, hasHistAisle ? Number(state.aisleWidth) : null, {
+                syncPitch: false,
+                gapRatio: window.cadRidgeGapRatio,
+                updatePreview: false
+            });
+        }
+        if (typeof window.setCadWidthCm === 'function') {
+            window.cadWidthLinkedFromPlan = false;
+            window.setCadWidthCm(state.width ? parseFloat(state.width) : null, {
+                syncBedAisle: !(hasHistBedTop || hasHistAisle),
+                updatePreview: false
+            });
+        } else {
+            document.getElementById('cadWidth').value = state.width || '';
+        }
     }
     document.getElementById('cadUneCount').value = state.uneCount || 0;
     if (typeof window.setCadMarginCm === 'function') {
@@ -2691,6 +2718,18 @@ window.openCADMode = async (id, opts) => {
 
         // 🌟 1. 畝幅チップをキャッシュから即座に初期化・表示（待機0ms）
         window.cadWidthLinkedFromPlan = false;
+        window.cadWidthCustomOpen = false;
+        window.cadRidgeGapRatio = window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2;
+        const customWidthInputEl = document.getElementById('cadWidthCustom');
+        if (customWidthInputEl) customWidthInputEl.value = '';
+        if (typeof window.setCadBedAndAisleCm === 'function') {
+            window.setCadBedAndAisleCm(null, null, { syncPitch: false, gapRatio: window.cadRidgeGapRatio, updatePreview: false });
+        } else {
+            const bedTopEl = document.getElementById('cadBedTopWidth');
+            const aisleEl = document.getElementById('cadAisleWidth');
+            if (bedTopEl) bedTopEl.value = '';
+            if (aisleEl) aisleEl.value = '';
+        }
         if (typeof window.initCadWidthOptionsFromCache === 'function') {
             window.initCadWidthOptionsFromCache();
         }
@@ -2751,15 +2790,18 @@ window.openCADMode = async (id, opts) => {
             }
             if (planRes.status === 'fulfilled' && planRes.value && planRes.value.rSpace) {
                 const planParams = planRes.value;
-                window.cadWidthLinkedFromPlan = true;
-                window.setCadWidthCm(planParams.rSpace);
-                const msgEl = document.getElementById('cadPinModeMsg');
-                if (msgEl) {
-                    const cropBit = planParams.crop
-                        ? `（${planParams.crop}${planParams.variety ? ' / ' + planParams.variety : ''}）`
-                        : '';
-                    msgEl.innerText = `📐 栽培計画の畝間 ${planParams.rSpace}cm を基準畝幅に連動しました${cropBit}`;
-                    msgEl.style.color = '#4CAF50';
+                const existingWidth = typeof window.getCadWidthCm === 'function' ? window.getCadWidthCm() : null;
+                if (!(initialRendered && existingWidth > 0)) {
+                    window.cadWidthLinkedFromPlan = true;
+                    window.setCadWidthCm(planParams.rSpace);
+                    const msgEl = document.getElementById('cadPinModeMsg');
+                    if (msgEl) {
+                        const cropBit = planParams.crop
+                            ? `（${planParams.crop}${planParams.variety ? ' / ' + planParams.variety : ''}）`
+                            : '';
+                        msgEl.innerText = `📐 栽培計画の畝間 ${planParams.rSpace}cm を基準畝幅に連動しました${cropBit}`;
+                        msgEl.style.color = '#4CAF50';
+                    }
                 }
             }
         } catch (e) {
@@ -2794,6 +2836,37 @@ window.renderCadSavedData = (savedDataStr) => {
 
         document.getElementById('cadAngle').value = saved.angle !== undefined ? saved.angle : 0;
         document.getElementById('cadUneCount').value = saved.uneCount !== undefined ? saved.uneCount : 0;
+
+        window.cadWidthCustomOpen = false;
+        window.cadWidthLinkedFromPlan = false;
+        const savedWidthNum = (saved.width !== undefined && saved.width !== '' && Number(saved.width) > 0) ? Number(saved.width) : null;
+        const savedBedTopNum = (saved.bedTopWidth !== undefined && saved.bedTopWidth !== '' && Number(saved.bedTopWidth) > 0) ? Number(saved.bedTopWidth) : null;
+        const savedAisleNum = (saved.aisleWidth !== undefined && saved.aisleWidth !== '' && Number.isFinite(Number(saved.aisleWidth)) && Number(saved.aisleWidth) >= 0) ? Number(saved.aisleWidth) : null;
+        const savedGapRatio = (saved.ridgeGapRatio !== undefined && saved.ridgeGapRatio !== '' && Number.isFinite(Number(saved.ridgeGapRatio)))
+            ? Math.max(0.02, Math.min(0.9, Number(saved.ridgeGapRatio)))
+            : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+
+        if (savedBedTopNum > 0 && savedAisleNum !== null && typeof window.setCadBedAndAisleCm === 'function') {
+            window.setCadBedAndAisleCm(savedBedTopNum, savedAisleNum, { syncPitch: false, updatePreview: false });
+            if (typeof window.setCadWidthCm === 'function') {
+                window.setCadWidthCm(savedWidthNum > 0 ? savedWidthNum : Math.round(savedBedTopNum + savedAisleNum), {
+                    syncBedAisle: false,
+                    fromBedAisle: true,
+                    updatePreview: false
+                });
+            }
+        } else if (savedWidthNum > 0 && typeof window.setCadWidthCm === 'function') {
+            window.cadRidgeGapRatio = savedGapRatio;
+            window.setCadWidthCm(savedWidthNum, { syncBedAisle: true, updatePreview: false });
+        } else {
+            window.cadRidgeGapRatio = savedGapRatio;
+            if (typeof window.setCadBedAndAisleCm === 'function') {
+                window.setCadBedAndAisleCm(savedBedTopNum, savedAisleNum, { syncPitch: false, gapRatio: savedGapRatio, updatePreview: false });
+            }
+            if (typeof window.setCadWidthCm === 'function') {
+                window.setCadWidthCm(null, { syncBedAisle: false, updatePreview: false });
+            }
+        }
 
         if (typeof window.setCadMarginCm === 'function') {
             window.setCadMarginCm('Side', saved.marginSide !== undefined ? saved.marginSide : 50, 50);
@@ -3033,8 +3106,11 @@ window.applyCultivationPlanWidthToCad = async (fieldId) => {
 
 window.CAD_DEFAULT_RIDGE_WIDTHS_CM = [100, 120, 150, 180, 200];
 window.CAD_MARGIN_PRESETS_CM = [50, 100, 150, 200];
+window.CAD_DEFAULT_RIDGE_GAP_RATIO = 0.2;
+window.cadRidgeGapRatio = window.CAD_DEFAULT_RIDGE_GAP_RATIO;
 window.cadWidthOptions = window.CAD_DEFAULT_RIDGE_WIDTHS_CM.slice();
 window.cadWidthLinkedFromPlan = false;
+window.cadWidthCustomOpen = false;
 
 /** 側面/端面余白のプルダウン変更（suffix: 'Side' | 'End'） */
 window.cadOnMarginSelectChange = (suffix) => {
@@ -3080,23 +3156,168 @@ window.getCadWidthCm = () => {
     return (!isNaN(v) && v > 0) ? v : null;
 };
 
-/** 基準畝幅をセットしボタン選択状態を更新。cm=null で未選択 */
+/** 畝の天面幅(cm)を取得 */
+window.getCadBedTopWidthCm = () => {
+    const el = document.getElementById('cadBedTopWidth');
+    if (!el || el.value === '' || el.value == null) return null;
+    const v = parseFloat(el.value);
+    return (Number.isFinite(v) && v > 0) ? v : null;
+};
+
+/** 通路幅(cm)を取得（0も有効値として扱う） */
+window.getCadAisleWidthCm = () => {
+    const el = document.getElementById('cadAisleWidth');
+    if (!el || el.value === '' || el.value == null) return null;
+    const v = parseFloat(el.value);
+    return (Number.isFinite(v) && v >= 0) ? v : null;
+};
+
+/** 畝間に対する天面幅の比率（0.1〜0.98）を取得 */
+window.getCadRidgeRatio = () => {
+    const bedTop = window.getCadBedTopWidthCm();
+    const aisle = window.getCadAisleWidthCm();
+    if (bedTop > 0 && aisle !== null && aisle >= 0) {
+        const total = bedTop + aisle;
+        if (total > 0) {
+            return Math.max(0.1, Math.min(0.98, bedTop / total));
+        }
+    }
+    const gap = Number.isFinite(Number(window.cadRidgeGapRatio))
+        ? Number(window.cadRidgeGapRatio)
+        : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+    return Math.max(0.1, Math.min(0.98, 1 - gap));
+};
+
+/** 畝間・天面幅・通路幅のヒント表示を更新 */
+window.updateCadWidthHint_ = () => {
+    const hint = document.getElementById('cadWidthHint');
+    if (!hint) return;
+    const selected = window.getCadWidthCm();
+    const bedTop = window.getCadBedTopWidthCm();
+    const aisle = window.getCadAisleWidthCm();
+    if (selected) {
+        const detail = (bedTop > 0 && aisle !== null) ? `（天面 ${Math.round(bedTop)}cm + 通路 ${Math.round(aisle)}cm）` : '';
+        hint.textContent = window.cadWidthLinkedFromPlan
+            ? `📐 栽培計画の畝間と連動中（${Math.round(selected)}cm${detail ? '：' + detail.slice(1, -1) : ''}）`
+            : `選択中: 畝間 ${Math.round(selected)}cm${detail}`;
+        hint.style.color = window.cadWidthLinkedFromPlan ? '#4CAF50' : '#AED581';
+    } else if (bedTop > 0 && aisle === null) {
+        hint.textContent = '通路幅を入力すると畝間が自動計算されます';
+        hint.style.color = '#FF9800';
+    } else if (aisle !== null && !(bedTop > 0)) {
+        hint.textContent = '天面幅を入力すると畝間が自動計算されます';
+        hint.style.color = '#FF9800';
+    } else {
+        hint.textContent = '未選択（チップをタップ、または天面幅＋通路幅を入力）';
+        hint.style.color = '#FF9800';
+    }
+};
+
+/** 畝の天面幅と通路幅(cm)をセットし比率を更新 */
+window.setCadBedAndAisleCm = (bedTopCm, aisleCm, opts) => {
+    opts = opts || {};
+    const bedEl = document.getElementById('cadBedTopWidth');
+    const aisleEl = document.getElementById('cadAisleWidth');
+    const bedVal = (bedTopCm != null && bedTopCm !== '' && Number(bedTopCm) > 0) ? Math.round(Number(bedTopCm)) : null;
+    const aisleVal = (aisleCm != null && aisleCm !== '' && Number.isFinite(Number(aisleCm)) && Number(aisleCm) >= 0) ? Math.round(Number(aisleCm)) : null;
+
+    if (bedEl && document.activeElement !== bedEl) {
+        bedEl.value = bedVal != null ? String(bedVal) : '';
+    }
+    if (aisleEl && document.activeElement !== aisleEl) {
+        aisleEl.value = aisleVal != null ? String(aisleVal) : '';
+    }
+
+    if (bedVal > 0 && aisleVal !== null) {
+        const total = bedVal + aisleVal;
+        window.cadRidgeGapRatio = total > 0
+            ? Math.max(0.02, Math.min(0.9, aisleVal / total))
+            : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+    } else if (opts.gapRatio != null && Number.isFinite(Number(opts.gapRatio))) {
+        window.cadRidgeGapRatio = Math.max(0.02, Math.min(0.9, Number(opts.gapRatio)));
+    } else if (bedVal == null && aisleVal === null) {
+        window.cadRidgeGapRatio = window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2;
+    }
+
+    if (opts.syncPitch && bedVal > 0 && aisleVal !== null && typeof window.setCadWidthCm === 'function') {
+        window.setCadWidthCm(Math.round(bedVal + aisleVal), {
+            syncBedAisle: false,
+            fromBedAisle: true,
+            updatePreview: opts.updatePreview !== false
+        });
+    } else {
+        window.updateCadWidthHint_();
+    }
+};
+
+/** 畝間(cm)から現在の天面/通路比率で天面幅・通路幅を同期 */
+window.syncCadBedAisleFromPitch_ = (pitchCm, opts) => {
+    opts = opts || {};
+    const p = parseFloat(pitchCm);
+    if (Number.isFinite(p) && p > 0) {
+        const pitch = Math.round(p);
+        const ratio = window.getCadRidgeRatio();
+        const bedTop = Math.max(1, Math.min(pitch, Math.round(pitch * ratio)));
+        const aisle = Math.max(0, pitch - bedTop);
+        window.setCadBedAndAisleCm(bedTop, aisle, { syncPitch: false, updatePreview: false });
+    } else if (!opts.keepBedAisle) {
+        window.setCadBedAndAisleCm(null, null, {
+            syncPitch: false,
+            gapRatio: window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2,
+            updatePreview: false
+        });
+    }
+};
+
+/** 天面幅・通路幅の手入力ハンドラ（畝間 = 天面幅 + 通路幅 を連動） */
+window.cadOnBedOrAisleInput = () => {
+    window.cadWidthLinkedFromPlan = false;
+    window.cadWidthCustomOpen = false;
+    const bedTop = window.getCadBedTopWidthCm();
+    const aisle = window.getCadAisleWidthCm();
+    if (bedTop > 0 && aisle !== null && aisle >= 0) {
+        const total = Math.round(bedTop + aisle);
+        window.cadRidgeGapRatio = total > 0
+            ? Math.max(0.02, Math.min(0.9, aisle / total))
+            : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+        window.setCadWidthCm(total, { syncBedAisle: false, fromBedAisle: true, updatePreview: true });
+    } else {
+        window.updateCadWidthHint_();
+    }
+};
+
+/** 基準畝幅（畝間）をセットしボタン選択状態を更新。cm=null で未選択 */
 window.setCadWidthCm = (cm, opts) => {
     opts = opts || {};
     const widthEl = document.getElementById('cadWidth');
     if (!widthEl) return;
 
+    const fromCustom = !!opts.fromCustom;
+    const keepCustomOpen = !!opts.keepCustomOpen;
+    const fromBedAisle = !!opts.fromBedAisle;
+    const syncBedAisle = opts.syncBedAisle !== false;
+
     if (cm == null || cm === '' || !(parseFloat(cm) > 0)) {
         widthEl.value = '';
+        if (!fromCustom && !keepCustomOpen) window.cadWidthCustomOpen = false;
+        if (syncBedAisle && !keepCustomOpen) window.syncCadBedAisleFromPitch_(null);
         window.refreshCadWidthButtons(null);
     } else {
         const n = Math.round(parseFloat(cm));
-        if (!window.cadWidthOptions) window.cadWidthOptions = [];
-        if (!window.cadWidthOptions.some(v => Number(v) === n)) {
-            window.cadWidthOptions.push(n);
-            window.cadWidthOptions.sort((a, b) => a - b);
-        }
         widthEl.value = String(n);
+        if (fromCustom || keepCustomOpen) {
+            window.cadWidthCustomOpen = true;
+        } else if (fromBedAisle) {
+            window.cadWidthCustomOpen = false;
+        } else {
+            const optsList = (window.cadWidthOptions && window.cadWidthOptions.length)
+                ? window.cadWidthOptions
+                : (window.CAD_DEFAULT_RIDGE_WIDTHS_CM || [100, 120, 150, 180, 200]);
+            if (optsList.some(v => Number(v) === n)) {
+                window.cadWidthCustomOpen = false;
+            }
+        }
+        if (syncBedAisle) window.syncCadBedAisleFromPitch_(n);
         window.refreshCadWidthButtons(n);
     }
     if (opts.updatePreview !== false && typeof window.updateCadPreviewCount === 'function') {
@@ -3111,12 +3332,14 @@ window.cadOnWidthSelectChange = () => {
     if (!sel) return;
     window.cadWidthLinkedFromPlan = false;
     if (sel.value === 'custom') {
+        window.cadWidthCustomOpen = true;
         if (customWrap) customWrap.style.display = 'block';
         if (custom) {
-            custom.focus();
+            try { custom.focus(); } catch (e) { }
         }
         return;
     }
+    window.cadWidthCustomOpen = false;
     if (customWrap) customWrap.style.display = 'none';
     window.setCadWidthCm(sel.value || null);
 };
@@ -3125,11 +3348,12 @@ window.cadOnWidthCustomInput = () => {
     const custom = document.getElementById('cadWidthCustom');
     if (!custom) return;
     window.cadWidthLinkedFromPlan = false;
+    window.cadWidthCustomOpen = true;
     const n = parseFloat(custom.value);
     if (n > 0) {
-        window.setCadWidthCm(n, { updatePreview: true });
+        window.setCadWidthCm(n, { fromCustom: true, keepCustomOpen: true, updatePreview: true, syncBedAisle: true });
     } else {
-        window.setCadWidthCm(null, { updatePreview: true });
+        window.setCadWidthCm(null, { fromCustom: true, keepCustomOpen: true, updatePreview: true, syncBedAisle: false });
     }
 };
 
@@ -3146,14 +3370,15 @@ window.refreshCadWidthButtons = (selectedCm) => {
     const customInput = document.getElementById('cadWidthCustom');
     const sel = document.getElementById('cadWidthSelect');
 
-    const isPreset = selected != null && options.some(v => v === selected);
-    const isCustom = selected != null && !isPreset;
+    const isPreset = selected != null && options.some(v => Number(v) === selected);
+    const isCustomVal = selected != null && !isPreset;
+    const isOtherActive = !!window.cadWidthCustomOpen || isCustomVal;
 
     if (container) {
         container.innerHTML = '';
 
         options.forEach(cm => {
-            const isSelected = (selected === cm);
+            const isSelected = (!window.cadWidthCustomOpen && selected === cm);
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'cad-width-chip' + (isSelected ? ' is-selected' : '');
@@ -3163,6 +3388,7 @@ window.refreshCadWidthButtons = (selectedCm) => {
                 : 'background:#2a2a2a; color:#ddd; border:1px solid #555; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:bold; cursor:pointer; min-height:34px;';
             btn.onclick = () => {
                 window.cadWidthLinkedFromPlan = false;
+                window.cadWidthCustomOpen = false;
                 if (isSelected) {
                     window.setCadWidthCm(null);
                 } else {
@@ -3172,55 +3398,51 @@ window.refreshCadWidthButtons = (selectedCm) => {
             container.appendChild(btn);
         });
 
-        // 「その他」チップ
+        // 「その他」チップ（何度でも再設定可能）
         const otherBtn = document.createElement('button');
         otherBtn.type = 'button';
-        otherBtn.className = 'cad-width-chip' + (isCustom ? ' is-selected' : '');
-        otherBtn.textContent = isCustom ? `その他 (${selected}cm)` : 'その他';
-        otherBtn.style.cssText = isCustom
+        otherBtn.className = 'cad-width-chip' + (isOtherActive ? ' is-selected' : '');
+        otherBtn.textContent = (isCustomVal || (window.cadWidthCustomOpen && selected != null))
+            ? `その他 (${selected}cm)`
+            : 'その他';
+        otherBtn.style.cssText = isOtherActive
             ? 'background:#4CAF50; color:#fff; border:1px solid #81C784; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(76,175,80,0.4); min-height:34px;'
             : 'background:#2a2a2a; color:#ddd; border:1px solid #555; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:bold; cursor:pointer; min-height:34px;';
         otherBtn.onclick = () => {
             window.cadWidthLinkedFromPlan = false;
-            if (isCustom) {
-                window.setCadWidthCm(null);
-            } else {
-                if (customWrap) customWrap.style.display = 'block';
-                if (customInput) {
-                    customInput.focus();
-                    const val = parseFloat(customInput.value);
-                    if (val > 0) window.setCadWidthCm(val);
-                }
+            window.cadWidthCustomOpen = true;
+            if (customInput && document.activeElement !== customInput) {
+                const cur = window.getCadWidthCm();
+                if (cur > 0) customInput.value = String(Math.round(cur));
+            }
+            window.refreshCadWidthButtons(window.getCadWidthCm());
+            const wrapEl = document.getElementById('cadWidthCustomWrap');
+            const inpEl = document.getElementById('cadWidthCustom');
+            if (wrapEl) wrapEl.style.display = 'block';
+            if (inpEl) {
+                try {
+                    inpEl.focus();
+                    if (inpEl.value) inpEl.select();
+                } catch (e) { }
             }
         };
         container.appendChild(otherBtn);
     }
 
     if (customWrap) {
-        customWrap.style.display = isCustom ? 'block' : 'none';
+        customWrap.style.display = isOtherActive ? 'block' : 'none';
     }
-    if (customInput && isCustom && document.activeElement !== customInput) {
-        customInput.value = selected;
+    if (customInput && isOtherActive && selected != null && document.activeElement !== customInput) {
+        customInput.value = String(selected);
     }
 
     if (sel) {
         if (selected == null) sel.value = '';
-        else if (isPreset) sel.value = String(selected);
+        else if (isPreset && !window.cadWidthCustomOpen) sel.value = String(selected);
         else sel.value = 'custom';
     }
 
-    const hint = document.getElementById('cadWidthHint');
-    if (hint) {
-        if (selected) {
-            hint.textContent = window.cadWidthLinkedFromPlan
-                ? `📐 栽培計画の畝間と連動中（${selected}cm）`
-                : `選択中: ${selected}cm`;
-            hint.style.color = window.cadWidthLinkedFromPlan ? '#4CAF50' : '#AED581';
-        } else {
-            hint.textContent = '未選択（チップをタップして選択）';
-            hint.style.color = '#FF9800';
-        }
-    }
+    window.updateCadWidthHint_();
 };
 
 /** 栽培マスタのキャッシュから即時に候補を抽出して初期化（待機0ms） */
@@ -3333,16 +3555,18 @@ window.estimateCadUneWidthMeters = (gPoly) => {
 
 /** 枕畝に使う幅。描画済み畝の左右幅に合わせる */
 window.cadGetMakuraWidthMeters_ = () => {
-    const ridgeRatio = typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8;
+    const ridgeRatio = typeof window.getCadRidgeRatio === 'function'
+        ? window.getCadRidgeRatio()
+        : (typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8);
     const measured = (window.cadListMainRidgeEntries() || []).map((r) => {
         return (typeof window.estimateCadUneWidthMeters === 'function') ? window.estimateCadUneWidthMeters(r.gPoly) : 0;
     }).filter((w) => w > 0.15 && w < 5).sort((a, b) => a - b);
     if (measured.length) {
         const mid = measured[Math.floor(measured.length / 2)];
-        return Math.max(0.3, Math.min(3.5, mid));
+        return Math.max(0.15, Math.min(3.5, mid));
     }
     const widthCm = typeof window.getCadWidthCm === 'function' ? window.getCadWidthCm() : null;
-    if (widthCm > 0) return Math.max(0.3, Math.min(3.5, (widthCm / 100) * ridgeRatio));
+    if (widthCm > 0) return Math.max(0.15, Math.min(3.5, (widthCm / 100) * ridgeRatio));
     return 1.2;
 };
 
@@ -3452,7 +3676,9 @@ window.getCadReferenceRidgeWidthMeters = () => {
         return widths[Math.floor(widths.length / 2)];
     }
     const cm = typeof window.getCadWidthCm === 'function' ? window.getCadWidthCm() : null;
-    const ridgeRatio = typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8;
+    const ridgeRatio = typeof window.getCadRidgeRatio === 'function'
+        ? window.getCadRidgeRatio()
+        : (typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8);
     if (cm) return (cm / 100) * ridgeRatio;
     return 1.2;
 };
@@ -9424,8 +9650,9 @@ window.cadGenerateQuadStripLines = () => {
             if (angleEl) angleEl.value = String(Math.round(((bearing % 360) + 360) % 360));
         } catch (e) { }
 
-        const gapRatio = typeof window.cadRidgeGapRatio !== 'undefined' ? window.cadRidgeGapRatio : 0.2;
-        const fill = Math.max(0.5, Math.min(1, 1 - gapRatio));
+        const fill = typeof window.getCadRidgeRatio === 'function'
+            ? window.getCadRidgeRatio()
+            : Math.max(0.1, Math.min(0.98, 1 - (typeof window.cadRidgeGapRatio !== 'undefined' ? window.cadRidgeGapRatio : 0.2)));
 
         let startIdx = 0;
         (window.cadUnePolygons || []).forEach(poly => {
@@ -9587,7 +9814,9 @@ window.cadGeneratePartialLines = () => {
         const obliqueSegs = window.cadCollectObliqueClearanceSegs(coords, angle, endMarginMeters);
 
         const lineLen = diagDist + 40;
-        const ratio = typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8;
+        const ratio = typeof window.getCadRidgeRatio === 'function'
+            ? window.getCadRidgeRatio()
+            : (typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8);
         const w = actualWidthM * ratio;
         let rects = [];
 
@@ -9923,7 +10152,9 @@ window.cadGenerateLines = () => {
         const sideSegs = window.cadCollectSideClearanceSegs_(coords, angle);
 
         const lineLen = diagDist + 40;
-        const ridgeRatio = typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8;
+        const ridgeRatio = typeof window.getCadRidgeRatio === 'function'
+            ? window.getCadRidgeRatio()
+            : (typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8);
         const buildRidgeRects = (extraInset) => {
             const avail = Math.max(uneCount * 0.2, availableWidth - 2 * extraInset);
             const widthM = avail / uneCount;
@@ -12110,6 +12341,9 @@ window.saveUneSim = async (opts) => {
     const simDataStr = JSON.stringify({
         angle: angleEl && angleEl.value ? angleEl.value : 0,
         width: widthEl && widthEl.value ? widthEl.value : 150,
+        bedTopWidth: (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() != null) ? window.getCadBedTopWidthCm() : '',
+        aisleWidth: (typeof window.getCadAisleWidthCm === 'function' && window.getCadAisleWidthCm() != null) ? window.getCadAisleWidthCm() : '',
+        ridgeGapRatio: (typeof window.getCadRidgeRatio === 'function') ? Math.round((1 - window.getCadRidgeRatio()) * 10000) / 10000 : 0.2,
         uneCount: countEl && countEl.value ? countEl.value : 0,
         marginSide: marginSideEl && marginSideEl.value ? marginSideEl.value : 0,
         marginEnd: marginEndEl && marginEndEl.value ? marginEndEl.value : 0,

@@ -49,6 +49,8 @@
     { key: 'sukitoku', label: 'すきとく', name: 'すきとく', category: '直売所', promptTenant: false }
   ];
   var UNIT_PRESETS = ['個', '箱', 'ケース', '袋', 'パック', '束', 'kg', 'ネット', 'コンテナ'];
+  var JA_SIZE_ORDER = ['5L', '4L', '3L', '2L', 'L', 'M', 'S', '2S', '3S'];
+  var JA_GRADES = ['秀', '〇秀', '優', ''];
 
   function jstNow() {
     var d = new Date(Date.now() + 9 * 3600000);
@@ -153,13 +155,14 @@
     });
   }
 
-  function downscaleDataUrl(dataUrl) {
+  function downscaleDataUrl(dataUrl, maxSide) {
+    var limit = Number(maxSide) > 0 ? Number(maxSide) : PHOTO_MAX_SIDE;
     return new Promise(function (resolve) {
       var img = new Image();
       img.onload = function () {
         var w = img.naturalWidth || img.width || 1;
         var h = img.naturalHeight || img.height || 1;
-        var scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(w, h, 1));
+        var scale = Math.min(1, limit / Math.max(w, h, 1));
         if (scale >= 1 && dataUrl.length < 1400000) {
           resolve(dataUrl);
           return;
@@ -251,6 +254,7 @@
     sales: [],
     expenses: [],
     packPresets: [],
+    jaSizeMasters: [],
     shipments: [],
     partners: [],
     sukitokuRecords: [],
@@ -293,7 +297,9 @@
     salesForm: null,
     expenseForm: null,
     laborForm: null,
-    unitForm: null
+    unitForm: null,
+    jaSlip: null,
+    jaSizeForm: null
   };
 
   function findPartnerByName(name) {
@@ -333,6 +339,7 @@
     }
     (state.crops || []).forEach(add);
     (state.packPresets || []).forEach(function (p) { add(p.cropName); });
+    (state.jaSizeMasters || []).forEach(function (j) { add(j.cropName); });
     (state.shipments || []).forEach(function (s) { add(s.cropName); });
     (state.unitPrices || []).forEach(function (u) { add(u.cropName); });
     (state.sales || []).forEach(function (s) { add(s.cropName); });
@@ -584,6 +591,366 @@
     if (!state.expenseForm) resetExpenseForm();
     if (!state.laborForm) resetLaborForm();
     if (!state.unitForm) resetUnitForm();
+    if (!state.jaSizeForm) resetJaSizeForm();
+  }
+
+  // ------------------------------------------------------------------
+  // JA伝票（販売品荷受票）ヘルパー
+  // ------------------------------------------------------------------
+  function normalizeJaSize(raw) {
+    var half = String(raw == null ? '' : raw)
+      .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[\s　]+/g, '')
+      .toUpperCase();
+    if (half === 'LL') return '2L';
+    if (half === 'SS') return '2S';
+    return half;
+  }
+
+  function jaGradeLabel(grade) {
+    return grade ? String(grade) : 'その他';
+  }
+
+  function jaItemName(crop, grade, size) {
+    var c = String(crop || '').trim();
+    var g = String(grade || '').trim();
+    var s = normalizeJaSize(size);
+    var suffix = g ? (g + s) : s;
+    return [c, suffix].filter(Boolean).join(' ');
+  }
+
+  function defaultJaDestination() {
+    try {
+      var saved = localStorage.getItem('shipaccJaSlipDest');
+      if (saved && saved.trim()) return saved.trim();
+    } catch (e) {}
+    var jaPt = (state.partners || []).find(function (p) { return p.category === 'JA' && p.name; });
+    return jaPt ? jaPt.name : 'JA';
+  }
+
+  function createJaRow(overrides) {
+    return Object.assign({
+      uid: 'jr-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      grade: '秀',
+      size: 'L',
+      boxes: '',
+      uncertain: false
+    }, overrides || {});
+  }
+
+  function resetJaSlip() {
+    state.jaSlip = {
+      step: 'capture',
+      photo: '',
+      reading: false,
+      cropHint: '',
+      cropName: '',
+      shipDate: jstNow().ymd,
+      destination: defaultJaDestination(),
+      slipNo: '',
+      rows: [],
+      readTotal: null,
+      readSubtotals: [],
+      warnings: [],
+      packEdits: {},
+      prices: {},
+      alsoShipment: true,
+      result: null
+    };
+  }
+
+  function resetJaSizeForm(editItem) {
+    var packs = {};
+    if (editItem) {
+      (editItem.sizes || []).forEach(function (s) {
+        if (s && s.size && s.packCount > 0) {
+          packs[normalizeJaSize(s.size)] = String(s.packCount);
+        }
+      });
+      state.jaSizeForm = {
+        id: editItem.id || '',
+        cropName: editItem.cropName || '',
+        packs: packs,
+        note: editItem.note || '',
+        createdAt: editItem.createdAt || ''
+      };
+      return;
+    }
+    state.jaSizeForm = {
+      id: '',
+      cropName: '',
+      packs: {},
+      note: '',
+      createdAt: ''
+    };
+  }
+
+  function findJaSizeMaster(cropName) {
+    var q = normCropBase(cropName);
+    if (!q.exact && !q.base) return null;
+    var list = state.jaSizeMasters || [];
+    var exactHit = list.find(function (m) {
+      return normCropBase(m.cropName).exact === q.exact;
+    });
+    if (exactHit) return exactHit;
+    return list.find(function (m) {
+      return normCropBase(m.cropName).base === q.base;
+    }) || null;
+  }
+
+  function matchJaCropCandidate(rawName) {
+    var raw = String(rawName || '').trim();
+    if (!raw) return '';
+    var q = normCropBase(raw);
+    var cands = allCropCandidates();
+    var exactHit = cands.find(function (c) { return normCropBase(c).exact === q.exact; });
+    if (exactHit) return exactHit;
+    var baseHit = cands.find(function (c) { return normCropBase(c).base === q.base; });
+    return baseHit || raw;
+  }
+
+  function getJaPackFromMaster(master, size) {
+    var sz = normalizeJaSize(size);
+    if (!master || !sz) return null;
+    var hit = (master.sizes || []).find(function (s) { return normalizeJaSize(s.size) === sz; });
+    return (hit && hit.packCount > 0) ? Number(hit.packCount) : null;
+  }
+
+  function getJaPack(size, slipObj) {
+    var slip = slipObj || state.jaSlip;
+    var sz = normalizeJaSize(size);
+    if (!slip || !sz) return null;
+    if (slip.packEdits && Object.prototype.hasOwnProperty.call(slip.packEdits, sz)) {
+      var ed = parseNum(slip.packEdits[sz]);
+      return (ed != null && ed > 0) ? ed : null;
+    }
+    var master = findJaSizeMaster(slip.cropName);
+    return getJaPackFromMaster(master, sz);
+  }
+
+  function findJaUnitPrice(crop, grade, size, dest) {
+    var target = jaItemName(crop, grade, size);
+    if (!target) return null;
+    var destTrim = String(dest || '').trim();
+    var candidates = (state.unitPrices || []).filter(function (u) {
+      if (String(u.itemName || '').trim() !== target) return false;
+      if (destTrim && u.destination && u.destination !== destTrim) return false;
+      return true;
+    }).sort(function (a, b) {
+      var ad = (destTrim && a.destination === destTrim) ? 0 : 1;
+      var bd = (destTrim && b.destination === destTrim) ? 0 : 1;
+      return ad - bd;
+    });
+    if (candidates.length) {
+      return {
+        unitPriceId: candidates[0].id,
+        unitPrice: Number(candidates[0].unitPrice) || 0,
+        unitObj: candidates[0],
+        fromMaster: true
+      };
+    }
+    var saleHits = (state.sales || []).filter(function (s) {
+      return String(s.itemName || '').trim() === target;
+    }).sort(function (a, b) {
+      var ad = (destTrim && a.destination === destTrim) ? 0 : 1;
+      var bd = (destTrim && b.destination === destTrim) ? 0 : 1;
+      return ad - bd;
+    });
+    if (saleHits.length) {
+      return {
+        unitPriceId: '',
+        unitPrice: Number(saleHits[0].unitPrice) || 0,
+        unitObj: null,
+        fromMaster: false
+      };
+    }
+    return null;
+  }
+
+  function prefillJaPrices(slip, onlyEmpty) {
+    if (!slip) return;
+    (slip.rows || []).forEach(function (r) {
+      if (onlyEmpty && String(slip.prices[r.uid] != null ? slip.prices[r.uid] : '').trim() !== '') return;
+      var hit = findJaUnitPrice(slip.cropName, r.grade, r.size, slip.destination);
+      if (hit && hit.unitPrice >= 0) {
+        slip.prices[r.uid] = String(hit.unitPrice);
+      }
+    });
+  }
+
+  function computeJaDraft(slipObj) {
+    var slip = slipObj || state.jaSlip;
+    if (!slip) {
+      return {
+        rows: [],
+        totals: { totalBoxes: 0, totalPieces: 0, totalAmount: 0, activeCount: 0 },
+        gradeTotals: {},
+        missingPacks: [],
+        warnings: []
+      };
+    }
+    var master = findJaSizeMaster(slip.cropName);
+    var totalBoxes = 0;
+    var totalPieces = 0;
+    var totalAmount = 0;
+    var activeCount = 0;
+    var gradeTotals = {};
+    var missingMap = {};
+    var rows = (slip.rows || []).map(function (r) {
+      var sz = normalizeJaSize(r.size);
+      var boxes = parseNum(r.boxes);
+      var validBoxes = (boxes != null && boxes > 0) ? Math.round(boxes * 1000) / 1000 : 0;
+      var masterPack = getJaPackFromMaster(master, sz);
+      var edited = slip.packEdits && Object.prototype.hasOwnProperty.call(slip.packEdits, sz);
+      var pack = edited ? parseNum(slip.packEdits[sz]) : masterPack;
+      var validPack = (pack != null && pack > 0) ? Math.round(pack * 1000) / 1000 : null;
+      var pieces = (validBoxes > 0 && validPack != null) ? Math.round(validBoxes * validPack * 1000) / 1000 : 0;
+      var priceRaw = (slip.prices && Object.prototype.hasOwnProperty.call(slip.prices, r.uid)) ? slip.prices[r.uid] : '';
+      var priceNum = parseNum(priceRaw);
+      var validPrice = (priceNum != null && priceNum >= 0) ? priceNum : 0;
+      var sub = (validBoxes > 0 && priceNum != null && priceNum >= 0) ? Math.round(validBoxes * validPrice) : 0;
+      var unitPriceHit = findJaUnitPrice(slip.cropName, r.grade, sz, slip.destination);
+
+      if (validBoxes > 0) {
+        activeCount++;
+        totalBoxes += validBoxes;
+        totalPieces += pieces;
+        totalAmount += sub;
+        var gKey = String(r.grade || '');
+        if (!gradeTotals[gKey]) gradeTotals[gKey] = { boxes: 0, pieces: 0 };
+        gradeTotals[gKey].boxes += validBoxes;
+        gradeTotals[gKey].pieces += pieces;
+        if (sz && validPack == null) missingMap[sz] = true;
+      }
+
+      return {
+        uid: r.uid,
+        grade: String(r.grade || ''),
+        size: sz,
+        boxes: validBoxes,
+        pack: validPack,
+        hasMasterPack: masterPack != null,
+        masterPack: masterPack,
+        isEditingPack: !!edited,
+        pieces: pieces,
+        price: priceNum,
+        sub: sub,
+        uncertain: !!r.uncertain,
+        unitPriceHit: unitPriceHit
+      };
+    });
+
+    totalBoxes = Math.round(totalBoxes * 1000) / 1000;
+    totalPieces = Math.round(totalPieces * 1000) / 1000;
+
+    var warnings = (slip.warnings || []).slice();
+    if (slip.readTotal != null && Number.isFinite(Number(slip.readTotal)) && Math.abs(Number(slip.readTotal) - totalBoxes) > 0.001) {
+      warnings.push('伝票の合計(' + fmtQty(slip.readTotal) + '箱)と入力合計(' + fmtQty(totalBoxes) + '箱)が一致しません');
+    }
+    (slip.readSubtotals || []).forEach(function (st) {
+      if (!st || st.boxes == null) return;
+      var g = String(st.grade || '');
+      var actual = gradeTotals[g] ? gradeTotals[g].boxes : 0;
+      if (Math.abs(Number(st.boxes) - actual) > 0.001) {
+        warnings.push(jaGradeLabel(g) + 'の小計(' + fmtQty(st.boxes) + '箱)と一致しません（入力: ' + fmtQty(actual) + '箱）');
+      }
+    });
+
+    return {
+      rows: rows,
+      totals: {
+        totalBoxes: totalBoxes,
+        totalPieces: totalPieces,
+        totalAmount: totalAmount,
+        activeCount: activeCount
+      },
+      gradeTotals: gradeTotals,
+      missingPacks: Object.keys(missingMap),
+      warnings: warnings
+    };
+  }
+
+  function formatJaSlashDate(ymd) {
+    var s = String(ymd || '').trim();
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return s;
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return m[1] + '/' + m[2] + '/' + m[3] + '（' + (WEEKDAYS_JA[dt.getUTCDay()] || '') + '）';
+  }
+
+  function buildJaShareText(slip, draftOverride) {
+    var s = slip || {};
+    var crop = String(s.cropName || '').trim();
+    var dateStr = formatJaSlashDate(s.shipDate);
+    var dest = String(s.destination || '').trim();
+
+    var linesList = [];
+    if (draftOverride && Array.isArray(draftOverride.rows)) {
+      linesList = draftOverride.rows.slice();
+    } else {
+      linesList = (s.rows || []).map(function (r) {
+        var boxes = parseNum(r.boxes) || 0;
+        var pack = r.pack != null ? parseNum(r.pack) : (r.packCount != null ? parseNum(r.packCount) : getJaPack(r.size, s));
+        var pieces = r.pieces != null ? (parseNum(r.pieces) || 0) : (boxes > 0 && pack > 0 ? Math.round(boxes * pack * 1000) / 1000 : 0);
+        return {
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size),
+          boxes: boxes,
+          pack: pack,
+          pieces: pieces
+        };
+      });
+    }
+
+    var active = linesList.filter(function (r) { return r.boxes > 0 && r.size; });
+    var byGrade = {};
+    active.forEach(function (r) {
+      var g = String(r.grade || '');
+      if (!byGrade[g]) byGrade[g] = [];
+      byGrade[g].push(r);
+    });
+
+    var blocks = [];
+    var grandBoxes = 0;
+    var grandPieces = 0;
+    JA_GRADES.forEach(function (g) {
+      var gRows = byGrade[g];
+      if (!gRows || !gRows.length) return;
+      gRows.sort(function (a, b) {
+        var ia = JA_SIZE_ORDER.indexOf(a.size);
+        var ib = JA_SIZE_ORDER.indexOf(b.size);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.size.localeCompare(b.size, 'ja');
+      });
+      var gBoxes = 0;
+      var gPieces = 0;
+      var blockLines = ['■' + jaGradeLabel(g)];
+      gRows.forEach(function (r) {
+        gBoxes += r.boxes;
+        gPieces += r.pieces;
+        var packTxt = r.pack != null && r.pack > 0 ? ('（' + fmtQty(r.pack) + '入）') : '';
+        blockLines.push(' ' + r.size + ' ' + fmtQty(r.boxes) + '箱' + packTxt + '= ' + fmtQty(r.pieces) + '個');
+      });
+      gBoxes = Math.round(gBoxes * 1000) / 1000;
+      gPieces = Math.round(gPieces * 1000) / 1000;
+      grandBoxes += gBoxes;
+      grandPieces += gPieces;
+      blockLines.push(' 小計 ' + fmtQty(gBoxes) + '箱 / ' + fmtQty(gPieces) + '個');
+      blocks.push(blockLines.join('\n'));
+    });
+
+    grandBoxes = Math.round(grandBoxes * 1000) / 1000;
+    grandPieces = Math.round(grandPieces * 1000) / 1000;
+
+    var header = ['【出荷連絡】' + (crop || '農産物')];
+    if (dateStr) header.push('出荷日: ' + dateStr);
+    if (dest) header.push('出荷先: ' + dest);
+    var parts = [header.join('\n')];
+    if (blocks.length) parts.push(blocks.join('\n\n'));
+    parts.push('合計 ' + fmtQty(grandBoxes) + '箱 / ' + fmtQty(grandPieces) + '個');
+    return parts.join('\n\n');
   }
 
   // ------------------------------------------------------------------
@@ -1287,6 +1654,7 @@
     return '<div class="shipacc-card">' +
       '<div class="shipacc-action-bar">' +
         '<div class="shipacc-add-actions">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="open-ja-slip">📷 JA伝票を撮影して記録</button>' +
           '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-ship-add">＋ 出荷記録を追加</button>' +
         '</div>' +
         '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="export-ship-csv">📥 出荷CSV</button>' +
@@ -1727,7 +2095,60 @@
           '<input type="search" class="shipacc-input" style="max-width:220px;padding:6px 9px;font-size:13px;" placeholder="🔍 絞り込み..." data-preset-field="filter" value="' + esc(pf.filter) + '">' +
         '</div>' +
         rowsHtml +
+      '</div>' +
+      renderJaSizeMasterCard();
+  }
+
+  function renderJaSizeMasterCard() {
+    var jf = state.jaSizeForm || { id: '', cropName: '', packs: {}, note: '' };
+    var list = state.jaSizeMasters || [];
+
+    var packInputsHtml = JA_SIZE_ORDER.map(function (sz) {
+      var val = (jf.packs && jf.packs[sz] != null) ? jf.packs[sz] : '';
+      return '<div class="shipacc-field">' +
+        '<label>' + esc(sz) + '</label>' +
+        '<input type="number" inputmode="decimal" min="0.001" step="any" class="shipacc-input shipacc-input-num" placeholder="—" data-jasize-pack="' + esc(sz) + '" value="' + esc(val) + '">' +
       '</div>';
+    }).join('');
+
+    var listHtml = !list.length
+      ? '<div class="shipacc-empty" style="padding:12px;">JA伝票のサイズ別入り数マスタはまだ登録されていません。伝票読取時にも自動登録されます。</div>'
+      : '<div class="shipacc-list" style="margin-top:10px;">' + list.map(function (m) {
+          var sizeTxt = (m.sizes || []).map(function (s) { return s.size + ':' + fmtQty(s.packCount); }).join(' / ');
+          return '<div class="shipacc-entry">' +
+            '<div class="shipacc-entry-main">' +
+              '<div class="shipacc-entry-head">' +
+                '<span class="shipacc-entry-title">' + esc(m.cropName) + '</span>' +
+              '</div>' +
+              '<div class="shipacc-entry-meta">' +
+                esc(sizeTxt || '未設定') + (m.note ? (' ／ ' + esc(m.note)) : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="shipacc-entry-btns">' +
+              '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-ja-size-master" data-id="' + esc(m.id) + '">編集</button>' +
+              '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-ja-size-master" data-id="' + esc(m.id) + '">削除</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    return '<div class="shipacc-card">' +
+      '<div class="shipacc-card-title">' +
+        '<span>🥦 JA伝票 サイズ別入り数（作物ごと）</span>' +
+        (jf.id ? '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="cancel-edit-ja-size">新規登録へ</button>' : '') +
+      '</div>' +
+      '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">作物ごとにサイズ別（3L, 2L, L, M 等）の1箱あたり入り数を登録すると、JA伝票読取時に自動適用されます（空欄のサイズは使わない扱いになります）。</div>' +
+      '<div class="shipacc-grid" style="margin-bottom:8px;">' +
+        '<div class="shipacc-field"><label>作物名 *</label><input type="text" class="shipacc-input" list="shipaccCropList" placeholder="例: ブロッコリー" data-jasize-field="cropName" value="' + esc(jf.cropName) + '"></div>' +
+        '<div class="shipacc-field"><label>備考（任意）</label><input type="text" class="shipacc-input" placeholder="箱規格など" data-jasize-field="note" value="' + esc(jf.note) + '"></div>' +
+      '</div>' +
+      '<div class="shipacc-jasize-grid">' + packInputsHtml + '</div>' +
+      '<div style="display:flex;justify-content:flex-end;margin-top:8px;">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="save-ja-size-master"' + (state.saving ? ' disabled' : '') + '>' +
+          (state.saving ? '保存中...' : (jf.id ? '💾 入り数を更新する' : '💾 入り数を登録する')) +
+        '</button>' +
+      '</div>' +
+      listHtml +
+    '</div>';
   }
 
   // ==================================================================
@@ -1867,6 +2288,7 @@
     return '<div class="shipacc-card">' +
       '<div class="shipacc-action-bar">' +
         '<div class="shipacc-add-actions">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="open-ja-slip">📷 JA伝票を撮影して記録</button>' +
           '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-acc-add-sale">＋ 販売・売上を追加</button>' +
           '<button type="button" class="shipacc-btn shipacc-btn-orange" data-action="open-acc-add-expense">＋ 領収書・経費を追加</button>' +
           '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="open-acc-add-labor">＋ 人件費を追加</button>' +
@@ -2045,6 +2467,187 @@
             '<button type="button" class="shipacc-btn" data-action="close-acc-add">一覧へ戻る</button>' +
             '<button type="button" class="shipacc-btn shipacc-btn-primary" id="shipaccSaveSalesBtn" data-action="save-sales"' + (state.saving ? ' disabled' : '') + '>' +
               (state.saving ? '記録中...' : '💾 売上を記録する') +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderJaSlipView() {
+    if (!state.jaSlip) resetJaSlip();
+    var slip = state.jaSlip;
+    var navHtml =
+      '<div class="shipacc-form-nav">' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="close-acc-add">← 記録一覧に戻る</button>' +
+        '<span class="shipacc-form-nav-title">📷 JA伝票（販売品荷受票）</span>' +
+        '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="go-ja-presets">⚙️ 入り数設定</button>' +
+      '</div>';
+
+    if (slip.step === 'capture') {
+      var loadingHtml = slip.reading
+        ? '<div class="shipacc-ja-warn" style="margin-top:12px;">' +
+            '<strong>⏳ 伝票を読み取り中…（10〜30秒）</strong>' +
+            '<div style="font-size:12px;margin-top:4px;">手書き文字や合計欄をAIが解析しています。このままお待ちください。</div>' +
+            (slip.photo ? '<div style="margin-top:8px;"><img src="' + esc(slip.photo) + '" class="shipacc-ja-photo" alt="撮影伝票"></div>' : '') +
+          '</div>'
+        : '';
+      return navHtml +
+        '<div class="shipacc-card">' +
+          '<div class="shipacc-note-box">' +
+            'JAの販売品荷受票を撮影すると、等級・サイズ別の箱数を自動で読み取ります。入り数マスタと単価から総個数・売上合計を計算し、そのままLINE等で出荷連絡を共有できます。' +
+          '</div>' +
+          '<div class="shipacc-field" style="margin-bottom:12px;">' +
+            '<label>作物名のヒント（任意・手書きが読みづらい時用）</label>' +
+            '<input type="text" class="shipacc-input" list="shipaccCropList" placeholder="例: ブロッコリー（空欄でも伝票から読み取ります）" data-ja-meta="cropHint" value="' + esc(slip.cropHint) + '"' + (slip.reading ? ' disabled' : '') + '>' +
+          '</div>' +
+          '<div class="shipacc-ja-capture-actions">' +
+            '<label class="shipacc-btn shipacc-btn-primary" style="cursor:pointer;">' +
+              '📷 伝票を撮影' +
+              '<input type="file" accept="image/*" capture="environment" data-ja-slip-photo style="display:none;"' + (slip.reading ? ' disabled' : '') + '>' +
+            '</label>' +
+            '<label class="shipacc-btn shipacc-btn-blue" style="cursor:pointer;">' +
+              '🖼️ 写真から選ぶ' +
+              '<input type="file" accept="image/*" data-ja-slip-photo style="display:none;"' + (slip.reading ? ' disabled' : '') + '>' +
+            '</label>' +
+            '<button type="button" class="shipacc-btn" data-action="ja-manual"' + (slip.reading ? ' disabled' : '') + '>✍️ 読み取らずに手入力</button>' +
+          '</div>' +
+          loadingHtml +
+        '</div>';
+    }
+
+    if (slip.step === 'done' && slip.result) {
+      var resTot = slip.result.totals || { totalBoxes: 0, totalPieces: 0, totalAmount: 0 };
+      return navHtml +
+        '<div class="shipacc-card">' +
+          '<div class="shipacc-card-title" style="color:#15803d;">' +
+            '<span>✅ 記録しました</span>' +
+          '</div>' +
+          '<div style="font-size:14px;font-weight:700;margin-bottom:10px;color:#0f172a;">' +
+            '合計 ' + esc(fmtQty(resTot.totalBoxes)) + '箱 / ' + esc(fmtQty(resTot.totalPieces)) + '個 / 売上 ' + esc(yen(resTot.totalAmount)) +
+          '</div>' +
+          '<div style="font-size:12px;color:#475569;margin-bottom:6px;">共有内容プレビュー（金額は含まれません）</div>' +
+          '<pre class="shipacc-ja-share">' + esc(slip.result.text || '') + '</pre>' +
+          '<div class="shipacc-ja-done-actions">' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="ja-share">📤 共有（LINEなど）</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-blue" data-action="ja-share-line">💬 LINEで送る</button>' +
+            '<button type="button" class="shipacc-btn" data-action="ja-copy">📋 コピー</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0;">' +
+            '<button type="button" class="shipacc-btn" data-action="ja-next">📷 次の伝票</button>' +
+            '<button type="button" class="shipacc-btn" data-action="ja-done-close">記録一覧へ</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // step === 'confirm'
+    var draft = computeJaDraft(slip);
+    var sizeDatalist = '<datalist id="shipaccJaSizeList">' +
+      JA_SIZE_ORDER.map(function (s) { return '<option value="' + esc(s) + '">'; }).join('') +
+      '</datalist>';
+
+    var warnHtml = draft.warnings.length
+      ? '<div class="shipacc-ja-warn">' +
+          '<strong>⚠️ 確認してください</strong>' +
+          '<ul style="margin:4px 0 0 18px;padding:0;font-size:12px;">' +
+            draft.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
+          '</ul>' +
+        '</div>'
+      : '';
+
+    var rowsHtml = (draft.rows || []).map(function (r, idx) {
+      var origRow = slip.rows[idx] || {};
+      var boxesVal = origRow.boxes != null ? origRow.boxes : '';
+      var priceVal = (slip.prices && Object.prototype.hasOwnProperty.call(slip.prices, r.uid)) ? slip.prices[r.uid] : '';
+      var gradeOpts = JA_GRADES.map(function (g) {
+        return '<option value="' + esc(g) + '"' + (r.grade === g ? ' selected' : '') + '>' + esc(jaGradeLabel(g)) + '</option>';
+      }).join('');
+
+      var packCellHtml = '';
+      if (r.hasMasterPack && !r.isEditingPack) {
+        packCellHtml = '<div class="shipacc-ja-pack-fixed">' +
+          '<span>' + esc(fmtQty(r.masterPack)) + '入（登録済）</span>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="ja-edit-pack" data-size="' + esc(r.size) + '" title="入り数を変更">✎</button>' +
+        '</div>';
+      } else {
+        var editPackVal = (slip.packEdits && Object.prototype.hasOwnProperty.call(slip.packEdits, r.size))
+          ? slip.packEdits[r.size]
+          : (r.masterPack != null ? String(r.masterPack) : '');
+        var isMissing = !r.pack || r.pack <= 0;
+        packCellHtml = '<input type="number" inputmode="decimal" min="0.001" step="any" ' +
+          'class="shipacc-input shipacc-input-num' + (isMissing ? ' shipacc-ja-missing' : '') + '" ' +
+          'placeholder="入り数未登録" data-ja-pack-size="' + esc(r.size) + '" value="' + esc(editPackVal) + '">';
+      }
+
+      return '<div class="shipacc-ja-row' + (r.uncertain ? ' is-uncertain' : '') + '" data-ja-row="' + esc(r.uid) + '">' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-grade">' +
+          '<label>等級</label>' +
+          '<select class="shipacc-input" data-ja-row-field="grade" data-uid="' + esc(r.uid) + '">' + gradeOpts + '</select>' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-size">' +
+          '<label>サイズ</label>' +
+          '<input type="text" class="shipacc-input" list="shipaccJaSizeList" placeholder="L" data-ja-row-field="size" data-uid="' + esc(r.uid) + '" value="' + esc(origRow.size || '') + '">' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-boxes">' +
+          '<label>箱数</label>' +
+          '<input type="number" inputmode="decimal" min="0" step="any" class="shipacc-input shipacc-input-num" placeholder="0" data-ja-row-field="boxes" data-uid="' + esc(r.uid) + '" value="' + esc(boxesVal) + '">' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-pack">' +
+          '<label>入り数(個/箱)</label>' +
+          packCellHtml +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-pcs">' +
+          '<label>個数</label>' +
+          '<div class="shipacc-ja-val" data-ja-row-pcs="' + esc(r.uid) + '">' + (r.pieces > 0 ? esc(fmtQty(r.pieces) + '個') : '—') + '</div>' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-price">' +
+          '<label>単価(円/箱)</label>' +
+          '<input type="number" inputmode="decimal" min="0" step="any" class="shipacc-input shipacc-input-num" placeholder="0" data-ja-row-price="' + esc(r.uid) + '" value="' + esc(priceVal) + '">' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-sub">' +
+          '<label>小計</label>' +
+          '<div class="shipacc-ja-val is-money" data-ja-row-sub="' + esc(r.uid) + '">' + (r.sub > 0 ? esc(yen(r.sub)) : '—') + '</div>' +
+        '</div>' +
+        '<div class="shipacc-ja-cell shipacc-ja-cell-del">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="ja-remove-row" data-uid="' + esc(r.uid) + '">削除</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return navHtml + sizeDatalist +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title">' +
+          '<span>読み取り結果 — これで大丈夫ですか？</span>' +
+        '</div>' +
+        (slip.photo
+          ? '<div style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+              '<img src="' + esc(slip.photo) + '" class="shipacc-ja-photo" alt="伝票写真" data-action="zoom-photo" data-src="' + esc(slip.photo) + '" style="cursor:pointer;">' +
+              '<span style="font-size:12px;color:#64748b;">写真をタップで拡大確認できます</span>' +
+            '</div>'
+          : '') +
+        '<div class="shipacc-grid" style="margin-bottom:8px;">' +
+          '<div class="shipacc-field"><label>作物名 *</label><input type="text" class="shipacc-input" list="shipaccCropList" placeholder="例: ブロッコリー" data-ja-meta="cropName" value="' + esc(slip.cropName) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷日 *</label><input type="date" class="shipacc-input" data-ja-meta="shipDate" value="' + esc(slip.shipDate) + '"></div>' +
+          '<div class="shipacc-field"><label>出荷先 *</label><input type="text" class="shipacc-input" list="shipaccDestList" placeholder="例: JA" data-ja-meta="destination" value="' + esc(slip.destination) + '"></div>' +
+          '<div class="shipacc-field"><label>伝票番号（任意）</label><input type="text" class="shipacc-input" placeholder="任意" data-ja-meta="slipNo" value="' + esc(slip.slipNo) + '"></div>' +
+        '</div>' +
+        warnHtml +
+        '<div class="shipacc-ja-rows">' + (rowsHtml || '<div class="shipacc-empty">行がありません。「＋ 行を追加」から入力してください。</div>') + '</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="ja-add-row">＋ 行を追加</button>' +
+          '<label style="font-size:13px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">' +
+            '<input type="checkbox" data-ja-check="alsoShipment"' + (slip.alsoShipment ? ' checked' : '') + '> 出荷記録にも登録する' +
+          '</label>' +
+        '</div>' +
+        '<div class="shipacc-submit-bar">' +
+          '<div class="shipacc-submit-total">' +
+            '計 <span id="shipaccJaTotalBoxes">' + esc(fmtQty(draft.totals.totalBoxes)) + '</span>箱 / ' +
+            '<span id="shipaccJaTotalPieces">' + esc(fmtQty(draft.totals.totalPieces)) + '</span>個 / ' +
+            '売上 <strong id="shipaccJaTotalAmount">' + esc(yen(draft.totals.totalAmount)) + '</strong>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="shipacc-btn" data-action="ja-retake"' + (state.saving ? ' disabled' : '') + '>📷 撮り直す</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="save-ja-slip"' + (state.saving ? ' disabled' : '') + '>' +
+              (state.saving ? '記録中...' : '✅ この内容で記録する') +
             '</button>' +
           '</div>' +
         '</div>' +
@@ -3253,6 +3856,7 @@
       else if (state.tab === 'sukitoku') html += renderSukitokuTab();
       else if (state.tab === 'units') html += renderUnitsTab();
       else if (state.tab === 'partners') html += renderPartnersTab();
+      else if (state.accView === 'ja-slip') html += renderJaSlipView();
       else if (state.accView === 'add-sale') html += renderSalesFormView();
       else if (state.accView === 'add-expense') html += renderExpenseFormView();
       else if (state.accView === 'add-labor') html += renderLaborFormView();
@@ -3446,6 +4050,317 @@
       state.saving = false;
       renderAll();
     }
+  }
+
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
   }
 
   function openPartnerMapPickerModal(initialLat, initialLng, onConfirm) {
@@ -3994,6 +4909,7 @@
       state.sales = (res && res.sales) || [];
       state.expenses = (res && res.expenses) || [];
       state.packPresets = (res && res.packPresets) || [];
+      state.jaSizeMasters = (res && res.jaSizeMasters) || [];
       state.shipments = (res && res.shipments) || [];
       state.partners = (res && res.partners) || [];
       state.sukitokuRecords = (res && res.sukitokuRecords) || [];
@@ -4113,6 +5029,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   async function handleSaveShipments() {
     var sf = state.shipForm;
     var dest = String(sf.destination || '').trim();
@@ -4160,6 +5387,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   async function handleSavePackPreset() {
     var pf = state.packPresetForm;
     var cropName = String(pf.cropName || '').trim();
@@ -4197,6 +5735,317 @@
       state.saving = false;
       renderAll();
     }
+  }
+
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
   }
 
   function handleImportShipmentsToSales() {
@@ -4320,6 +6169,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   async function handleSaveExpense() {
     var ef = state.expenseForm;
     var amt = parseNum(ef.amount);
@@ -4365,6 +6525,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   async function handleSaveLaborBatch() {
     var lf = state.laborForm;
     var draft = computeLaborDraft();
@@ -4400,6 +6871,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   async function handleSaveSalaries() {
     var lf = state.laborForm;
     var list = Object.keys(lf.salaryDraft).map(function (rk) {
@@ -4427,6 +7209,317 @@
       state.saving = false;
       renderAll();
     }
+  }
+
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
   }
 
   async function handlePickAttendanceMembers() {
@@ -4495,6 +7588,317 @@
       state.saving = false;
       renderAll();
     }
+  }
+
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
   }
 
   function downloadCsvFile(filename, rows) {
@@ -4757,6 +8161,317 @@
     }
   }
 
+  function updateJaSlipTotalsDom() {
+    if (!state.jaSlip) return;
+    var draft = computeJaDraft(state.jaSlip);
+    draft.rows.forEach(function (r) {
+      var pcsEl = document.querySelector('[data-ja-row-pcs="' + r.uid + '"]');
+      if (pcsEl) pcsEl.textContent = r.pieces > 0 ? (fmtQty(r.pieces) + '個') : '—';
+      var subEl = document.querySelector('[data-ja-row-sub="' + r.uid + '"]');
+      if (subEl) subEl.textContent = r.sub > 0 ? yen(r.sub) : '—';
+    });
+    var bEl = document.getElementById('shipaccJaTotalBoxes');
+    var pEl = document.getElementById('shipaccJaTotalPieces');
+    var aEl = document.getElementById('shipaccJaTotalAmount');
+    if (bEl) bEl.textContent = fmtQty(draft.totals.totalBoxes);
+    if (pEl) pEl.textContent = fmtQty(draft.totals.totalPieces);
+    if (aEl) aEl.textContent = yen(draft.totals.totalAmount);
+  }
+
+  async function handleJaSlipPhoto(file) {
+    if (!file) return;
+    if (!state.jaSlip) resetJaSlip();
+    try {
+      var raw = await blobToDataUrl(file);
+      var scaled = await downscaleDataUrl(raw, 2000);
+      state.jaSlip.photo = scaled;
+      await runJaSlipRead();
+    } catch (e) {
+      toast('画像の読み込みに失敗しました: ' + (e.message || e), true);
+    }
+  }
+
+  async function runJaSlipRead() {
+    var slip = state.jaSlip;
+    if (!slip || !slip.photo) return;
+    slip.reading = true;
+    renderBody();
+    try {
+      var cropSet = {};
+      var cropNames = [];
+      allCropCandidates().concat((state.jaSizeMasters || []).map(function (m) { return m.cropName; }))
+        .forEach(function (c) {
+          var s = String(c || '').trim();
+          if (s && !cropSet[s]) {
+            cropSet[s] = true;
+            cropNames.push(s);
+          }
+        });
+      var res = await callApi('shipAcc_readJaSlip', {
+        imageDataUrl: slip.photo,
+        mimeType: 'image/jpeg',
+        cropNames: cropNames,
+        knownSizes: JA_SIZE_ORDER.slice()
+      });
+      var data = (res && typeof res === 'object') ? res : {};
+      var rawCrop = String(data.cropName || '').trim();
+      var resolvedCrop = matchJaCropCandidate(rawCrop) || String(slip.cropHint || '').trim();
+      slip.cropName = resolvedCrop;
+      if (data.shipDate && /^\d{4}-\d{2}-\d{2}$/.test(String(data.shipDate))) {
+        slip.shipDate = String(data.shipDate);
+      }
+      slip.slipNo = String(data.slipNo || '').trim();
+      slip.readTotal = (data.total != null && Number.isFinite(Number(data.total))) ? Number(data.total) : null;
+      slip.readSubtotals = Array.isArray(data.subtotals) ? data.subtotals : [];
+      slip.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      slip.packEdits = {};
+      slip.prices = {};
+      var aiRows = Array.isArray(data.rows) ? data.rows : [];
+      slip.rows = aiRows.map(function (r) {
+        return createJaRow({
+          grade: String(r.grade || ''),
+          size: normalizeJaSize(r.size || ''),
+          boxes: r.boxes != null ? String(r.boxes) : '',
+          uncertain: !!r.uncertain
+        });
+      });
+      if (!slip.rows.length) {
+        slip.rows = [createJaRow()];
+        slip.warnings.push('伝票から数値が読み取れませんでした。手動で入力してください。');
+      }
+      prefillJaPrices(slip, false);
+      slip.step = 'confirm';
+    } catch (e) {
+      toast('読み取りに失敗しました: ' + (e.message || e) + '（手入力で続けられます）', true);
+      if (!slip.cropName && slip.cropHint) slip.cropName = String(slip.cropHint).trim();
+      if (!slip.rows || !slip.rows.length) slip.rows = [createJaRow()];
+      slip.step = 'confirm';
+    } finally {
+      slip.reading = false;
+      renderBody();
+    }
+  }
+
+  async function handleSaveJaSlip() {
+    var slip = state.jaSlip;
+    if (!slip) return;
+    var crop = String(slip.cropName || '').trim();
+    var shipDate = String(slip.shipDate || '').trim();
+    var dest = String(slip.destination || '').trim();
+    if (!crop) { toast('作物名を入力してください', true); return; }
+    if (!shipDate) { toast('出荷日を選択してください', true); return; }
+    if (!dest) { toast('出荷先を入力してください', true); return; }
+
+    var draft = computeJaDraft(slip);
+    var activeRows = draft.rows.filter(function (r) { return r.boxes > 0; });
+    if (!activeRows.length) {
+      toast('箱数が1以上の行を1つ以上入力してください', true);
+      return;
+    }
+    for (var i = 0; i < activeRows.length; i++) {
+      var ar = activeRows[i];
+      if (!ar.size) {
+        toast((i + 1) + '行目のサイズを入力してください', true);
+        return;
+      }
+      if (ar.pack == null || ar.pack <= 0) {
+        toast('「' + ar.size + '」の入り数を入力してください', true);
+        return;
+      }
+    }
+    var hasEmptyPrice = activeRows.some(function (r) { return r.price == null; });
+    if (hasEmptyPrice && !confirm('単価未入力の行は0円で記録します。よろしいですか？')) {
+      return;
+    }
+
+    var master = findJaSizeMaster(crop);
+    var sizesToSaveMap = {};
+    activeRows.forEach(function (r) {
+      var mPack = getJaPackFromMaster(master, r.size);
+      if (mPack == null || Math.abs(mPack - r.pack) > 0.0001) {
+        sizesToSaveMap[r.size] = r.pack;
+      }
+    });
+    var sizesToSave = Object.keys(sizesToSaveMap).map(function (sz) {
+      return { size: sz, packCount: sizesToSaveMap[sz] };
+    });
+
+    var pt = findPartnerByName(dest);
+    var partnerId = pt ? pt.id : '';
+    var salesLines = activeRows.map(function (r) {
+      var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
+      var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
+      return {
+        unitPriceId: hitId,
+        itemName: jaItemName(crop, r.grade, r.size),
+        cropName: crop,
+        destination: dest,
+        partnerId: partnerId,
+        unitLabel: '箱',
+        unitPrice: priceVal,
+        quantity: r.boxes,
+        note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
+        saveToMaster: !hitId && priceVal > 0
+      };
+    });
+
+    state.saving = true;
+    renderAll();
+    try {
+      if (sizesToSave.length) {
+        await callApi('shipAcc_saveJaSizeMaster', {
+          userName: currentUserName(),
+          merge: true,
+          item: {
+            id: master ? master.id : '',
+            cropName: master ? master.cropName : crop,
+            sizes: sizesToSave
+          }
+        });
+      }
+
+      await callApi('shipAcc_recordSalesBatch', {
+        saleDate: shipDate,
+        slipNo: slip.slipNo,
+        destination: dest,
+        partnerId: partnerId,
+        note: 'JA伝票読取',
+        photos: slip.photo ? [slip.photo] : [],
+        lines: salesLines,
+        userName: currentUserName()
+      });
+
+      var updatedUnitIds = {};
+      for (var j = 0; j < activeRows.length; j++) {
+        var rowItem = activeRows[j];
+        var priceVal2 = (rowItem.price != null && rowItem.price >= 0) ? rowItem.price : 0;
+        var uHit = rowItem.unitPriceHit && rowItem.unitPriceHit.unitObj;
+        if (uHit && uHit.id && priceVal2 > 0 && Math.abs(Number(uHit.unitPrice) - priceVal2) > 0.001 && !updatedUnitIds[uHit.id]) {
+          updatedUnitIds[uHit.id] = true;
+          try {
+            await callApi('shipAcc_saveUnitPrice', {
+              userName: currentUserName(),
+              item: Object.assign({}, uHit, { unitPrice: priceVal2 })
+            });
+          } catch (ue) {
+            toast('単価マスタの更新に失敗しました: ' + (ue.message || ue), true);
+          }
+        }
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('売上は記録しましたが、出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
+      }
+
+      try { localStorage.setItem('shipaccJaSlipDest', dest); } catch (e) {}
+      state.ym = shipDate.slice(0, 7);
+      slip.result = {
+        text: buildJaShareText(slip, draft),
+        totals: draft.totals
+      };
+      slip.step = 'done';
+      toast('売上を記録しました（' + yen(draft.totals.totalAmount) + '）');
+      await reloadData();
+    } catch (e) {
+      toast('記録エラー: ' + (e.message || e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  async function handleSaveJaSizeMaster() {
+    var jf = state.jaSizeForm;
+    if (!jf) return;
+    var cropName = String(jf.cropName || '').trim();
+    if (!cropName) { toast('作物名を入力してください', true); return; }
+    var sizes = [];
+    JA_SIZE_ORDER.forEach(function (sz) {
+      var n = parseNum(jf.packs && jf.packs[sz]);
+      if (n != null && n > 0) {
+        sizes.push({ size: sz, packCount: n });
+      }
+    });
+    if (!sizes.length) {
+      toast('1つ以上のサイズの入り数を入力してください', true);
+      return;
+    }
+    state.saving = true;
+    renderAll();
+    try {
+      await callApi('shipAcc_saveJaSizeMaster', {
+        userName: currentUserName(),
+        merge: false,
+        item: {
+          id: jf.id,
+          cropName: cropName,
+          sizes: sizes,
+          note: jf.note,
+          createdAt: jf.createdAt
+        }
+      });
+      var wasEdit = !!jf.id;
+      resetJaSizeForm();
+      toast(wasEdit ? 'JA入り数マスタを更新しました' : 'JA入り数マスタを登録しました');
+      await reloadData();
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      state.saving = false;
+      renderAll();
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    var str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('コピーに失敗しました'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   function exportSukitokuCsv() {
     var analytics = computeSukitokuAnalytics();
     var rows = [['【作物別集計】', '作物', '出荷数', '販売数', '販売率(%)', '売上金額(円)', '平均価格(円)', '推奨判定', '推奨理由', '推奨価格目安(円)']];
@@ -4857,6 +8572,108 @@
     } else if (act === 'close-ship-add') {
       state.shipView = 'list';
       renderAll();
+    } else if (act === 'open-ja-slip') {
+      resetJaSlip();
+      state.section = 'accounting';
+      state.tab = 'list';
+      state.accView = 'ja-slip';
+      renderAll();
+    } else if (act === 'go-ja-presets') {
+      state.section = 'shipping';
+      state.shipTab = 'presets';
+      renderAll();
+    } else if (act === 'ja-manual') {
+      if (!state.jaSlip) resetJaSlip();
+      state.jaSlip.cropName = String(state.jaSlip.cropHint || '').trim();
+      state.jaSlip.rows = [createJaRow()];
+      state.jaSlip.warnings = [];
+      state.jaSlip.readTotal = null;
+      state.jaSlip.readSubtotals = [];
+      prefillJaPrices(state.jaSlip, false);
+      state.jaSlip.step = 'confirm';
+      renderBody();
+    } else if (act === 'ja-retake') {
+      if (state.jaSlip) {
+        state.jaSlip.step = 'capture';
+        renderBody();
+      }
+    } else if (act === 'ja-add-row') {
+      if (state.jaSlip) {
+        var newR = createJaRow();
+        state.jaSlip.rows.push(newR);
+        prefillJaPrices(state.jaSlip, true);
+        renderBody();
+      }
+    } else if (act === 'ja-remove-row') {
+      if (state.jaSlip) {
+        var rmUid = target.getAttribute('data-uid');
+        state.jaSlip.rows = (state.jaSlip.rows || []).filter(function (r) { return r.uid !== rmUid; });
+        delete state.jaSlip.prices[rmUid];
+        renderBody();
+      }
+    } else if (act === 'ja-edit-pack') {
+      if (state.jaSlip) {
+        var pSz = normalizeJaSize(target.getAttribute('data-size'));
+        var curPk = getJaPack(pSz, state.jaSlip);
+        state.jaSlip.packEdits[pSz] = curPk != null ? String(curPk) : '';
+        renderBody();
+      }
+    } else if (act === 'save-ja-slip') {
+      await handleSaveJaSlip();
+    } else if (act === 'ja-share') {
+      var shareTxt = state.jaSlip && state.jaSlip.result ? state.jaSlip.result.text : '';
+      if (!shareTxt) return;
+      copyTextToClipboard(shareTxt).catch(function () {});
+      toast('クリップボードにコピーしました');
+      if (navigator.share) {
+        navigator.share({ text: shareTxt }).catch(function (err) {
+          if (err && err.name === 'AbortError') return;
+          window.open('https://line.me/R/share?text=' + encodeURIComponent(shareTxt), '_blank');
+        });
+      } else {
+        window.open('https://line.me/R/share?text=' + encodeURIComponent(shareTxt), '_blank');
+      }
+    } else if (act === 'ja-share-line') {
+      var lineTxt = state.jaSlip && state.jaSlip.result ? state.jaSlip.result.text : '';
+      if (!lineTxt) return;
+      copyTextToClipboard(lineTxt).catch(function () {});
+      toast('クリップボードにコピーしました');
+      window.open('https://line.me/R/share?text=' + encodeURIComponent(lineTxt), '_blank');
+    } else if (act === 'ja-copy') {
+      var copyTxt = state.jaSlip && state.jaSlip.result ? state.jaSlip.result.text : '';
+      if (!copyTxt) return;
+      try {
+        await copyTextToClipboard(copyTxt);
+        toast('クリップボードにコピーしました');
+      } catch (e) {
+        toast('コピーに失敗しました: ' + (e.message || e), true);
+      }
+    } else if (act === 'ja-next') {
+      resetJaSlip();
+      renderBody();
+    } else if (act === 'ja-done-close') {
+      state.jaSlip = null;
+      state.accView = 'list';
+      renderAll();
+    } else if (act === 'save-ja-size-master') {
+      await handleSaveJaSizeMaster();
+    } else if (act === 'edit-ja-size-master') {
+      var jm = (state.jaSizeMasters || []).find(function (x) { return x.id === id; });
+      if (jm) {
+        resetJaSizeForm(jm);
+        renderBody();
+      }
+    } else if (act === 'cancel-edit-ja-size') {
+      resetJaSizeForm();
+      renderBody();
+    } else if (act === 'delete-ja-size-master') {
+      var djm = (state.jaSizeMasters || []).find(function (x) { return x.id === id; });
+      if (!djm || !confirm('「' + djm.cropName + '」のJA入り数マスタを削除しますか？')) return;
+      try {
+        await callApi('shipAcc_deleteJaSizeMaster', { id: djm.id, userName: currentUserName() });
+        toast('JA入り数マスタを削除しました');
+        await reloadData();
+      } catch (e) { toast(e.message || String(e), true); }
     } else if (act === 'open-acc-add-sale') {
       state.section = 'accounting';
       state.tab = 'list';
@@ -5396,6 +9213,38 @@
         var ure = document.querySelector('[data-unit-field="filter"]');
         if (ure) { ure.focus(); try { ure.setSelectionRange(upos, upos); } catch (e) {} }
       }
+    } else if (t.hasAttribute('data-ja-meta')) {
+      if (state.jaSlip) {
+        state.jaSlip[t.getAttribute('data-ja-meta')] = t.value;
+      }
+    } else if (t.hasAttribute('data-ja-row-field')) {
+      if (state.jaSlip) {
+        var jField = t.getAttribute('data-ja-row-field');
+        var jUid = t.getAttribute('data-uid');
+        var jRow = (state.jaSlip.rows || []).find(function (r) { return r.uid === jUid; });
+        if (jRow) {
+          jRow[jField] = jField === 'size' ? normalizeJaSize(t.value) : t.value;
+          updateJaSlipTotalsDom();
+        }
+      }
+    } else if (t.hasAttribute('data-ja-pack-size')) {
+      if (state.jaSlip) {
+        var pSizeKey = normalizeJaSize(t.getAttribute('data-ja-pack-size'));
+        state.jaSlip.packEdits[pSizeKey] = t.value;
+        updateJaSlipTotalsDom();
+      }
+    } else if (t.hasAttribute('data-ja-row-price')) {
+      if (state.jaSlip) {
+        var prUid = t.getAttribute('data-ja-row-price');
+        state.jaSlip.prices[prUid] = t.value;
+        updateJaSlipTotalsDom();
+      }
+    } else if (t.hasAttribute('data-jasize-field')) {
+      if (state.jaSizeForm) state.jaSizeForm[t.getAttribute('data-jasize-field')] = t.value;
+    } else if (t.hasAttribute('data-jasize-pack')) {
+      if (state.jaSizeForm) {
+        state.jaSizeForm.packs[t.getAttribute('data-jasize-pack')] = t.value;
+      }
     } else if (t.hasAttribute('data-sukitoku-ui')) {
       state.sukitokuUi[t.getAttribute('data-sukitoku-ui')] = t.value;
     }
@@ -5404,7 +9253,40 @@
   async function onModalChange(ev) {
     var t = ev.target;
     if (!t) return;
-    if (t.hasAttribute('data-photo-target')) {
+    if (t.hasAttribute('data-ja-slip-photo')) {
+      var jaFiles = t.files;
+      if (jaFiles && jaFiles.length) {
+        await handleJaSlipPhoto(jaFiles[0]);
+      }
+    } else if (t.hasAttribute('data-ja-meta')) {
+      if (state.jaSlip) {
+        var jmKey = t.getAttribute('data-ja-meta');
+        state.jaSlip[jmKey] = t.value;
+        if (jmKey === 'cropName') {
+          state.jaSlip.packEdits = {};
+          prefillJaPrices(state.jaSlip, true);
+          renderBody();
+        } else if (jmKey === 'destination') {
+          prefillJaPrices(state.jaSlip, true);
+          renderBody();
+        }
+      }
+    } else if (t.hasAttribute('data-ja-row-field')) {
+      if (state.jaSlip) {
+        var jcf = t.getAttribute('data-ja-row-field');
+        var jcUid = t.getAttribute('data-uid');
+        var jcRow = (state.jaSlip.rows || []).find(function (r) { return r.uid === jcUid; });
+        if (jcRow && (jcf === 'grade' || jcf === 'size')) {
+          jcRow[jcf] = jcf === 'size' ? normalizeJaSize(t.value) : t.value;
+          prefillJaPrices(state.jaSlip, true);
+          renderBody();
+        }
+      }
+    } else if (t.hasAttribute('data-ja-check')) {
+      if (state.jaSlip) {
+        state.jaSlip[t.getAttribute('data-ja-check')] = !!t.checked;
+      }
+    } else if (t.hasAttribute('data-photo-target')) {
       var pTarget = t.getAttribute('data-photo-target');
       var files = t.files;
       if (!files || !files.length) return;
@@ -5485,6 +9367,11 @@
       } else if (opts.tab === 'partners') {
         if (state.section === 'accounting') state.tab = 'partners';
         else state.shipTab = 'partners';
+      } else if (opts.tab === 'ja-slip') {
+        resetJaSlip();
+        state.section = 'accounting';
+        state.tab = 'list';
+        state.accView = 'ja-slip';
       } else if (opts.tab === 'sales') {
         state.section = 'accounting';
         state.tab = 'list';
@@ -5552,6 +9439,7 @@
     reload: reloadData,
     computeSukitokuAnalytics: computeSukitokuAnalytics,
     parseSukitokuTableText: parseSukitokuTableText,
-    calcPriceRecommendation: calcPriceRecommendation
+    calcPriceRecommendation: calcPriceRecommendation,
+    buildJaShareText: buildJaShareText
   };
 })(typeof window !== 'undefined' ? window : this);

@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000415">
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
-  <link rel="stylesheet" href="shipping-accounting.css?v=1788600000577">
+  <link rel="stylesheet" href="shipping-accounting.css?v=1788600000589">
   <link rel="stylesheet" href="shipping-master.css?v=1788600000528">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
@@ -1393,7 +1393,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000587';
+    const cacheBust = '1788600000589';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1686,7 +1686,7 @@
           </div>
         </div>
         <div style="margin-bottom:8px;">
-          <label style="font-size:11px; color:#aaa; margin-bottom:4px; display:block;">📏 基準の畝幅(cm)</label>
+          <label style="font-size:11px; color:#aaa; margin-bottom:4px; display:block;">📏 畝間（基準の畝幅）(cm)</label>
           <input type="hidden" id="cadWidth" value="">
           <select id="cadWidthSelect" onchange="cadOnWidthSelectChange()" style="display:none;">
             <option value="">未選択</option>
@@ -1694,13 +1694,33 @@
           <div id="cadWidthChips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;"></div>
           <div id="cadWidthCustomWrap" style="display:none; margin-top:4px;">
             <div style="display:flex; gap:6px; align-items:center;">
-              <input type="number" id="cadWidthCustom" min="1" step="1" placeholder="その他 畝幅(cm)"
+              <input type="number" id="cadWidthCustom" min="1" step="1" placeholder="その他 畝間(cm)"
                 oninput="cadOnWidthCustomInput()"
                 style="flex:1; padding:6px 10px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
               <span style="font-size:12px; color:#aaa;">cm</span>
             </div>
           </div>
           <div id="cadWidthHint" style="font-size:10px; color:#FF9800; margin-top:4px;">未選択（計画があれば連動）</div>
+        </div>
+        <div style="display:flex; gap:10px; margin-bottom:8px; align-items:flex-end;">
+          <div style="flex:1;">
+            <label for="cadBedTopWidth" style="font-size:11px; color:#aaa; margin-bottom:2px; display:block;">🟫 畝の天面幅(cm)</label>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <input type="number" id="cadBedTopWidth" min="1" step="1" placeholder="例: 90"
+                oninput="cadOnBedOrAisleInput('bedTop')"
+                style="width:100%; padding:6px 8px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
+              <span style="font-size:11px; color:#aaa; flex-shrink:0;">cm</span>
+            </div>
+          </div>
+          <div style="flex:1;">
+            <label for="cadAisleWidth" style="font-size:11px; color:#aaa; margin-bottom:2px; display:block;">🚶 通路幅(cm)</label>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <input type="number" id="cadAisleWidth" min="0" step="1" placeholder="例: 60"
+                oninput="cadOnBedOrAisleInput('aisle')"
+                style="width:100%; padding:6px 8px; border-radius:4px; border:1px solid #555; background:#222; color:#fff; box-sizing:border-box; font-size:14px;">
+              <span style="font-size:11px; color:#aaa; flex-shrink:0;">cm</span>
+            </div>
+          </div>
         </div>
 
         <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">

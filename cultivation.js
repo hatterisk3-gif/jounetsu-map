@@ -16,6 +16,63 @@ const CP_PARAM_SYNC_SELECT_IDS = [
     'cpYieldPerPlant', 'cpItemsPerPack'
 ];
 
+/** ステップ3: 複数品種の選択状態（追加待ち） */
+function getCpPendingVarietySet_() {
+    if (!(window._cpPendingVarietySet instanceof Set)) {
+        window._cpPendingVarietySet = new Set();
+    }
+    return window._cpPendingVarietySet;
+}
+
+function clearCpPendingVarieties_() {
+    getCpPendingVarietySet_().clear();
+}
+
+function isCpVarietyAlreadyInPlans_(variety) {
+    const v = String(variety || '').trim();
+    if (!v) return false;
+    return Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim() === v);
+}
+
+function toggleCpPendingVariety_(variety) {
+    const v = String(variety || '').trim();
+    if (!v || v === 'custom') return false;
+    if (isCpVarietyAlreadyInPlans_(v)) return false;
+    const set = getCpPendingVarietySet_();
+    if (set.has(v)) set.delete(v);
+    else set.add(v);
+    return true;
+}
+
+function syncCpVarietySelectFromPending_() {
+    const set = getCpPendingVarietySet_();
+    const pending = Array.from(set).filter(v => v && v !== 'custom' && !isCpVarietyAlreadyInPlans_(v));
+    const sel = document.getElementById('cpVariety');
+    if (!sel) return;
+    const next = pending.length ? pending[pending.length - 1] : '';
+    if (next && !Array.from(sel.options).some(o => String(o.value) === String(next))) {
+        const opt = document.createElement('option');
+        opt.value = next;
+        opt.text = next;
+        const customOpt = Array.from(sel.options).find(o => o.value === 'custom');
+        if (customOpt) sel.insertBefore(opt, customOpt);
+        else sel.appendChild(opt);
+    }
+    sel.value = next;
+    const customInp = document.getElementById('cpVariety_custom');
+    if (customInp) {
+        customInp.style.display = 'none';
+        customInp.value = '';
+    }
+}
+
+function seedCpPendingVarietiesFromSelect_() {
+    const set = getCpPendingVarietySet_();
+    if (set.size > 0) return;
+    const v = String(typeof getCpVal === 'function' ? (getCpVal('cpVariety') || '') : '').trim();
+    if (v && v !== 'custom' && !isCpVarietyAlreadyInPlans_(v)) set.add(v);
+}
+
 function refreshChoiceButtons(selectId) {
     const sel = document.getElementById(selectId);
     if (!sel || sel.tagName !== 'SELECT') return;
@@ -61,20 +118,26 @@ function refreshChoiceButtons(selectId) {
         wrap.style.alignItems = 'stretch';
         wrap.style.width = '100%';
 
+        seedCpPendingVarietiesFromSelect_();
+        const pendingSet = getCpPendingVarietySet_();
+
         const groups = new Map();
         let addBtn = null;
         let totalCount = 0;
+        let pendingCount = 0;
 
         Array.from(sel.options).forEach(opt => {
             if (opt.value === '') return;
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.dataset.value = opt.value;
-            const isActive = String(current) === String(opt.value);
             const isCustom = opt.value === 'custom';
             const isCpVarietyAdd = isCustom;
             const canManageVariety = !isCustom;
             const showSideActions = canManageVariety;
+            const alreadyAdded = !isCustom && isCpVarietyAlreadyInPlans_(opt.value);
+            const isActive = !isCustom && !alreadyAdded && pendingSet.has(String(opt.value));
+            if (isActive) pendingCount++;
             const cropForMeta = typeof getCpVal === 'function' ? getCpVal('cpCrop') : '';
             const varietyMeta = (canManageVariety && cropForMeta && typeof lookupVarietyMeta === 'function')
                 ? lookupVarietyMeta(cropForMeta, opt.value)
@@ -84,6 +147,8 @@ function refreshChoiceButtons(selectId) {
 
             if (isCpVarietyAdd) {
                 btn.style.cssText = 'padding:6px 12px;border:1.5px dashed #FFB74D;border-radius:6px;background:#FFF3E0;color:#E65100;cursor:pointer;font-size:12.5px;font-weight:bold;line-height:1.25;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;';
+            } else if (alreadyAdded) {
+                btn.style.cssText = `padding:6px ${showSideActions ? '8' : '12'}px 6px 12px;border:1.5px solid #90CAF9;border-radius:6px;background:#E3F2FD;color:#1565C0;cursor:default;font-size:12.5px;font-weight:bold;line-height:1.25;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;opacity:0.92;`;
             } else if (isActive) {
                 btn.style.cssText = `padding:6px ${showSideActions ? '8' : '12'}px 6px 12px;border:1.5px solid ${accentDark};border-radius:6px;background:${accent};color:#fff;cursor:pointer;font-size:12.5px;font-weight:bold;line-height:1.25;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;box-shadow:0 2px 4px rgba(0,0,0,0.14);`;
             } else if (!hasMaker) {
@@ -96,6 +161,8 @@ function refreshChoiceButtons(selectId) {
 
             if (canManageVariety && !isCpVarietyAdd) {
                 const tips = [];
+                if (alreadyAdded) tips.push('計画に追加済み');
+                else tips.push(isActive ? '選択中（再タップで解除）' : 'タップで選択（複数可）');
                 if (hasMaker) tips.push('メーカー: ' + String(varietyMeta.maker));
                 else tips.push('メーカー未登録（✎で登録）');
                 if (hasGrain) {
@@ -119,10 +186,24 @@ function refreshChoiceButtons(selectId) {
             label.textContent = isCpVarietyAdd ? '＋ 新規追加' : (opt.textContent || opt.value);
             btn.appendChild(label);
 
-            if (canManageVariety && !hasMaker) {
+            if (alreadyAdded) {
+                const done = document.createElement('span');
+                done.textContent = '✓済';
+                done.title = '計画に追加済み';
+                done.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:0 5px;height:16px;border-radius:8px;background:rgba(21,101,192,0.15);color:#1565C0;font-size:10px;font-weight:bold;line-height:1;';
+                btn.appendChild(done);
+            } else if (isActive) {
+                const mark = document.createElement('span');
+                mark.textContent = '✓';
+                mark.title = '選択中';
+                mark.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:rgba(0,0,0,0.18);font-size:11px;font-weight:bold;line-height:1;';
+                btn.appendChild(mark);
+            }
+
+            if (canManageVariety && !hasMaker && !alreadyAdded) {
                 appendVarietyMissingWarn_(btn, isActive, 'メーカー未登録', '!', '#ef5350');
             }
-            if (canManageVariety && !hasGrain) {
+            if (canManageVariety && !hasGrain && !alreadyAdded) {
                 appendVarietyMissingWarn_(btn, isActive, '粒数未登録', '粒', '#8e24aa');
             }
 
@@ -131,7 +212,7 @@ function refreshChoiceButtons(selectId) {
                 edit.textContent = '✎';
                 edit.title = '品種・メーカー・粒数・耐病性を編集';
                 edit.setAttribute('aria-label', '品種・メーカー・粒数・耐病性を編集');
-                edit.style.cssText = isActive
+                edit.style.cssText = (isActive || alreadyAdded)
                     ? 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:rgba(0,0,0,0.18);font-size:11px;font-weight:bold;line-height:1;'
                     : 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#eee;color:#666;font-size:11px;font-weight:bold;line-height:1;';
                 edit.onclick = function (e) {
@@ -145,7 +226,7 @@ function refreshChoiceButtons(selectId) {
                 del.textContent = '×';
                 del.title = '一覧から削除';
                 del.setAttribute('aria-label', '一覧から削除');
-                del.style.cssText = isActive
+                del.style.cssText = (isActive || alreadyAdded)
                     ? 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:rgba(0,0,0,0.18);font-size:12px;font-weight:bold;line-height:1;'
                     : 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#eee;color:#888;font-size:12px;font-weight:bold;line-height:1;';
                 del.onclick = function (e) {
@@ -157,12 +238,12 @@ function refreshChoiceButtons(selectId) {
             }
 
             btn.onmouseenter = function () {
-                if (!isActive && !isCpVarietyAdd) {
+                if (!isActive && !alreadyAdded && !isCpVarietyAdd) {
                     btn.style.borderColor = !hasMaker ? '#e53935' : (!hasGrain ? '#8e24aa' : accent);
                 }
             };
             btn.onmouseleave = function () {
-                if (!isActive && !isCpVarietyAdd) {
+                if (!isActive && !alreadyAdded && !isCpVarietyAdd) {
                     btn.style.borderColor = !hasMaker ? '#ef9a9a' : (!hasGrain ? '#ce93d8' : '#ccc');
                 }
             };
@@ -171,14 +252,11 @@ function refreshChoiceButtons(selectId) {
                     openVarietyMetaDialog({ mode: 'add', target: 'cp' });
                     return;
                 }
-                sel.value = opt.value;
-                const customInp = document.getElementById(selectId + '_custom');
-                if (customInp) customInp.style.display = 'none';
+                if (alreadyAdded) return;
+                toggleCpPendingVariety_(opt.value);
+                syncCpVarietySelectFromPending_();
                 sel.dispatchEvent(new Event('change', { bubbles: true }));
                 refreshChoiceButtons(selectId);
-                if (CP_PARAM_SYNC_SELECT_IDS.indexOf(selectId) >= 0 && typeof syncCpParamsToExistingPlans === 'function') {
-                    syncCpParamsToExistingPlans();
-                }
             };
 
             if (isCpVarietyAdd) {
@@ -195,7 +273,7 @@ function refreshChoiceButtons(selectId) {
                         items: []
                     });
                 }
-                groups.get(groupKey).items.push({ opt, btn, isActive, varietyName: opt.value });
+                groups.get(groupKey).items.push({ opt, btn, isActive, alreadyAdded, varietyName: opt.value });
             }
         });
 
@@ -204,7 +282,7 @@ function refreshChoiceButtons(selectId) {
             emptyBox.style.cssText = 'width:100%; padding:14px; background:#fff8e1; border:1px dashed #ffb74d; border-radius:8px; text-align:center; box-sizing:border-box;';
             const msg = document.createElement('div');
             msg.style.cssText = 'font-size:12px; color:#b78103; font-weight:bold; margin-bottom:8px;';
-            msg.textContent = '品種がまだ登録されていません。「＋ 新規追加」から品種・メーカー・粒数を登録してください。';
+            msg.textContent = '品種がまだ登録されていません。「＋ 新規追加」から登録し、複数選んでまとめて追加できます。';
             emptyBox.appendChild(msg);
             if (addBtn) emptyBox.appendChild(addBtn);
             wrap.appendChild(emptyBox);
@@ -286,6 +364,32 @@ function refreshChoiceButtons(selectId) {
             }
             wrap.appendChild(topBar);
 
+            const multiHint = document.createElement('div');
+            multiHint.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; width:100%; box-sizing:border-box;';
+            const multiMsg = document.createElement('span');
+            multiMsg.style.cssText = 'font-size:11px; color:#546E7A; line-height:1.35;';
+            if (pendingCount > 0) {
+                multiMsg.innerHTML = `<b style="color:#2e7d32;">${pendingCount}品種</b>を選択中（複数選択可・再タップで解除）`;
+            } else {
+                multiMsg.textContent = '品種バッジをタップして複数選択できます（再タップで解除）';
+            }
+            multiHint.appendChild(multiMsg);
+            if (pendingCount > 0) {
+                const clearBtn = document.createElement('button');
+                clearBtn.type = 'button';
+                clearBtn.textContent = '選択をクリア';
+                clearBtn.style.cssText = 'padding:3px 10px; border-radius:12px; border:1px solid #cfd8dc; background:#fff; color:#546E7A; font-size:11px; cursor:pointer; font-weight:bold;';
+                clearBtn.onclick = function (e) {
+                    e.preventDefault();
+                    clearCpPendingVarieties_();
+                    syncCpVarietySelectFromPending_();
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    refreshChoiceButtons('cpVariety');
+                };
+                multiHint.appendChild(clearBtn);
+            }
+            wrap.appendChild(multiHint);
+
             orderedKeys.forEach(k => {
                 const g = groups.get(k);
                 const isUnreg = g.isUnregistered;
@@ -321,12 +425,19 @@ function refreshChoiceButtons(selectId) {
                 countBadge.textContent = g.items.length + '品種';
                 left.appendChild(countBadge);
 
-                const hasActive = g.items.some(it => it.isActive);
-                if (hasActive) {
+                const activeInGroup = g.items.filter(it => it.isActive).length;
+                if (activeInGroup > 0) {
                     const activeBadge = document.createElement('span');
                     activeBadge.style.cssText = 'font-size:9.5px; color:#fff; background:#4CAF50; padding:1px 6px; border-radius:8px; font-weight:bold; letter-spacing:0.3px;';
-                    activeBadge.textContent = '選択中';
+                    activeBadge.textContent = activeInGroup > 1 ? (`選択中 ${activeInGroup}`) : '選択中';
                     left.appendChild(activeBadge);
+                }
+                const addedInGroup = g.items.filter(it => it.alreadyAdded).length;
+                if (addedInGroup > 0) {
+                    const addedBadge = document.createElement('span');
+                    addedBadge.style.cssText = 'font-size:9.5px; color:#1565C0; background:#E3F2FD; border:1px solid #90CAF9; padding:1px 6px; border-radius:8px; font-weight:bold; letter-spacing:0.3px;';
+                    addedBadge.textContent = `追加済 ${addedInGroup}`;
+                    left.appendChild(addedBadge);
                 }
                 secHead.appendChild(left);
 
@@ -822,10 +933,12 @@ async function removeVarietyFromChoices(varietyName) {
         alert('品種は端末上で削除しましたが、サーバーへの同期に失敗しました。\n' + (e && e.message ? e.message : e));
     }
 
+    try { getCpPendingVarietySet_().delete(String(variety)); } catch (e) { }
     const wasSelected = getCpVal('cpVariety') === variety;
     updateVarietyList();
     if (wasSelected) {
-        setChoiceValue('cpVariety', '', false);
+        syncCpVarietySelectFromPending_();
+        setChoiceValue('cpVariety', getCpVal('cpVariety') || '', false);
         calcCp();
         if (typeof checkCroptypeDB === 'function') checkCroptypeDB();
         if (typeof syncCpVarietyMetaFields === 'function') syncCpVarietyMetaFields();
@@ -1364,7 +1477,12 @@ function syncCpVarietyMetaFields() {
     if (!crop || !variety || variety === 'custom') {
         makerEl.value = '';
         grainEl.value = '';
-        if (hint) hint.textContent = 'バッジを選ぶか「＋ 新規追加」で品種・メーカー・粒数（コート/生種）を登録できます。';
+        if (hint) {
+            const n = (typeof getCpStep3PendingVarieties_ === 'function') ? getCpStep3PendingVarieties_().length : 0;
+            hint.textContent = n > 0
+                ? `${n}品種を選択中。バッジを追加選択するか「＋ 新規追加」で登録できます。`
+                : 'バッジを複数選ぶか「＋ 新規追加」で品種・メーカー・粒数（コート/生種）を登録できます。';
+        }
         return;
     }
     const meta = lookupVarietyMeta(crop, variety);
@@ -1384,7 +1502,9 @@ function syncCpVarietyMetaFields() {
             }).join(' ');
             bits.push('耐病性: ' + drNames);
         }
-        hint.textContent = `選択中「${variety}」— ${bits.join(' ／ ')}（✎で編集）`;
+        const pendingN = (typeof getCpStep3PendingVarieties_ === 'function') ? getCpStep3PendingVarieties_().length : 0;
+        const multi = pendingN > 1 ? `（他${pendingN - 1}品種も選択中）` : '';
+        hint.textContent = `選択中「${variety}」${multi}— ${bits.join(' ／ ')}（✎で編集）`;
     }
 }
 
@@ -1872,6 +1992,9 @@ async function confirmVarietyMetaDialog() {
                 else vSel.appendChild(opt);
             }
             if (getCpVal('cpCrop') === crop) {
+                if (!isCpVarietyAlreadyInPlans_(variety)) {
+                    getCpPendingVarietySet_().add(String(variety));
+                }
                 setChoiceValue('cpVariety', variety, false);
             }
             // 端末へ即反映 → UIクローズ。サーバーは裏同期
@@ -1886,6 +2009,9 @@ async function confirmVarietyMetaDialog() {
             });
             if (getCpVal('cpCrop') === crop) {
                 updateVarietyList();
+                if (!isCpVarietyAlreadyInPlans_(variety)) {
+                    getCpPendingVarietySet_().add(String(variety));
+                }
                 setChoiceValue('cpVariety', variety, true);
                 refreshChoiceButtons('cpVariety');
                 syncCpVarietyMetaFields();
@@ -3861,10 +3987,24 @@ function updateVarietyList() {
     const crop = getCpVal('cpCrop');
     let opts = getVarietyOptionsForCrop(crop);
 
+    const prevCrop = window._cpPendingVarietyCrop;
+    if (prevCrop !== undefined && String(prevCrop || '') !== String(crop || '')) {
+        clearCpPendingVarieties_();
+    }
+    window._cpPendingVarietyCrop = crop;
+
     const prevVariety = getCpVal('cpVariety');
     populateSelect('cpVariety', opts, []);
-    if (prevVariety && opts.map(String).includes(String(prevVariety))) {
+    // 作物変更後は選択肢に残る選択のみ維持。複数選択セットも有効な品種だけ残す
+    const optSet = new Set(opts.map(String));
+    const pending = getCpPendingVarietySet_();
+    Array.from(pending).forEach(v => {
+        if (!optSet.has(String(v))) pending.delete(v);
+    });
+    if (prevVariety && optSet.has(String(prevVariety))) {
         setCpVal('cpVariety', prevVariety);
+    } else {
+        syncCpVarietySelectFromPending_();
     }
     updatePresetList(crop);
     checkCroptypeDB();
@@ -5216,29 +5356,36 @@ function addCpPlanRow(options) {
     applyCpPendingFieldAttach(plan);
     renderCpPlanRow(plan);
     updateRowCalculations(plan.id);
+    // 追加済みは複数選択セットから外す
+    try { getCpPendingVarietySet_().delete(String(variety)); } catch (e) { }
     // ステップ3の品種候補を即更新（選択中の品種は維持）
     updateVarietyList();
     setChoiceValue('cpVariety', variety, true);
 
     // UI改善: 作型を追加後、ペイント領域を広くするために初期設定を格納
-    if (typeof setCpInitialSettingsOpen === 'function') setCpInitialSettingsOpen(false);
-    else if (typeof openCpStep === 'function') openCpStep(0);
-    else {
-        for (let i = 1; i <= 3; i++) {
-            const el = document.getElementById('cpStep' + i);
-            if (el) el.open = false;
+    // 複数追加の途中は keepSettingsOpen で開いたままにする
+    if (!opts.keepSettingsOpen) {
+        if (typeof setCpInitialSettingsOpen === 'function') setCpInitialSettingsOpen(false);
+        else if (typeof openCpStep === 'function') openCpStep(0);
+        else {
+            for (let i = 1; i <= 3; i++) {
+                const el = document.getElementById('cpStep' + i);
+                if (el) el.open = false;
+            }
         }
     }
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
     if (!opts.silentHistory && typeof pushCpEditHistory === 'function') pushCpEditHistory();
     if (typeof refreshCpStepNextButtons === 'function') refreshCpStepNextButtons();
     // 高さ合わせのあとに新カードへスクロール（先に高さ同期すると古い位置復元と競合する）
-    setupCpPlanPanelScrollSync();
-    invalidateCpScrollPreserve_(800);
-    setTimeout(() => {
-        syncAllRowHeights();
-        scrollCpPanelsToPlan_(plan.id);
-    }, 60);
+    if (!opts.skipScroll) {
+        setupCpPlanPanelScrollSync();
+        invalidateCpScrollPreserve_(800);
+        setTimeout(() => {
+            syncAllRowHeights();
+            scrollCpPanelsToPlan_(plan.id);
+        }, 60);
+    }
     return true;
 }
 
@@ -12062,17 +12209,32 @@ function getCpStep2Missing_() {
     return missing;
 }
 
-function getCpStep3PendingVariety_() {
+function getCpStep3PendingVarieties_() {
+    seedCpPendingVarietiesFromSelect_();
+    const seen = new Set();
+    const list = [];
+    getCpPendingVarietySet_().forEach(raw => {
+        const v = String(raw || '').trim();
+        if (!v || v === 'custom' || seen.has(v) || isCpVarietyAlreadyInPlans_(v)) return;
+        seen.add(v);
+        list.push(v);
+    });
+    if (list.length) return list;
+    // 互換: セレクトにだけ値が残っている場合
     const variety = String(getCpVal('cpVariety') || '').trim();
-    if (!variety || variety === 'custom') return '';
-    const already = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim() === variety);
-    return already ? '' : variety;
+    if (variety && variety !== 'custom' && !isCpVarietyAlreadyInPlans_(variety)) return [variety];
+    return [];
+}
+
+function getCpStep3PendingVariety_() {
+    const list = getCpStep3PendingVarieties_();
+    return list.length ? list[0] : '';
 }
 
 function getCpStep3Missing_() {
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
     if (hasPlan) return [];
-    if (getCpStep3PendingVariety_()) return [];
+    if (getCpStep3PendingVarieties_().length) return [];
     return ['品種を選択'];
 }
 
@@ -12123,8 +12285,9 @@ function refreshCpStepNextButtons() {
     );
 
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
-    const pendingVariety = getCpStep3PendingVariety_();
-    const step3Ready = hasPlan || !!pendingVariety;
+    const pendingVarieties = getCpStep3PendingVarieties_();
+    const pendingCount = pendingVarieties.length;
+    const step3Ready = hasPlan || pendingCount > 0;
     setCpStepTabStatus_(3, step3Ready);
 
     const jump1 = document.getElementById('cpStep1JumpCalBtn');
@@ -12134,16 +12297,20 @@ function refreshCpStepNextButtons() {
 
     const nextBtn = document.getElementById('cpStep3NextBtn');
     if (nextBtn) {
-        nextBtn.textContent = pendingVariety
-            ? '追加してカレンダーへ ▸'
-            : '次へ (作型カレンダーへ) ▸';
+        nextBtn.textContent = pendingCount > 1
+            ? `${pendingCount}品種を追加してカレンダーへ ▸`
+            : (pendingCount === 1
+                ? '追加してカレンダーへ ▸'
+                : '次へ (作型カレンダーへ) ▸');
     }
     setCpNextBtnState_(
         nextBtn,
         document.getElementById('cpStep3ReadyHint'),
         step3Ready,
-        step3Ready ? '' : '品種を選んでください',
-        pendingVariety ? '品種選択済み → 追加して進む' : '追加完了 → カレンダーへ'
+        step3Ready ? '' : '品種を選んでください（複数可）',
+        pendingCount > 1
+            ? `${pendingCount}品種選択済み → まとめて追加`
+            : (pendingCount === 1 ? '品種選択済み → 追加して進む' : '追加完了 → カレンダーへ')
     );
 }
 window.refreshCpStepNextButtons = refreshCpStepNextButtons;
@@ -12172,17 +12339,49 @@ window.nextCpStep = nextCpStep;
 
 /** 品種登録完了後: 必要なら作型を追加し、初期設定を閉じて作型カレンダーへ */
 function finishCpInitialSettings() {
-    const pendingVariety = getCpStep3PendingVariety_();
+    const pendingVarieties = getCpStep3PendingVarieties_();
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
 
-    // 未登録の選択品種があれば追加（addCpPlanRow 側でカレンダーへ閉じる）
-    if (pendingVariety) {
-        if (typeof addCpPlanRow === 'function') {
-            const ok = addCpPlanRow();
+    // 未登録の選択品種があればまとめて追加（最後の1件でカレンダーへ閉じる）
+    if (pendingVarieties.length) {
+        if (typeof addCpPlanRow !== 'function') return;
+        let lastOkId = null;
+        let added = 0;
+        for (let i = 0; i < pendingVarieties.length; i++) {
+            const v = pendingVarieties[i];
+            const isLast = i === pendingVarieties.length - 1;
+            const ok = addCpPlanRow({
+                variety: v,
+                forceNewRow: i > 0,
+                keepSettingsOpen: !isLast,
+                silentHistory: true,
+                skipScroll: !isLast,
+                croptypeData: (typeof pendingCroptypeData !== 'undefined' ? pendingCroptypeData : null)
+            });
             if (!ok) {
-                refreshCpStepNextButtons();
-                return;
+                if (added === 0) {
+                    refreshCpStepNextButtons();
+                    return;
+                }
+                // 途中失敗時はここまで追加した分でカレンダーへ
+                break;
             }
+            added += 1;
+            if (Array.isArray(cpPlans) && cpPlans.length) {
+                lastOkId = cpPlans[cpPlans.length - 1].id;
+            }
+        }
+        clearCpPendingVarieties_();
+        if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
+        if (typeof setCpInitialSettingsOpen === 'function') setCpInitialSettingsOpen(false);
+        if (typeof refreshCpStepNextButtons === 'function') refreshCpStepNextButtons();
+        if (lastOkId) {
+            setupCpPlanPanelScrollSync();
+            invalidateCpScrollPreserve_(800);
+            setTimeout(() => {
+                if (typeof syncAllRowHeights === 'function') syncAllRowHeights();
+                if (typeof scrollCpPanelsToPlan_ === 'function') scrollCpPanelsToPlan_(lastOkId);
+            }, 60);
         }
         return;
     }

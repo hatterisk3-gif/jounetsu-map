@@ -415,6 +415,169 @@ JSONのみ:
   return data;
 }
 
+function normalizeJaSlipSize(raw: unknown): string {
+  const half = String(raw || "")
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\s　]+/g, "")
+    .toUpperCase();
+  if (half === "LL") return "2L";
+  if (half === "SS") return "2S";
+  return half;
+}
+
+function normalizeJaSlipGrade(raw: unknown): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s === "〇秀" || s === "◯秀" || s === "○秀" || s === "丸秀" || s === "(秀)" || s === "（秀）" || s === "㊙") {
+    return "〇秀";
+  }
+  if (s.includes("秀") && (s.includes("丸") || s.includes("〇") || s.includes("◯") || s.includes("○") || s.includes("(") || s.includes("（"))) {
+    return "〇秀";
+  }
+  if (s === "秀") return "秀";
+  if (s === "優") return "優";
+  return "";
+}
+
+function toFiniteNonNegNum(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const s = String(raw)
+    .replace(/[０-９．]/g, (c) => (c === "．" ? "." : String.fromCharCode(c.charCodeAt(0) - 0xfee0)))
+    .replace(/[,，\s]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 1000) / 1000 : null;
+}
+
+function sanitizeJaSlipResult(raw: unknown) {
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const shipDateRaw = String(src.shipDate || "").trim();
+  const shipDate = /^\d{4}-\d{2}-\d{2}$/.test(shipDateRaw) ? shipDateRaw : "";
+
+  const rowsRaw = Array.isArray(src.rows) ? src.rows : [];
+  const rows = rowsRaw
+    .map((item) => {
+      const r = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+      const size = normalizeJaSlipSize(r.size);
+      const boxes = toFiniteNonNegNum(r.boxes);
+      if (!size || boxes === null || boxes <= 0) return null;
+      return {
+        grade: normalizeJaSlipGrade(r.grade),
+        size,
+        boxes,
+        uncertain: Boolean(r.uncertain),
+      };
+    })
+    .filter((x): x is { grade: string; size: string; boxes: number; uncertain: boolean } => x !== null);
+
+  const subtotalsRaw = Array.isArray(src.subtotals) ? src.subtotals : [];
+  const subtotals = subtotalsRaw
+    .map((item) => {
+      const s = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+      const boxes = toFiniteNonNegNum(s.boxes);
+      if (boxes === null) return null;
+      return {
+        grade: normalizeJaSlipGrade(s.grade),
+        boxes,
+      };
+    })
+    .filter((x): x is { grade: string; boxes: number } => x !== null);
+
+  const total = toFiniteNonNegNum(src.total);
+  const warningsRaw = Array.isArray(src.warnings) ? src.warnings : [];
+  const warnings = warningsRaw
+    .map((w) => String(w || "").trim())
+    .filter(Boolean)
+    .slice(0, 10);
+
+  return {
+    cropName: String(src.cropName || "").trim().slice(0, 80),
+    shipDate,
+    slipNo: String(src.slipNo || "").trim().slice(0, 60),
+    rows,
+    subtotals,
+    total,
+    warnings,
+  };
+}
+
+async function handleReadJaShipmentSlip(
+  apiKey: string,
+  models: string[],
+  params: Record<string, unknown>,
+) {
+  const base64Data = String(params.base64Data || "").trim();
+  if (!base64Data) {
+    throw createGeminiError("伝票画像データが空です。", { retryable: false });
+  }
+  const mimeType = String(params.mimeType || "image/jpeg").trim() || "image/jpeg";
+  const cropNames = Array.isArray(params.cropNames)
+    ? params.cropNames.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 80)
+    : [];
+  const knownSizes = Array.isArray(params.knownSizes)
+    ? params.knownSizes.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 20)
+    : ["5L", "4L", "3L", "2L", "L", "M", "S", "2S", "3S"];
+
+  const prompt = `農協（JA）の「販売品荷受票」の写真を読み取り、JSONのみを返してください。
+
+【読み取りルール】
+1. 画像が90度・180度回転している場合は、正しい向きに補正して読み取ってください。
+2. 等級ブロックは左から順に「秀」「丸で囲んだ秀（〇秀）」「優」「見出し空欄（その他）」の4ブロックあります。
+   見出しが空欄のブロックの grade は "" にしてください。丸で囲んだ秀は "〇秀" としてください。
+3. 各ブロックには「階級（${knownSizes.join(", ")}）」「量目（＝箱数）」「kg」列があります。
+   読み取るのは各階級の「量目」欄の手書き数字（箱数）です。
+4. 「✓」「レ」「ノ」などのチェック記号は数字ではありません。無視してください。
+5. 二重線・斜線・塗りつぶし等で消された数字は無視し、横に書き直された有効な数字だけを採用してください。
+6. 「/」「−」「-」のみ、または空欄の行は 0 箱とみなし rows に出力しないでください。
+7. 各ブロック下の「小計」と右下の「合計」も読み取り、各行の箱数の合計と照合してください。
+   もし小計・合計と一致しない場合は該当箇所を見直し、それでも確信が持てない場合はその行に "uncertain": true を付け、理由を warnings 配列に入れてください。
+8. 「品名」の手書き文字を読み取ってください。候補リスト ${JSON.stringify(cropNames)} に近い作物名があれば、その候補の表記に揃えてください。
+9. 「出荷日」の和暦（例: 令和8年11月19日）は西暦（2018 + N年、令和8年=2026年）に変換し "YYYY-MM-DD" 形式で返してください。読めなければ "" にしてください。
+10. 伝票番号が記載されていれば slipNo に入れてください（なければ ""）。
+
+【読み取り例】
+左端「秀」ブロックで L の量目が「12 ✓」、M の量目が「28 ✓」、小計が「40 ✓」、右下合計が「40 ✓」の場合:
+{"cropName":"ブロッコリー","shipDate":"2026-11-19","slipNo":"","rows":[{"grade":"秀","size":"L","boxes":12,"uncertain":false},{"grade":"秀","size":"M","boxes":28,"uncertain":false}],"subtotals":[{"grade":"秀","boxes":40}],"total":40,"warnings":[]}
+
+【出力JSONフォーマット（マークダウン不要・JSONのみ）】
+{
+  "cropName": "",
+  "shipDate": "",
+  "slipNo": "",
+  "rows": [
+    { "grade": "秀", "size": "L", "boxes": 12, "uncertain": false }
+  ],
+  "subtotals": [
+    { "grade": "秀", "boxes": 40 }
+  ],
+  "total": 40,
+  "warnings": []
+}`;
+
+  const { data } = await callGeminiApi(apiKey, models, "readJaShipmentSlip", {
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType,
+              data: base64Data,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      mediaResolution: "MEDIA_RESOLUTION_HIGH",
+      responseMimeType: "application/json",
+      maxOutputTokens: 8192,
+      temperature: 0,
+    },
+  });
+  return sanitizeJaSlipResult(data);
+}
+
 const ANALYSIS_TYPE_DESCRIPTIONS: Record<string, string> = {
   work_instruction: "AI作業判断・作業指示（写真・メモ・圃場情報・直近の作業履歴・登録済み作業名マスターから、今行うべき作業の要否・優先度・実施日・期限・具体的な手順・必要資材を判断し、現場へそのまま出せる作業指示を作成する）",
   general: "総合診断（生育状態・栄養バランス・病害虫・環境要因・今後の管理ポイントをバランスよく診断）",
@@ -1025,6 +1188,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "parseCropImageWithGemini":
         data = await handleParseCropImageWithGemini(apiKey, models, params);
+        break;
+      case "readJaShipmentSlip":
+        data = await handleReadJaShipmentSlip(apiKey, models, params);
         break;
       case "analyzeFieldPhotosWithGemini":
         data = await handleAnalyzeFieldPhotosWithGemini(apiKey, models, params);
