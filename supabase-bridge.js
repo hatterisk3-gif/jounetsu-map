@@ -80,6 +80,11 @@
         localStorage.removeItem(SESSION_STORAGE_KEY);
       }
     } catch (e) {}
+    try {
+      if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+        global.dispatchEvent(new global.CustomEvent('passionmap:session-changed', { detail: memorySession_ }));
+      }
+    } catch (e2) {}
     return memorySession_;
   }
 
@@ -380,7 +385,15 @@
   };
 
   function wrapActionWithCacheInvalidation_(key, handlerFn) {
-    if (key === 'getInitData' || key.indexOf('get') === 0 || key.indexOf('list') === 0 || key.indexOf('search') === 0 || key.indexOf('load') === 0) {
+    if (
+      key === 'getInitData' ||
+      key.indexOf('get') === 0 ||
+      key.indexOf('list') === 0 ||
+      key.indexOf('search') === 0 ||
+      key.indexOf('load') === 0 ||
+      key === 'translateTexts' ||
+      key === 'saveUserLanguagePreference'
+    ) {
       return handlerFn;
     }
     return async function () {
@@ -2021,7 +2034,9 @@
 
   var DEFAULT_HITCH_TYPES_ = [
     '3点リンク 0形', '3点リンク 1形', '3点リンク 2形',
-    'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ'
+    '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ',
+    'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ',
+    'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装'
   ];
 
   var DEFAULT_PROD_MGMT_CATEGORIES_ = [
@@ -3947,13 +3962,30 @@
         activeLots = lotRows.filter(function (l) {
           return l && l.lot_id && l.status !== '完了' && l.status !== '出荷済';
         }).map(function (l) {
+          var bd = (l.breakdown && typeof l.breakdown === 'object') ? l.breakdown : {};
+          var hYmd = bd.harvestDateYmd || shipAccYmd_(bd.harvestDate) || '';
+          if (!hYmd) {
+            var lm = String(l.lot_id || '').match(/^L-(\d{4})(\d{2})(\d{2})/);
+            if (lm) hYmd = lm[1] + '-' + lm[2] + '-' + lm[3];
+          }
+          var initC = l.initial_containers != null ? Number(l.initial_containers) : null;
+          var uq = l.unit_qty != null ? Number(l.unit_qty) : null;
+          var hTotal = (bd.total != null && bd.total !== '' && isFinite(Number(bd.total)))
+            ? Number(bd.total)
+            : ((initC != null && uq != null && initC > 0 && uq > 0) ? Math.round(initC * uq * 1000) / 1000 : (initC || 0));
           return {
             lotId: l.lot_id,
+            crop: l.crop_name || '',
+            fields: l.field_name || '',
+            polyId: String(bd.polyId || '').trim(),
+            harvestDate: hYmd,
             containerType: l.container_type || '',
+            initialCount: initC != null ? initC : '',
             remain: l.remaining_containers != null ? l.remaining_containers : '',
             location: l.location_name || '未設定',
-            contentUnit: l.unit_name || '',
-            contentQty: l.unit_qty != null ? l.unit_qty : ''
+            contentUnit: l.unit_name || bd.unit || '',
+            contentQty: uq != null ? uq : '',
+            harvestTotalQty: hTotal
           };
         });
       }
@@ -11666,29 +11698,61 @@
       var hitC = containers.find(function (c) { return c.name === containerType && c.crop === cropName; });
       if (!contentUnit && hitC) contentUnit = hitC.contentUnit || '';
       var qtyList = Array.isArray(params.contentQtys) ? params.contentQtys.map(function (v) { var n = Number(v); return isFinite(n) && n >= 0 ? n : 0; }) : [];
-      var mode = String(params.contentMode || (qtyList.length ? 'individual' : 'uniform')).trim() || 'uniform';
-      var contentQty = null, detailObj = { mode: mode, unit: contentUnit, fieldName: fieldName, polyId: String(params.polyId || '').trim(), harvestDate: targetDateSlash, generatedAtStr: targetDateSlash + ' ' + timeHm };
-      if (qtyList.length) {
+      var directQty = (params.directQty !== '' && params.directQty != null && isFinite(Number(params.directQty))) ? Number(params.directQty) : null;
+      var countNum = Number(params.count);
+      if (directQty != null && directQty > 0 && (!isFinite(countNum) || countNum <= 0)) {
+        countNum = 1;
+      }
+      if (!isFinite(countNum) || countNum < 0) countNum = 0;
+      if (!containerType && directQty != null) containerType = '直接入力';
+      var mode = String(params.contentMode || (directQty != null ? 'direct' : (qtyList.length ? 'individual' : 'uniform'))).trim() || 'uniform';
+      var contentQty = null, detailObj = {
+        mode: mode, unit: contentUnit, fieldName: fieldName, polyId: String(params.polyId || '').trim(),
+        harvestDate: targetDateSlash, harvestDateYmd: targetDateYmd, generatedAtStr: targetDateSlash + ' ' + timeHm
+      };
+      if (directQty != null && directQty >= 0) {
+        contentQty = Math.round((directQty / Math.max(1, countNum)) * 1000) / 1000;
+        detailObj.total = Math.round(directQty * 1000) / 1000;
+        detailObj.directQty = detailObj.total;
+      } else if (qtyList.length) {
         var sum = qtyList.reduce(function (s, n) { return s + n; }, 0);
         var allSame = qtyList.every(function (n) { return n === qtyList[0]; });
         contentQty = allSame ? qtyList[0] : (Math.round((sum / qtyList.length) * 1000) / 1000);
         Object.assign(detailObj, { qtys: qtyList, total: sum, uniformQty: params.uniformQty != null ? Number(params.uniformQty) : (allSame ? qtyList[0] : ''), remainderCount: Number(params.remainderCount || 0), remainderQty: params.remainderQty != null ? Number(params.remainderQty) : '' });
       } else if (params.contentQty !== '' && params.contentQty != null && isFinite(Number(params.contentQty))) {
         contentQty = Number(params.contentQty);
+        detailObj.total = Math.round(countNum * contentQty * 1000) / 1000;
       } else if (hitC && hitC.contentQty !== '' && hitC.contentQty != null) {
         contentQty = Number(hitC.contentQty) || 0;
+        detailObj.total = Math.round(countNum * contentQty * 1000) / 1000;
       }
-      var lotId = 'L-' + targetDateYmd.replace(/-/g, '') + '-' + timeHm.replace(':', '') + Math.floor(Math.random() * 10);
-      await restFetch('rest/v1/lots', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({
-          org_id: orgId, lot_id: lotId, generated_at: new Date().toISOString(),
-          generator_name: String(params.author || ''), crop_name: cropName, field_name: fieldName,
-          container_type: containerType, initial_containers: Number(params.count) || 0, remaining_containers: Number(params.count) || 0,
-          status: '使用中', location_name: String(params.location || ''), unit_name: contentUnit, unit_qty: contentQty, breakdown: detailObj
-        })
-      });
-      var totalLog = qtyList.length ? detailObj.total : ((Number(params.count) || 0) * (Number(contentQty) || 0));
+      if (params.note) detailObj.note = String(params.note).trim().slice(0, 300);
+      var reqLotId = String(params.lotId || '').trim();
+      var lotId = reqLotId || ('L-' + targetDateYmd.replace(/-/g, '') + '-' + timeHm.replace(':', '') + Math.floor(Math.random() * 10));
+      var lotPayload = {
+        org_id: orgId, lot_id: lotId, generated_at: new Date().toISOString(),
+        generator_name: String(params.author || ''), crop_name: cropName, field_name: fieldName,
+        container_type: containerType, initial_containers: countNum, remaining_containers: countNum,
+        status: '使用中', location_name: String(params.location || ''), unit_name: contentUnit, unit_qty: contentQty, breakdown: detailObj
+      };
+      try {
+        await restFetch('rest/v1/lots', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(lotPayload)
+        });
+      } catch (insErr) {
+        if (reqLotId) {
+          lotId = reqLotId + '-' + Math.floor(10 + Math.random() * 90);
+          lotPayload.lot_id = lotId;
+          await restFetch('rest/v1/lots', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify(lotPayload)
+          });
+        } else {
+          throw insErr;
+        }
+      }
+      var totalLog = detailObj.total != null ? Number(detailObj.total) : (countNum * (Number(contentQty) || 0));
       await writeLogP4_(orgId, params.author, 'ロット生成(1畑×1日)', lotId, '拠点: ' + (params.location || '') + ', 日付: ' + targetDateSlash + ', 作物: ' + cropName + ', 畑: ' + fieldName);
       return {
         lotId: lotId, fields: fieldName, fieldName: fieldName, harvestDate: targetDateSlash,
@@ -11749,7 +11813,8 @@
           remain: r.remaining_containers != null ? r.remaining_containers : '', status: st, location: loc,
           contentUnit: r.unit_name || '', contentQty: r.unit_qty != null ? r.unit_qty : '',
           contentDetail: bd, contentQtys: Array.isArray(bd.qtys) ? bd.qtys : [],
-          contentTotal: bd.total != null && bd.total !== '' ? bd.total : ''
+          contentTotal: bd.total != null && bd.total !== '' ? bd.total : '',
+          wasteQty: (bd.wasteQty != null && bd.wasteQty !== '' && isFinite(Number(bd.wasteQty))) ? Number(bd.wasteQty) : ''
         });
       });
       return { lots: lots.slice(0, limit), total: lots.length };
@@ -11773,16 +11838,28 @@
         uq = Number(params.contentQty);
         if (!isFinite(uq) || uq < 0) throw new Error('内容個数は0以上の数値で入力してください');
       }
+      var hasWasteParam = Object.prototype.hasOwnProperty.call(params, 'wasteQty');
+      var wq = null;
+      if (hasWasteParam && params.wasteQty !== '' && params.wasteQty != null) {
+        wq = Number(params.wasteQty);
+        if (!isFinite(wq) || wq < 0) throw new Error('廃棄数は0以上の数値で入力してください');
+        wq = Math.round(wq * 1000) / 1000;
+      }
       var orgId = await resolveCurrentOrgId_();
       var rows = await restFetch('rest/v1/lots?org_id=eq.' + encodeURIComponent(orgId) + '&lot_id=eq.' + encodeURIComponent(lotId) + '&limit=1');
       if (!Array.isArray(rows) || !rows.length) throw new Error('更新対象のロットが見つかりません');
+      var patchBody = {
+        crop_name: crop, field_name: String(params.fields || '').trim(), container_type: containerType,
+        initial_containers: initC, remaining_containers: remC, status: String(params.status || '').trim() || '使用中',
+        location_name: loc, unit_name: String(params.contentUnit || '').trim(), unit_qty: uq
+      };
+      if (hasWasteParam) {
+        var existingBd = (rows[0].breakdown && typeof rows[0].breakdown === 'object') ? rows[0].breakdown : {};
+        patchBody.breakdown = Object.assign({}, existingBd, { wasteQty: wq });
+      }
       await restFetch('rest/v1/lots?id=eq.' + encodeURIComponent(rows[0].id), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({
-          crop_name: crop, field_name: String(params.fields || '').trim(), container_type: containerType,
-          initial_containers: initC, remaining_containers: remC, status: String(params.status || '').trim() || '使用中',
-          location_name: loc, unit_name: String(params.contentUnit || '').trim(), unit_qty: uq
-        })
+        body: JSON.stringify(patchBody)
       });
       await writeLogP4_(orgId, userName, 'ロット編集', lotId, '作物:' + crop + ', 状態:' + (params.status || '使用中'));
       return { success: true, lotId: lotId };
@@ -12389,9 +12466,94 @@
           method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(dbBody)
         });
       }
+      if (p.targetMachineIds !== undefined) {
+        await syncMachineCompatibilityLinksP5_(orgId, id, dbBody.compatible_machine_id, existing.targetMachineIds || '');
+      }
       var machineOut = await finalizeMachineDisplayWithAll_(orgId, mapMachineRowToObj_(dbBody));
       return { success: true, machine: machineOut };
     });
+
+    function parseMachineIdListP5_(raw) {
+      var arr = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,、]/);
+      var out = [];
+      var seen = {};
+      arr.forEach(function (v) {
+        var s = String(v == null ? '' : v).trim();
+        if (!s || seen[s]) return;
+        seen[s] = true;
+        out.push(s);
+      });
+      return out;
+    }
+
+    function formatMachineIdListP5_(list) {
+      return parseMachineIdListP5_(list).join(',');
+    }
+
+    async function syncMachineCompatibilityLinksP5_(orgId, sourceLegacyId, nextRaw, prevRaw) {
+      var sid = String(sourceLegacyId || '').trim();
+      if (!sid) return;
+      var nextList = parseMachineIdListP5_(nextRaw).filter(function (id) { return id !== sid; });
+      var prevList = parseMachineIdListP5_(prevRaw).filter(function (id) { return id !== sid; });
+      var nextSet = {};
+      nextList.forEach(function (id) { nextSet[id] = true; });
+      var prevSet = {};
+      prevList.forEach(function (id) { prevSet[id] = true; });
+
+      var hasDiff = nextList.some(function (id) { return !prevSet[id]; })
+        || prevList.some(function (id) { return !nextSet[id]; });
+      if (!hasDiff) return;
+
+      var allRows = await restSelectAll_(
+        'machines',
+        'org_id=eq.' + encodeURIComponent(orgId) + '&select=id,legacy_id,compatible_machine_id'
+      );
+      for (var i = 0; i < (allRows || []).length; i++) {
+        var row = allRows[i];
+        var legId = String((row && row.legacy_id) || '').trim();
+        if (!legId || legId === sid) continue;
+        var cur = parseMachineIdListP5_(row.compatible_machine_id);
+        var updated = null;
+        if (nextSet[legId]) {
+          if (cur.indexOf(sid) < 0) {
+            cur.push(sid);
+            updated = formatMachineIdListP5_(cur);
+          }
+        } else if (prevSet[legId] || cur.indexOf(sid) >= 0) {
+          var filtered = cur.filter(function (x) { return x !== sid; });
+          if (filtered.length !== cur.length) {
+            updated = formatMachineIdListP5_(filtered);
+          }
+        }
+        if (updated !== null) {
+          await restFetch('rest/v1/machines?id=eq.' + encodeURIComponent(row.id), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ compatible_machine_id: updated })
+          });
+        }
+      }
+    }
+
+    async function removeDeletedMachineFromLinksP5_(orgId, deletedLegacyId) {
+      var sid = String(deletedLegacyId || '').trim();
+      if (!sid) return;
+      var allRows = await restSelectAll_(
+        'machines',
+        'org_id=eq.' + encodeURIComponent(orgId) + '&select=id,legacy_id,compatible_machine_id'
+      );
+      for (var i = 0; i < (allRows || []).length; i++) {
+        var row = allRows[i];
+        var cur = parseMachineIdListP5_(row && row.compatible_machine_id);
+        if (cur.indexOf(sid) < 0) continue;
+        var updated = formatMachineIdListP5_(cur.filter(function (x) { return x !== sid; }));
+        await restFetch('rest/v1/machines?id=eq.' + encodeURIComponent(row.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ compatible_machine_id: updated })
+        });
+      }
+    }
 
     registerAction('machine_saveStatus', async function (p) {
       p = p || {};
@@ -12674,6 +12836,9 @@
       await restFetch('rest/v1/machines', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(dbBody)
       });
+      if (dbBody.compatible_machine_id) {
+        await syncMachineCompatibilityLinksP5_(orgId, newId, dbBody.compatible_machine_id, '');
+      }
       var out = await finalizeMachineDisplayWithAll_(orgId, mapMachineRowToObj_(dbBody));
       await writeLogP5_(orgId, params.userName, '農機新規登録', out.name || params.name || newId, '定位置: ' + signName);
       return out;
@@ -12682,7 +12847,7 @@
     registerAction('editMachineInMaster', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
-      var mId = String(params.machineId || '').trim();
+      var mId = String(params.machineId || params.id || '').trim();
       var rows = await restFetch('rest/v1/machines?org_id=eq.' + encodeURIComponent(orgId) + '&legacy_id=eq.' + encodeURIComponent(mId) + '&limit=1');
       if (!Array.isArray(rows) || !rows.length) throw new Error('指定された農機が見つかりません。');
       var hitRow = rows[0];
@@ -12741,6 +12906,7 @@
         location_name: hubLoc,
         status: String(params.status != null ? params.status : existing.status),
         purchase_date: parseYmdOrNullP5_(rawPurch),
+        compatible_machine_id: String(params.targetMachineIds != null ? params.targetMachineIds : (existing.targetMachineIds || '')),
         fuel_checks: splitCsvTokensP5_(rawFuelChk),
         symptoms: splitCsvTokensP5_(rawSymp),
         parts: rawParts ? [String(rawParts)] : [],
@@ -12759,6 +12925,9 @@
       await restFetch('rest/v1/machines?id=eq.' + encodeURIComponent(hitRow.id), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(dbBody)
       });
+      if (params.targetMachineIds !== undefined) {
+        await syncMachineCompatibilityLinksP5_(orgId, mId, dbBody.compatible_machine_id, existing.targetMachineIds || '');
+      }
       var patched = Object.assign({}, hitRow, dbBody);
       var out = await finalizeMachineDisplayWithAll_(orgId, mapMachineRowToObj_(patched));
       return { success: true, machine: out };
@@ -12771,6 +12940,7 @@
       var rows = await restFetch('rest/v1/machines?org_id=eq.' + encodeURIComponent(orgId) + '&legacy_id=eq.' + encodeURIComponent(mId) + '&limit=1');
       if (!Array.isArray(rows) || !rows.length) throw new Error('指定された農機が見つかりません。');
       await restFetch('rest/v1/machines?id=eq.' + encodeURIComponent(rows[0].id), { method: 'DELETE' });
+      await removeDeletedMachineFromLinksP5_(orgId, mId);
       return true;
     });
 
@@ -18858,6 +19028,750 @@
     return (Array.isArray(rows) && rows.length) ? rows[0] : null;
   }
 
+  function shipAccShiftYmd_(ymd, deltaDays) {
+    var s = shipAccYmd_(ymd);
+    if (!s) return '';
+    var p = s.split('-').map(Number);
+    var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2] + (Number(deltaDays) || 0)));
+    return (
+      dt.getUTCFullYear() + '-' +
+      String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' +
+      String(dt.getUTCDate()).padStart(2, '0')
+    );
+  }
+
+  function shipAccDiffDays_(fromYmd, toYmd) {
+    var a = shipAccYmd_(fromYmd);
+    var b = shipAccYmd_(toYmd);
+    if (!a || !b) return null;
+    var pa = a.split('-').map(Number);
+    var pb = b.split('-').map(Number);
+    var ta = Date.UTC(pa[0], pa[1] - 1, pa[2]);
+    var tb = Date.UTC(pb[0], pb[1] - 1, pb[2]);
+    return Math.round((tb - ta) / 86400000);
+  }
+
+  function shipAccNormCropBase_(name) {
+    var raw = toHalfWidthKana_(String(name == null ? '' : name).trim());
+    var norm = raw
+      .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) {
+        return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+      })
+      .replace(/[\u3041-\u3096]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) + 0x60);
+      })
+      .toLowerCase();
+    var exact = norm.replace(/[\s　・\-_]/g, '');
+    var stripped = norm
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[\s　・\-_]/g, '')
+      .replace(/(?:\d+(?:\.\d+)?(?:g|kg|本|個|玉|束|袋|p)|2l|ll|xl|ss|l|m|s|大|中|小)+$/gi, '');
+    return { exact: exact, base: stripped || exact };
+  }
+
+  function shipAccNormDestKey_(dest) {
+    var s = String(dest == null ? '' : dest).trim().toLowerCase();
+    if (!s) return '';
+    if (s.indexOf('すきとく') >= 0) return 'すきとく';
+    return s.replace(/[\s　]/g, '');
+  }
+
+  function shipAccNormalizeLotUsage_(u) {
+    u = (u && typeof u === 'object') ? u : {};
+    var lotId = String(u.lotId || '').trim();
+    if (!lotId) return null;
+    var usedContainers = shipAccNum_(u.usedContainers);
+    var usedPieces = shipAccNum_(u.usedPieces);
+    var shareRatio = shipAccNum_(u.shareRatio);
+    return {
+      lotId: lotId,
+      fieldName: String(u.fieldName || u.fields || '').trim(),
+      polyId: String(u.polyId || '').trim(),
+      harvestDate: shipAccYmd_(u.harvestDate),
+      cropName: String(u.cropName || u.crop || '').trim(),
+      usedContainers: (usedContainers != null && usedContainers >= 0) ? Math.round(usedContainers * 1000) / 1000 : null,
+      usedPieces: (usedPieces != null && usedPieces >= 0) ? Math.round(usedPieces * 1000) / 1000 : 0,
+      shareRatio: (shareRatio != null && shareRatio >= 0) ? Math.round(shareRatio * 1000000) / 1000000 : 0
+    };
+  }
+
+  function shipAccNormalizeLotUsages_(rawList, totalPieces) {
+    var list = (Array.isArray(rawList) ? rawList : [])
+      .map(shipAccNormalizeLotUsage_)
+      .filter(Boolean);
+    if (!list.length) return [];
+    var tot = (totalPieces != null && isFinite(Number(totalPieces)) && Number(totalPieces) >= 0)
+      ? Math.round(Number(totalPieces) * 1000) / 1000
+      : 0;
+    if (list.length === 1) {
+      var single = list[0];
+      single.shareRatio = 1;
+      if (tot > 0 && !(single.usedPieces > 0)) {
+        single.usedPieces = tot;
+      } else if (tot > 0 && single.usedPieces > 0) {
+        single.usedPieces = tot;
+      }
+      return [single];
+    }
+    var sumPieces = list.reduce(function (s, u) { return s + (Number(u.usedPieces) || 0); }, 0);
+    if (sumPieces > 0) {
+      list.forEach(function (u) {
+        u.shareRatio = Math.round((u.usedPieces / sumPieces) * 1000000) / 1000000;
+      });
+      return list;
+    }
+    var sumRatio = list.reduce(function (s, u) { return s + (Number(u.shareRatio) || 0); }, 0);
+    if (sumRatio > 0) {
+      list.forEach(function (u) {
+        u.shareRatio = Math.round((u.shareRatio / sumRatio) * 1000000) / 1000000;
+        if (tot > 0) u.usedPieces = Math.round(tot * u.shareRatio * 1000) / 1000;
+      });
+      return list;
+    }
+    var eqRatio = Math.round((1 / list.length) * 1000000) / 1000000;
+    list.forEach(function (u) {
+      u.shareRatio = eqRatio;
+      if (tot > 0) u.usedPieces = Math.round(tot * eqRatio * 1000) / 1000;
+    });
+    return list;
+  }
+
+  function shipAccNormalizeLotRow_(r) {
+    r = (r && typeof r === 'object') ? r : {};
+    var bd = (r.breakdown && typeof r.breakdown === 'object') ? r.breakdown : {};
+    var harvestDate = shipAccYmd_(bd.harvestDateYmd || bd.harvestDate || r.harvestDate || '');
+    var lotId = String(r.lot_id || r.lotId || '').trim();
+    if (!harvestDate && lotId) {
+      var lm = lotId.match(/^L-(\d{4})(\d{2})(\d{2})/);
+      if (lm) harvestDate = lm[1] + '-' + lm[2] + '-' + lm[3];
+    }
+    if (!harvestDate && r.generated_at) {
+      harvestDate = jstYmd_(r.generated_at);
+    }
+    var initC = r.initial_containers != null ? Number(r.initial_containers) : (r.initialCount != null && r.initialCount !== '' ? Number(r.initialCount) : (r.initialContainers != null && r.initialContainers !== '' ? Number(r.initialContainers) : null));
+    var remC = r.remaining_containers != null ? Number(r.remaining_containers) : (r.remain != null && r.remain !== '' ? Number(r.remain) : (r.remainingContainers != null && r.remainingContainers !== '' ? Number(r.remainingContainers) : null));
+    var uq = r.unit_qty != null ? Number(r.unit_qty) : (r.contentQty != null && r.contentQty !== '' ? Number(r.contentQty) : (r.unitQty != null && r.unitQty !== '' ? Number(r.unitQty) : null));
+    var unitName = String(r.unit_name || r.contentUnit || r.unitName || bd.unit || '').trim();
+    var harvestTotalQty = 0;
+    if (bd.total != null && bd.total !== '' && isFinite(Number(bd.total)) && Number(bd.total) >= 0) {
+      harvestTotalQty = Math.round(Number(bd.total) * 1000) / 1000;
+    } else if (r.harvestTotalQty != null && r.harvestTotalQty !== '' && isFinite(Number(r.harvestTotalQty)) && Number(r.harvestTotalQty) > 0) {
+      harvestTotalQty = Math.round(Number(r.harvestTotalQty) * 1000) / 1000;
+    } else if (r.contentTotal != null && r.contentTotal !== '' && isFinite(Number(r.contentTotal)) && Number(r.contentTotal) > 0) {
+      harvestTotalQty = Math.round(Number(r.contentTotal) * 1000) / 1000;
+    } else if (initC != null && isFinite(initC) && initC > 0 && uq != null && isFinite(uq) && uq > 0) {
+      harvestTotalQty = Math.round(initC * uq * 1000) / 1000;
+    } else if (initC != null && isFinite(initC) && initC > 0) {
+      harvestTotalQty = Math.round(initC * 1000) / 1000;
+    }
+    var qtyUnit = String(r.qtyUnit || '').trim() || unitName || (uq != null && uq > 0 ? '個' : 'コンテナ');
+    var rawWaste = (bd.wasteQty != null && bd.wasteQty !== '') ? bd.wasteQty : r.wasteQty;
+    var parsedWaste = (rawWaste != null && rawWaste !== '' && isFinite(Number(rawWaste)) && Number(rawWaste) >= 0)
+      ? Math.round(Number(rawWaste) * 1000) / 1000
+      : null;
+    return {
+      id: String(r.id || '').trim(),
+      lotId: lotId,
+      harvestDate: harvestDate,
+      createdAt: String(bd.generatedAtStr || r.generated_at || r.createdAt || ''),
+      generatedAt: String(r.generated_at || r.generatedAt || ''),
+      author: String(r.generator_name || r.author || '').trim(),
+      cropName: String(r.crop_name || r.crop || r.cropName || '').trim(),
+      fieldName: String(r.field_name || r.fields || r.fieldName || bd.fieldName || '').trim(),
+      polyId: String(bd.polyId || r.polyId || '').trim(),
+      location: String(r.location_name || r.location || '').trim(),
+      containerType: String(r.container_type || r.containerType || '').trim(),
+      initialContainers: (initC != null && isFinite(initC)) ? initC : 0,
+      remainingContainers: (remC != null && isFinite(remC)) ? remC : 0,
+      status: String(r.status || '使用中').trim() || '使用中',
+      unitName: unitName,
+      unitQty: (uq != null && isFinite(uq)) ? uq : null,
+      harvestTotalQty: harvestTotalQty,
+      qtyUnit: qtyUnit,
+      wasteQty: parsedWaste,
+      note: String(bd.note || r.note || '').trim(),
+      breakdown: bd
+    };
+  }
+
+  function shipAccIsNonCountUnit_(unit) {
+    var u = String(unit || '').trim().toLowerCase();
+    return u === 'kg' || u === 'g' || u === 'ｋｇ' || u === 'ｇ' || u === 'キロ' || u === 'グラム';
+  }
+
+  function shipAccRound1_(v) {
+    if (v == null || !isFinite(v)) return null;
+    return Math.round(v * 10) / 10;
+  }
+
+  function shipAccRound3_(v) {
+    if (v == null || !isFinite(v)) return 0;
+    return Math.round(v * 1000) / 1000;
+  }
+
+  function computeFieldLotAnalytics_(input) {
+    input = input || {};
+    var opts = (input.options && typeof input.options === 'object') ? input.options : {};
+    var ym = opts.ym ? String(opts.ym).trim() : 'ALL';
+    var fieldFilter = String(opts.fieldFilter || 'ALL').trim();
+    var cropFilter = String(opts.cropFilter || 'ALL').trim();
+    var onlyActiveLots = !!opts.onlyActiveLots;
+
+    var rawLots = Array.isArray(input.lots) ? input.lots : [];
+    var rawShipments = Array.isArray(input.shipments) ? input.shipments : [];
+    var rawBoundaryShipments = Array.isArray(input.boundaryShipments) ? input.boundaryShipments : [];
+    var rawSales = Array.isArray(input.sales) ? input.sales : [];
+    var rawBoundarySales = Array.isArray(input.boundarySales) ? input.boundarySales : [];
+    var rawSukitoku = Array.isArray(input.sukitokuRecords) ? input.sukitokuRecords : [];
+    var rawBoundarySukitoku = Array.isArray(input.boundarySukitoku) ? input.boundarySukitoku : [];
+
+    var lots = rawLots.map(function (l) {
+      return (l && typeof l.harvestTotalQty === 'number' && l.harvestDate !== undefined) ? l : shipAccNormalizeLotRow_(l);
+    }).filter(function (l) {
+      if (!l.lotId) return false;
+      if (ym !== 'ALL' && (!l.harvestDate || l.harvestDate.slice(0, 7) !== ym)) return false;
+      if (onlyActiveLots && (l.status === '完了' || l.status === '出荷済')) return false;
+      if (fieldFilter && fieldFilter !== 'ALL' && l.fieldName !== fieldFilter) return false;
+      if (cropFilter && cropFilter !== 'ALL' && l.cropName !== cropFilter) return false;
+      return true;
+    });
+
+    var lotMap = {};
+    var lotMetrics = {};
+    lots.forEach(function (l) {
+      lotMap[l.lotId] = l;
+      lotMetrics[l.lotId] = {
+        lot: l,
+        lotId: l.lotId,
+        harvestDate: l.harvestDate,
+        fieldName: l.fieldName || '圃場未設定',
+        polyId: l.polyId || '',
+        location: l.location || '',
+        cropName: l.cropName || '未設定',
+        cropBase: shipAccNormCropBase_(l.cropName).base,
+        qtyUnit: l.qtyUnit || '個',
+        unitMismatch: shipAccIsNonCountUnit_(l.qtyUnit),
+        harvestQty: Number(l.harvestTotalQty) || 0,
+        shippedQty: 0,
+        sameDayShipped: 0,
+        nextDayShipped: 0,
+        otherDayShipped: 0,
+        laterDayShipped: 0,
+        soldQty: 0,
+        salesAmount: 0,
+        manualWasteQty: 0,
+        autoUnshippedWasteQty: 0,
+        preShipWasteQty: 0,
+        storeWasteQty: 0,
+        storeWasteAmount: 0,
+        totalWasteQty: 0,
+        shipments: [],
+        salesItems: []
+      };
+    });
+
+    // 重複排除して全出荷・境界出荷を統合
+    var allShipMap = {};
+    var allShipments = [];
+    rawShipments.concat(rawBoundaryShipments).forEach(function (s) {
+      if (!s || !s.id || allShipMap[s.id]) return;
+      allShipMap[s.id] = s;
+      allShipments.push(s);
+    });
+
+    var shipById = {};
+    var shipByDestCropDate = {};
+    var unlinkedShipments = [];
+
+    allShipments.forEach(function (s) {
+      var usages = shipAccNormalizeLotUsages_(s.lotUsages, s.totalPieces);
+      var normShip = Object.assign({}, s, { lotUsages: usages });
+      shipById[s.id] = normShip;
+
+      if (usages.length > 0) {
+        var dKey = shipAccNormDestKey_(s.destination);
+        var cBase = shipAccNormCropBase_(s.cropName).base;
+        var dt = shipAccYmd_(s.shipDate);
+        if (dKey && cBase && dt) {
+          var idxKey = dKey + '|' + cBase + '|' + dt;
+          if (!shipByDestCropDate[idxKey]) shipByDestCropDate[idxKey] = [];
+          shipByDestCropDate[idxKey].push(normShip);
+        }
+        usages.forEach(function (u) {
+          var lm = lotMetrics[u.lotId];
+          if (!lm) return;
+          var pcs = Number(u.usedPieces) || (Number(s.totalPieces || 0) * Number(u.shareRatio || 0));
+          pcs = shipAccRound3_(pcs);
+          if (!(pcs > 0)) return;
+          lm.shippedQty += pcs;
+          var lag = shipAccDiffDays_(lm.harvestDate, s.shipDate);
+          if (lag == null || lag <= 0) lm.sameDayShipped += pcs;
+          else if (lag === 1) lm.nextDayShipped += pcs;
+          else lm.otherDayShipped += pcs;
+          lm.shipments.push({
+            id: s.id,
+            shipDate: s.shipDate,
+            destination: s.destination,
+            cropName: s.cropName,
+            usedPieces: pcs,
+            usedContainers: u.usedContainers,
+            shareRatio: u.shareRatio,
+            lagDays: lag
+          });
+        });
+      } else {
+        if (ym === 'ALL' || (s.shipDate && s.shipDate.slice(0, 7) === ym)) {
+          if (cropFilter && cropFilter !== 'ALL' && s.cropName !== cropFilter) return;
+          unlinkedShipments.push(normShip);
+        }
+      }
+    });
+
+    // 販売（売上記録 + すきとく明細）統合・重複排除
+    var allSaleMap = {};
+    var allSales = [];
+    rawSales.concat(rawBoundarySales).forEach(function (s) {
+      if (!s || !s.id || allSaleMap[s.id]) return;
+      allSaleMap[s.id] = s;
+      allSales.push(s);
+    });
+
+    var sukitokuCoveredKeys = {};
+    var unifiedSales = [];
+
+    allSales.forEach(function (s) {
+      var cName = s.cropName || s.itemName || '';
+      var cBase = shipAccNormCropBase_(cName).base;
+      var sDate = shipAccYmd_(s.saleDate);
+      if (!sDate) return;
+      var destStr = String(s.destination || '');
+      var noteStr = String(s.note || '');
+      var isSukitokuSynced = (destStr.indexOf('すきとく') >= 0 || noteStr.indexOf('すきとく分析から反映') >= 0);
+      var sukitokuKey = cBase ? (sDate + '|' + cBase) : '';
+      if (isSukitokuSynced && cBase) {
+        sukitokuCoveredKeys[sukitokuKey] = true;
+      }
+      var pcs = Number(s.totalPieces);
+      if (!(pcs > 0)) {
+        var pk = Number(s.packCount) > 0 ? Number(s.packCount) : 1;
+        pcs = (Number(s.quantity) || 0) * pk;
+      }
+      var saleWaste = (s.wasteQty != null && s.wasteQty !== '' && isFinite(Number(s.wasteQty)) && Number(s.wasteQty) > 0)
+        ? shipAccRound3_(Number(s.wasteQty))
+        : 0;
+      unifiedSales.push({
+        id: s.id,
+        source: 'sale',
+        saleDate: sDate,
+        destination: destStr,
+        cropName: cName,
+        cropBase: cBase,
+        soldPieces: shipAccRound3_(pcs),
+        amount: Number(s.totalAmount) || 0,
+        wasteQty: saleWaste,
+        isSukitokuSynced: isSukitokuSynced,
+        sukitokuKey: sukitokuKey,
+        shipmentIds: Array.isArray(s.shipmentIds) ? s.shipmentIds.slice() : [],
+        lotUsages: shipAccNormalizeLotUsages_(s.lotUsages, pcs)
+      });
+    });
+
+    // すきとく明細（重複排除して日×作物へ集約；店頭廃棄は売上重複排除前キーで別集計）
+    var allSkMap = {};
+    var sukitokuGroups = {};
+    var sukitokuWasteGroups = {};
+    rawSukitoku.concat(rawBoundarySukitoku).forEach(function (r) {
+      if (!r) return;
+      var rk = r.id || (r.saleDate + '|' + r.storeName + '|' + r.cropName + '|' + r.soldQty);
+      if (allSkMap[rk]) return;
+      allSkMap[rk] = true;
+      var sDate = shipAccYmd_(r.saleDate);
+      var cName = String(r.cropName || '').trim();
+      var cBase = shipAccNormCropBase_(cName).base;
+      if (!sDate || !cBase) return;
+      var gk = sDate + '|' + cBase;
+      var wQty = Number(r.wasteQty) || 0;
+      var wAmt = Number(r.wasteAmount) || 0;
+      if (wQty > 0 || wAmt > 0) {
+        if (!sukitokuWasteGroups[gk]) {
+          sukitokuWasteGroups[gk] = { saleDate: sDate, cropBase: cBase, wasteQty: 0, wasteAmount: 0 };
+        }
+        if (wQty > 0) sukitokuWasteGroups[gk].wasteQty += wQty;
+        if (wAmt > 0) sukitokuWasteGroups[gk].wasteAmount += wAmt;
+      }
+      if (sukitokuCoveredKeys[gk]) return;
+      if (!sukitokuGroups[gk]) {
+        sukitokuGroups[gk] = {
+          id: 'skg-' + gk,
+          source: 'sukitoku',
+          saleDate: sDate,
+          destination: 'すきとく',
+          cropName: cName,
+          cropBase: cBase,
+          soldPieces: 0,
+          amount: 0,
+          wasteQty: 0,
+          isSukitokuSynced: false,
+          sukitokuKey: gk,
+          shipmentIds: [],
+          lotUsages: []
+        };
+      }
+      sukitokuGroups[gk].soldPieces += Number(r.soldQty) || 0;
+      sukitokuGroups[gk].amount += Number(r.amount) || 0;
+    });
+    Object.keys(sukitokuGroups).forEach(function (gk) {
+      var g = sukitokuGroups[gk];
+      g.soldPieces = shipAccRound3_(g.soldPieces);
+      if (g.soldPieces > 0 || g.amount > 0) unifiedSales.push(g);
+    });
+
+    function resolveSharesFromShipments_(shipList) {
+      var lotWeight = {};
+      var totalW = 0;
+      (shipList || []).forEach(function (sh) {
+        if (!sh || !Array.isArray(sh.lotUsages)) return;
+        sh.lotUsages.forEach(function (u) {
+          var w = Number(u.usedPieces) || (Number(sh.totalPieces || 0) * Number(u.shareRatio || 0));
+          if (!(w > 0)) return;
+          lotWeight[u.lotId] = (lotWeight[u.lotId] || 0) + w;
+          totalW += w;
+        });
+      });
+      if (!(totalW > 0)) return [];
+      return Object.keys(lotWeight).map(function (lid) {
+        return { lotId: lid, shareRatio: lotWeight[lid] / totalW };
+      });
+    }
+
+    var unlinkedSales = [];
+    var syncedSukitokuWeightByKey = {};
+    var saleHasWasteByKey = {};
+
+    unifiedSales.forEach(function (sale) {
+      var shares = [];
+      var matchMethod = '';
+
+      if (sale.lotUsages && sale.lotUsages.length > 0) {
+        var sumU = sale.lotUsages.reduce(function (acc, u) { return acc + (Number(u.shareRatio) || 0); }, 0);
+        if (sumU > 0) {
+          shares = sale.lotUsages.map(function (u) {
+            return { lotId: u.lotId, shareRatio: u.shareRatio / sumU };
+          });
+          matchMethod = 'direct';
+        }
+      }
+      if (!shares.length && sale.shipmentIds && sale.shipmentIds.length > 0) {
+        var refShips = sale.shipmentIds.map(function (sid) { return shipById[sid]; }).filter(Boolean);
+        shares = resolveSharesFromShipments_(refShips);
+        if (shares.length) matchMethod = 'shipment';
+      }
+      if (!shares.length && sale.cropBase) {
+        var dKey = shipAccNormDestKey_(sale.destination);
+        if (dKey) {
+          for (var delta = 0; delta >= -2; delta--) {
+            var candDate = shipAccShiftYmd_(sale.saleDate, delta);
+            var list = shipByDestCropDate[dKey + '|' + sale.cropBase + '|' + candDate];
+            if (list && list.length) {
+              shares = resolveSharesFromShipments_(list);
+              if (shares.length) {
+                matchMethod = delta === 0 ? 'auto_same_day' : 'auto_prev_day';
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (shares.length) {
+        if (sale.isSukitokuSynced && sale.sukitokuKey) {
+          if (!syncedSukitokuWeightByKey[sale.sukitokuKey]) syncedSukitokuWeightByKey[sale.sukitokuKey] = {};
+          var saleWeight = Number(sale.soldPieces) > 0 ? Number(sale.soldPieces) : 1;
+          shares.forEach(function (sh) {
+            syncedSukitokuWeightByKey[sale.sukitokuKey][sh.lotId] =
+              (syncedSukitokuWeightByKey[sale.sukitokuKey][sh.lotId] || 0) + (saleWeight * sh.shareRatio);
+          });
+        }
+        shares.forEach(function (sh) {
+          var lm = lotMetrics[sh.lotId];
+          if (!lm) return;
+          var addSold = shipAccRound3_(sale.soldPieces * sh.shareRatio);
+          var addAmt = Math.round(sale.amount * sh.shareRatio);
+          lm.soldQty += addSold;
+          lm.salesAmount += addAmt;
+          if (sale.wasteQty > 0) {
+            lm.storeWasteQty += shipAccRound3_(sale.wasteQty * sh.shareRatio);
+            if (sale.sukitokuKey) saleHasWasteByKey[sale.sukitokuKey] = true;
+          }
+          lm.salesItems.push({
+            id: sale.id,
+            source: sale.source,
+            saleDate: sale.saleDate,
+            destination: sale.destination,
+            cropName: sale.cropName,
+            soldPieces: addSold,
+            amount: addAmt,
+            shareRatio: sh.shareRatio,
+            matchMethod: matchMethod
+          });
+        });
+      } else {
+        if (ym === 'ALL' || (sale.saleDate && sale.saleDate.slice(0, 7) === ym)) {
+          if (cropFilter && cropFilter !== 'ALL' && sale.cropName !== cropFilter) return;
+          unlinkedSales.push(sale);
+        }
+      }
+    });
+
+    // すきとく店頭廃棄のロット按分（同期済み売上重複排除日でも必ず反映）
+    var skDestKey = shipAccNormDestKey_('すきとく');
+    Object.keys(sukitokuWasteGroups).forEach(function (gk) {
+      if (saleHasWasteByKey[gk]) return;
+      var wg = sukitokuWasteGroups[gk];
+      if (!wg || (!(wg.wasteQty > 0) && !(wg.wasteAmount > 0))) return;
+      var wShares = [];
+      var wMap = syncedSukitokuWeightByKey[gk];
+      if (wMap) {
+        var totalSyn = Object.keys(wMap).reduce(function (acc, lid) { return acc + (Number(wMap[lid]) || 0); }, 0);
+        if (totalSyn > 0) {
+          wShares = Object.keys(wMap).map(function (lid) {
+            return { lotId: lid, shareRatio: wMap[lid] / totalSyn };
+          });
+        }
+      }
+      if (!wShares.length && wg.cropBase && skDestKey) {
+        for (var delta = 0; delta >= -2; delta--) {
+          var candDate = shipAccShiftYmd_(wg.saleDate, delta);
+          var list = shipByDestCropDate[skDestKey + '|' + wg.cropBase + '|' + candDate];
+          if (list && list.length) {
+            wShares = resolveSharesFromShipments_(list);
+            if (wShares.length) break;
+          }
+        }
+      }
+      if (!wShares.length) return;
+      wShares.forEach(function (sh) {
+        var lm = lotMetrics[sh.lotId];
+        if (!lm) return;
+        if (wg.wasteQty > 0) lm.storeWasteQty += shipAccRound3_(wg.wasteQty * sh.shareRatio);
+        if (wg.wasteAmount > 0) lm.storeWasteAmount += Math.round(wg.wasteAmount * sh.shareRatio);
+      });
+    });
+
+    function applyDerivedLotRates_(target) {
+      target.harvestQty = shipAccRound3_(target.harvestQty);
+      target.shippedQty = shipAccRound3_(target.shippedQty);
+      target.sameDayShipped = shipAccRound3_(target.sameDayShipped);
+      target.nextDayShipped = shipAccRound3_(target.nextDayShipped);
+      target.otherDayShipped = shipAccRound3_(target.otherDayShipped);
+      target.laterDayShipped = shipAccRound3_(target.nextDayShipped + target.otherDayShipped);
+      target.soldQty = shipAccRound3_(target.soldQty);
+      target.manualWasteQty = shipAccRound3_(target.manualWasteQty);
+      target.autoUnshippedWasteQty = shipAccRound3_(target.autoUnshippedWasteQty);
+      target.preShipWasteQty = shipAccRound3_(target.preShipWasteQty);
+      target.storeWasteQty = shipAccRound3_(target.storeWasteQty);
+      target.storeWasteAmount = Math.round(Number(target.storeWasteAmount) || 0);
+      target.totalWasteQty = shipAccRound3_(target.preShipWasteQty + target.storeWasteQty);
+
+      target.shipRate = target.harvestQty > 0 ? shipAccRound1_((target.shippedQty / target.harvestQty) * 100) : null;
+      target.sameDayShipRate = target.harvestQty > 0 ? shipAccRound1_((target.sameDayShipped / target.harvestQty) * 100) : null;
+      target.laterDayShipRate = target.harvestQty > 0 ? shipAccRound1_((target.laterDayShipped / target.harvestQty) * 100) : null;
+      target.sameDayShipShare = target.shippedQty > 0 ? shipAccRound1_((target.sameDayShipped / target.shippedQty) * 100) : null;
+      target.laterDayShipShare = target.shippedQty > 0 ? shipAccRound1_((target.laterDayShipped / target.shippedQty) * 100) : null;
+
+      target.sellRateVsShip = target.shippedQty > 0 ? shipAccRound1_((target.soldQty / target.shippedQty) * 100) : null;
+      target.sellRateVsHarvest = target.harvestQty > 0 ? shipAccRound1_((target.soldQty / target.harvestQty) * 100) : null;
+
+      target.preShipWasteRate = target.harvestQty > 0 ? shipAccRound1_((target.preShipWasteQty / target.harvestQty) * 100) : null;
+      target.storeWasteRateVsShip = target.shippedQty > 0 ? shipAccRound1_((target.storeWasteQty / target.shippedQty) * 100) : null;
+      target.storeWasteRateVsHarvest = target.harvestQty > 0 ? shipAccRound1_((target.storeWasteQty / target.harvestQty) * 100) : null;
+      target.wasteRate = target.harvestQty > 0 ? shipAccRound1_((target.totalWasteQty / target.harvestQty) * 100) : null;
+      return target;
+    }
+
+    // ロット別・圃場別・圃場×作物別の率算出
+    var lotRows = Object.keys(lotMetrics).map(function (lid) {
+      var m = lotMetrics[lid];
+      m.shippedQty = shipAccRound3_(m.shippedQty);
+      var manualW = (m.lot.wasteQty != null && isFinite(Number(m.lot.wasteQty)) && Number(m.lot.wasteQty) >= 0)
+        ? shipAccRound3_(Number(m.lot.wasteQty))
+        : 0;
+      var isClosedLot = (m.lot.status === '完了' || m.lot.status === '出荷済');
+      var unshippedW = Math.max(0, shipAccRound3_(m.harvestQty - m.shippedQty));
+      var preShipW = isClosedLot ? Math.max(manualW, unshippedW) : manualW;
+      m.manualWasteQty = manualW;
+      m.preShipWasteQty = preShipW;
+      m.autoUnshippedWasteQty = shipAccRound3_(Math.max(0, preShipW - manualW));
+      return applyDerivedLotRates_(m);
+    }).sort(function (a, b) {
+      if (a.harvestDate !== b.harvestDate) return a.harvestDate < b.harvestDate ? 1 : -1;
+      return String(b.lotId).localeCompare(String(a.lotId));
+    });
+
+    var fieldMap = {};
+    var fieldCropMap = {};
+    lotRows.forEach(function (m) {
+      var fKey = m.fieldName;
+      if (!fieldMap[fKey]) {
+        fieldMap[fKey] = {
+          fieldName: m.fieldName,
+          polyId: m.polyId || '',
+          location: m.location || '',
+          lotCount: 0,
+          harvestQty: 0,
+          shippedQty: 0,
+          sameDayShipped: 0,
+          nextDayShipped: 0,
+          otherDayShipped: 0,
+          laterDayShipped: 0,
+          soldQty: 0,
+          salesAmount: 0,
+          manualWasteQty: 0,
+          autoUnshippedWasteQty: 0,
+          preShipWasteQty: 0,
+          storeWasteQty: 0,
+          storeWasteAmount: 0,
+          totalWasteQty: 0,
+          units: {},
+          crops: {},
+          lots: []
+        };
+      }
+      var fg = fieldMap[fKey];
+      if (!fg.polyId && m.polyId) fg.polyId = m.polyId;
+      if (!fg.location && m.location) fg.location = m.location;
+      fg.lotCount += 1;
+      fg.harvestQty += m.harvestQty;
+      fg.shippedQty += m.shippedQty;
+      fg.sameDayShipped += m.sameDayShipped;
+      fg.nextDayShipped += m.nextDayShipped;
+      fg.otherDayShipped += m.otherDayShipped;
+      fg.soldQty += m.soldQty;
+      fg.salesAmount += m.salesAmount;
+      fg.manualWasteQty += m.manualWasteQty;
+      fg.autoUnshippedWasteQty += m.autoUnshippedWasteQty;
+      fg.preShipWasteQty += m.preShipWasteQty;
+      fg.storeWasteQty += m.storeWasteQty;
+      fg.storeWasteAmount += m.storeWasteAmount;
+      fg.units[m.qtyUnit] = true;
+      fg.crops[m.cropName] = true;
+      fg.lots.push(m);
+
+      var fcKey = m.fieldName + '\t' + m.cropName;
+      if (!fieldCropMap[fcKey]) {
+        fieldCropMap[fcKey] = {
+          fieldName: m.fieldName,
+          polyId: m.polyId || '',
+          cropName: m.cropName,
+          qtyUnit: m.qtyUnit,
+          lotCount: 0,
+          harvestQty: 0,
+          shippedQty: 0,
+          sameDayShipped: 0,
+          nextDayShipped: 0,
+          otherDayShipped: 0,
+          laterDayShipped: 0,
+          soldQty: 0,
+          salesAmount: 0,
+          manualWasteQty: 0,
+          autoUnshippedWasteQty: 0,
+          preShipWasteQty: 0,
+          storeWasteQty: 0,
+          storeWasteAmount: 0,
+          totalWasteQty: 0
+        };
+      }
+      var fc = fieldCropMap[fcKey];
+      fc.lotCount += 1;
+      fc.harvestQty += m.harvestQty;
+      fc.shippedQty += m.shippedQty;
+      fc.sameDayShipped += m.sameDayShipped;
+      fc.nextDayShipped += m.nextDayShipped;
+      fc.otherDayShipped += m.otherDayShipped;
+      fc.soldQty += m.soldQty;
+      fc.salesAmount += m.salesAmount;
+      fc.manualWasteQty += m.manualWasteQty;
+      fc.autoUnshippedWasteQty += m.autoUnshippedWasteQty;
+      fc.preShipWasteQty += m.preShipWasteQty;
+      fc.storeWasteQty += m.storeWasteQty;
+      fc.storeWasteAmount += m.storeWasteAmount;
+    });
+
+    var fieldRows = Object.keys(fieldMap).map(function (k) {
+      var f = fieldMap[k];
+      var unitKeys = Object.keys(f.units);
+      f.unitLabel = unitKeys.length === 1 ? unitKeys[0] : '混在';
+      f.mixedUnits = unitKeys.length > 1;
+      f.cropNames = Object.keys(f.crops);
+      return applyDerivedLotRates_(f);
+    }).sort(function (a, b) {
+      if (b.harvestQty !== a.harvestQty) return b.harvestQty - a.harvestQty;
+      return a.fieldName.localeCompare(b.fieldName, 'ja');
+    });
+
+    var fieldCropRows = Object.keys(fieldCropMap).map(function (k) {
+      return applyDerivedLotRates_(fieldCropMap[k]);
+    }).sort(function (a, b) {
+      if (b.harvestQty !== a.harvestQty) return b.harvestQty - a.harvestQty;
+      return a.fieldName.localeCompare(b.fieldName, 'ja');
+    });
+
+    var totBase = {
+      lotCount: lotRows.length,
+      fieldCount: fieldRows.length,
+      harvestQty: 0,
+      shippedQty: 0,
+      sameDayShipped: 0,
+      nextDayShipped: 0,
+      otherDayShipped: 0,
+      laterDayShipped: 0,
+      soldQty: 0,
+      salesAmount: 0,
+      manualWasteQty: 0,
+      autoUnshippedWasteQty: 0,
+      preShipWasteQty: 0,
+      storeWasteQty: 0,
+      storeWasteAmount: 0,
+      totalWasteQty: 0,
+      unlinkedShipmentCount: unlinkedShipments.length,
+      unlinkedSaleCount: unlinkedSales.length
+    };
+    lotRows.forEach(function (m) {
+      totBase.harvestQty += m.harvestQty;
+      totBase.shippedQty += m.shippedQty;
+      totBase.sameDayShipped += m.sameDayShipped;
+      totBase.nextDayShipped += m.nextDayShipped;
+      totBase.otherDayShipped += m.otherDayShipped;
+      totBase.soldQty += m.soldQty;
+      totBase.salesAmount += m.salesAmount;
+      totBase.manualWasteQty += m.manualWasteQty;
+      totBase.autoUnshippedWasteQty += m.autoUnshippedWasteQty;
+      totBase.preShipWasteQty += m.preShipWasteQty;
+      totBase.storeWasteQty += m.storeWasteQty;
+      totBase.storeWasteAmount += m.storeWasteAmount;
+    });
+    totBase.salesAmount = Math.round(totBase.salesAmount);
+    applyDerivedLotRates_(totBase);
+
+    return {
+      lotRows: lotRows,
+      fieldRows: fieldRows,
+      fieldCropRows: fieldCropRows,
+      unlinkedShipments: unlinkedShipments,
+      unlinkedSales: unlinkedSales,
+      totals: totBase
+    };
+  }
+
+  global.PassionMapLotAnalytics = {
+    compute: computeFieldLotAnalytics_,
+    normCropBase: shipAccNormCropBase_,
+    diffDays: shipAccDiffDays_,
+    shiftYmd: shipAccShiftYmd_,
+    normalizeLotUsages: shipAccNormalizeLotUsages_,
+    normalizeLotRow: shipAccNormalizeLotRow_
+  };
+
   function shipAccNormalizeUnitPrice_(v, settingKey) {
     v = (v && typeof v === 'object') ? v : {};
     return {
@@ -18880,6 +19794,27 @@
 
   function shipAccNormalizeSale_(v, settingKey) {
     v = (v && typeof v === 'object') ? v : {};
+    var quantity = shipAccNum_(v.quantity);
+    if (quantity == null || quantity < 0) quantity = 0;
+    quantity = Math.round(quantity * 1000) / 1000;
+    var noteStr = String(v.note || '').trim();
+    var packCount = shipAccNum_(v.packCount);
+    var rawPieces = shipAccNum_(v.totalPieces);
+    if ((packCount == null || packCount <= 0) && noteStr) {
+      var jaMatch = noteStr.match(/入り数\s*([0-9.]+)\s*\/\s*([0-9.]+)\s*個/);
+      if (jaMatch) {
+        var jp = shipAccNum_(jaMatch[1]);
+        var jpcs = shipAccNum_(jaMatch[2]);
+        if (jp != null && jp > 0) packCount = jp;
+        if ((rawPieces == null || rawPieces <= 0) && jpcs != null && jpcs > 0) rawPieces = jpcs;
+      }
+    }
+    if (packCount == null || packCount <= 0) packCount = 1;
+    packCount = Math.round(packCount * 1000) / 1000;
+    var totalPieces = (rawPieces != null && rawPieces > 0)
+      ? Math.round(rawPieces * 1000) / 1000
+      : Math.round(quantity * packCount * 1000) / 1000;
+    var rawSaleWaste = shipAccNum_(v.wasteQty);
     return {
       id: String(v.id || '').trim(),
       settingKey: String(settingKey || v.settingKey || '').trim(),
@@ -18892,10 +19827,15 @@
       cropName: String(v.cropName || '').trim(),
       unitLabel: String(v.unitLabel || '個').trim() || '個',
       unitPrice: Number(v.unitPrice) || 0,
-      quantity: Number(v.quantity) || 0,
+      quantity: quantity,
+      packCount: packCount,
+      totalPieces: totalPieces,
       totalAmount: Number(v.totalAmount) || 0,
+      wasteQty: (rawSaleWaste != null && rawSaleWaste >= 0) ? Math.round(rawSaleWaste * 1000) / 1000 : null,
+      shipmentIds: Array.isArray(v.shipmentIds) ? v.shipmentIds.map(String).filter(Boolean) : [],
+      lotUsages: shipAccNormalizeLotUsages_(v.lotUsages, totalPieces),
       slipPhotos: Array.isArray(v.slipPhotos) ? v.slipPhotos.filter(Boolean) : [],
-      note: String(v.note || '').trim(),
+      note: noteStr,
       recordedBy: String(v.recordedBy || '').trim(),
       createdAt: String(v.createdAt || ''),
       updatedAt: String(v.updatedAt || '')
@@ -19021,6 +19961,7 @@
       packCount: packCount,
       quantity: quantity,
       totalPieces: totalPieces,
+      lotUsages: shipAccNormalizeLotUsages_(v.lotUsages, totalPieces),
       note: String(v.note || '').trim(),
       recordedBy: String(v.recordedBy || '').trim(),
       createdAt: String(v.createdAt || ''),
@@ -19093,12 +20034,96 @@
     };
   }
 
+  function shipAccNextYm_(ym) {
+    if (!ym || ym === 'ALL') return '';
+    var m = String(ym).match(/^(\d{4})-(\d{2})$/);
+    if (!m) return '';
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]), 1));
+    return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0');
+  }
+
+  function shipAccPrevYm_(ym) {
+    if (!ym || ym === 'ALL') return '';
+    var m = String(ym).match(/^(\d{4})-(\d{2})$/);
+    if (!m) return '';
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 2, 1));
+    return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0');
+  }
+
+  async function shipAccSyncLotsFromShipments_(orgId, affectedLotIds) {
+    var ids = [];
+    var seen = {};
+    (Array.isArray(affectedLotIds) ? affectedLotIds : []).forEach(function (id) {
+      var s = String(id || '').trim();
+      if (s && !seen[s]) { seen[s] = true; ids.push(s); }
+    });
+    if (!ids.length) return;
+    var encOrg = encodeURIComponent(orgId);
+    var inClause = ids.map(function (s) { return encodeURIComponent('"' + s + '"'); }).join(',');
+    var fetched = await Promise.all([
+      restSelectAll_('lots', 'org_id=eq.' + encOrg + '&lot_id=in.(' + inClause + ')'),
+      restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.ship.*') + '&select=setting_key,value')
+    ]);
+    var lotRows = Array.isArray(fetched[0]) ? fetched[0] : [];
+    var shipRows = Array.isArray(fetched[1]) ? fetched[1] : [];
+    if (!lotRows.length) return;
+
+    var usedContainersByLot = {};
+    var usedPiecesByLot = {};
+    var hasContainerUsageByLot = {};
+    shipRows.forEach(function (sr) {
+      var sh = shipAccNormalizeShipment_(sr.value, sr.setting_key);
+      if (!sh.id || !sh.lotUsages || !sh.lotUsages.length) return;
+      sh.lotUsages.forEach(function (u) {
+        if (!seen[u.lotId]) return;
+        usedPiecesByLot[u.lotId] = (usedPiecesByLot[u.lotId] || 0) + (Number(u.usedPieces) || 0);
+        if (u.usedContainers != null && isFinite(Number(u.usedContainers))) {
+          hasContainerUsageByLot[u.lotId] = true;
+          usedContainersByLot[u.lotId] = (usedContainersByLot[u.lotId] || 0) + Number(u.usedContainers);
+        }
+      });
+    });
+
+    for (var i = 0; i < lotRows.length; i++) {
+      var row = lotRows[i];
+      var norm = shipAccNormalizeLotRow_(row);
+      var sumPcs = shipAccRound3_(usedPiecesByLot[norm.lotId] || 0);
+      var initC = Number(row.initial_containers) || 0;
+      var remC = row.remaining_containers != null ? Number(row.remaining_containers) : initC;
+      var patch = {};
+
+      if (hasContainerUsageByLot[norm.lotId]) {
+        remC = Math.max(0, Math.round((initC - (usedContainersByLot[norm.lotId] || 0)) * 1000) / 1000);
+        patch.remaining_containers = remC;
+      } else if (norm.harvestTotalQty > 0 && initC > 0) {
+        var ratioRemain = Math.max(0, 1 - (sumPcs / norm.harvestTotalQty));
+        remC = Math.round(initC * ratioRemain * 1000) / 1000;
+        patch.remaining_containers = remC;
+      }
+
+      if (row.status !== '完了') {
+        var isShippedOut = (norm.harvestTotalQty > 0 && sumPcs >= norm.harvestTotalQty - 0.001) || (initC > 0 && remC <= 0.001);
+        patch.status = isShippedOut ? '出荷済' : '使用中';
+      }
+
+      if (Object.keys(patch).length) {
+        await restFetch('rest/v1/lots?id=eq.' + encodeURIComponent(row.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(patch)
+        });
+      }
+    }
+  }
+
   function registerShippingAccountingHandlers_() {
     registerAction('shipAcc_getBundle', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
       var encOrg = encodeURIComponent(orgId);
       var ym = shipAccYm_(params.ym);
+      var nextYm = shipAccNextYm_(ym);
+      var prevYm = shipAccPrevYm_(ym);
       var saleLike = ym === 'ALL' ? 'shipacc.sale.*' : ('shipacc.sale.' + ym + '.*');
       var expLike = ym === 'ALL' ? 'shipacc.exp.*' : ('shipacc.exp.' + ym + '.*');
       var shipLike = ym === 'ALL' ? 'shipacc.ship.*' : ('shipacc.ship.' + ym + '.*');
@@ -19122,7 +20147,14 @@
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.config') + '&select=value&limit=1').catch(function () { return []; }),
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.holidays') + '&select=value&limit=1').catch(function () { return []; }),
         restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(shipMstPlanLike) + '&select=setting_key,value').catch(function () { return []; }),
-        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.jasize.*') + '&select=setting_key,value').catch(function () { return []; })
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.jasize.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('lots', 'org_id=eq.' + encOrg + '&order=generated_at.desc').catch(function () { return []; }),
+        restSelectAll_('fields', 'org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,area_sqm').catch(function () { return []; }),
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.container&is_active=eq.true&select=master_type,name,data&order=sort_order.asc').catch(function () { return []; }),
+        nextYm ? restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.ship.' + nextYm + '.*') + '&select=setting_key,value').catch(function () { return []; }) : Promise.resolve([]),
+        nextYm ? restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.sale.' + nextYm + '.*') + '&select=setting_key,value').catch(function () { return []; }) : Promise.resolve([]),
+        nextYm ? restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipacc.sukitoku.records.' + nextYm) + '&select=setting_key,value&limit=1').catch(function () { return []; }) : Promise.resolve([]),
+        prevYm ? restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.ship.' + prevYm + '.*') + '&select=setting_key,value').catch(function () { return []; }) : Promise.resolve([])
       ]);
 
       var unitPrices = (fetched[0] || [])
@@ -19275,6 +20307,77 @@
         }
       });
 
+      var lotsAll = (fetched[15] || [])
+        .map(shipAccNormalizeLotRow_)
+        .filter(function (l) { return l.lotId; });
+      var lotCutoffPrev = prevYm ? (prevYm + '-20') : '';
+      var lotCutoffNext = nextYm ? (nextYm + '-07') : '';
+      var lots = ym === 'ALL'
+        ? lotsAll
+        : lotsAll.filter(function (l) {
+            if (l.status !== '完了' && l.status !== '出荷済') return true;
+            if (!l.harvestDate) return false;
+            if (l.harvestDate.slice(0, 7) === ym) return true;
+            if (lotCutoffPrev && l.harvestDate >= lotCutoffPrev && l.harvestDate.slice(0, 7) === prevYm) return true;
+            if (lotCutoffNext && l.harvestDate <= lotCutoffNext && l.harvestDate.slice(0, 7) === nextYm) return true;
+            return false;
+          });
+
+      var fields = (fetched[16] || []).map(function (f) {
+        return {
+          id: String(f.legacy_id || f.id || '').trim(),
+          uuid: String(f.id || '').trim(),
+          name: String(f.name || '').trim(),
+          location: String(f.location_name || '').trim(),
+          areaSqm: f.area_sqm != null ? Number(f.area_sqm) : null
+        };
+      }).filter(function (f) { return f.name; }).sort(function (a, b) {
+        return a.name.localeCompare(b.name, 'ja');
+      });
+
+      var containers = (fetched[17] || []).map(function (m) {
+        var d = (m.data && typeof m.data === 'object') ? m.data : {};
+        return {
+          name: String(m.name || '').trim(),
+          crop: String(d.crop || '').trim(),
+          contentUnit: String(d.contentUnit || '').trim(),
+          contentQty: (d.contentQty !== '' && d.contentQty != null) ? Number(d.contentQty) : ''
+        };
+      }).filter(function (c) { return c.name; });
+
+      var boundaryShipCutoff = nextYm ? (nextYm + '-07') : '';
+      var prevShipCutoff = prevYm ? (prevYm + '-25') : '';
+      var boundaryShipments = [];
+      (fetched[18] || []).forEach(function (r) {
+        var s = shipAccNormalizeShipment_(r.value, r.setting_key);
+        if (s.id && s.shipDate && (!boundaryShipCutoff || s.shipDate <= boundaryShipCutoff)) {
+          boundaryShipments.push(s);
+        }
+      });
+      (fetched[21] || []).forEach(function (r) {
+        var s = shipAccNormalizeShipment_(r.value, r.setting_key);
+        if (s.id && s.shipDate && (!prevShipCutoff || s.shipDate >= prevShipCutoff)) {
+          boundaryShipments.push(s);
+        }
+      });
+
+      var boundarySales = (fetched[19] || [])
+        .map(function (r) { return shipAccNormalizeSale_(r.value, r.setting_key); })
+        .filter(function (s) { return s.id && s.saleDate && (!boundaryShipCutoff || s.saleDate <= boundaryShipCutoff); });
+
+      var boundarySukitoku = [];
+      (fetched[20] || []).forEach(function (r) {
+        var list = (r && r.value && Array.isArray(r.value.records)) ? r.value.records : [];
+        list.forEach(function (rec) {
+          var norm = shipAccNormalizeSukitokuRecord_(rec);
+          if (norm.id && norm.saleDate && norm.cropName && (!boundaryShipCutoff || norm.saleDate <= boundaryShipCutoff)) {
+            boundarySukitoku.push(norm);
+          }
+        });
+      });
+
+      lots.forEach(function (l) { addCropCand_(l.cropName); });
+
       return {
         ym: ym,
         today: formatJstNowParts_().dateDash,
@@ -19293,7 +20396,13 @@
         memberSalaries: memberSalaries,
         members: members,
         crops: crops,
-        destinations: destinations
+        destinations: destinations,
+        lots: lots,
+        fields: fields,
+        containers: containers,
+        boundaryShipments: boundaryShipments,
+        boundarySales: boundarySales,
+        boundarySukitoku: boundarySukitoku
       };
     });
 
@@ -19369,6 +20478,12 @@
         var price = shipAccNum_(l.unitPrice);
         if (!itemName) throw new Error('品目名が空の行があります');
         if (price == null || price < 0) throw new Error('「' + itemName + '」の単価が不正です');
+        var packCount = shipAccNum_(l.packCount);
+        if (packCount == null || packCount <= 0) packCount = 1;
+        packCount = Math.round(packCount * 1000) / 1000;
+        var normQty = Math.round(qty * 1000) / 1000;
+        var rawPieces = shipAccNum_(l.totalPieces);
+        var totalPieces = (rawPieces != null && rawPieces > 0) ? Math.round(rawPieces * 1000) / 1000 : Math.round(normQty * packCount * 1000) / 1000;
         validLines.push({
           unitPriceId: String(l.unitPriceId || '').trim(),
           itemName: itemName,
@@ -19377,7 +20492,11 @@
           partnerId: String(l.partnerId || partnerId || '').trim().slice(0, 80),
           unitLabel: String(l.unitLabel || '個').trim().slice(0, 20) || '個',
           unitPrice: Math.round(price * 100) / 100,
-          quantity: Math.round(qty * 1000) / 1000,
+          quantity: normQty,
+          packCount: packCount,
+          totalPieces: totalPieces,
+          shipmentIds: Array.isArray(l.shipmentIds) ? l.shipmentIds.map(String).filter(Boolean) : [],
+          lotUsages: shipAccNormalizeLotUsages_(l.lotUsages, totalPieces),
           note: String(l.note || commonNote || '').trim().slice(0, 300),
           saveToMaster: !!l.saveToMaster
         });
@@ -19433,7 +20552,11 @@
           unitLabel: ln.unitLabel,
           unitPrice: ln.unitPrice,
           quantity: ln.quantity,
+          packCount: ln.packCount,
+          totalPieces: ln.totalPieces,
           totalAmount: totalAmount,
+          shipmentIds: ln.shipmentIds,
+          lotUsages: ln.lotUsages,
           slipPhotos: slipPhotos,
           note: ln.note,
           recordedBy: userName,
@@ -19476,6 +20599,18 @@
       var newYm = saleDate.slice(0, 7);
       var newKey = 'shipacc.sale.' + newYm + '.' + prev.id;
       var nowIso = new Date().toISOString();
+      var normQty = Math.round(quantity * 1000) / 1000;
+      var packCount = shipAccNum_(src.packCount != null ? src.packCount : prev.packCount);
+      if (packCount == null || packCount <= 0) packCount = 1;
+      packCount = Math.round(packCount * 1000) / 1000;
+      var rawPieces = shipAccNum_(src.totalPieces);
+      var totalPieces = (rawPieces != null && rawPieces > 0)
+        ? Math.round(rawPieces * 1000) / 1000
+        : Math.round(normQty * packCount * 1000) / 1000;
+      var nextShipmentIds = Array.isArray(src.shipmentIds) ? src.shipmentIds.map(String).filter(Boolean) : prev.shipmentIds;
+      var nextLotUsages = Array.isArray(src.lotUsages)
+        ? shipAccNormalizeLotUsages_(src.lotUsages, totalPieces)
+        : shipAccNormalizeLotUsages_(prev.lotUsages, totalPieces);
       var nextVal = {
         id: prev.id,
         settingKey: newKey,
@@ -19488,8 +20623,12 @@
         cropName: String(src.cropName != null ? src.cropName : prev.cropName).trim().slice(0, 80),
         unitLabel: String(src.unitLabel != null ? src.unitLabel : prev.unitLabel).trim().slice(0, 20) || '個',
         unitPrice: Math.round(unitPrice * 100) / 100,
-        quantity: Math.round(quantity * 1000) / 1000,
+        quantity: normQty,
+        packCount: packCount,
+        totalPieces: totalPieces,
         totalAmount: Math.round(unitPrice * quantity),
+        shipmentIds: nextShipmentIds,
+        lotUsages: nextLotUsages,
         slipPhotos: photos,
         note: String(src.note != null ? src.note : prev.note).trim().slice(0, 300),
         recordedBy: prev.recordedBy || userName,
@@ -19787,14 +20926,18 @@
         if (packCount == null) packCount = 1;
         if (packCount <= 0) throw new Error('「' + cropName + '」の入り数は0より大きい数値にしてください');
         var unitLabel = String(l.unitLabel || '個').trim().slice(0, 20) || '個';
+        var normPack = Math.round(packCount * 1000) / 1000;
+        var normQty = Math.round(qty * 1000) / 1000;
+        var calcPcs = Math.round(normQty * normPack * 1000) / 1000;
         validLines.push({
           packPresetId: String(l.packPresetId || '').trim(),
           cropName: cropName,
           destination: String(l.destination || destination).trim().slice(0, 80) || destination,
           partnerId: String(l.partnerId || partnerId || '').trim().slice(0, 80),
           unitLabel: unitLabel,
-          packCount: Math.round(packCount * 1000) / 1000,
-          quantity: Math.round(qty * 1000) / 1000,
+          packCount: normPack,
+          quantity: normQty,
+          lotUsages: shipAccNormalizeLotUsages_(l.lotUsages, calcPcs),
           note: String(l.note || commonNote || '').trim().slice(0, 300),
           saveToPreset: !!l.saveToPreset
         });
@@ -19846,6 +20989,7 @@
           packCount: ln.packCount,
           quantity: ln.quantity,
           totalPieces: totalPieces,
+          lotUsages: ln.lotUsages,
           note: ln.note,
           recordedBy: userName,
           createdAt: nowIso,
@@ -19856,6 +21000,15 @@
       });
 
       await shipAccUpsertSettings_(orgId, upsertRows);
+      var affectedLotIds = [];
+      createdShipments.forEach(function (s) {
+        (s.lotUsages || []).forEach(function (u) {
+          if (u.lotId && affectedLotIds.indexOf(u.lotId) < 0) affectedLotIds.push(u.lotId);
+        });
+      });
+      if (affectedLotIds.length) {
+        await shipAccSyncLotsFromShipments_(orgId, affectedLotIds);
+      }
       var grandPieces = createdShipments.reduce(function (acc, s) { return acc + s.totalPieces; }, 0);
       await invWriteAudit_(orgId, userName, '出荷記録登録', shipDate + ' ' + destination + '（' + createdShipments.length + '件）', '総合計 ' + (Math.round(grandPieces * 1000) / 1000) + '個');
       return { success: true, shipments: createdShipments, createdPackPresets: createdPackPresets };
@@ -19890,6 +21043,10 @@
       var normQty = Math.round(quantity * 1000) / 1000;
       var totalPieces = Math.round(normQty * normPack * 1000) / 1000;
 
+      var nextLotUsages = Array.isArray(src.lotUsages)
+        ? shipAccNormalizeLotUsages_(src.lotUsages, totalPieces)
+        : shipAccNormalizeLotUsages_(prev.lotUsages, totalPieces);
+
       var nextVal = {
         id: prev.id,
         settingKey: newKey,
@@ -19902,6 +21059,7 @@
         packCount: normPack,
         quantity: normQty,
         totalPieces: totalPieces,
+        lotUsages: nextLotUsages,
         note: String(src.note != null ? src.note : prev.note).trim().slice(0, 300),
         recordedBy: prev.recordedBy || userName,
         createdAt: prev.createdAt || nowIso,
@@ -19911,6 +21069,13 @@
       await shipAccUpsertSettings_(orgId, { setting_key: newKey, value: nextVal, updated_by: userName });
       if (existingRow.setting_key !== newKey) {
         await shipAccDeleteSetting_(orgId, existingRow.setting_key);
+      }
+      var syncIds = [];
+      (prev.lotUsages || []).concat(nextLotUsages).forEach(function (u) {
+        if (u && u.lotId && syncIds.indexOf(u.lotId) < 0) syncIds.push(u.lotId);
+      });
+      if (syncIds.length) {
+        await shipAccSyncLotsFromShipments_(orgId, syncIds);
       }
       await invWriteAudit_(orgId, userName, '出荷記録編集', cropName + '（' + destination + '）', shipDate + ' ' + totalPieces + '個');
       return { success: true, shipment: shipAccNormalizeShipment_(nextVal, newKey) };
@@ -19922,8 +21087,12 @@
       var id = String(params.id || '').trim();
       var existingRow = await shipAccFindByPrefixAndId_(orgId, 'shipacc.ship.', id, params.settingKey);
       if (!existingRow) return { success: true, id: id };
-      await shipAccDeleteSetting_(orgId, existingRow.setting_key);
       var prev = shipAccNormalizeShipment_(existingRow.value, existingRow.setting_key);
+      await shipAccDeleteSetting_(orgId, existingRow.setting_key);
+      var syncIds = (prev.lotUsages || []).map(function (u) { return u.lotId; }).filter(Boolean);
+      if (syncIds.length) {
+        await shipAccSyncLotsFromShipments_(orgId, syncIds);
+      }
       await invWriteAudit_(orgId, params.userName, '出荷記録削除', prev.cropName || id, prev.shipDate + ' ' + prev.destination + ' ' + prev.totalPieces + '個');
       return { success: true, id: prev.id || id };
     });
@@ -20210,6 +21379,217 @@
       await shipAccDeleteSetting_(orgId, settingKey);
       await invWriteAudit_(orgId, params.userName, 'JA入り数マスタ削除', id, '');
       return { success: true, id: id };
+    });
+
+    registerAction('shipAcc_saveLot', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var src = (params.lot && typeof params.lot === 'object') ? params.lot : params;
+      var existingId = String(src.id || '').trim();
+      var existingLotId = String(src.lotId || '').trim();
+      var cropName = String(src.cropName || src.crop || '').trim().slice(0, 80);
+      var fieldName = String(src.fieldName || src.fields || '').trim().slice(0, 100);
+      if (!cropName) throw new Error('作物名を選択または入力してください');
+      if (!fieldName) throw new Error('畑（圃場）を選択してください');
+
+      var harvestDate = shipAccYmd_(src.harvestDate) || formatJstNowParts_().dateDash;
+      var harvestDateSlash = harvestDate.replace(/-/g, '/');
+      var location = String(src.location || '').trim().slice(0, 80);
+      var polyId = String(src.polyId || '').trim().slice(0, 80);
+      var inputMode = String(src.inputMode || 'container').trim() === 'direct' ? 'direct' : 'container';
+      var unitName = String(src.unitName || src.contentUnit || '個').trim().slice(0, 20) || '個';
+      var containerType = String(src.containerType || '').trim().slice(0, 60);
+      var initialContainers = shipAccNum_(src.initialContainers != null ? src.initialContainers : src.count);
+      var unitQty = shipAccNum_(src.unitQty != null ? src.unitQty : src.contentQty);
+      var directQty = shipAccNum_(src.directQty != null ? src.directQty : src.harvestTotalQty);
+      var wasteQty = shipAccNum_(src.wasteQty);
+      if (wasteQty != null && wasteQty < 0) throw new Error('廃棄数は0以上の数値で入力してください');
+      var finalWasteQty = (wasteQty != null && wasteQty >= 0) ? Math.round(wasteQty * 1000) / 1000 : null;
+      var note = String(src.note || '').trim().slice(0, 300);
+
+      var finalInitC = 1;
+      var finalUnitQty = 0;
+      var finalTotal = 0;
+      if (inputMode === 'direct') {
+        if (directQty == null || directQty <= 0) throw new Error('収穫数量を0より大きい数値で入力してください');
+        containerType = containerType || '直接入力';
+        finalInitC = 1;
+        finalTotal = Math.round(directQty * 1000) / 1000;
+        finalUnitQty = finalTotal;
+      } else {
+        if (!containerType) containerType = 'コンテナ';
+        if (initialContainers == null || initialContainers <= 0) throw new Error('コンテナ数を0より大きい数値で入力してください');
+        if (unitQty == null || unitQty < 0) unitQty = 0;
+        finalInitC = Math.round(initialContainers * 1000) / 1000;
+        finalUnitQty = Math.round(unitQty * 1000) / 1000;
+        finalTotal = Math.round(finalInitC * finalUnitQty * 1000) / 1000;
+      }
+
+      var statusVal = String(src.status || '使用中').trim() || '使用中';
+      if (['使用中', '出荷済', '完了'].indexOf(statusVal) < 0) statusVal = '使用中';
+
+      if (existingId || existingLotId) {
+        var qs = existingId
+          ? ('rest/v1/lots?org_id=eq.' + encodeURIComponent(orgId) + '&id=eq.' + encodeURIComponent(existingId) + '&limit=1')
+          : ('rest/v1/lots?org_id=eq.' + encodeURIComponent(orgId) + '&lot_id=eq.' + encodeURIComponent(existingLotId) + '&limit=1');
+        var found = await restFetch(qs);
+        if (!Array.isArray(found) || !found.length) throw new Error('更新対象のロットが見つかりません');
+        var row = found[0];
+        var oldBd = (row.breakdown && typeof row.breakdown === 'object') ? row.breakdown : {};
+        var remC = shipAccNum_(src.remainingContainers);
+        if (remC == null || remC < 0) remC = Math.min(finalInitC, Number(row.remaining_containers) || 0);
+        var nextBd = Object.assign({}, oldBd, {
+          mode: inputMode === 'direct' ? 'direct' : (oldBd.mode || 'uniform'),
+          unit: unitName,
+          fieldName: fieldName,
+          polyId: polyId || oldBd.polyId || '',
+          harvestDate: harvestDateSlash,
+          harvestDateYmd: harvestDate,
+          total: finalTotal,
+          wasteQty: finalWasteQty,
+          note: note
+        });
+        await restFetch('rest/v1/lots?id=eq.' + encodeURIComponent(row.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            crop_name: cropName,
+            field_name: fieldName,
+            location_name: location,
+            container_type: containerType,
+            initial_containers: finalInitC,
+            remaining_containers: Math.min(finalInitC, Math.max(0, remC)),
+            status: statusVal,
+            unit_name: unitName,
+            unit_qty: finalUnitQty,
+            breakdown: nextBd
+          })
+        });
+        await shipAccSyncLotsFromShipments_(orgId, [row.lot_id]);
+        var updatedRows = await restFetch('rest/v1/lots?id=eq.' + encodeURIComponent(row.id) + '&limit=1');
+        await invWriteAudit_(orgId, userName, '収穫ロット更新', row.lot_id, fieldName + ' / ' + cropName + ' ' + finalTotal + unitName);
+        return { success: true, lot: shipAccNormalizeLotRow_(updatedRows[0] || row) };
+      }
+
+      var timeHm = formatJstNowParts_().timeHm;
+      var newLotId = 'L-' + harvestDate.replace(/-/g, '') + '-' + timeHm.replace(':', '') + Math.floor(Math.random() * 10);
+      var newBd = {
+        mode: inputMode === 'direct' ? 'direct' : 'uniform',
+        unit: unitName,
+        fieldName: fieldName,
+        polyId: polyId,
+        harvestDate: harvestDateSlash,
+        harvestDateYmd: harvestDate,
+        generatedAtStr: harvestDateSlash + ' ' + timeHm,
+        total: finalTotal,
+        wasteQty: finalWasteQty,
+        note: note
+      };
+      var inserted = await restFetch('rest/v1/lots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify({
+          org_id: orgId,
+          lot_id: newLotId,
+          generated_at: new Date().toISOString(),
+          generator_name: userName,
+          crop_name: cropName,
+          field_name: fieldName,
+          container_type: containerType,
+          initial_containers: finalInitC,
+          remaining_containers: finalInitC,
+          status: statusVal,
+          location_name: location,
+          unit_name: unitName,
+          unit_qty: finalUnitQty,
+          breakdown: newBd
+        })
+      });
+      var savedRow = Array.isArray(inserted) && inserted.length ? inserted[0] : null;
+      await invWriteAudit_(orgId, userName, '収穫ロット作成', newLotId, fieldName + ' / ' + cropName + ' ' + finalTotal + unitName);
+      return {
+        success: true,
+        lot: shipAccNormalizeLotRow_(savedRow || {
+          lot_id: newLotId, crop_name: cropName, field_name: fieldName, location_name: location,
+          container_type: containerType, initial_containers: finalInitC, remaining_containers: finalInitC,
+          status: statusVal, unit_name: unitName, unit_qty: finalUnitQty, breakdown: newBd
+        })
+      };
+    });
+
+    registerAction('shipAcc_deleteLot', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var lotId = String(params.lotId || '').trim();
+      var id = String(params.id || '').trim();
+      if (!lotId && !id) throw new Error('削除するロットIDが指定されていません');
+      var qs = id
+        ? ('rest/v1/lots?org_id=eq.' + encodeURIComponent(orgId) + '&id=eq.' + encodeURIComponent(id))
+        : ('rest/v1/lots?org_id=eq.' + encodeURIComponent(orgId) + '&lot_id=eq.' + encodeURIComponent(lotId));
+      await restFetch(qs, { method: 'DELETE' });
+      await invWriteAudit_(orgId, params.userName, '収穫ロット削除', lotId || id, '');
+      return { success: true, lotId: lotId || id };
+    });
+
+    registerAction('shipAcc_getFieldRateSummary', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var ym = params.ym ? shipAccYm_(params.ym) : 'ALL';
+      var saleLike = ym === 'ALL' ? 'shipacc.sale.*' : ('shipacc.sale.' + ym + '.*');
+      var shipLike = ym === 'ALL' ? 'shipacc.ship.*' : ('shipacc.ship.' + ym + '.*');
+      var sukitokuFilter = ym === 'ALL'
+        ? ('setting_key=like.' + encodeURIComponent('shipacc.sukitoku.records.*'))
+        : ('setting_key=eq.' + encodeURIComponent('shipacc.sukitoku.records.' + ym));
+
+      var fetched = await Promise.all([
+        restSelectAll_('lots', 'org_id=eq.' + encOrg + '&order=generated_at.desc').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(shipLike) + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent(saleLike) + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&' + sukitokuFilter + '&select=setting_key,value').catch(function () { return []; })
+      ]);
+
+      var lots = (fetched[0] || []).map(shipAccNormalizeLotRow_).filter(function (l) { return l.lotId; });
+      var shipments = (fetched[1] || []).map(function (r) { return shipAccNormalizeShipment_(r.value, r.setting_key); }).filter(function (s) { return s.id && s.shipDate; });
+      var sales = (fetched[2] || []).map(function (r) { return shipAccNormalizeSale_(r.value, r.setting_key); }).filter(function (s) { return s.id && s.saleDate; });
+      var sukitokuRecords = [];
+      (fetched[3] || []).forEach(function (r) {
+        var list = (r && r.value && Array.isArray(r.value.records)) ? r.value.records : [];
+        list.forEach(function (rec) {
+          var norm = shipAccNormalizeSukitokuRecord_(rec);
+          if (norm.id && norm.saleDate && norm.cropName) sukitokuRecords.push(norm);
+        });
+      });
+
+      var analytics = computeFieldLotAnalytics_({
+        lots: lots,
+        shipments: shipments,
+        sales: sales,
+        sukitokuRecords: sukitokuRecords,
+        options: { ym: ym }
+      });
+
+      var byFieldName = {};
+      var byPolyId = {};
+      analytics.fieldRows.forEach(function (f) {
+        byFieldName[f.fieldName] = f;
+        if (f.polyId) byPolyId[f.polyId] = f;
+        (f.lots || []).forEach(function (l) {
+          if (l.polyId && !byPolyId[l.polyId]) byPolyId[l.polyId] = f;
+        });
+      });
+      var lotsById = {};
+      analytics.lotRows.forEach(function (m) { lotsById[m.lotId] = m; });
+
+      return {
+        success: true,
+        ym: ym,
+        byFieldName: byFieldName,
+        byPolyId: byPolyId,
+        lotsById: lotsById,
+        totals: analytics.totals
+      };
     });
   }
 
@@ -22630,6 +24010,126 @@
     isR2Url: isR2Url
   };
 
+  // ========================================================================
+  // 多言語設定同期 (user_preferences) & バッチ AI 翻訳 (gemini-proxy)
+  // ========================================================================
+  var I18N_SUPPORTED_LANGS_ = {
+    ja: true, en: true, vi: true, id: true, zh: true, ne: true, my: true, tl: true
+  };
+
+  function getCurrentAuthUserId_() {
+    try {
+      var token = String(getAccessToken() || '').trim();
+      var parts = token.split('.');
+      if (parts.length !== 3 || typeof global.atob !== 'function') return '';
+      var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      var payload = JSON.parse(global.atob(b64)) || {};
+      return String(payload.sub || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  async function getUserLanguagePreference_() {
+    var token = String(getAccessToken() || '').trim();
+    var uid = getCurrentAuthUserId_();
+    if (!token || !uid) {
+      return { lang: null, aiTranslateEnabled: true, loggedIn: false };
+    }
+    try {
+      var rows = await restFetch(
+        'rest/v1/user_preferences?auth_user_id=eq.' + encodeURIComponent(uid) +
+        '&select=preferred_lang,ai_translate_enabled,updated_at&limit=1'
+      );
+      if (Array.isArray(rows) && rows.length) {
+        var row = rows[0] || {};
+        var lang = String(row.preferred_lang || '').trim().toLowerCase();
+        return {
+          lang: I18N_SUPPORTED_LANGS_[lang] ? lang : null,
+          aiTranslateEnabled: row.ai_translate_enabled !== false,
+          updatedAt: row.updated_at || null,
+          loggedIn: true
+        };
+      }
+      return { lang: null, aiTranslateEnabled: true, updatedAt: null, loggedIn: true };
+    } catch (e) {
+      return { lang: null, aiTranslateEnabled: true, loggedIn: true, unavailable: true };
+    }
+  }
+
+  async function saveUserLanguagePreference_(params) {
+    params = params || {};
+    var lang = String(params.lang || 'ja').trim().toLowerCase();
+    if (!I18N_SUPPORTED_LANGS_[lang]) {
+      throw new Error('未対応の言語コードです: ' + lang);
+    }
+    var token = String(getAccessToken() || '').trim();
+    var uid = getCurrentAuthUserId_();
+    if (!token || !uid) {
+      return { saved: false, loggedIn: false };
+    }
+    var aiEnabled = params.aiTranslateEnabled !== false;
+    try {
+      var res = await restFetch('rest/v1/user_preferences?on_conflict=auth_user_id', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=representation'
+        },
+        body: JSON.stringify({
+          auth_user_id: uid,
+          preferred_lang: lang,
+          ai_translate_enabled: aiEnabled
+        })
+      });
+      var row = Array.isArray(res) && res.length ? res[0] : null;
+      return {
+        saved: true,
+        loggedIn: true,
+        lang: lang,
+        aiTranslateEnabled: aiEnabled,
+        updatedAt: (row && row.updated_at) || new Date().toISOString()
+      };
+    } catch (e) {
+      return { saved: false, loggedIn: true, unavailable: true };
+    }
+  }
+
+  async function translateTexts_(params) {
+    params = params || {};
+    var targetLang = String(params.targetLang || '').trim().toLowerCase();
+    if (!I18N_SUPPORTED_LANGS_[targetLang] || targetLang === 'ja') {
+      throw new Error('翻訳先言語の指定が不正です: ' + targetLang);
+    }
+    var texts = Array.isArray(params.texts) ? params.texts : [];
+    if (!texts.length) {
+      return { targetLang: targetLang, translations: {}, cacheHits: 0, translatedCount: 0, model: '' };
+    }
+    var orgId = '';
+    try {
+      orgId = await resolveCurrentOrgId_();
+    } catch (e) {}
+    return await callEdgeFunction_('gemini-proxy', {
+      action: 'translateBatch',
+      params: {
+        orgId: orgId || undefined,
+        targetLang: targetLang,
+        texts: texts
+      }
+    });
+  }
+
+  registerAction('getUserLanguagePreference', function () {
+    return getUserLanguagePreference_();
+  });
+  registerAction('saveUserLanguagePreference', function (params) {
+    return saveUserLanguagePreference_(params);
+  });
+  registerAction('translateTexts', function (params) {
+    return translateTexts_(params);
+  });
+
   global.PassionMapSupabaseBridge = {
     configure: configure,
     getConfig: getConfig,
@@ -22637,6 +24137,11 @@
     getSession: getSession,
     clearSession: clearSession,
     getAccessToken: getAccessToken,
+    getCurrentAuthUserId: getCurrentAuthUserId_,
+    getCurrentOrgId: function () { return resolveCurrentOrgId_(); },
+    getUserLanguagePreference: getUserLanguagePreference_,
+    saveUserLanguagePreference: saveUserLanguagePreference_,
+    translateTexts: translateTexts_,
     registerAction: registerAction,
     enableAction: enableAction,
     disableAction: disableAction,
@@ -22684,4 +24189,10 @@
       } catch (e) {}
     }, 1500);
   }
+
+  try {
+    if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+      global.dispatchEvent(new global.CustomEvent('passionmap:bridge-ready', { detail: global.PassionMapSupabaseBridge }));
+    }
+  } catch (e) {}
 })(typeof window !== 'undefined' ? window : this);

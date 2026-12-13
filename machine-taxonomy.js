@@ -371,10 +371,497 @@
     return out;
   }
 
+  var DEFAULT_HITCH_TYPES = [
+    '3点リンク 0形',
+    '3点リンク 1形',
+    '3点リンク 2形',
+    '特殊3点リンク（ワンタッチ）',
+    '特殊3点リンクBヒッチ',
+    'Sヒッチ',
+    'Aヒッチ',
+    'Bヒッチ',
+    'Lヒッチ',
+    'オートヒッチ Aタイプ',
+    'オートヒッチ Bタイプ',
+    'スライドヒッチ',
+    '直装'
+  ];
+
+  var ROTARY_ATTACHMENT_RE_ = /ロータリ|ハロー|プラウ|マルチャ|畝立|うね立|サブソイラ|ブロード|ライムソワ|マニア|スプレッダ|アタッチメント|作業機|掘取|堀取|培土|中耕|カルチ|フロントローダ|グレーダ|チゼル|スタブル|ブームスプレヤ/i;
+
+  function escapeHtml_(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function escapeJsAttr_(s) {
+    return String(s == null ? '' : s)
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/"/g, '&quot;');
+  }
+
+  function isTractor(itemOrType) {
+    if (!itemOrType) return false;
+    var t = (typeof itemOrType === 'string')
+      ? itemOrType
+      : String(itemOrType.type || itemOrType.name || '');
+    return /トラクタ/i.test(t);
+  }
+
+  function isRotaryOrAttachment(itemOrType) {
+    if (!itemOrType || isTractor(itemOrType)) return false;
+    var text = '';
+    if (typeof itemOrType === 'string') {
+      text = itemOrType;
+    } else {
+      var primary = [itemOrType.type, itemOrType.category, itemOrType.workCategory]
+        .map(function (x) { return String(x || '').trim(); })
+        .filter(Boolean)
+        .join(' ');
+      text = primary || String(itemOrType.name || '').trim();
+    }
+    return ROTARY_ATTACHMENT_RE_.test(text);
+  }
+
+  function getLinkRole(itemOrType) {
+    if (isTractor(itemOrType)) return 'tractor';
+    if (isRotaryOrAttachment(itemOrType)) return 'rotary';
+    return 'other';
+  }
+
+  function parseLinkedMachineIds(raw) {
+    var arr = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,、]/);
+    var out = [];
+    var seen = {};
+    arr.forEach(function (v) {
+      var id = String(v == null ? '' : v).trim();
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      out.push(id);
+    });
+    return out;
+  }
+
+  function formatLinkedMachineIds(ids) {
+    return parseLinkedMachineIds(ids).join(',');
+  }
+
+  function normalizeMachineList_(allMachines) {
+    var list = [];
+    if (Array.isArray(allMachines)) {
+      list = allMachines;
+    } else if (allMachines && typeof allMachines === 'object') {
+      Object.keys(allMachines).forEach(function (k) {
+        if (allMachines[k]) list.push(allMachines[k]);
+      });
+    }
+    return list.filter(function (m) {
+      return m && !m.isTool && !m.isVehicle && m._kind !== 'vehicle' && m.kind !== 'vehicle' && m.kind !== 'tool';
+    });
+  }
+
+  function getMachineHitchValue_(m) {
+    if (!m) return '';
+    return String(m.hitch || m.hitchType || '').trim();
+  }
+
+  function getMachineLabelForLink_(m) {
+    if (!m) return '';
+    return getDisplayName(m) || String(m.name || m.type || m.id || '').trim();
+  }
+
+  function getExplicitLinkedIds(machine, allMachines) {
+    if (!machine) return [];
+    var selfId = String(machine.id || '').trim();
+    var out = [];
+    var seen = {};
+    var addId = function (id) {
+      var s = String(id || '').trim();
+      if (!s || (selfId && s === selfId) || seen[s]) return;
+      seen[s] = true;
+      out.push(s);
+    };
+    parseLinkedMachineIds(machine.targetMachineIds).forEach(addId);
+    if (selfId) {
+      normalizeMachineList_(allMachines).forEach(function (other) {
+        var oid = String(other.id || '').trim();
+        if (!oid || oid === selfId) return;
+        var otherIds = parseLinkedMachineIds(other.targetMachineIds);
+        if (otherIds.indexOf(selfId) >= 0) addId(oid);
+      });
+    }
+    return out;
+  }
+
+  function getCompatibleMachines(machine, allMachines) {
+    var role = getLinkRole(machine);
+    var hitch = getMachineHitchValue_(machine);
+    if (!machine) return { role: role, hitch: hitch, direct: [], byHitch: [], all: [] };
+    var list = normalizeMachineList_(allMachines);
+    var selfId = String(machine.id || '').trim();
+    var byId = {};
+    list.forEach(function (m) {
+      var id = String(m.id || '').trim();
+      if (id) byId[id] = m;
+    });
+
+    var directIds = getExplicitLinkedIds(machine, list);
+    var direct = [];
+    var directSeen = {};
+    directIds.forEach(function (id) {
+      var target = byId[id];
+      if (!target || directSeen[id]) return;
+      directSeen[id] = true;
+      direct.push(target);
+    });
+
+    var byHitch = [];
+    if (hitch) {
+      list.forEach(function (m) {
+        var id = String(m.id || '').trim();
+        if (!id || (selfId && id === selfId) || directSeen[id]) return;
+        if (getMachineHitchValue_(m) !== hitch) return;
+        var otherRole = getLinkRole(m);
+        if (role === 'tractor' && otherRole === 'tractor') return;
+        if (role === 'rotary' && otherRole !== 'tractor') return;
+        byHitch.push(m);
+      });
+      if (role === 'other') {
+        byHitch.sort(function (a, b) {
+          var ar = getLinkRole(a) === 'tractor' ? 0 : 1;
+          var br = getLinkRole(b) === 'tractor' ? 0 : 1;
+          if (ar !== br) return ar - br;
+          return getMachineLabelForLink_(a).localeCompare(getMachineLabelForLink_(b), 'ja');
+        });
+      }
+    }
+
+    return {
+      role: role,
+      hitch: hitch,
+      direct: direct,
+      byHitch: byHitch,
+      all: direct.concat(byHitch)
+    };
+  }
+
+  function getLinkCandidateMachines(role, selfId, allMachines) {
+    var sid = String(selfId || '').trim();
+    var list = normalizeMachineList_(allMachines).filter(function (m) {
+      var id = String(m.id || '').trim();
+      return id && (!sid || id !== sid);
+    });
+    var sortByLabel = function (a, b) {
+      return getMachineLabelForLink_(a).localeCompare(getMachineLabelForLink_(b), 'ja');
+    };
+    var primary = [];
+    var secondary = [];
+    if (role === 'rotary') {
+      list.forEach(function (m) {
+        if (getLinkRole(m) === 'tractor') primary.push(m);
+        else secondary.push(m);
+      });
+      primary.sort(sortByLabel);
+      secondary.sort(sortByLabel);
+    } else if (role === 'tractor') {
+      list.forEach(function (m) {
+        var r = getLinkRole(m);
+        if (r === 'rotary') primary.push(m);
+        else if (r !== 'tractor') secondary.push(m);
+        else secondary.push(m);
+      });
+      primary.sort(function (a, b) {
+        var aRot = /ロータリ/i.test(String(a.type || a.name || '')) ? 0 : 1;
+        var bRot = /ロータリ/i.test(String(b.type || b.name || '')) ? 0 : 1;
+        if (aRot !== bRot) return aRot - bRot;
+        return sortByLabel(a, b);
+      });
+      secondary.sort(function (a, b) {
+        var at = getLinkRole(a) === 'tractor' ? 1 : 0;
+        var bt = getLinkRole(b) === 'tractor' ? 1 : 0;
+        if (at !== bt) return at - bt;
+        return sortByLabel(a, b);
+      });
+    } else {
+      list.forEach(function (m) {
+        var r = getLinkRole(m);
+        if (r === 'tractor' || r === 'rotary') primary.push(m);
+        else secondary.push(m);
+      });
+      primary.sort(function (a, b) {
+        var ar = getLinkRole(a) === 'tractor' ? 0 : 1;
+        var br = getLinkRole(b) === 'tractor' ? 0 : 1;
+        if (ar !== br) return ar - br;
+        return sortByLabel(a, b);
+      });
+      secondary.sort(sortByLabel);
+    }
+    return { primary: primary, secondary: secondary };
+  }
+
+  function syncBidirectionalLinksInList(allMachines, sourceId, nextTargetIds, prevTargetIds) {
+    var sid = String(sourceId || '').trim();
+    if (!sid) return;
+    var nextArr = parseLinkedMachineIds(nextTargetIds).filter(function (id) { return id !== sid; });
+    var prevArr = parseLinkedMachineIds(prevTargetIds).filter(function (id) { return id !== sid; });
+    var nextSet = {};
+    nextArr.forEach(function (id) { nextSet[id] = true; });
+    var prevSet = {};
+    prevArr.forEach(function (id) { prevSet[id] = true; });
+
+    var allItems = [];
+    if (Array.isArray(allMachines)) {
+      allItems = allMachines;
+    } else if (allMachines && typeof allMachines === 'object') {
+      Object.keys(allMachines).forEach(function (k) {
+        if (allMachines[k]) allItems.push(allMachines[k]);
+      });
+    }
+
+    allItems.forEach(function (m) {
+      if (!m || !m.id) return;
+      var mid = String(m.id).trim();
+      if (mid === sid) {
+        m.targetMachineIds = formatLinkedMachineIds(nextArr);
+        return;
+      }
+      var cur = parseLinkedMachineIds(m.targetMachineIds);
+      var changed = false;
+      if (nextSet[mid]) {
+        if (cur.indexOf(sid) < 0) {
+          cur.push(sid);
+          changed = true;
+        }
+      } else if (prevSet[mid] || cur.indexOf(sid) >= 0) {
+        var filtered = cur.filter(function (x) { return x !== sid; });
+        if (filtered.length !== cur.length) {
+          cur = filtered;
+          changed = true;
+        }
+      }
+      if (changed) {
+        m.targetMachineIds = formatLinkedMachineIds(cur);
+      }
+    });
+  }
+
+  function renderLinkPickerHtml(opts) {
+    opts = opts || {};
+    var containerId = String(opts.containerId || '');
+    var checkboxClass = String(opts.checkboxClass || 'mt-link-check');
+    var role = getLinkRole({ type: opts.type || '', name: opts.type || '' });
+    var hitch = String(opts.hitch || '').trim();
+    var selfId = String(opts.selfId || '').trim();
+    var selectedArr = parseLinkedMachineIds(opts.selectedIds);
+    var selectedSet = {};
+    selectedArr.forEach(function (id) { selectedSet[id] = true; });
+    var list = normalizeMachineList_(opts.allMachines);
+    var candidates = getLinkCandidateMachines(role, selfId, list);
+    var hitchSelectId = String(opts.hitchSelectId || '');
+    var onChangeExpr = String(opts.onChangeExpr || '').trim();
+    var changeCallbackName = String(opts.onChangeFnName || '').trim();
+
+    var title = role === 'rotary'
+      ? '🔗 リンク登録：この規格・作業機に合うトラクター'
+      : (role === 'tractor'
+        ? '🔗 リンク登録：このトラクターに合うロータリー・作業機'
+        : '🔗 リンク登録：適合するトラクター・作業機');
+    var targetLabel = role === 'rotary' ? 'トラクター' : (role === 'tractor' ? 'ロータリー・作業機' : '機械');
+
+    var allCandidates = candidates.primary.concat(candidates.secondary);
+    var hitchMatches = [];
+    if (hitch) {
+      hitchMatches = allCandidates.filter(function (m) {
+        if (getMachineHitchValue_(m) !== hitch) return false;
+        if (role === 'tractor' && getLinkRole(m) === 'tractor') return false;
+        if (role === 'rotary' && getLinkRole(m) !== 'tractor') return false;
+        return true;
+      });
+    }
+
+    var bannerHtml = '';
+    if (hitch) {
+      if (hitchMatches.length) {
+        var namesText = hitchMatches.map(getMachineLabelForLink_).join('、');
+        var uncheckedMatch = hitchMatches.some(function (m) { return !selectedSet[String(m.id)]; });
+        bannerHtml = '<div style="background:#E8F5E9; border:1px solid #A5D6A7; border-radius:6px; padding:7px 9px; margin-bottom:8px; font-size:12px; color:#1B5E20;">'
+          + '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">'
+          + '<span>✨ 規格「<b>' + escapeHtml_(hitch) + '</b>」に合う' + escapeHtml_(targetLabel) + ': <b>' + escapeHtml_(namesText) + '</b></span>'
+          + (uncheckedMatch
+            ? '<button type="button" onclick="MachineTaxonomy.checkMatchingHitchInPicker(\'' + escapeJsAttr_(containerId) + '\',\'' + escapeJsAttr_(checkboxClass) + '\',\'' + escapeJsAttr_(hitch) + '\',\'' + escapeJsAttr_(changeCallbackName) + '\')" style="background:#2E7D32; color:#fff; border:none; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">一致をすべてチェック</button>'
+            : '<span style="font-size:11px; color:#2E7D32; font-weight:bold;">✓ すべて選択中</span>')
+          + '</div></div>';
+      } else {
+        bannerHtml = '<div style="background:#FFF8E1; border:1px solid #FFE082; border-radius:6px; padding:6px 9px; margin-bottom:8px; font-size:11px; color:#8D6E63;">'
+          + '規格「<b>' + escapeHtml_(hitch) + '</b>」に合う' + escapeHtml_(targetLabel) + 'はまだありません。下の候補から直接リンクできます。'
+          + '</div>';
+      }
+    } else if (hitchSelectId && selectedArr.length) {
+      var suggestedHitch = '';
+      for (var i = 0; i < allCandidates.length; i++) {
+        var cm = allCandidates[i];
+        if (selectedSet[String(cm.id)] && getMachineHitchValue_(cm)) {
+          suggestedHitch = getMachineHitchValue_(cm);
+          break;
+        }
+      }
+      if (suggestedHitch) {
+        bannerHtml = '<div style="background:#EDE7F6; border:1px solid #B39DDB; border-radius:6px; padding:6px 9px; margin-bottom:8px; font-size:11px; color:#4527A0; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">'
+          + '<span>💡 選択した機械の規格「<b>' + escapeHtml_(suggestedHitch) + '</b>」をヒッチ規格欄に反映できます</span>'
+          + '<button type="button" onclick="MachineTaxonomy.applyHitchFromPicker(\'' + escapeJsAttr_(hitchSelectId) + '\',\'' + escapeJsAttr_(suggestedHitch) + '\')" style="background:#5E35B1; color:#fff; border:none; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">規格をセット</button>'
+          + '</div>';
+      }
+    }
+
+    var renderChip = function (m) {
+      var mid = String(m.id || '');
+      var checked = !!selectedSet[mid];
+      var mRole = getLinkRole(m);
+      var icon = mRole === 'tractor' ? '🚜' : '⚙️';
+      var label = getMachineLabelForLink_(m);
+      var mh = getMachineHitchValue_(m);
+      var isHitchMatch = !!(hitch && mh && mh === hitch);
+      var loc = String(m.location || m.signName || '').trim();
+      var bg = checked ? '#EDE7F6' : (isHitchMatch ? '#F1F8E9' : '#fff');
+      var bd = checked ? '#7E57C2' : (isHitchMatch ? '#81C784' : '#D1C4E9');
+      var changeAttr = onChangeExpr ? ' onchange="' + escapeHtml_(onChangeExpr) + '"' : '';
+      return '<label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:16px; border:1px solid ' + bd + '; background:' + bg + '; font-size:12px; cursor:pointer; font-weight:' + (checked ? 'bold' : 'normal') + '; line-height:1.3;">'
+        + '<input type="checkbox" class="' + escapeHtml_(checkboxClass) + '" value="' + escapeHtml_(mid) + '" data-hitch="' + escapeHtml_(mh) + '" data-role="' + escapeHtml_(mRole) + '"' + (checked ? ' checked' : '') + changeAttr + '>'
+        + '<span>' + icon + ' ' + escapeHtml_(label) + '</span>'
+        + (mh ? '<span style="font-size:10px; color:#5E35B1; background:#F3E5F5; padding:1px 5px; border-radius:8px;">🔗' + escapeHtml_(mh) + '</span>' : '')
+        + (isHitchMatch ? '<span style="font-size:10px; color:#2E7D32; font-weight:bold;">✓規格一致</span>' : '')
+        + (loc ? '<span style="font-size:10px; color:#888;">(' + escapeHtml_(loc) + ')</span>' : '')
+        + '</label>';
+    };
+
+    var bodyHtml = '';
+    if (!candidates.primary.length && !candidates.secondary.length) {
+      bodyHtml = '<div style="font-size:11px; color:#777;">リンクできる他の農機がまだ登録されていません。先に相手側を登録するか、ヒッチ規格を設定してください。</div>';
+    } else {
+      bodyHtml += bannerHtml;
+      if (candidates.primary.length) {
+        bodyHtml += '<div style="display:flex; flex-wrap:wrap; gap:6px;">' + candidates.primary.map(renderChip).join('') + '</div>';
+      } else {
+        bodyHtml += '<div style="font-size:11px; color:#777; margin-bottom:4px;">' + escapeHtml_(targetLabel) + 'の候補がまだありません。</div>';
+      }
+      if (candidates.secondary.length) {
+        var hasCheckedSec = candidates.secondary.some(function (m) { return !!selectedSet[String(m.id)]; });
+        bodyHtml += '<details' + (hasCheckedSec || !candidates.primary.length ? ' open' : '') + ' style="margin-top:8px;">'
+          + '<summary style="font-size:11px; color:#5E35B1; cursor:pointer; font-weight:bold;">その他の農機も表示（' + candidates.secondary.length + '台）</summary>'
+          + '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">' + candidates.secondary.map(renderChip).join('') + '</div>'
+          + '</details>';
+      }
+    }
+
+    var shouldExpand = (role === 'tractor' || role === 'rotary' || !!hitch || selectedArr.length > 0);
+    if (shouldExpand) {
+      return '<div style="background:#F3E5F5; border:1px solid #D1C4E9; border-radius:8px; padding:10px;">'
+        + '<div style="font-size:12px; font-weight:bold; color:#4527A0; margin-bottom:6px;">' + escapeHtml_(title) + '</div>'
+        + '<div style="font-size:11px; color:#666; margin-bottom:8px;">相手側にも自動で双方向リンクされます（ヒッチ規格が同じ相手も自動候補になります）</div>'
+        + bodyHtml
+        + '</div>';
+    }
+    return '<details style="background:#FAFAFA; border:1px solid #E0E0E0; border-radius:8px; padding:8px 10px;">'
+      + '<summary style="font-size:12px; font-weight:bold; color:#5E35B1; cursor:pointer;">🔗 適合トラクター・ロータリーをリンク登録（任意）</summary>'
+      + '<div style="margin-top:8px;">' + bodyHtml + '</div>'
+      + '</details>';
+  }
+
+  function collectLinkPickerIds(containerOrId, checkboxClass) {
+    var root = (typeof containerOrId === 'string')
+      ? (typeof document !== 'undefined' ? document.getElementById(containerOrId) : null)
+      : containerOrId;
+    if (!root) return '';
+    var cls = String(checkboxClass || 'mt-link-check');
+    var nodes = root.querySelectorAll('.' + cls + ':checked');
+    var ids = [];
+    for (var i = 0; i < nodes.length; i++) {
+      ids.push(nodes[i].value);
+    }
+    return formatLinkedMachineIds(ids);
+  }
+
+  function checkMatchingHitchInPicker(containerId, checkboxClass, hitchValue, onChangeFnName) {
+    if (typeof document === 'undefined') return;
+    var root = document.getElementById(containerId);
+    if (!root) return;
+    var want = String(hitchValue || '').trim();
+    if (!want) return;
+    var cls = String(checkboxClass || 'mt-link-check');
+    var nodes = root.querySelectorAll('.' + cls);
+    for (var i = 0; i < nodes.length; i++) {
+      var cb = nodes[i];
+      if (String(cb.getAttribute('data-hitch') || '').trim() === want) {
+        cb.checked = true;
+      }
+    }
+    if (onChangeFnName && typeof global[onChangeFnName] === 'function') {
+      global[onChangeFnName]();
+    }
+  }
+
+  function applyHitchFromPicker(hitchSelectId, hitchValue) {
+    if (typeof document === 'undefined') return;
+    var sel = document.getElementById(hitchSelectId);
+    var val = String(hitchValue || '').trim();
+    if (!sel || !val) return;
+    var found = false;
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === val) { found = true; break; }
+    }
+    if (!found && typeof document.createElement === 'function') {
+      var opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      sel.appendChild(opt);
+    }
+    sel.value = val;
+    if (typeof Event === 'function') {
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (typeof sel.onchange === 'function') {
+      sel.onchange();
+    }
+  }
+
+  function buildCompatibilityBadgeHtml(machine, allMachines, opts) {
+    if (!machine || machine.isVehicle || machine.isTool || machine._kind === 'vehicle') return '';
+    opts = opts || {};
+    var compat = getCompatibleMachines(machine, allMachines);
+    if (!compat.hitch && !compat.all.length) return '';
+    var parts = [];
+    if (compat.hitch) {
+      parts.push('<span style="display:inline-block; background:#F3E5F5; color:#4527A0; border:1px solid #D1C4E9; border-radius:6px; padding:1px 6px; font-size:10px; font-weight:bold;">🔗 規格: ' + escapeHtml_(compat.hitch) + '</span>');
+    }
+    var directIds = {};
+    compat.direct.forEach(function (m) { directIds[String(m.id)] = true; });
+    if (compat.all.length) {
+      var labelPrefix = compat.role === 'rotary'
+        ? '🚜 適合トラクター: '
+        : (compat.role === 'tractor' ? '⚙️ 適合ロータリー・作業機: ' : '🔗 適合機械: ');
+      var names = compat.all.map(function (m) {
+        var n = getMachineLabelForLink_(m);
+        return directIds[String(m.id)] ? n : (n + '(規格一致)');
+      });
+      parts.push('<span style="display:inline-block; background:#E8F5E9; color:#2E7D32; border:1px solid #A5D6A7; border-radius:6px; padding:1px 6px; font-size:10px; font-weight:bold;">' + escapeHtml_(labelPrefix + names.join('・')) + '</span>');
+    } else if (compat.hitch) {
+      var hint = compat.role === 'rotary' ? 'この規格に一致するトラクター未登録' : (compat.role === 'tractor' ? 'この規格の作業機未登録' : '');
+      if (hint && !opts.compact) {
+        parts.push('<span style="font-size:10px; color:#888;">(' + escapeHtml_(hint) + ')</span>');
+      }
+    }
+    return '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">' + parts.join('') + '</div>';
+  }
+
   global.MachineTaxonomy = {
     MACHINE_MAIN_CATS: MACHINE_MAIN_CATS,
     VEHICLE_MAIN_CATS: VEHICLE_MAIN_CATS,
     DEFAULT_VEHICLE_TYPES: DEFAULT_VEHICLE_TYPES,
+    DEFAULT_HITCH_TYPES: DEFAULT_HITCH_TYPES,
     normalizeMainCategory: normalizeMainCategory,
     getMainCategoryOptions: getMainCategoryOptions,
     getKindFromItem: getKindFromItem,
@@ -394,6 +881,20 @@
     filterEquipment: filterEquipment,
     getCascadeOptions: getCascadeOptions,
     formatOptionLabel: formatOptionLabel,
-    migrateGroupList: migrateGroupList
+    migrateGroupList: migrateGroupList,
+    isTractor: isTractor,
+    isRotaryOrAttachment: isRotaryOrAttachment,
+    getLinkRole: getLinkRole,
+    parseLinkedMachineIds: parseLinkedMachineIds,
+    formatLinkedMachineIds: formatLinkedMachineIds,
+    getExplicitLinkedIds: getExplicitLinkedIds,
+    getCompatibleMachines: getCompatibleMachines,
+    getLinkCandidateMachines: getLinkCandidateMachines,
+    syncBidirectionalLinksInList: syncBidirectionalLinksInList,
+    renderLinkPickerHtml: renderLinkPickerHtml,
+    collectLinkPickerIds: collectLinkPickerIds,
+    checkMatchingHitchInPicker: checkMatchingHitchInPicker,
+    applyHitchFromPicker: applyHitchFromPicker,
+    buildCompatibilityBadgeHtml: buildCompatibilityBadgeHtml
   };
 })(typeof window !== 'undefined' ? window : this);

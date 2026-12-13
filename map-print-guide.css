@@ -1,0 +1,1055 @@
+/* 地図拡大表示・道案内印刷スタジオ（schedule / worker / admin 共通） */
+
+/* 常設起動FAB */
+.mp-fab-root {
+  position: fixed;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  right: 64px;
+  z-index: 1800;
+  pointer-events: none;
+  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+}
+
+html.mp-studio-open #mapPrintGuideFabRoot {
+  display: none !important;
+}
+
+.mp-fab-btn {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #1565C0;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease;
+}
+
+.mp-fab-btn:hover {
+  background: #E3F2FD;
+  transform: translateY(-1px);
+}
+
+.mp-fab-btn:active {
+  transform: scale(0.95);
+}
+
+.mp-fab-btn svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+/* フルスクリーンスタジオオーバーレイ */
+.mp-studio-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 260000;
+  background: #1e293b;
+  color: #0f172a;
+  flex-direction: column;
+  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+  box-sizing: border-box;
+}
+
+.mp-studio-overlay.is-open {
+  display: flex;
+}
+
+.mp-studio-overlay *,
+.mp-studio-overlay *::before,
+.mp-studio-overlay *::after {
+  box-sizing: border-box;
+}
+
+/* 上部ツールバー */
+.mp-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  background: #0f172a;
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.mp-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mp-topbar-title {
+  font-weight: bold;
+  font-size: 14px;
+  white-space: nowrap;
+  color: #f8fafc;
+}
+
+.mp-topbar-center {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.mp-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mp-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mp-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.mp-btn.is-active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.mp-btn-close {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fee2e2;
+}
+
+.mp-btn-close:hover {
+  background: rgba(239, 68, 68, 0.36);
+}
+
+.mp-btn-print {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #ffffff;
+  padding: 7px 14px;
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.4);
+}
+
+.mp-btn-print:hover {
+  background: #15803d;
+}
+
+.mp-seg {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.mp-seg button {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mp-seg button.is-active {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.mp-maptype-group {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* ワークスペース */
+.mp-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+/* 設定サイドバー */
+.mp-sidebar {
+  width: 336px;
+  flex-shrink: 0;
+  background: #f8fafc;
+  border-right: 1px solid #cbd5e1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mp-studio-overlay.is-expanded .mp-sidebar {
+  display: none;
+}
+
+.mp-sidebar-mobile-head {
+  display: none;
+}
+
+.mp-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.mp-card-title {
+  font-size: 13px;
+  font-weight: bold;
+  color: #1e293b;
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mp-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: bold;
+  color: #475569;
+  margin: 7px 0 3px;
+}
+
+.mp-input,
+.mp-select,
+.mp-textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 13px;
+  color: #0f172a;
+  background: #ffffff;
+  font-family: inherit;
+}
+
+.mp-textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
+}
+
+.mp-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mp-row > * {
+  min-width: 0;
+}
+
+.mp-row-wrap {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mp-tool-btn {
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #1e293b;
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.mp-tool-btn:hover {
+  background: #e2e8f0;
+}
+
+.mp-tool-btn.is-primary {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #ffffff;
+}
+
+.mp-tool-btn.is-green {
+  background: #15803d;
+  border-color: #166534;
+  color: #ffffff;
+}
+
+.mp-tool-btn.is-amber {
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.mp-tool-btn.is-danger {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.mp-tool-btn.is-active {
+  background: #0f766e;
+  border-color: #115e59;
+  color: #ffffff;
+}
+
+.mp-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.mp-chip {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.mp-chip:hover {
+  background: #e2e8f0;
+}
+
+.mp-chip.is-active {
+  background: #dbeafe;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.mp-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: bold;
+  color: #334155;
+  cursor: pointer;
+}
+
+.mp-toggle-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: #15803d;
+  cursor: pointer;
+}
+
+.mp-status-note {
+  font-size: 11px;
+  color: #475569;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.mp-status-note.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.mp-status-note.is-ok {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.mp-stamp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mp-stamp-item {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mp-stamp-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* プレビュー領域 */
+.mp-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: #334155;
+}
+
+.mp-studio-overlay.is-expanded .mp-stage {
+  padding: 8px;
+  align-items: stretch;
+}
+
+/* 印刷シート（プレビュー＆実印刷共通） */
+.mp-sheet {
+  width: 100%;
+  max-width: 1120px;
+  min-height: 620px;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 10px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+}
+
+.mp-sheet[data-orientation="landscape"] {
+  max-width: 1120px;
+  aspect-ratio: 297 / 210;
+}
+
+.mp-sheet[data-orientation="portrait"] {
+  max-width: 790px;
+  aspect-ratio: 210 / 297;
+}
+
+.mp-studio-overlay.is-expanded .mp-sheet {
+  max-width: none;
+  aspect-ratio: auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.mp-sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  border-bottom: 2px solid #0f172a;
+  padding-bottom: 7px;
+  flex-shrink: 0;
+}
+
+.mp-sheet-title-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-sheet-title {
+  font-size: 20px;
+  font-weight: 900;
+  color: #0f172a;
+  margin: 0;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.mp-sheet-sub {
+  font-size: 12px;
+  color: #334155;
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.mp-sheet-target-box {
+  background: #fef2f2;
+  border: 2px solid #dc2626;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-width: 220px;
+  max-width: 440px;
+  flex-shrink: 0;
+}
+
+.mp-sheet-target-name {
+  font-size: 14px;
+  font-weight: 900;
+  color: #991b1b;
+  line-height: 1.3;
+}
+
+.mp-sheet-target-meta {
+  font-size: 11px;
+  color: #1e293b;
+  margin-top: 2px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+/* 地図キャンバス領域 */
+.mp-map-wrap {
+  flex: 1;
+  min-height: 360px;
+  position: relative;
+  border: 2px solid #1e293b;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.mp-map-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.mp-sheet.is-monochrome .mp-map-canvas,
+.mp-sheet.is-monochrome .mp-overview-canvas {
+  filter: grayscale(100%) contrast(1.24);
+}
+
+/* コンパス */
+.mp-compass {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.94);
+  border: 2px solid #0f172a;
+  border-radius: 50%;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+/* 実測スケールバー */
+.mp-scalebar {
+  position: absolute;
+  bottom: 24px;
+  left: 10px;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid #0f172a;
+  border-radius: 5px;
+  padding: 4px 8px;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.mp-scalebar-label {
+  font-size: 11px;
+  font-weight: 900;
+  color: #0f172a;
+  text-align: center;
+  line-height: 1.1;
+  margin-bottom: 3px;
+}
+
+.mp-scalebar-line {
+  height: 7px;
+  border-left: 2.5px solid #0f172a;
+  border-right: 2.5px solid #0f172a;
+  border-bottom: 3px solid #0f172a;
+  min-width: 30px;
+}
+
+/* 凡例 */
+.mp-map-legend {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid #334155;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: bold;
+  color: #0f172a;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-width: 66%;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.mp-map-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* 2面印刷用の広域ミニマップ */
+.mp-overview-wrap {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 215px;
+  height: 145px;
+  z-index: 20;
+  background: #ffffff;
+  border: 2.5px solid #0f172a;
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.mp-overview-wrap.is-hidden {
+  display: none !important;
+}
+
+.mp-overview-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 30;
+  background: rgba(15, 23, 42, 0.9);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 2px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.mp-overview-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+/* 地図上のクイック操作（非印刷） */
+.mp-map-controls {
+  position: absolute;
+  top: 66px;
+  left: 10px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mp-map-ctrl-btn {
+  width: 38px;
+  height: 38px;
+  border: 1.5px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border-radius: 8px;
+  font-size: 17px;
+  font-weight: bold;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  padding: 0;
+}
+
+.mp-map-ctrl-btn:hover {
+  background: #e2e8f0;
+}
+
+.mp-map-ctrl-btn.is-wide {
+  width: auto;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+/* モードバナー（非印刷） */
+.mp-mode-banner {
+  display: none;
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  background: rgba(15, 23, 42, 0.94);
+  color: #ffffff;
+  border: 2px solid #38bdf8;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: bold;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  max-width: 90%;
+}
+
+.mp-mode-banner.is-visible {
+  display: inline-flex;
+}
+
+.mp-mode-banner button {
+  border: none;
+  background: #ef4444;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+/* シート下部（行き方メモ・連絡先・QR） */
+.mp-sheet-footer {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  border-top: 2px solid #cbd5e1;
+  padding-top: 7px;
+  flex-shrink: 0;
+}
+
+.mp-footer-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mp-footer-memo-box {
+  border: 1.5px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: #f8fafc;
+}
+
+.mp-footer-box-title {
+  font-size: 11px;
+  font-weight: 900;
+  color: #334155;
+  margin-bottom: 2px;
+}
+
+.mp-footer-memo-text {
+  font-size: 12.5px;
+  color: #0f172a;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mp-footer-stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: #1e293b;
+}
+
+.mp-footer-stamp-chip {
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-weight: bold;
+}
+
+.mp-footer-contact-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  background: #eff6ff;
+  border: 1.5px solid #3b82f6;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #1e3a8a;
+}
+
+.mp-footer-phone {
+  font-size: 15px;
+  font-weight: 900;
+  color: #0f172a;
+  letter-spacing: 0.03em;
+}
+
+.mp-footer-qr-box {
+  width: 112px;
+  flex-shrink: 0;
+  border: 1.5px solid #0f172a;
+  border-radius: 7px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  text-align: center;
+}
+
+.mp-footer-qr-box.is-hidden {
+  display: none !important;
+}
+
+.mp-footer-qr-svg {
+  width: 78px;
+  height: 78px;
+  display: block;
+}
+
+.mp-footer-qr-caption {
+  font-size: 9.5px;
+  font-weight: bold;
+  color: #0f172a;
+  line-height: 1.25;
+  margin-top: 3px;
+}
+
+.mp-footer-qr-coords {
+  font-size: 8.5px;
+  color: #475569;
+  font-family: monospace;
+  margin-top: 1px;
+}
+
+/* 地図上大型日本語ラベル（OverlayView） */
+.mp-large-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.93);
+  color: #0f172a;
+  border: 2px solid #0f172a;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+  line-height: 1.25;
+}
+
+.mp-large-label.is-base {
+  background: #fef9c3;
+  border-color: #b45309;
+  color: #78350f;
+}
+
+.mp-large-label.is-target {
+  background: #dc2626;
+  border-color: #ffffff;
+  color: #ffffff;
+  font-size: 13px;
+  padding: 3px 8px;
+  box-shadow: 0 0 0 2px #991b1b, 0 3px 8px rgba(0, 0, 0, 0.35);
+}
+
+.mp-large-label.is-stamp {
+  background: #fff7ed;
+  border-color: #ea580c;
+  color: #9a3412;
+  font-size: 11.5px;
+  transform: translate(-50%, -125%);
+}
+
+/* モバイル・タブレット向けドロワー */
+@media (max-width: 959px) {
+  .mp-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(340px, 88vw);
+    z-index: 260010;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.45);
+    display: none;
+  }
+
+  .mp-studio-overlay.is-mobile-drawer-open .mp-sidebar {
+    display: flex;
+  }
+
+  .mp-sidebar-mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+    margin-bottom: 4px;
+    font-weight: bold;
+    font-size: 14px;
+  }
+
+  .mp-stage {
+    padding: 8px;
+  }
+
+  .mp-sheet {
+    aspect-ratio: auto !important;
+    min-height: 100%;
+  }
+
+  .mp-sheet-header {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mp-sheet-target-box {
+    width: 100%;
+    max-width: none;
+  }
+
+  .mp-overview-wrap {
+    width: 145px;
+    height: 102px;
+  }
+
+  .mp-topbar-title {
+    display: none;
+  }
+}
+
+/* 印刷用スタイル */
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html.mp-studio-open,
+  html.mp-studio-open body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  html.mp-studio-open body > *:not(#mapPrintStudioOverlay) {
+    display: none !important;
+  }
+
+  html.mp-studio-open #mapPrintStudioOverlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .mp-no-print,
+  .mp-topbar,
+  .mp-sidebar,
+  .mp-map-controls,
+  .mp-mode-banner {
+    display: none !important;
+  }
+
+  .mp-workspace,
+  .mp-stage {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .mp-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    aspect-ratio: auto !important;
+    box-shadow: none !important;
+    border: 1px solid #94a3b8 !important;
+    border-radius: 0 !important;
+    padding: 6mm !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .mp-sheet[data-orientation="landscape"] {
+    height: 192mm !important;
+  }
+
+  .mp-sheet[data-orientation="portrait"] {
+    height: 276mm !important;
+  }
+
+  .mp-map-wrap {
+    min-height: 0 !important;
+  }
+
+  /* Google Maps の不要な操作ボタン類を印刷時は隠す */
+  .mp-studio-overlay .gmnoprint,
+  .mp-studio-overlay .gm-bundled-control,
+  .mp-studio-overlay .gm-svpc,
+  .mp-studio-overlay .gm-control-active,
+  .mp-studio-overlay .gm-fullscreen-control {
+    display: none !important;
+  }
+}

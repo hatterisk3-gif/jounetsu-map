@@ -359,6 +359,8 @@ function main() {
         if (!IGNORED_ASSETS.has(entry.file)) {
           changedAssetSet.add(entry.file);
         }
+      } else if (entry.file.startsWith('locales/') && entry.file.endsWith('.json')) {
+        changedAssetSet.add('i18n.js');
       }
     }
     if (!opts.keepId) {

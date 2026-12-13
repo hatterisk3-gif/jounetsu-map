@@ -1638,6 +1638,7 @@ function initMap() {
 
   window.loadedPolygons = loadedPolygons;
   if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
+  if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
 
   loadData();
 }
@@ -2364,6 +2365,12 @@ function showPopup(p, latLng) {
           </div>`;
   }
 
+  const safePrintId = String(p.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+  const printGuideBtn = `<div style="margin-top:6px;">
+            <button type="button" class="schedule-field-popup-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })"
+              style="background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>
+          </div>`;
+
   let h = `<div class="schedule-field-popup">
                    <h3 style="margin:0 0 6px 0; padding-right:24px; font-size:16px; line-height:1.3; word-break:break-word;">${p.isMarker ? p.color + ' ' : ''}${p.name}</h3>
                    ${funcHtml}
@@ -2375,6 +2382,7 @@ function showPopup(p, latLng) {
                    ${cadBtn}
                    ${manureBtn}
                    ${cpBtn}
+                   ${printGuideBtn}
                  </div>`;
   infoWindow.setContent(h);
   infoWindow.setPosition(latLng);

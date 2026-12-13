@@ -246,9 +246,9 @@
     saving: false,
     ym: jstNow().ym,
     section: 'shipping', // shipping | accounting
-    shipTab: 'list',     // list | summary | sukitoku | partners | presets
+    shipTab: 'list',     // list | summary | field-rates | sukitoku | partners | presets
     shipView: 'list',    // list | add
-    tab: 'list',         // list | summary | sukitoku | units | partners
+    tab: 'list',         // list | summary | field-rates | sukitoku | units | partners
     accView: 'list',     // list | add-sale | add-expense | add-labor
     unitPrices: [],
     sales: [],
@@ -257,6 +257,12 @@
     jaSizeMasters: [],
     shipments: [],
     partners: [],
+    lots: [],
+    fields: [],
+    containers: [],
+    boundaryShipments: [],
+    boundarySales: [],
+    boundarySukitoku: [],
     sukitokuRecords: [],
     sukitokuStatus: {
       configured: false,
@@ -279,6 +285,8 @@
     shipListFilter: { destination: 'ALL', q: '' },
     shipSummaryFilter: { destination: 'ALL', crop: '' },
     accListFilter: { kind: 'all', destination: 'ALL', q: '' },
+    fieldRateFilter: { crop: 'ALL', field: 'ALL', onlyActiveLots: false, expandedField: '', subView: 'fields' },
+    lotQuickForm: null,
     sukitokuUi: {
       credOpen: false,
       importOpen: false,
@@ -358,7 +366,8 @@
       filter: '',
       showAllPresets: false,
       presetInputs: {},
-      customLines: []
+      customLines: [],
+      lotAllocations: {}
     };
   }
 
@@ -439,6 +448,7 @@
       quantities: {}, // unitPriceId -> string
       prices: {},     // unitPriceId -> string (override)
       customLines: [],
+      lineLots: {},
       photos: []
     };
   }
@@ -655,6 +665,7 @@
       packEdits: {},
       prices: {},
       alsoShipment: true,
+      lotAlloc: { mode: 'auto', items: [], showAll: false },
       result: null
     };
   }
@@ -954,6 +965,256 @@
   }
 
   // ------------------------------------------------------------------
+  // 収穫ロット連携・按分ヘルパー
+  // ------------------------------------------------------------------
+  function shiftYmdDays(ymd, deltaDays) {
+    if (global.PassionMapLotAnalytics && typeof global.PassionMapLotAnalytics.shiftYmd === 'function') {
+      return global.PassionMapLotAnalytics.shiftYmd(ymd, deltaDays);
+    }
+    var m = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + (Number(deltaDays) || 0)));
+    return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+  }
+
+  function diffYmdDays(fromYmd, toYmd) {
+    if (global.PassionMapLotAnalytics && typeof global.PassionMapLotAnalytics.diffDays === 'function') {
+      return global.PassionMapLotAnalytics.diffDays(fromYmd, toYmd);
+    }
+    var a = String(fromYmd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    var b = String(toYmd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!a || !b) return null;
+    return Math.round((Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3])) - Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]))) / 86400000);
+  }
+
+  function formatMdShort(ymd) {
+    var m = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return ymd || '';
+    return Number(m[2]) + '/' + Number(m[3]);
+  }
+
+  function getLotById(lotId) {
+    var lid = String(lotId || '').trim();
+    if (!lid) return null;
+    return (state.lots || []).find(function (l) { return l.lotId === lid; }) || null;
+  }
+
+  function getCandidateLotsForShip(cropName, shipDate, showAll) {
+    var targetBase = normCropBase(cropName).base;
+    var list = (state.lots || []).filter(function (l) {
+      if (!l || !l.lotId) return false;
+      if (targetBase) {
+        var lb = normCropBase(l.cropName).base;
+        if (lb && lb !== targetBase && l.cropName !== cropName) return false;
+      }
+      if (!showAll && l.status === '完了') return false;
+      return true;
+    }).map(function (l) {
+      var lag = (shipDate && l.harvestDate) ? diffYmdDays(l.harvestDate, shipDate) : null;
+      var priority = 3;
+      var tag = '';
+      if (lag === 0) { priority = 0; tag = '当日'; }
+      else if (lag === 1) { priority = 1; tag = '前日'; }
+      else if (lag != null && lag > 1 && lag <= 7 && l.status !== '出荷済') { priority = 2; tag = lag + '日前'; }
+      else if (l.status === '使用中') { priority = 2; }
+      return { lot: l, lag: lag, priority: priority, tag: tag };
+    });
+
+    list.sort(function (a, b) {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if ((a.lot.status === '使用中') !== (b.lot.status === '使用中')) {
+        return a.lot.status === '使用中' ? -1 : 1;
+      }
+      if (a.lot.harvestDate !== b.lot.harvestDate) {
+        return a.lot.harvestDate < b.lot.harvestDate ? 1 : -1;
+      }
+      return String(b.lot.lotId).localeCompare(String(a.lot.lotId));
+    });
+    if (!showAll && list.length > 10) return list.slice(0, 10);
+    return list;
+  }
+
+  function resolveLotUsagesForTotal(allocState, totalPieces) {
+    if (!allocState || !Array.isArray(allocState.items) || !allocState.items.length) return [];
+    var items = allocState.items.filter(function (it) { return it && it.lotId; });
+    if (!items.length) return [];
+    var tot = (totalPieces != null && isFinite(Number(totalPieces)) && Number(totalPieces) >= 0)
+      ? Math.round(Number(totalPieces) * 1000) / 1000
+      : 0;
+    var mode = allocState.mode || 'auto';
+
+    if (items.length === 1) {
+      var only = items[0];
+      var lot0 = getLotById(only.lotId);
+      var uc0 = parseNum(only.usedContainers);
+      return [{
+        lotId: only.lotId,
+        fieldName: only.fieldName || (lot0 && lot0.fieldName) || '',
+        polyId: only.polyId || (lot0 && lot0.polyId) || '',
+        harvestDate: only.harvestDate || (lot0 && lot0.harvestDate) || '',
+        cropName: only.cropName || (lot0 && lot0.cropName) || '',
+        usedContainers: (uc0 != null && uc0 >= 0) ? uc0 : null,
+        usedPieces: tot,
+        shareRatio: 1
+      }];
+    }
+
+    var weights = [];
+    if (mode === 'manual') {
+      weights = items.map(function (it) {
+        var up = parseNum(it.usedPieces);
+        return (up != null && up > 0) ? up : 0;
+      });
+      var sumManual = weights.reduce(function (s, v) { return s + v; }, 0);
+      if (sumManual <= 0) {
+        weights = items.map(function () { return 1; });
+      }
+    } else if (mode === 'equal') {
+      weights = items.map(function () { return 1; });
+    } else {
+      weights = items.map(function (it) {
+        var lot = getLotById(it.lotId);
+        if (!lot) return 1;
+        if (lot.initialContainers > 0 && lot.remainingContainers > 0 && lot.harvestTotalQty > 0) {
+          return lot.harvestTotalQty * (lot.remainingContainers / lot.initialContainers);
+        }
+        return (lot.harvestTotalQty > 0) ? lot.harvestTotalQty : 1;
+      });
+    }
+
+    var sumW = weights.reduce(function (s, v) { return s + v; }, 0) || items.length;
+    var allocated = 0;
+    return items.map(function (it, idx) {
+      var lot = getLotById(it.lotId);
+      var ratio = weights[idx] / sumW;
+      var pcs = (mode === 'manual' && parseNum(it.usedPieces) != null && parseNum(it.usedPieces) >= 0)
+        ? Math.round(parseNum(it.usedPieces) * 1000) / 1000
+        : (idx === items.length - 1
+            ? Math.max(0, Math.round((tot - allocated) * 1000) / 1000)
+            : Math.round(tot * ratio * 1000) / 1000);
+      allocated += pcs;
+      var uc = parseNum(it.usedContainers);
+      return {
+        lotId: it.lotId,
+        fieldName: it.fieldName || (lot && lot.fieldName) || '',
+        polyId: it.polyId || (lot && lot.polyId) || '',
+        harvestDate: it.harvestDate || (lot && lot.harvestDate) || '',
+        cropName: it.cropName || (lot && lot.cropName) || '',
+        usedContainers: (uc != null && uc >= 0) ? uc : null,
+        usedPieces: pcs,
+        shareRatio: Math.round(ratio * 1000000) / 1000000
+      };
+    });
+  }
+
+  function toggleLotInAllocState(allocState, lotId) {
+    if (!allocState) allocState = { mode: 'auto', items: [], showAll: false };
+    if (!Array.isArray(allocState.items)) allocState.items = [];
+    var idx = allocState.items.findIndex(function (it) { return it.lotId === lotId; });
+    if (idx >= 0) {
+      allocState.items.splice(idx, 1);
+    } else {
+      var lot = getLotById(lotId);
+      allocState.items.push({
+        lotId: lotId,
+        fieldName: lot ? lot.fieldName : '',
+        polyId: lot ? lot.polyId : '',
+        harvestDate: lot ? lot.harvestDate : '',
+        cropName: lot ? lot.cropName : '',
+        usedPieces: '',
+        usedContainers: ''
+      });
+    }
+    return allocState;
+  }
+
+  function renderLotBadgesHtml(lotUsages, shipmentId) {
+    var list = Array.isArray(lotUsages) ? lotUsages.filter(function (u) { return u && u.lotId; }) : [];
+    if (!list.length) {
+      return shipmentId
+        ? ' <span class="shipacc-badge shipacc-badge-unlinked" data-action="edit-shipment" data-id="' + esc(shipmentId) + '" title="タップしてロットを紐付け">⚠️ ロット未紐付</span>'
+        : '';
+    }
+    return ' ' + list.map(function (u) {
+      var pct = Math.round((Number(u.shareRatio) || 0) * 100);
+      var lbl = (u.fieldName || u.lotId) + (list.length > 1 ? (' ' + pct + '%') : '');
+      return '<span class="shipacc-badge shipacc-badge-field">🌾 ' + esc(lbl) + '</span>';
+    }).join(' ');
+  }
+
+  function renderLotPickerBlock(opts) {
+    opts = opts || {};
+    var scope = opts.scope || 'ship';
+    var key = opts.key || '';
+    var cropName = opts.cropName || '';
+    var refDate = opts.refDate || jstNow().ymd;
+    var totalPieces = Number(opts.totalPieces) || 0;
+    var alloc = opts.allocState || { mode: 'auto', items: [], showAll: false };
+    var showAll = !!alloc.showAll;
+    var candidates = getCandidateLotsForShip(cropName, refDate, showAll);
+    var selectedMap = {};
+    (alloc.items || []).forEach(function (it) { selectedMap[it.lotId] = it; });
+
+    var chipsHtml = !candidates.length
+      ? '<span style="color:#64748b;font-size:11px;">該当する収穫ロットがありません（右の「＋ 収穫ロット」から追加できます）</span>'
+      : '<div class="shipacc-lot-chips">' + candidates.map(function (c) {
+          var l = c.lot;
+          var isSel = !!selectedMap[l.lotId];
+          var qtyText = l.harvestTotalQty > 0 ? (fmtQty(l.harvestTotalQty) + (l.qtyUnit || '個')) : (fmtQty(l.initialContainers) + 'コン');
+          var isRecent = c.priority <= 1;
+          return '<button type="button" class="shipacc-lot-chip' + (isSel ? ' is-selected' : '') + (isRecent ? ' is-recent' : '') + '"' +
+            ' data-action="toggle-pick-lot" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-lot-id="' + esc(l.lotId) + '">' +
+            (c.tag ? '<span class="shipacc-lot-tag">' + esc(c.tag) + '</span>' : '') +
+            '<span>' + esc(formatMdShort(l.harvestDate)) + ' ' + esc(l.fieldName || '圃場未設定') + '</span>' +
+            '<span style="opacity:0.85;">(' + esc(qtyText) + ')</span>' +
+          '</button>';
+        }).join('') + '</div>';
+
+    var multiHtml = '';
+    var selectedItems = (alloc.items || []).filter(function (it) { return it && it.lotId; });
+    if (selectedItems.length > 1) {
+      var resolved = resolveLotUsagesForTotal(alloc, totalPieces);
+      var mode = alloc.mode || 'auto';
+      multiHtml = '<div class="shipacc-lot-alloc">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          '<span style="font-weight:700;color:#166534;">混載按分:</span>' +
+          '<button type="button" class="shipacc-chip is-green' + (mode === 'auto' ? ' is-active' : '') + '" data-action="set-lot-alloc-mode" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-mode="auto">収穫量比</button>' +
+          '<button type="button" class="shipacc-chip is-green' + (mode === 'equal' ? ' is-active' : '') + '" data-action="set-lot-alloc-mode" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-mode="equal">均等</button>' +
+          '<button type="button" class="shipacc-chip is-green' + (mode === 'manual' ? ' is-active' : '') + '" data-action="set-lot-alloc-mode" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-mode="manual">手動個数</button>' +
+        '</div>' +
+        resolved.map(function (ru, idx) {
+          var rawIt = selectedItems[idx] || {};
+          var pct = Math.round((ru.shareRatio || 0) * 1000) / 10;
+          return '<div class="shipacc-lot-alloc-row">' +
+            '<span>🌾 <b>' + esc(ru.fieldName || ru.lotId) + '</b> <span style="color:#64748b;">(' + esc(formatMdShort(ru.harvestDate)) + ')</span></span>' +
+            (mode === 'manual'
+              ? '<label style="display:inline-flex;align-items:center;gap:4px;">使用個数 <input type="number" inputmode="decimal" min="0" step="any" class="shipacc-inline-num" data-lot-manual-pcs data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-lot-id="' + esc(ru.lotId) + '" value="' + esc(rawIt.usedPieces != null && rawIt.usedPieces !== '' ? rawIt.usedPieces : fmtQty(ru.usedPieces)) + '">個</label>'
+              : '<span style="font-weight:800;color:#15803d;">' + esc(fmtQty(ru.usedPieces)) + '個 (' + pct + '%)</span>') +
+          '</div>';
+        }).join('') +
+      '</div>';
+    } else if (selectedItems.length === 1) {
+      var sLot = getLotById(selectedItems[0].lotId);
+      multiHtml = '<div style="margin-top:5px;font-size:11px;color:#15803d;font-weight:700;">' +
+        '✓ 選択中: ' + esc((sLot && sLot.fieldName) || selectedItems[0].lotId) + '（' + esc(formatMdShort((sLot && sLot.harvestDate) || '')) + '）100%' +
+        (totalPieces > 0 ? (' / ' + esc(fmtQty(totalPieces)) + '個') : '') +
+      '</div>';
+    }
+
+    return '<div class="shipacc-lot-picker">' +
+      '<div class="shipacc-lot-picker-head">' +
+        '<span style="font-weight:800;color:#166534;">🌱 使用した収穫ロット' + (cropName ? ('（' + esc(cropName) + '）') : '') + '</span>' +
+        '<div style="display:flex;gap:6px;align-items:center;">' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="toggle-lot-showall" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '">' + (showAll ? '直近のみ' : '全ロット表示') + '</button>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm shipacc-btn-primary" data-action="open-quick-lot" data-lot-scope="' + esc(scope) + '" data-lot-key="' + esc(key) + '" data-crop="' + esc(cropName) + '" data-date="' + esc(shiftYmdDays(refDate, -1) || refDate) + '">＋ 収穫ロット</button>' +
+        '</div>' +
+      '</div>' +
+      chipsHtml +
+      multiHtml +
+    '</div>';
+  }
+
+  // ------------------------------------------------------------------
   // Totals & Derived Calculations
   // ------------------------------------------------------------------
   function computeShippingTotals() {
@@ -1026,6 +1287,7 @@
           packCount: pack,
           quantity: q,
           totalPieces: pcs,
+          lotUsages: resolveLotUsagesForTotal(sf.lotAllocations && sf.lotAllocations['preset:' + p.id], pcs),
           saveToPreset: false
         });
       }
@@ -1056,6 +1318,7 @@
           packCount: pack,
           quantity: q,
           totalPieces: pcs,
+          lotUsages: resolveLotUsagesForTotal(sf.lotAllocations && sf.lotAllocations['custom:' + c.uid], pcs),
           saveToPreset: !!c.saveToPreset
         });
       }
@@ -1117,6 +1380,9 @@
         total += sub;
         totalQty += q;
         activeCount++;
+        var llUnit = (sf.lineLots && sf.lineLots['unit:' + u.id]) || null;
+        var pkUnit = u.packCount || 1;
+        var pcsUnit = Math.round(q * pkUnit * 1000) / 1000;
         lines.push({
           unitPriceId: u.id,
           itemName: u.itemName,
@@ -1125,6 +1391,10 @@
           unitLabel: u.unitLabel,
           unitPrice: price,
           quantity: q,
+          packCount: pkUnit,
+          totalPieces: pcsUnit,
+          shipmentIds: llUnit && Array.isArray(llUnit.shipmentIds) ? llUnit.shipmentIds.slice() : [],
+          lotUsages: llUnit && llUnit.alloc ? resolveLotUsagesForTotal(llUnit.alloc, pcsUnit) : [],
           saveToMaster: false
         });
       }
@@ -1140,14 +1410,22 @@
         total += sub;
         totalQty += q;
         activeCount++;
+        var llCustom = (sf.lineLots && sf.lineLots['custom:' + c.uid]) || null;
+        var uLab = String(c.unitLabel || '個').trim() || '個';
+        var pkCustom = parseNum(c.packCount) || 1;
+        var pcsCustom = Math.round(q * pkCustom * 1000) / 1000;
         lines.push({
           unitPriceId: '',
           itemName: finalName,
           cropName: cn || finalName,
           destination: sf.destination || '',
-          unitLabel: String(c.unitLabel || '個').trim() || '個',
+          unitLabel: uLab,
           unitPrice: p,
           quantity: q,
+          packCount: pkCustom,
+          totalPieces: pcsCustom,
+          shipmentIds: llCustom && Array.isArray(llCustom.shipmentIds) ? llCustom.shipmentIds.slice() : [],
+          lotUsages: llCustom && llCustom.alloc ? resolveLotUsagesForTotal(llCustom.alloc, pcsCustom) : [],
           saveToMaster: !!c.saveToMaster
         });
       }
@@ -1259,6 +1537,35 @@
   function renderKpi() {
     var host = document.getElementById('shipaccKpi');
     if (!host) return;
+    if ((state.section === 'shipping' && state.shipTab === 'field-rates') || (state.section === 'accounting' && state.tab === 'field-rates')) {
+      var frStats = computeFieldRatesViewData();
+      var frTot = frStats.totals;
+      var shipR = frTot.shipRate != null ? (frTot.shipRate + '%') : '—';
+      var sameR = frTot.sameDayShipRate != null ? (frTot.sameDayShipRate + '%') : '—';
+      var laterR = frTot.laterDayShipRate != null ? (frTot.laterDayShipRate + '%') : '—';
+      var sameS = frTot.sameDayShipShare != null ? (frTot.sameDayShipShare + '%') : '—';
+      var laterS = frTot.laterDayShipShare != null ? (frTot.laterDayShipShare + '%') : '—';
+      var sellShipR = frTot.sellRateVsShip != null ? (frTot.sellRateVsShip + '%') : '—';
+      var sellHarvR = frTot.sellRateVsHarvest != null ? (frTot.sellRateVsHarvest + '%') : '—';
+      var wasteR = frTot.wasteRate != null ? (frTot.wasteRate + '%') : '—';
+      host.innerHTML =
+        '<div class="shipacc-kpi-card is-profit">' +
+          '<div class="shipacc-kpi-label">出荷率（対収穫）</div>' +
+          '<div class="shipacc-kpi-val">' + esc(shipR) + '</div>' +
+          '<div class="shipacc-kpi-sub">当日 ' + esc(sameR) + ' / 後日 ' + esc(laterR) + '（出荷比 ' + esc(sameS) + '/' + esc(laterS) + '）</div>' +
+        '</div>' +
+        '<div class="shipacc-kpi-card is-sales">' +
+          '<div class="shipacc-kpi-label">販売率（対出荷 / 対収穫）</div>' +
+          '<div class="shipacc-kpi-val">' + esc(sellShipR) + ' / ' + esc(sellHarvR) + '</div>' +
+          '<div class="shipacc-kpi-sub">販売 ' + esc(fmtQty(frTot.soldQty)) + '個 / ' + esc(yen(frTot.salesAmount)) + '</div>' +
+        '</div>' +
+        '<div class="shipacc-kpi-card is-waste">' +
+          '<div class="shipacc-kpi-label">廃棄率（対収穫）</div>' +
+          '<div class="shipacc-kpi-val">' + esc(wasteR) + '</div>' +
+          '<div class="shipacc-kpi-sub">選別 ' + esc(fmtQty(frTot.preShipWasteQty)) + ' / 店頭 ' + esc(fmtQty(frTot.storeWasteQty)) + '（計 ' + esc(fmtQty(frTot.totalWasteQty)) + '）</div>' +
+        '</div>';
+      return;
+    }
     if (state.section === 'shipping') {
       var sk = computeShippingTotals();
       var topText = sk.topCrop ? ('最多: ' + sk.topCrop.cropName + ' (' + fmtQty(sk.topCrop.pieces) + '個)') : '—';
@@ -1308,6 +1615,7 @@
       var shipTabs = [
         { id: 'list', label: '📋 記録一覧' },
         { id: 'summary', label: '📅 日付別・総合個数' },
+        { id: 'field-rates', label: '🌾 圃場率・ロット' },
         { id: 'sukitoku', label: '📈 すきとく分析' },
         { id: 'partners', label: '🏪 取引先' },
         { id: 'presets', label: '⚙️ 単位・入り数' }
@@ -1320,6 +1628,7 @@
     var tabs = [
       { id: 'list', label: '📋 記録一覧' },
       { id: 'summary', label: '📊 集計レポート' },
+      { id: 'field-rates', label: '🌾 圃場率・ロット' },
       { id: 'sukitoku', label: '📈 すきとく分析' },
       { id: 'units', label: '🏷️ 単価設定' },
       { id: 'partners', label: '🏪 取引先' }
@@ -1712,26 +2021,39 @@
         var pack = parseNum(inp.packCount);
         var validPack = (pack != null && pack > 0) ? pack : (p.packCount || 1);
         var pieces = q > 0 ? Math.round(q * validPack * 1000) / 1000 : 0;
-        return '<div class="shipacc-ship-row' + (q > 0 ? ' has-qty' : '') + '">' +
-          '<div class="shipacc-slip-info">' +
-            '<div class="shipacc-slip-name">' + esc(p.cropName) + '</div>' +
-            '<div class="shipacc-slip-meta">' +
-              (p.destination ? ('出荷先: ' + esc(p.destination)) : '全出荷先共通') +
-              (p.note ? (' ・ ' + esc(p.note)) : '') +
+        var allocKey = 'preset:' + p.id;
+        var allocSt = sf.lotAllocations && sf.lotAllocations[allocKey];
+        var showPicker = q > 0 || (allocSt && allocSt.items && allocSt.items.length > 0);
+        return '<div class="shipacc-ship-row' + (q > 0 ? ' has-qty' : '') + '" style="flex-direction:column;align-items:stretch;gap:6px;">' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<div class="shipacc-slip-info">' +
+              '<div class="shipacc-slip-name">' + esc(p.cropName) + '</div>' +
+              '<div class="shipacc-slip-meta">' +
+                (p.destination ? ('出荷先: ' + esc(p.destination)) : '全出荷先共通') +
+                (p.note ? (' ・ ' + esc(p.note)) : '') +
+              '</div>' +
             '</div>' +
+            '<label class="shipacc-inline-field">単位' +
+              '<input type="text" class="shipacc-inline-unit" list="shipaccUnitList" data-ship-preset-field="unitLabel" data-id="' + esc(p.id) + '" value="' + esc(inp.unitLabel) + '">' +
+            '</label>' +
+            '<label class="shipacc-inline-field">入り数' +
+              '<input type="number" inputmode="decimal" min="0.001" step="any" class="shipacc-inline-num" data-ship-preset-field="packCount" data-id="' + esc(p.id) + '" value="' + esc(inp.packCount) + '">' +
+            '</label>' +
+            '<div class="shipacc-qty-ctrl">' +
+              '<button type="button" class="shipacc-step-btn" data-action="step-ship-qty" data-id="' + esc(p.id) + '" data-delta="-1">−</button>' +
+              '<input type="number" class="shipacc-qty-input" inputmode="decimal" min="0" step="any" placeholder="0" data-ship-preset-field="quantity" data-id="' + esc(p.id) + '" value="' + esc(inp.quantity) + '">' +
+              '<button type="button" class="shipacc-step-btn" data-action="step-ship-qty" data-id="' + esc(p.id) + '" data-delta="1">＋</button>' +
+            '</div>' +
+            '<div class="shipacc-pieces-badge" data-ship-pieces="' + esc(p.id) + '">' + (q > 0 ? ('計 ' + esc(fmtQty(pieces)) + '個') : '—') + '</div>' +
           '</div>' +
-          '<label class="shipacc-inline-field">単位' +
-            '<input type="text" class="shipacc-inline-unit" list="shipaccUnitList" data-ship-preset-field="unitLabel" data-id="' + esc(p.id) + '" value="' + esc(inp.unitLabel) + '">' +
-          '</label>' +
-          '<label class="shipacc-inline-field">入り数' +
-            '<input type="number" inputmode="decimal" min="0.001" step="any" class="shipacc-inline-num" data-ship-preset-field="packCount" data-id="' + esc(p.id) + '" value="' + esc(inp.packCount) + '">' +
-          '</label>' +
-          '<div class="shipacc-qty-ctrl">' +
-            '<button type="button" class="shipacc-step-btn" data-action="step-ship-qty" data-id="' + esc(p.id) + '" data-delta="-1">−</button>' +
-            '<input type="number" class="shipacc-qty-input" inputmode="decimal" min="0" step="any" placeholder="0" data-ship-preset-field="quantity" data-id="' + esc(p.id) + '" value="' + esc(inp.quantity) + '">' +
-            '<button type="button" class="shipacc-step-btn" data-action="step-ship-qty" data-id="' + esc(p.id) + '" data-delta="1">＋</button>' +
-          '</div>' +
-          '<div class="shipacc-pieces-badge" data-ship-pieces="' + esc(p.id) + '">' + (q > 0 ? ('計 ' + esc(fmtQty(pieces)) + '個') : '—') + '</div>' +
+          (showPicker ? renderLotPickerBlock({
+            scope: 'ship',
+            key: allocKey,
+            cropName: p.cropName,
+            refDate: sf.shipDate,
+            totalPieces: pieces,
+            allocState: allocSt
+          }) : '') +
         '</div>';
       }).join('') + '</div>';
     }
@@ -1740,6 +2062,8 @@
       var q = parseNum(c.quantity) || 0;
       var pack = c.packCount === '' ? 1 : (parseNum(c.packCount) || 0);
       var pcs = (q > 0 && pack > 0) ? Math.round(q * pack * 1000) / 1000 : 0;
+      var cAllocKey = 'custom:' + c.uid;
+      var cAllocSt = sf.lotAllocations && sf.lotAllocations[cAllocKey];
       return '<div class="shipacc-custom-row">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
           '<strong style="font-size:12px;color:#166534;">作物を直接入力 #' + (idx + 1) + '</strong>' +
@@ -1757,6 +2081,14 @@
           '</label>' +
           '<strong style="color:#15803d;" data-ship-custom-pieces="' + esc(c.uid) + '">総個数: ' + esc(fmtQty(pcs)) + '個</strong>' +
         '</div>' +
+        (c.cropName || q > 0 ? renderLotPickerBlock({
+          scope: 'ship',
+          key: cAllocKey,
+          cropName: c.cropName,
+          refDate: sf.shipDate,
+          totalPieces: pcs,
+          allocState: cAllocSt
+        }) : '') +
       '</div>';
     }).join('');
 
@@ -1816,6 +2148,7 @@
             '<span class="shipacc-badge shipacc-badge-sale">' + esc(s.destination || '未設定') + '</span>' +
             '<span class="shipacc-entry-title">' + esc(s.cropName) + '</span>' +
             '<span style="font-size:12px;color:#475569;">' + esc(formatYmdWithWeekday(s.shipDate)) + '</span>' +
+            renderLotBadgesHtml(s.lotUsages, s.id) +
           '</div>' +
           '<div class="shipacc-entry-meta">' +
             esc(fmtQty(s.quantity)) + esc(s.unitLabel) + ' × ' + esc(fmtQty(s.packCount)) + '個入 ＝ <b>' + esc(fmtQty(s.totalPieces)) + '個</b>' +
@@ -1976,6 +2309,7 @@
                     '<div class="shipacc-entry-head">' +
                       '<span class="shipacc-badge shipacc-badge-sale">' + esc(s.destination || '未設定') + '</span>' +
                       '<span class="shipacc-entry-title">' + esc(s.cropName) + '</span>' +
+                      renderLotBadgesHtml(s.lotUsages, s.id) +
                     '</div>' +
                     '<div class="shipacc-entry-meta">' +
                       esc(fmtQty(s.quantity)) + esc(s.unitLabel) + ' × ' + esc(fmtQty(s.packCount)) + '個入 ＝ <b>' + esc(fmtQty(s.totalPieces)) + '個</b>' +
@@ -2230,6 +2564,7 @@
                 '<span class="shipacc-badge shipacc-badge-sale">' + esc(d.destination || '売上') + '</span>' +
                 '<span class="shipacc-entry-title">' + esc(d.itemName) + '</span>' +
                 '<span style="font-size:12px;color:#475569;">' + esc(formatYmdWithWeekday(d.saleDate)) + '</span>' +
+                renderLotBadgesHtml(d.lotUsages, '') +
               '</div>' +
               '<div class="shipacc-entry-meta">' +
                 esc(fmtQty(d.quantity)) + esc(d.unitLabel) + ' × ' + esc(yen(d.unitPrice)) +
@@ -2311,10 +2646,18 @@
     var sf = state.salesForm;
     if (!sf || !sf.saleDate) return [];
     var dest = String(sf.destination || '').trim();
-    return (state.shipments || []).filter(function (s) {
-      if (s.shipDate !== sf.saleDate) return false;
+    var prevDate = shiftYmdDays(sf.saleDate, -1);
+    var pool = (state.shipments || []).concat(state.boundaryShipments || []);
+    var seen = {};
+    return pool.filter(function (s) {
+      if (!s || !s.id || seen[s.id]) return false;
+      seen[s.id] = true;
+      if (s.shipDate !== sf.saleDate && s.shipDate !== prevDate) return false;
       if (dest && s.destination && s.destination !== dest) return false;
       return true;
+    }).sort(function (a, b) {
+      if (a.shipDate !== b.shipDate) return a.shipDate < b.shipDate ? 1 : -1;
+      return 0;
     });
   }
 
@@ -2374,27 +2717,41 @@
           : String(u.unitPrice);
         var effPrice = getEffectiveSalePrice(u);
         var sub = q > 0 ? Math.round(effPrice * q) : 0;
-        return '<div class="shipacc-slip-row' + (q > 0 ? ' has-qty' : '') + '">' +
-          '<div class="shipacc-slip-info">' +
-            '<div class="shipacc-slip-name">' + esc(u.itemName) + '</div>' +
-            '<div class="shipacc-slip-meta">' +
-              (u.destination ? esc(u.destination) : '全出荷先共通') +
-              (u.cropName && u.cropName !== u.itemName ? ' ・ ' + esc(u.cropName) : '') +
-              ' ・ 単位: ' + esc(u.unitLabel) +
+        var llUnitView = (sf.lineLots && sf.lineLots['unit:' + u.id]) || null;
+        var unitTotalPcs = q > 0 ? Math.round(q * (u.packCount || 1) * 1000) / 1000 : 0;
+        var unitAllocSt = llUnitView ? llUnitView.alloc : null;
+        var showUnitLotPicker = q > 0 || (unitAllocSt && unitAllocSt.items && unitAllocSt.items.length > 0);
+        return '<div class="shipacc-slip-row' + (q > 0 ? ' has-qty' : '') + '" style="flex-direction:column;align-items:stretch;gap:6px;">' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<div class="shipacc-slip-info">' +
+              '<div class="shipacc-slip-name">' + esc(u.itemName) + '</div>' +
+              '<div class="shipacc-slip-meta">' +
+                (u.destination ? esc(u.destination) : '全出荷先共通') +
+                (u.cropName && u.cropName !== u.itemName ? ' ・ ' + esc(u.cropName) : '') +
+                ' ・ 単位: ' + esc(u.unitLabel) +
+              '</div>' +
             '</div>' +
-          '</div>' +
-          '<div class="shipacc-sale-row-inputs">' +
-            '<label class="shipacc-inline-field">単価' +
-              '<input type="number" inputmode="decimal" min="0" step="any" class="shipacc-inline-num" data-slip-price="' + esc(u.id) + '" value="' + esc(priceVal) + '">' +
-              '<span>円/' + esc(u.unitLabel) + '</span>' +
-            '</label>' +
-            '<div class="shipacc-qty-ctrl">' +
-              '<button type="button" class="shipacc-step-btn" data-action="step-qty" data-id="' + esc(u.id) + '" data-delta="-1">−</button>' +
-              '<input type="number" class="shipacc-qty-input" inputmode="decimal" min="0" step="any" placeholder="0" data-slip-qty="' + esc(u.id) + '" value="' + esc(qtyRaw) + '">' +
-              '<button type="button" class="shipacc-step-btn" data-action="step-qty" data-id="' + esc(u.id) + '" data-delta="1">＋</button>' +
+            '<div class="shipacc-sale-row-inputs">' +
+              '<label class="shipacc-inline-field">単価' +
+                '<input type="number" inputmode="decimal" min="0" step="any" class="shipacc-inline-num" data-slip-price="' + esc(u.id) + '" value="' + esc(priceVal) + '">' +
+                '<span>円/' + esc(u.unitLabel) + '</span>' +
+              '</label>' +
+              '<div class="shipacc-qty-ctrl">' +
+                '<button type="button" class="shipacc-step-btn" data-action="step-qty" data-id="' + esc(u.id) + '" data-delta="-1">−</button>' +
+                '<input type="number" class="shipacc-qty-input" inputmode="decimal" min="0" step="any" placeholder="0" data-slip-qty="' + esc(u.id) + '" value="' + esc(qtyRaw) + '">' +
+                '<button type="button" class="shipacc-step-btn" data-action="step-qty" data-id="' + esc(u.id) + '" data-delta="1">＋</button>' +
+              '</div>' +
             '</div>' +
+            '<div class="shipacc-slip-sub" data-slip-sub="' + esc(u.id) + '">' + (q > 0 ? esc(yen(sub)) : '—') + '</div>' +
           '</div>' +
-          '<div class="shipacc-slip-sub" data-slip-sub="' + esc(u.id) + '">' + (q > 0 ? esc(yen(sub)) : '—') + '</div>' +
+          (showUnitLotPicker ? renderLotPickerBlock({
+            scope: 'sale',
+            key: 'unit:' + u.id,
+            cropName: u.cropName || u.itemName,
+            refDate: sf.saleDate,
+            totalPieces: unitTotalPcs,
+            allocState: unitAllocSt
+          }) : '') +
         '</div>';
       }).join('') + '</div>';
     }
@@ -2403,6 +2760,9 @@
       var q = parseNum(c.quantity) || 0;
       var p = parseNum(c.unitPrice) || 0;
       var sub = q > 0 && p >= 0 ? Math.round(q * p) : 0;
+      var llCView = (sf.lineLots && sf.lineLots['custom:' + c.uid]) || null;
+      var cAllocSt = llCView ? llCView.alloc : null;
+      var cPcs = q > 0 ? Math.round(q * (parseNum(c.packCount) || 1) * 1000) / 1000 : 0;
       return '<div class="shipacc-custom-row">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
           '<strong style="font-size:12px;color:#3f6212;">作物の販売個数・単価入力 #' + (idx + 1) + '</strong>' +
@@ -2420,6 +2780,14 @@
           '</label>' +
           '<strong style="color:#15803d;" data-custom-sub="' + esc(c.uid) + '">小計: ' + esc(yen(sub)) + '</strong>' +
         '</div>' +
+        (c.itemName || q > 0 ? renderLotPickerBlock({
+          scope: 'sale',
+          key: 'custom:' + c.uid,
+          cropName: c.cropName || c.itemName,
+          refDate: sf.saleDate,
+          totalPieces: cPcs,
+          allocState: cAllocSt
+        }) : '') +
       '</div>';
     }).join('');
 
@@ -2631,6 +2999,16 @@
           '<div class="shipacc-field"><label>伝票番号（任意）</label><input type="text" class="shipacc-input" placeholder="任意" data-ja-meta="slipNo" value="' + esc(slip.slipNo) + '"></div>' +
         '</div>' +
         warnHtml +
+        '<div style="margin-bottom:10px;">' +
+          renderLotPickerBlock({
+            scope: 'ja',
+            key: 'ja',
+            cropName: slip.cropName,
+            refDate: slip.shipDate,
+            totalPieces: draft.totals.totalPieces,
+            allocState: slip.lotAlloc
+          }) +
+        '</div>' +
         '<div class="shipacc-ja-rows">' + (rowsHtml || '<div class="shipacc-empty">行がありません。「＋ 行を追加」から入力してください。</div>') + '</div>' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">' +
           '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="ja-add-row">＋ 行を追加</button>' +
@@ -3835,6 +4213,280 @@
       '</div>';
   }
 
+  function computeFieldRatesViewData() {
+    var fr = state.fieldRateFilter || {};
+    var engine = global.PassionMapLotAnalytics;
+    if (engine && typeof engine.compute === 'function') {
+      return engine.compute({
+        lots: state.lots || [],
+        shipments: state.shipments || [],
+        boundaryShipments: state.boundaryShipments || [],
+        sales: state.sales || [],
+        boundarySales: state.boundarySales || [],
+        sukitokuRecords: state.sukitokuRecords || [],
+        boundarySukitoku: state.boundarySukitoku || [],
+        options: {
+          ym: state.ym,
+          fieldFilter: fr.field || 'ALL',
+          cropFilter: fr.crop || 'ALL',
+          onlyActiveLots: !!fr.onlyActiveLots
+        }
+      });
+    }
+    return {
+      lotRows: [], fieldRows: [], fieldCropRows: [], unlinkedShipments: [], unlinkedSales: [],
+      totals: {
+        lotCount: 0, fieldCount: 0, harvestQty: 0, shippedQty: 0,
+        sameDayShipped: 0, nextDayShipped: 0, otherDayShipped: 0, laterDayShipped: 0,
+        soldQty: 0, salesAmount: 0,
+        manualWasteQty: 0, autoUnshippedWasteQty: 0, preShipWasteQty: 0,
+        storeWasteQty: 0, storeWasteAmount: 0, totalWasteQty: 0,
+        shipRate: null, sameDayShipRate: null, laterDayShipRate: null,
+        sameDayShipShare: null, laterDayShipShare: null,
+        sellRateVsShip: null, sellRateVsHarvest: null,
+        preShipWasteRate: null, storeWasteRateVsShip: null, storeWasteRateVsHarvest: null, wasteRate: null,
+        unlinkedShipmentCount: 0, unlinkedSaleCount: 0
+      }
+    };
+  }
+
+  function renderFieldRatesTab() {
+    var fr = state.fieldRateFilter || { crop: 'ALL', field: 'ALL', onlyActiveLots: false, expandedField: '', subView: 'fields' };
+    var analytics = computeFieldRatesViewData();
+    var tot = analytics.totals;
+    var fmtPct = function (v) { return v != null ? (v + '%') : '—'; };
+
+    var cropSet = {};
+    var fieldSet = {};
+    (state.lots || []).forEach(function (l) {
+      if (l.cropName) cropSet[l.cropName] = true;
+      if (l.fieldName) fieldSet[l.fieldName] = true;
+    });
+    var cropOpts = '<option value="ALL">すべての作物</option>' + Object.keys(cropSet).sort().map(function (c) {
+      return '<option value="' + esc(c) + '"' + (fr.crop === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('');
+    var fieldOpts = '<option value="ALL">すべての圃場</option>' + Object.keys(fieldSet).sort().map(function (f) {
+      return '<option value="' + esc(f) + '"' + (fr.field === f ? ' selected' : '') + '>' + esc(f) + '</option>';
+    }).join('');
+
+    var unlinkedBanner = analytics.unlinkedShipments.length
+      ? '<div class="shipacc-ja-warn" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<span>⚠️ 収穫ロットに未紐付けの出荷記録が <b>' + analytics.unlinkedShipments.length + '件</b> あります。出荷記録を編集してロットを選択すると圃場別の出荷率に反映されます。</span>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="switch-ship-tab" data-tab="list">出荷一覧で確認</button>' +
+        '</div>'
+      : '';
+
+    var kpiGrid = '<div class="shipacc-kpi-grid4">' +
+      '<div class="shipacc-kpi-card">' +
+        '<div class="shipacc-kpi-label">総収穫量</div>' +
+        '<div class="shipacc-kpi-val">' + esc(fmtQty(tot.harvestQty)) + '</div>' +
+        '<div class="shipacc-kpi-sub">' + tot.lotCount + 'ロット / ' + tot.fieldCount + '圃場</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card is-profit">' +
+        '<div class="shipacc-kpi-label">出荷率（当日・後日）</div>' +
+        '<div class="shipacc-kpi-val">' + esc(fmtQty(tot.shippedQty)) + ' <small style="font-size:13px;">(' + fmtPct(tot.shipRate) + ')</small></div>' +
+        '<div class="shipacc-kpi-sub">当日 ' + fmtPct(tot.sameDayShipRate) + ' / 後日 ' + fmtPct(tot.laterDayShipRate) + '（出荷比 ' + fmtPct(tot.sameDayShipShare) + '/' + fmtPct(tot.laterDayShipShare) + '）</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card is-sales">' +
+        '<div class="shipacc-kpi-label">販売率（対出荷 / 対収穫）</div>' +
+        '<div class="shipacc-kpi-val">' + esc(fmtQty(tot.soldQty)) + ' <small style="font-size:13px;">(' + fmtPct(tot.sellRateVsShip) + ')</small></div>' +
+        '<div class="shipacc-kpi-sub">対収穫 ' + fmtPct(tot.sellRateVsHarvest) + ' ／ ' + esc(yen(tot.salesAmount)) + '</div>' +
+      '</div>' +
+      '<div class="shipacc-kpi-card is-waste">' +
+        '<div class="shipacc-kpi-label">廃棄量・廃棄率</div>' +
+        '<div class="shipacc-kpi-val">' + esc(fmtQty(tot.totalWasteQty)) + ' <small style="font-size:13px;">(' + fmtPct(tot.wasteRate) + ')</small></div>' +
+        '<div class="shipacc-kpi-sub">選別 ' + esc(fmtQty(tot.preShipWasteQty)) + '(' + fmtPct(tot.preShipWasteRate) + ') / 店頭 ' + esc(fmtQty(tot.storeWasteQty)) + '(対出荷 ' + fmtPct(tot.storeWasteRateVsShip) + ')</div>' +
+      '</div>' +
+    '</div>';
+
+    var bodyHtml = '';
+    if (fr.subView === 'lots') {
+      if (!analytics.lotRows.length) {
+        bodyHtml = '<div class="shipacc-empty">この条件の収穫ロットがありません。「＋ 収穫ロットを作成」または作業画面から収穫ロットを登録してください。</div>';
+      } else {
+        bodyHtml = '<div class="shipacc-list">' + analytics.lotRows.map(function (m) {
+          var l = m.lot;
+          var shipRateStr = fmtPct(m.shipRate);
+          var sellShipStr = fmtPct(m.sellRateVsShip);
+          var sellHarvStr = fmtPct(m.sellRateVsHarvest);
+          var wasteRateStr = fmtPct(m.wasteRate);
+          var lagParts = [];
+          if (m.sameDayShipped > 0 || m.sameDayShipRate != null) lagParts.push('当日 ' + fmtQty(m.sameDayShipped) + '(' + fmtPct(m.sameDayShipRate) + ')');
+          if (m.laterDayShipped > 0 || m.laterDayShipRate != null) lagParts.push('後日 ' + fmtQty(m.laterDayShipped) + '(' + fmtPct(m.laterDayShipRate) + ')');
+          var statusCls = l.status === '出荷済' ? 'shipacc-badge-sale' : (l.status === '完了' ? 'shipacc-badge-other' : 'shipacc-badge-field');
+          return '<div class="shipacc-lot-subrow">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">' +
+              '<div>' +
+                '<span class="shipacc-badge ' + statusCls + '">' + esc(l.status) + '</span> ' +
+                '<b>' + esc(m.fieldName) + '</b> ／ <span>' + esc(m.cropName) + '</span> ' +
+                '<span style="font-size:12px;color:#475569;">(' + esc(formatYmdWithWeekday(m.harvestDate)) + ')</span> ' +
+                '<code style="font-size:11px;color:#64748b;">' + esc(m.lotId) + '</code>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;">' +
+                '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-quick-lot" data-lot-id="' + esc(m.lotId) + '">編集</button>' +
+                '<button type="button" class="shipacc-btn shipacc-btn-danger shipacc-btn-sm" data-action="delete-quick-lot" data-lot-id="' + esc(m.lotId) + '">削除</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="font-size:12px;color:#334155;margin-top:5px;">' +
+              '収穫 <b>' + esc(fmtQty(m.harvestQty)) + esc(m.qtyUnit) + '</b> → 出荷 <b>' + esc(fmtQty(m.shippedQty)) + '個</b>（出荷率 <b style="color:#15803d;">' + esc(shipRateStr) + '</b>' +
+              (lagParts.length ? ('：' + esc(lagParts.join(' / ')) + '・出荷比 ' + fmtPct(m.sameDayShipShare) + '/' + fmtPct(m.laterDayShipShare)) : '') + '） → 販売 <b>' + esc(fmtQty(m.soldQty)) + '個</b>（対出荷 <b style="color:#1d4ed8;">' + esc(sellShipStr) + '</b> / 対収穫 <b style="color:#7e22ce;">' + esc(sellHarvStr) + '</b>）' +
+              (m.salesAmount > 0 ? (' ／ 売上 <b style="color:#15803d;">' + esc(yen(m.salesAmount)) + '</b>') : '') +
+            '</div>' +
+            '<div style="font-size:12px;color:#991b1b;margin-top:3px;">' +
+              '🗑️ 廃棄 <b>' + esc(fmtQty(m.totalWasteQty)) + '個</b>（廃棄率 <b>' + esc(wasteRateStr) + '</b>：選別・未出荷 ' + esc(fmtQty(m.preShipWasteQty)) + '[' + fmtPct(m.preShipWasteRate) + '] / 店頭 ' + esc(fmtQty(m.storeWasteQty)) + '[対出荷 ' + fmtPct(m.storeWasteRateVsShip) + ']）' +
+            '</div>' +
+            (m.shipments.length ? '<div style="font-size:11px;color:#64748b;margin-top:4px;">出荷内訳: ' + m.shipments.map(function (sh) {
+              return esc(formatMdShort(sh.shipDate)) + ' ' + esc(sh.destination || '未設定') + ' ' + esc(fmtQty(sh.usedPieces)) + '個';
+            }).join(' ／ ') + '</div>' : '') +
+          '</div>';
+        }).join('') + '</div>';
+      }
+    } else {
+      if (!analytics.fieldRows.length) {
+        bodyHtml = '<div class="shipacc-empty">対象期間の収穫ロットがありません。「＋ 収穫ロットを作成」または作業画面から収穫ロットを登録してください。</div>';
+      } else {
+        bodyHtml = analytics.fieldRows.map(function (f) {
+          var isExp = fr.expandedField === f.fieldName;
+          var samePct = f.sameDayShipRate != null ? Math.min(100, Math.max(0, f.sameDayShipRate)) : 0;
+          var laterPct = f.laterDayShipRate != null ? Math.min(Math.max(0, 100 - samePct), Math.max(0, f.laterDayShipRate)) : 0;
+          var sellShipPct = f.sellRateVsShip != null ? Math.min(100, Math.max(0, f.sellRateVsShip)) : 0;
+          var sellHarvPct = f.sellRateVsHarvest != null ? Math.min(100, Math.max(0, f.sellRateVsHarvest)) : 0;
+          var wastePct = f.wasteRate != null ? Math.min(100, Math.max(0, f.wasteRate)) : 0;
+          var lotsHtml = !isExp ? '' : '<div class="shipacc-field-card-body">' +
+            f.lots.map(function (m) {
+              return '<div class="shipacc-lot-subrow">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                  '<div>' +
+                    '<b>' + esc(formatYmdWithWeekday(m.harvestDate)) + '</b> ／ ' + esc(m.cropName) +
+                    ' <code style="font-size:11px;color:#64748b;">' + esc(m.lotId) + '</code>' +
+                    ' <span class="shipacc-badge shipacc-badge-field">' + esc(m.lot.status) + '</span>' +
+                  '</div>' +
+                  '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="edit-quick-lot" data-lot-id="' + esc(m.lotId) + '">✏️ 編集</button>' +
+                '</div>' +
+                '<div style="font-size:12px;margin-top:4px;">' +
+                  '収穫 <b>' + esc(fmtQty(m.harvestQty)) + esc(m.qtyUnit) + '</b>' +
+                  ' ／ 出荷 <b>' + esc(fmtQty(m.shippedQty)) + '個</b>（<b>' + fmtPct(m.shipRate) + '</b>：当日 ' + esc(fmtQty(m.sameDayShipped)) + '[' + fmtPct(m.sameDayShipRate) + '] / 後日 ' + esc(fmtQty(m.laterDayShipped)) + '[' + fmtPct(m.laterDayShipRate) + ']・出荷比 ' + fmtPct(m.sameDayShipShare) + '/' + fmtPct(m.laterDayShipShare) + '）' +
+                  ' ／ 販売 <b>' + esc(fmtQty(m.soldQty)) + '個</b>（対出荷 <b>' + fmtPct(m.sellRateVsShip) + '</b>・対収穫 <b>' + fmtPct(m.sellRateVsHarvest) + '</b>）' +
+                  ' ／ <span style="color:#b91c1c;">廃棄 <b>' + esc(fmtQty(m.totalWasteQty)) + '個</b>（<b>' + fmtPct(m.wasteRate) + '</b>：選別 ' + esc(fmtQty(m.preShipWasteQty)) + ' / 店頭 ' + esc(fmtQty(m.storeWasteQty)) + '）</span>' +
+                  (m.salesAmount > 0 ? (' ／ <b>' + esc(yen(m.salesAmount)) + '</b>') : '') +
+                '</div>' +
+                (m.shipments.length ? '<div style="font-size:11px;color:#475569;margin-top:3px;">🚚 ' + m.shipments.map(function (sh) {
+                  return esc(formatMdShort(sh.shipDate)) + ' ' + esc(sh.destination) + ' ' + esc(fmtQty(sh.usedPieces)) + '個';
+                }).join('、') + '</div>' : '') +
+              '</div>';
+            }).join('') +
+          '</div>';
+
+          return '<div class="shipacc-field-card">' +
+            '<div class="shipacc-field-card-head" data-action="toggle-field-rate-expand" data-field="' + esc(f.fieldName) + '">' +
+              '<div style="flex:1;min-width:200px;">' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                  '<strong style="font-size:15px;color:#0f172a;">🌾 ' + esc(f.fieldName) + '</strong>' +
+                  '<span class="shipacc-badge shipacc-badge-field">' + f.lotCount + 'ロット</span>' +
+                  '<span style="font-size:12px;color:#475569;">' + esc(f.cropNames.join('・')) + '</span>' +
+                  (f.mixedUnits ? '<span class="shipacc-badge shipacc-badge-receipt">単位混在</span>' : '') +
+                '</div>' +
+                '<div style="font-size:12px;color:#334155;margin-top:4px;">' +
+                  '収穫 <b>' + esc(fmtQty(f.harvestQty)) + esc(f.mixedUnits ? '' : f.unitLabel) + '</b>' +
+                  ' → 出荷 <b>' + esc(fmtQty(f.shippedQty)) + '個</b>（当日 ' + esc(fmtQty(f.sameDayShipped)) + ' / 後日 ' + esc(fmtQty(f.laterDayShipped)) + '）' +
+                  ' → 販売 <b>' + esc(fmtQty(f.soldQty)) + '個</b>' +
+                  ' ／ 廃棄 <b style="color:#b91c1c;">' + esc(fmtQty(f.totalWasteQty)) + '個</b>（選別 ' + esc(fmtQty(f.preShipWasteQty)) + ' / 店頭 ' + esc(fmtQty(f.storeWasteQty)) + '）' +
+                  (f.salesAmount > 0 ? (' ／ <b style="color:#15803d;">' + esc(yen(f.salesAmount)) + '</b>') : '') +
+                '</div>' +
+              '</div>' +
+              '<div style="min-width:240px;flex:1;max-width:360px;">' +
+                '<div class="shipacc-rate-bar-row"><span class="shipacc-rate-label">出荷率</span><div class="shipacc-rate-track"><div class="shipacc-rate-fill-sameday" style="width:' + samePct + '%;" title="当日出荷"></div><div class="shipacc-rate-fill-laterday" style="width:' + laterPct + '%;" title="後日出荷"></div></div><span class="shipacc-rate-val" style="color:#15803d;">' + fmtPct(f.shipRate) + '</span></div>' +
+                '<div class="shipacc-rate-sub">当日 ' + fmtPct(f.sameDayShipRate) + '（出荷比 ' + fmtPct(f.sameDayShipShare) + '） / 後日 ' + fmtPct(f.laterDayShipRate) + '（出荷比 ' + fmtPct(f.laterDayShipShare) + '）</div>' +
+                '<div class="shipacc-rate-bar-row"><span class="shipacc-rate-label">対出荷販売率</span><div class="shipacc-rate-track"><div class="shipacc-rate-fill-sellship" style="width:' + sellShipPct + '%;"></div></div><span class="shipacc-rate-val" style="color:#1d4ed8;">' + fmtPct(f.sellRateVsShip) + '</span></div>' +
+                '<div class="shipacc-rate-bar-row"><span class="shipacc-rate-label">対収穫販売率</span><div class="shipacc-rate-track"><div class="shipacc-rate-fill-sellharv" style="width:' + sellHarvPct + '%;"></div></div><span class="shipacc-rate-val" style="color:#7e22ce;">' + fmtPct(f.sellRateVsHarvest) + '</span></div>' +
+                '<div class="shipacc-rate-bar-row"><span class="shipacc-rate-label">廃棄率</span><div class="shipacc-rate-track"><div class="shipacc-rate-fill-waste" style="width:' + wastePct + '%;"></div></div><span class="shipacc-rate-val" style="color:#b91c1c;">' + fmtPct(f.wasteRate) + '</span></div>' +
+                '<div class="shipacc-rate-sub">選別 ' + fmtPct(f.preShipWasteRate) + '（' + esc(fmtQty(f.preShipWasteQty)) + '個） / 店頭 対出荷' + fmtPct(f.storeWasteRateVsShip) + '・対収穫' + fmtPct(f.storeWasteRateVsHarvest) + '（' + esc(fmtQty(f.storeWasteQty)) + '個）</div>' +
+              '</div>' +
+              '<div style="font-size:12px;color:#64748b;align-self:center;">' + (isExp ? '▲ 閉じる' : '▼ ロット明細') + '</div>' +
+            '</div>' +
+            lotsHtml +
+          '</div>';
+        }).join('');
+      }
+    }
+
+    return '<div class="shipacc-card">' +
+        '<div class="shipacc-action-bar">' +
+          '<div class="shipacc-add-actions">' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" data-action="open-quick-lot" data-lot-scope="tab">＋ 収穫ロットを作成</button>' +
+            '<button type="button" class="shipacc-chip is-green' + (fr.subView !== 'lots' ? ' is-active' : '') + '" data-action="field-rate-subview" data-subview="fields">🌾 圃場別まとめ</button>' +
+            '<button type="button" class="shipacc-chip is-green' + (fr.subView === 'lots' ? ' is-active' : '') + '" data-action="field-rate-subview" data-subview="lots">📦 ロット一覧 (' + analytics.lotRows.length + ')</button>' +
+          '</div>' +
+          '<button type="button" class="shipacc-btn shipacc-btn-sm" data-action="export-field-rates-csv">📥 圃場率CSV</button>' +
+        '</div>' +
+        '<div class="shipacc-grid" style="margin-bottom:8px;">' +
+          '<div class="shipacc-field"><label>圃場フィルタ</label><select class="shipacc-select" data-field-rate-filter="field">' + fieldOpts + '</select></div>' +
+          '<div class="shipacc-field"><label>作物フィルタ</label><select class="shipacc-select" data-field-rate-filter="crop">' + cropOpts + '</select></div>' +
+          '<div class="shipacc-field" style="justify-content:flex-end;">' +
+            '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-top:18px;">' +
+              '<input type="checkbox" data-field-rate-check="onlyActiveLots"' + (fr.onlyActiveLots ? ' checked' : '') + '> 使用中ロットのみ' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+        unlinkedBanner +
+      '</div>' +
+      kpiGrid +
+      '<div class="shipacc-card">' +
+        '<div class="shipacc-card-title"><span>' + (fr.subView === 'lots' ? '📦 収穫ロット別 出荷・販売・廃棄トレース' : '🌾 圃場別 出荷率・販売率・廃棄率（タップでロット内訳）') + '</span></div>' +
+        bodyHtml +
+      '</div>';
+  }
+
+  function exportFieldRatesCsv() {
+    var analytics = computeFieldRatesViewData();
+    var rows = [['【圃場別サマリー】', '圃場名', 'ロット数', '作物', '収穫量', '出荷量', '当日出荷', '翌日出荷', '他日出荷', '後日出荷', '出荷率(%)', '当日出荷率(%)', '後日出荷率(%)', '当日出荷比率(%)', '後日出荷比率(%)', '販売量', '対出荷販売率(%)', '対収穫販売率(%)', '選別未出荷廃棄', '選別廃棄率(%)', '店頭廃棄', '店頭廃棄率(対出荷%)', '総廃棄量', '総廃棄率(%)', '売上(円)']];
+    analytics.fieldRows.forEach(function (f) {
+      rows.push([
+        '圃場別', f.fieldName, f.lotCount, f.cropNames.join('/'),
+        f.harvestQty, f.shippedQty, f.sameDayShipped, f.nextDayShipped, f.otherDayShipped, f.laterDayShipped,
+        f.shipRate != null ? f.shipRate : '',
+        f.sameDayShipRate != null ? f.sameDayShipRate : '',
+        f.laterDayShipRate != null ? f.laterDayShipRate : '',
+        f.sameDayShipShare != null ? f.sameDayShipShare : '',
+        f.laterDayShipShare != null ? f.laterDayShipShare : '',
+        f.soldQty,
+        f.sellRateVsShip != null ? f.sellRateVsShip : '',
+        f.sellRateVsHarvest != null ? f.sellRateVsHarvest : '',
+        f.preShipWasteQty,
+        f.preShipWasteRate != null ? f.preShipWasteRate : '',
+        f.storeWasteQty,
+        f.storeWasteRateVsShip != null ? f.storeWasteRateVsShip : '',
+        f.totalWasteQty,
+        f.wasteRate != null ? f.wasteRate : '',
+        f.salesAmount
+      ]);
+    });
+    rows.push([]);
+    rows.push(['【ロット別明細】', 'ロットID', '収穫日', '圃場名', '作物', '状態', '収穫量', '単位', '出荷量', '当日出荷', '翌日出荷', '他日出荷', '後日出荷', '出荷率(%)', '当日出荷率(%)', '後日出荷率(%)', '当日出荷比率(%)', '後日出荷比率(%)', '販売量', '対出荷販売率(%)', '対収穫販売率(%)', '選別未出荷廃棄', '選別廃棄率(%)', '店頭廃棄', '店頭廃棄率(対出荷%)', '総廃棄量', '総廃棄率(%)', '売上(円)']);
+    analytics.lotRows.forEach(function (m) {
+      rows.push([
+        'ロット別', m.lotId, m.harvestDate, m.fieldName, m.cropName, m.lot.status,
+        m.harvestQty, m.qtyUnit, m.shippedQty, m.sameDayShipped, m.nextDayShipped, m.otherDayShipped, m.laterDayShipped,
+        m.shipRate != null ? m.shipRate : '',
+        m.sameDayShipRate != null ? m.sameDayShipRate : '',
+        m.laterDayShipRate != null ? m.laterDayShipRate : '',
+        m.sameDayShipShare != null ? m.sameDayShipShare : '',
+        m.laterDayShipShare != null ? m.laterDayShipShare : '',
+        m.soldQty,
+        m.sellRateVsShip != null ? m.sellRateVsShip : '',
+        m.sellRateVsHarvest != null ? m.sellRateVsHarvest : '',
+        m.preShipWasteQty,
+        m.preShipWasteRate != null ? m.preShipWasteRate : '',
+        m.storeWasteQty,
+        m.storeWasteRateVsShip != null ? m.storeWasteRateVsShip : '',
+        m.totalWasteQty,
+        m.wasteRate != null ? m.wasteRate : '',
+        m.salesAmount
+      ]);
+    });
+    downloadCsvFile('圃場別_出荷販売廃棄率_' + state.ym + '.csv', rows);
+  }
+
   function renderBody() {
     var host = document.getElementById('shipaccBody');
     if (!host) return;
@@ -3846,6 +4498,7 @@
     var html = renderDatalists();
     if (state.section === 'shipping') {
       if (state.shipTab === 'summary') html += renderShipSummaryTab();
+      else if (state.shipTab === 'field-rates') html += renderFieldRatesTab();
       else if (state.shipTab === 'sukitoku') html += renderSukitokuTab();
       else if (state.shipTab === 'partners') html += renderPartnersTab();
       else if (state.shipTab === 'presets') html += renderShipPresetsTab();
@@ -3853,6 +4506,7 @@
       else html += renderShipListView();
     } else {
       if (state.tab === 'summary') html += renderSummaryTab();
+      else if (state.tab === 'field-rates') html += renderFieldRatesTab();
       else if (state.tab === 'sukitoku') html += renderSukitokuTab();
       else if (state.tab === 'units') html += renderUnitsTab();
       else if (state.tab === 'partners') html += renderPartnersTab();
@@ -4189,6 +4843,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -4201,6 +4865,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -4219,6 +4886,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -4633,8 +5324,250 @@
       }).join('');
   }
 
-  function openShipmentEditModal(ship) {
+  function buildEditLotSectionHtml(allocState, cropName, refDate, totalPieces) {
+    return '<div id="shipaccEditLotWrap">' +
+      renderLotPickerBlock({
+        scope: 'submodal',
+        key: 'edit',
+        cropName: cropName || '',
+        refDate: refDate || jstNow().ymd,
+        totalPieces: Number(totalPieces) || 0,
+        allocState: allocState || { mode: 'auto', items: [], showAll: false }
+      }) +
+    '</div>';
+  }
+
+  function bindSubmodalLotEvents(m, getCtx, onUpdated) {
+    m.addEventListener('click', function (ev) {
+      var target = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+      if (!target) return;
+      var act = target.getAttribute('data-action');
+      var ctx = getCtx();
+      if (!ctx || !ctx.alloc) return;
+      if (act === 'toggle-pick-lot') {
+        toggleLotInAllocState(ctx.alloc, target.getAttribute('data-lot-id') || '');
+        onUpdated();
+      } else if (act === 'set-lot-alloc-mode') {
+        ctx.alloc.mode = target.getAttribute('data-mode') || 'auto';
+        onUpdated();
+      } else if (act === 'toggle-lot-showall') {
+        ctx.alloc.showAll = !ctx.alloc.showAll;
+        onUpdated();
+      } else if (act === 'open-quick-lot') {
+        var curSnap = getCtx();
+        openLotQuickModal({
+          cropName: curSnap.cropName || '',
+          harvestDate: target.getAttribute('data-date') || shiftYmdDays(curSnap.refDate, -1) || jstNow().ymd,
+          onCreated: function (createdLot) {
+            if (createdLot && createdLot.lotId) {
+              toggleLotInAllocState(ctx.alloc, createdLot.lotId);
+            }
+            if (typeof curSnap.reopen === 'function') curSnap.reopen();
+          },
+          onCancel: function () {
+            if (typeof curSnap.reopen === 'function') curSnap.reopen();
+          }
+        });
+      }
+    });
+    m.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (!t || !t.hasAttribute('data-lot-manual-pcs')) return;
+      var ctx = getCtx();
+      var lid = t.getAttribute('data-lot-id') || '';
+      var it = ctx && ctx.alloc && (ctx.alloc.items || []).find(function (x) { return x.lotId === lid; });
+      if (it) it.usedPieces = t.value;
+    });
+  }
+
+  function openLotQuickModal(opts) {
+    opts = opts || {};
     closeSubModal();
+    var editLot = opts.lot || null;
+    var isEdit = !!(editLot && (editLot.id || editLot.lotId));
+    var fieldOpts = '<option value="">畑（圃場）を選択...</option>' + (state.fields || []).map(function (f) {
+      var sel = (editLot && editLot.fieldName === f.name) ? ' selected' : '';
+      return '<option value="' + esc(f.name) + '" data-poly-id="' + esc(f.id) + '" data-loc="' + esc(f.location || '') + '"' + sel + '>' +
+        esc(f.name) + (f.location ? ('（' + esc(f.location) + '）') : '') +
+      '</option>';
+    }).join('');
+    var initMode = editLot && editLot.breakdown && editLot.breakdown.mode === 'direct' ? 'direct' : 'container';
+    var initHarvestDate = (editLot && editLot.harvestDate) || opts.harvestDate || jstNow().ymd;
+    var initCrop = (editLot && editLot.cropName) || opts.cropName || '';
+    var initUnit = (editLot && (editLot.unitName || editLot.qtyUnit)) || '個';
+    var initContainer = (editLot && editLot.containerType) || 'コンテナ';
+    var initContainers = (editLot && editLot.initialContainers > 0) ? String(editLot.initialContainers) : '1';
+    var initUnitQty = (editLot && editLot.unitQty != null && editLot.unitQty > 0) ? String(editLot.unitQty) : '';
+    var initDirectQty = (editLot && editLot.harvestTotalQty > 0) ? String(editLot.harvestTotalQty) : '';
+    var initStatus = (editLot && editLot.status) || '使用中';
+    var initWasteQty = (editLot && editLot.wasteQty != null && editLot.wasteQty !== '') ? String(editLot.wasteQty) : '';
+    var initNote = (editLot && editLot.note) || '';
+
+    var m = document.createElement('div');
+    m.id = SUBMODAL_ID;
+    m.className = 'shipacc-submodal';
+    m.innerHTML =
+      '<div class="shipacc-subcard">' +
+        '<div class="shipacc-subhead"><span>' + (isEdit ? '✏️ 収穫ロットを編集' : '🌱 収穫ロットを作成') + '</span><span style="cursor:pointer;font-size:22px;" data-lot-close>×</span></div>' +
+        '<div class="shipacc-subbody">' +
+          (isEdit ? '<div style="font-size:12px;color:#475569;margin-bottom:8px;">ロットID: <code>' + esc(editLot.lotId) + '</code></div>' : '') +
+          '<div class="shipacc-grid">' +
+            '<div class="shipacc-field"><label>収穫日 *</label><input type="date" id="shipaccLotDate" class="shipacc-input" value="' + esc(initHarvestDate) + '"></div>' +
+            '<div class="shipacc-field"><label>作物名 *</label><input type="text" id="shipaccLotCrop" list="shipaccCropList" class="shipacc-input" placeholder="例: キャベツ" value="' + esc(initCrop) + '"></div>' +
+          '</div>' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>圃場（畑）*</label>' +
+            '<select id="shipaccLotField" class="shipacc-select">' + fieldOpts + '</select>' +
+          '</div>' +
+          '<div class="shipacc-chips" style="margin-bottom:8px;">' +
+            '<button type="button" class="shipacc-chip is-green' + (initMode === 'container' ? ' is-active' : '') + '" id="shipaccLotModeCont">📦 コンテナ数×1箱個数</button>' +
+            '<button type="button" class="shipacc-chip is-green' + (initMode === 'direct' ? ' is-active' : '') + '" id="shipaccLotModeDirect">🔢 総収穫数を直接入力</button>' +
+          '</div>' +
+          '<div id="shipaccLotContBox" style="' + (initMode === 'container' ? '' : 'display:none;') + '">' +
+            '<div class="shipacc-grid">' +
+              '<div class="shipacc-field"><label>コンテナ種類</label><input type="text" id="shipaccLotContType" class="shipacc-input" value="' + esc(initContainer) + '"></div>' +
+              '<div class="shipacc-field"><label>コンテナ数 *</label><input type="number" inputmode="decimal" min="0.1" step="any" id="shipaccLotCount" class="shipacc-input shipacc-input-num" value="' + esc(initContainers) + '"></div>' +
+              '<div class="shipacc-field"><label>1コンテナ個数 *</label><input type="number" inputmode="decimal" min="0" step="any" id="shipaccLotUnitQty" class="shipacc-input shipacc-input-num" placeholder="例: 20" value="' + esc(initUnitQty) + '"></div>' +
+            '</div>' +
+          '</div>' +
+          '<div id="shipaccLotDirectBox" style="' + (initMode === 'direct' ? '' : 'display:none;') + '">' +
+            '<div class="shipacc-field" style="margin-bottom:8px;"><label>総収穫数 *</label><input type="number" inputmode="decimal" min="0.1" step="any" id="shipaccLotDirectQty" class="shipacc-input shipacc-input-num" placeholder="例: 120" value="' + esc(initDirectQty) + '"></div>' +
+          '</div>' +
+          '<div class="shipacc-grid">' +
+            '<div class="shipacc-field"><label>単位</label><input type="text" id="shipaccLotUnitName" list="shipaccUnitList" class="shipacc-input" value="' + esc(initUnit) + '"></div>' +
+            '<div class="shipacc-field"><label>🗑️ 廃棄数（選別・傷み等）</label><input type="number" inputmode="decimal" min="0" step="any" id="shipaccLotWasteQty" class="shipacc-input shipacc-input-num" placeholder="例: 5" value="' + esc(initWasteQty) + '"></div>' +
+            (isEdit ? '<div class="shipacc-field"><label>状態</label><select id="shipaccLotStatus" class="shipacc-select">' +
+              ['使用中', '出荷済', '完了'].map(function (st) {
+                return '<option value="' + st + '"' + (initStatus === st ? ' selected' : '') + '>' + st + '</option>';
+              }).join('') + '</select></div>' : '') +
+          '</div>' +
+          '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考（任意）</label><input type="text" id="shipaccLotNote" class="shipacc-input" value="' + esc(initNote) + '"></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+            '<span style="font-size:13px;font-weight:700;">総収穫量プレビュー</span>' +
+            '<strong id="shipaccLotTotalPreview" style="font-size:18px;color:#15803d;">—</strong>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button type="button" class="shipacc-btn" style="flex:1;" data-lot-close>キャンセル</button>' +
+            '<button type="button" class="shipacc-btn shipacc-btn-primary" style="flex:1;" id="shipaccLotSave">' + (isEdit ? '更新する' : '作成する') + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var curMode = initMode;
+    var contBox = m.querySelector('#shipaccLotContBox');
+    var dirBox = m.querySelector('#shipaccLotDirectBox');
+    var btnCont = m.querySelector('#shipaccLotModeCont');
+    var btnDir = m.querySelector('#shipaccLotModeDirect');
+    var prevEl = m.querySelector('#shipaccLotTotalPreview');
+
+    function updatePreview() {
+      var unit = (m.querySelector('#shipaccLotUnitName').value || '個').trim();
+      var tot = 0;
+      if (curMode === 'direct') {
+        tot = parseNum(m.querySelector('#shipaccLotDirectQty').value) || 0;
+      } else {
+        var cnt = parseNum(m.querySelector('#shipaccLotCount').value) || 0;
+        var uq = parseNum(m.querySelector('#shipaccLotUnitQty').value) || 0;
+        tot = Math.round(cnt * uq * 1000) / 1000;
+      }
+      prevEl.textContent = tot > 0 ? (fmtQty(tot) + unit) : '—';
+    }
+    btnCont.addEventListener('click', function () {
+      curMode = 'container';
+      contBox.style.display = '';
+      dirBox.style.display = 'none';
+      btnCont.classList.add('is-active');
+      btnDir.classList.remove('is-active');
+      updatePreview();
+    });
+    btnDir.addEventListener('click', function () {
+      curMode = 'direct';
+      contBox.style.display = 'none';
+      dirBox.style.display = '';
+      btnDir.classList.add('is-active');
+      btnCont.classList.remove('is-active');
+      updatePreview();
+    });
+    ['#shipaccLotCount', '#shipaccLotUnitQty', '#shipaccLotDirectQty', '#shipaccLotUnitName'].forEach(function (sel) {
+      var el = m.querySelector(sel);
+      if (el) el.addEventListener('input', updatePreview);
+    });
+    updatePreview();
+
+    function handleCancel() {
+      closeSubModal();
+      if (typeof opts.onCancel === 'function') opts.onCancel();
+    }
+    m.addEventListener('click', function (ev) {
+      if (ev.target === m || ev.target.hasAttribute('data-lot-close')) handleCancel();
+    });
+
+    m.querySelector('#shipaccLotSave').addEventListener('click', async function () {
+      var fSel = m.querySelector('#shipaccLotField');
+      var fOpt = fSel.options[fSel.selectedIndex];
+      var fieldName = (fSel.value || '').trim();
+      var polyId = fOpt ? (fOpt.getAttribute('data-poly-id') || '') : '';
+      var loc = fOpt ? (fOpt.getAttribute('data-loc') || '') : '';
+      var cropName = (m.querySelector('#shipaccLotCrop').value || '').trim();
+      var harvestDate = (m.querySelector('#shipaccLotDate').value || '').trim();
+      if (!cropName) { toast('作物名を入力してください', true); return; }
+      if (!fieldName) { toast('圃場（畑）を選択してください', true); return; }
+      var btn = m.querySelector('#shipaccLotSave');
+      btn.disabled = true;
+      btn.textContent = '保存中...';
+      try {
+        var res = await callApi('shipAcc_saveLot', {
+          userName: currentUserName(),
+          lot: {
+            id: editLot ? editLot.id : '',
+            lotId: editLot ? editLot.lotId : '',
+            harvestDate: harvestDate,
+            cropName: cropName,
+            fieldName: fieldName,
+            polyId: polyId || (editLot && editLot.polyId) || '',
+            location: loc || (editLot && editLot.location) || '',
+            inputMode: curMode,
+            containerType: m.querySelector('#shipaccLotContType').value,
+            initialContainers: parseNum(m.querySelector('#shipaccLotCount').value),
+            unitQty: parseNum(m.querySelector('#shipaccLotUnitQty').value),
+            directQty: parseNum(m.querySelector('#shipaccLotDirectQty').value),
+            unitName: m.querySelector('#shipaccLotUnitName').value,
+            wasteQty: parseNum(m.querySelector('#shipaccLotWasteQty').value),
+            status: isEdit && m.querySelector('#shipaccLotStatus') ? m.querySelector('#shipaccLotStatus').value : '使用中',
+            note: m.querySelector('#shipaccLotNote').value
+          }
+        });
+        closeSubModal();
+        toast(isEdit ? '収穫ロットを更新しました' : '収穫ロットを作成しました');
+        await reloadData();
+        if (typeof opts.onCreated === 'function' && res && res.lot) {
+          opts.onCreated(res.lot);
+        }
+      } catch (e) {
+        toast(e.message || String(e), true);
+        btn.disabled = false;
+        btn.textContent = isEdit ? '更新する' : '作成する';
+      }
+    });
+    document.body.appendChild(m);
+  }
+
+  function openShipmentEditModal(ship, overrideAlloc) {
+    closeSubModal();
+    var editAlloc = overrideAlloc || {
+      mode: (ship.lotUsages && ship.lotUsages.length > 1) ? 'manual' : 'auto',
+      items: (Array.isArray(ship.lotUsages) ? ship.lotUsages : []).map(function (u) {
+        return {
+          lotId: u.lotId,
+          fieldName: u.fieldName || '',
+          polyId: u.polyId || '',
+          harvestDate: u.harvestDate || '',
+          cropName: u.cropName || '',
+          usedPieces: u.usedPieces != null ? String(u.usedPieces) : '',
+          usedContainers: u.usedContainers != null ? String(u.usedContainers) : ''
+        };
+      }),
+      showAll: false
+    };
     var m = document.createElement('div');
     m.id = SUBMODAL_ID;
     m.className = 'shipacc-submodal';
@@ -4657,8 +5590,9 @@
             '<div class="shipacc-field"><label>単位 *</label><input type="text" id="shipaccEditShipUnit" list="shipaccUnitList" class="shipacc-input" value="' + esc(ship.unitLabel) + '"></div>' +
             '<div class="shipacc-field"><label>入り数 *</label><input type="number" inputmode="decimal" min="0.001" step="any" id="shipaccEditShipPack" class="shipacc-input shipacc-input-num" value="' + esc(ship.packCount) + '"></div>' +
           '</div>' +
-          '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考</label><input type="text" id="shipaccEditShipNote" class="shipacc-input" value="' + esc(ship.note) + '"></div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>備考</label><input type="text" id="shipaccEditShipNote" class="shipacc-input" value="' + esc(ship.note) + '"></div>' +
+          buildEditLotSectionHtml(editAlloc, ship.cropName, ship.shipDate, ship.totalPieces) +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0;">' +
             '<span style="font-size:13px;font-weight:700;">総合個数</span>' +
             '<strong id="shipaccEditShipTotal" style="font-size:18px;color:#047857;">' + esc(fmtQty(ship.totalPieces)) + '個</strong>' +
           '</div>' +
@@ -4671,16 +5605,56 @@
     m.addEventListener('click', function (ev) {
       if (ev.target === m || ev.target.hasAttribute('data-sub-close')) closeSubModal();
     });
+    var dateEl = m.querySelector('#shipaccEditShipDate');
+    var cropEl = m.querySelector('#shipaccEditShipCrop');
     var qtyEl = m.querySelector('#shipaccEditShipQty');
     var packEl = m.querySelector('#shipaccEditShipPack');
     var totalEl = m.querySelector('#shipaccEditShipTotal');
-    var updatePreview = function () {
+    function curPieces() {
       var q = parseNum(qtyEl.value) || 0;
       var pk = parseNum(packEl.value) || 0;
-      totalEl.textContent = fmtQty(Math.round(q * pk * 1000) / 1000) + '個';
+      return Math.round(q * pk * 1000) / 1000;
+    }
+    function refreshLotWrap() {
+      var wrap = m.querySelector('#shipaccEditLotWrap');
+      if (wrap) {
+        wrap.innerHTML = renderLotPickerBlock({
+          scope: 'submodal',
+          key: 'edit',
+          cropName: cropEl.value || '',
+          refDate: dateEl.value || ship.shipDate,
+          totalPieces: curPieces(),
+          allocState: editAlloc
+        });
+      }
+    }
+    var updatePreview = function () {
+      totalEl.textContent = fmtQty(curPieces()) + '個';
+      refreshLotWrap();
     };
     qtyEl.addEventListener('input', updatePreview);
     packEl.addEventListener('input', updatePreview);
+    dateEl.addEventListener('change', refreshLotWrap);
+    cropEl.addEventListener('change', refreshLotWrap);
+    bindSubmodalLotEvents(m, function () {
+      return {
+        alloc: editAlloc,
+        cropName: cropEl.value || '',
+        refDate: dateEl.value || ship.shipDate,
+        reopen: function () {
+          var draftShip = Object.assign({}, ship, {
+            shipDate: dateEl.value,
+            destination: m.querySelector('#shipaccEditShipDest').value,
+            cropName: cropEl.value,
+            quantity: qtyEl.value,
+            unitLabel: m.querySelector('#shipaccEditShipUnit').value,
+            packCount: packEl.value,
+            note: m.querySelector('#shipaccEditShipNote').value
+          });
+          openShipmentEditModal(draftShip, editAlloc);
+        }
+      };
+    }, refreshLotWrap);
     m.querySelector('#shipaccEditShipAddPartner').addEventListener('click', function () {
       var draft = Object.assign({}, ship, {
         shipDate: m.querySelector('#shipaccEditShipDate').value,
@@ -4700,6 +5674,7 @@
         btn.textContent = '保存中...';
         var destVal = m.querySelector('#shipaccEditShipDest').value;
         var pt = findPartnerByName(destVal);
+        var resolvedUsages = resolveLotUsagesForTotal(editAlloc, curPieces());
         await callApi('shipAcc_updateShipment', {
           id: ship.id,
           settingKey: ship.settingKey,
@@ -4712,6 +5687,7 @@
             quantity: m.querySelector('#shipaccEditShipQty').value,
             unitLabel: m.querySelector('#shipaccEditShipUnit').value,
             packCount: m.querySelector('#shipaccEditShipPack').value,
+            lotUsages: resolvedUsages,
             note: m.querySelector('#shipaccEditShipNote').value
           }
         });
@@ -4727,8 +5703,24 @@
     document.body.appendChild(m);
   }
 
-  function openSaleEditModal(sale) {
+  function openSaleEditModal(sale, overrideAlloc) {
     closeSubModal();
+    var editAlloc = overrideAlloc || {
+      mode: (sale.lotUsages && sale.lotUsages.length > 1) ? 'manual' : 'auto',
+      items: (Array.isArray(sale.lotUsages) ? sale.lotUsages : []).map(function (u) {
+        return {
+          lotId: u.lotId,
+          fieldName: u.fieldName || '',
+          polyId: u.polyId || '',
+          harvestDate: u.harvestDate || '',
+          cropName: u.cropName || '',
+          usedPieces: u.usedPieces != null ? String(u.usedPieces) : '',
+          usedContainers: u.usedContainers != null ? String(u.usedContainers) : ''
+        };
+      }),
+      showAll: false
+    };
+    var salePack = Number(sale.packCount) > 0 ? Number(sale.packCount) : 1;
     var m = document.createElement('div');
     m.id = SUBMODAL_ID;
     m.className = 'shipacc-submodal';
@@ -4752,8 +5744,9 @@
               '<button type="button" class="shipacc-btn shipacc-btn-sm" id="shipaccEditSaleAddPartner">＋ 追加</button>' +
             '</div>' +
           '</div>' +
-          '<div class="shipacc-field" style="margin-bottom:10px;"><label>備考</label><input type="text" id="shipaccEditSaleNote" class="shipacc-input" value="' + esc(sale.note) + '"></div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+          '<div class="shipacc-field" style="margin-bottom:8px;"><label>備考</label><input type="text" id="shipaccEditSaleNote" class="shipacc-input" value="' + esc(sale.note) + '"></div>' +
+          buildEditLotSectionHtml(editAlloc, sale.cropName || sale.itemName, sale.saleDate, sale.totalPieces || (Number(sale.quantity) * salePack)) +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0;">' +
             '<span style="font-size:13px;font-weight:700;">売上金額</span>' +
             '<strong id="shipaccEditSaleTotal" style="font-size:18px;color:#15803d;">' + esc(yen(sale.totalAmount)) + '</strong>' +
           '</div>' +
@@ -4766,16 +5759,57 @@
     m.addEventListener('click', function (ev) {
       if (ev.target === m || ev.target.hasAttribute('data-sub-close')) closeSubModal();
     });
+    var dateEl = m.querySelector('#shipaccEditSaleDate');
+    var itemEl = m.querySelector('#shipaccEditSaleItem');
     var priceEl = m.querySelector('#shipaccEditSalePrice');
     var qtyEl = m.querySelector('#shipaccEditSaleQty');
     var totalEl = m.querySelector('#shipaccEditSaleTotal');
+    function curSalePieces() {
+      var q = parseNum(qtyEl.value) || 0;
+      return Math.round(q * salePack * 1000) / 1000;
+    }
+    function refreshSaleLotWrap() {
+      var wrap = m.querySelector('#shipaccEditLotWrap');
+      if (wrap) {
+        wrap.innerHTML = renderLotPickerBlock({
+          scope: 'submodal',
+          key: 'edit',
+          cropName: sale.cropName || itemEl.value || '',
+          refDate: dateEl.value || sale.saleDate,
+          totalPieces: curSalePieces(),
+          allocState: editAlloc
+        });
+      }
+    }
     var updatePreview = function () {
       var p = parseNum(priceEl.value) || 0;
       var q = parseNum(qtyEl.value) || 0;
       totalEl.textContent = yen(Math.round(p * q));
+      refreshSaleLotWrap();
     };
     priceEl.addEventListener('input', updatePreview);
     qtyEl.addEventListener('input', updatePreview);
+    dateEl.addEventListener('change', refreshSaleLotWrap);
+    bindSubmodalLotEvents(m, function () {
+      return {
+        alloc: editAlloc,
+        cropName: sale.cropName || itemEl.value || '',
+        refDate: dateEl.value || sale.saleDate,
+        reopen: function () {
+          var draftSale = Object.assign({}, sale, {
+            saleDate: dateEl.value,
+            slipNo: m.querySelector('#shipaccEditSaleSlip').value,
+            itemName: itemEl.value,
+            unitPrice: priceEl.value,
+            quantity: qtyEl.value,
+            unitLabel: m.querySelector('#shipaccEditSaleUnit').value,
+            destination: m.querySelector('#shipaccEditSaleDest').value,
+            note: m.querySelector('#shipaccEditSaleNote').value
+          });
+          openSaleEditModal(draftSale, editAlloc);
+        }
+      };
+    }, refreshSaleLotWrap);
     m.querySelector('#shipaccEditSaleAddPartner').addEventListener('click', function () {
       var draft = Object.assign({}, sale, {
         saleDate: m.querySelector('#shipaccEditSaleDate').value,
@@ -4796,6 +5830,8 @@
         btn.textContent = '保存中...';
         var destVal = m.querySelector('#shipaccEditSaleDest').value;
         var pt = findPartnerByName(destVal);
+        var pcs = curSalePieces();
+        var resolvedUsages = resolveLotUsagesForTotal(editAlloc, pcs);
         await callApi('shipAcc_updateSale', {
           id: sale.id,
           settingKey: sale.settingKey,
@@ -4807,6 +5843,9 @@
             cropName: sale.cropName || '',
             unitPrice: m.querySelector('#shipaccEditSalePrice').value,
             quantity: m.querySelector('#shipaccEditSaleQty').value,
+            packCount: salePack,
+            totalPieces: pcs,
+            lotUsages: resolvedUsages,
             unitLabel: m.querySelector('#shipaccEditSaleUnit').value,
             destination: destVal,
             partnerId: pt ? pt.id : '',
@@ -4912,6 +5951,12 @@
       state.jaSizeMasters = (res && res.jaSizeMasters) || [];
       state.shipments = (res && res.shipments) || [];
       state.partners = (res && res.partners) || [];
+      state.lots = (res && res.lots) || [];
+      state.fields = (res && res.fields) || [];
+      state.containers = (res && res.containers) || [];
+      state.boundaryShipments = (res && res.boundaryShipments) || [];
+      state.boundarySales = (res && res.boundarySales) || [];
+      state.boundarySukitoku = (res && res.boundarySukitoku) || [];
       state.sukitokuRecords = (res && res.sukitokuRecords) || [];
       if (res && res.sukitokuStatus) {
         state.sukitokuStatus = res.sukitokuStatus;
@@ -5166,6 +6211,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -5178,6 +6233,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -5196,6 +6254,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -5524,6 +6606,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -5536,6 +6628,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -5554,6 +6649,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -5874,6 +6993,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -5886,6 +7015,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -5904,6 +7036,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -6070,9 +7226,22 @@
     var groups = {};
     matched.forEach(function (s) {
       var k = (s.cropName || '') + '\t' + (s.unitLabel || '個');
-      if (!groups[k]) groups[k] = { cropName: s.cropName, unitLabel: s.unitLabel || '個', qtySum: 0, piecesSum: 0 };
+      if (!groups[k]) groups[k] = { cropName: s.cropName, unitLabel: s.unitLabel || '個', qtySum: 0, piecesSum: 0, shipmentIds: [], lotWeights: {} };
       groups[k].qtySum += Number(s.quantity) || 0;
       groups[k].piecesSum += Number(s.totalPieces) || 0;
+      if (s.id && groups[k].shipmentIds.indexOf(s.id) < 0) groups[k].shipmentIds.push(s.id);
+      (s.lotUsages || []).forEach(function (u) {
+        if (!u || !u.lotId) return;
+        var w = Number(u.usedPieces) || (Number(s.totalPieces || 0) * Number(u.shareRatio || 0));
+        if (!(w > 0)) return;
+        if (!groups[k].lotWeights[u.lotId]) {
+          groups[k].lotWeights[u.lotId] = {
+            lotId: u.lotId, fieldName: u.fieldName || '', polyId: u.polyId || '',
+            harvestDate: u.harvestDate || '', cropName: u.cropName || s.cropName || '', usedPieces: 0
+          };
+        }
+        groups[k].lotWeights[u.lotId].usedPieces += w;
+      });
     });
 
     var latestPriceByCrop = {};
@@ -6089,9 +7258,22 @@
     sf.customLines = (sf.customLines || []).filter(function (c) {
       return String(c.itemName || '').trim() || String(c.quantity || '').trim();
     });
+    if (!sf.lineLots) sf.lineLots = {};
 
     Object.keys(groups).forEach(function (gk) {
       var g = groups[gk];
+      var lotItems = Object.keys(g.lotWeights).map(function (lid) {
+        var lw = g.lotWeights[lid];
+        return {
+          lotId: lw.lotId, fieldName: lw.fieldName, polyId: lw.polyId,
+          harvestDate: lw.harvestDate, cropName: lw.cropName,
+          usedPieces: String(Math.round(lw.usedPieces * 1000) / 1000), usedContainers: ''
+        };
+      });
+      var lotMeta = {
+        shipmentIds: g.shipmentIds.slice(),
+        alloc: { mode: lotItems.length > 1 ? 'manual' : 'auto', items: lotItems, showAll: false }
+      };
       var candidates = (state.unitPrices || []).filter(function (u) {
         var nameMatch = (u.cropName && u.cropName === g.cropName) || u.itemName === g.cropName;
         if (!nameMatch) return false;
@@ -6111,16 +7293,19 @@
         var addQty = (hit.unitLabel === '個' && g.unitLabel !== '個') ? g.piecesSum : g.qtySum;
         var curQty = parseNum(sf.quantities[hit.id]) || 0;
         sf.quantities[hit.id] = fmtQty(curQty + addQty);
+        sf.lineLots['unit:' + hit.id] = lotMeta;
         matchedCount++;
       } else {
         var hintPrice = latestPriceByCrop[g.cropName];
-        sf.customLines.push(createCustomSaleLine({
+        var newCustom = createCustomSaleLine({
           itemName: g.cropName,
           cropName: g.cropName,
           unitLabel: '個',
           quantity: fmtQty(g.piecesSum),
           unitPrice: hintPrice != null ? String(hintPrice) : ''
-        }));
+        });
+        sf.customLines.push(newCustom);
+        sf.lineLots['custom:' + newCustom.uid] = lotMeta;
         customCount++;
       }
     });
@@ -6306,6 +7491,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -6318,6 +7513,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -6336,6 +7534,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -6662,6 +7884,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -6674,6 +7906,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -6692,6 +7927,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -7008,6 +8267,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -7020,6 +8289,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -7038,6 +8310,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -7348,6 +8644,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -7360,6 +8666,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -7378,6 +8687,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -7727,6 +9060,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -7739,6 +9082,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -7757,6 +9103,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -8298,6 +9668,16 @@
 
     var pt = findPartnerByName(dest);
     var partnerId = pt ? pt.id : '';
+    var jaBaseUsages = resolveLotUsagesForTotal(slip.lotAlloc, draft.totals.totalPieces);
+    function scaleJaUsages(pieces) {
+      if (!jaBaseUsages.length) return [];
+      var pcs = Number(pieces) || 0;
+      return jaBaseUsages.map(function (u) {
+        return Object.assign({}, u, {
+          usedPieces: Math.round(pcs * (Number(u.shareRatio) || 0) * 1000) / 1000
+        });
+      });
+    }
     var salesLines = activeRows.map(function (r) {
       var priceVal = (r.price != null && r.price >= 0) ? r.price : 0;
       var hitId = (r.unitPriceHit && r.unitPriceHit.unitPriceId) ? r.unitPriceHit.unitPriceId : '';
@@ -8310,6 +9690,9 @@
         unitLabel: '箱',
         unitPrice: priceVal,
         quantity: r.boxes,
+        packCount: r.pack,
+        totalPieces: r.pieces,
+        lotUsages: scaleJaUsages(r.pieces),
         note: '入り数' + fmtQty(r.pack) + ' / ' + fmtQty(r.pieces) + '個',
         saveToMaster: !hitId && priceVal > 0
       };
@@ -8328,6 +9711,30 @@
             sizes: sizesToSave
           }
         });
+      }
+
+      if (slip.alsoShipment) {
+        try {
+          await callApi('shipAcc_recordShipmentsBatch', {
+            shipDate: shipDate,
+            destination: dest,
+            partnerId: partnerId,
+            note: 'JA伝票読取',
+            lines: activeRows.map(function (r) {
+              return {
+                cropName: crop,
+                unitLabel: '箱',
+                packCount: r.pack,
+                quantity: r.boxes,
+                lotUsages: scaleJaUsages(r.pieces),
+                note: jaGradeLabel(r.grade) + r.size
+              };
+            }),
+            userName: currentUserName()
+          });
+        } catch (se) {
+          toast('出荷記録の登録に失敗しました: ' + (se.message || se), true);
+        }
       }
 
       await callApi('shipAcc_recordSalesBatch', {
@@ -8805,7 +10212,11 @@
       if (qInp && qInp.closest('.shipacc-ship-row')) {
         qInp.closest('.shipacc-ship-row').classList.toggle('has-qty', nextQ > 0);
       }
-      updateShipTotalDom();
+      if ((curQ === 0 && nextQ > 0) || (curQ > 0 && nextQ === 0)) {
+        renderBody();
+      } else {
+        updateShipTotalDom();
+      }
     } else if (act === 'add-ship-custom') {
       state.shipForm.customLines.push(createCustomShipLine());
       renderBody();
@@ -8887,7 +10298,11 @@
       if (inp && inp.closest('.shipacc-slip-row')) {
         inp.closest('.shipacc-slip-row').classList.toggle('has-qty', next > 0);
       }
-      updateSlipTotalDom();
+      if ((cur === 0 && next > 0) || (cur > 0 && next === 0)) {
+        renderBody();
+      } else {
+        updateSlipTotalDom();
+      }
     } else if (act === 'add-custom-line') {
       state.salesForm.customLines.push(createCustomSaleLine());
       renderBody();
@@ -9042,6 +10457,82 @@
       } catch (e) { toast(e.message || String(e), true); }
     } else if (act === 'export-csv') {
       exportCsv();
+    } else if (act === 'toggle-pick-lot' || act === 'set-lot-alloc-mode' || act === 'toggle-lot-showall') {
+      var lScope = target.getAttribute('data-lot-scope') || '';
+      var lKey = target.getAttribute('data-lot-key') || '';
+      var allocObj = null;
+      if (lScope === 'ship') {
+        if (!state.shipForm.lotAllocations) state.shipForm.lotAllocations = {};
+        if (!state.shipForm.lotAllocations[lKey]) state.shipForm.lotAllocations[lKey] = { mode: 'auto', items: [], showAll: false };
+        allocObj = state.shipForm.lotAllocations[lKey];
+      } else if (lScope === 'sale') {
+        if (!state.salesForm.lineLots) state.salesForm.lineLots = {};
+        if (!state.salesForm.lineLots[lKey]) state.salesForm.lineLots[lKey] = { shipmentIds: [], alloc: { mode: 'auto', items: [], showAll: false } };
+        if (!state.salesForm.lineLots[lKey].alloc) state.salesForm.lineLots[lKey].alloc = { mode: 'auto', items: [], showAll: false };
+        allocObj = state.salesForm.lineLots[lKey].alloc;
+      } else if (lScope === 'ja' && state.jaSlip) {
+        if (!state.jaSlip.lotAlloc) state.jaSlip.lotAlloc = { mode: 'auto', items: [], showAll: false };
+        allocObj = state.jaSlip.lotAlloc;
+      }
+      if (allocObj) {
+        if (act === 'toggle-pick-lot') {
+          toggleLotInAllocState(allocObj, target.getAttribute('data-lot-id') || '');
+        } else if (act === 'set-lot-alloc-mode') {
+          allocObj.mode = target.getAttribute('data-mode') || 'auto';
+        } else if (act === 'toggle-lot-showall') {
+          allocObj.showAll = !allocObj.showAll;
+        }
+        renderBody();
+      }
+    } else if (act === 'open-quick-lot') {
+      var qScope = target.getAttribute('data-lot-scope') || 'tab';
+      var qKey = target.getAttribute('data-lot-key') || '';
+      var qCrop = target.getAttribute('data-crop') || '';
+      var qDate = target.getAttribute('data-date') || jstNow().ymd;
+      openLotQuickModal({
+        cropName: qCrop,
+        harvestDate: qDate,
+        onCreated: function (createdLot) {
+          if (!createdLot || !createdLot.lotId) return;
+          if (qScope === 'ship' && qKey) {
+            if (!state.shipForm.lotAllocations) state.shipForm.lotAllocations = {};
+            if (!state.shipForm.lotAllocations[qKey]) state.shipForm.lotAllocations[qKey] = { mode: 'auto', items: [], showAll: false };
+            toggleLotInAllocState(state.shipForm.lotAllocations[qKey], createdLot.lotId);
+            renderBody();
+          } else if (qScope === 'sale' && qKey) {
+            if (!state.salesForm.lineLots) state.salesForm.lineLots = {};
+            if (!state.salesForm.lineLots[qKey]) state.salesForm.lineLots[qKey] = { shipmentIds: [], alloc: { mode: 'auto', items: [], showAll: false } };
+            toggleLotInAllocState(state.salesForm.lineLots[qKey].alloc, createdLot.lotId);
+            renderBody();
+          } else if (qScope === 'ja' && state.jaSlip) {
+            if (!state.jaSlip.lotAlloc) state.jaSlip.lotAlloc = { mode: 'auto', items: [], showAll: false };
+            toggleLotInAllocState(state.jaSlip.lotAlloc, createdLot.lotId);
+            renderBody();
+          }
+        }
+      });
+    } else if (act === 'edit-quick-lot') {
+      var eLotId = target.getAttribute('data-lot-id') || '';
+      var eLot = getLotById(eLotId);
+      if (eLot) openLotQuickModal({ lot: eLot });
+    } else if (act === 'delete-quick-lot') {
+      var dLotId = target.getAttribute('data-lot-id') || '';
+      var dLot = getLotById(dLotId);
+      if (!dLot || !confirm('収穫ロット「' + dLotId + '（' + (dLot.fieldName || '') + ' / ' + (dLot.cropName || '') + '）」を削除しますか？')) return;
+      try {
+        await callApi('shipAcc_deleteLot', { id: dLot.id, lotId: dLot.lotId, userName: currentUserName() });
+        toast('収穫ロットを削除しました');
+        await reloadData();
+      } catch (e) { toast(e.message || String(e), true); }
+    } else if (act === 'field-rate-subview') {
+      state.fieldRateFilter.subView = target.getAttribute('data-subview') === 'lots' ? 'lots' : 'fields';
+      renderBody();
+    } else if (act === 'toggle-field-rate-expand') {
+      var fName = target.getAttribute('data-field') || '';
+      state.fieldRateFilter.expandedField = (state.fieldRateFilter.expandedField === fName) ? '' : fName;
+      renderBody();
+    } else if (act === 'export-field-rates-csv') {
+      exportFieldRatesCsv();
     }
   }
 
@@ -9247,6 +10738,16 @@
       }
     } else if (t.hasAttribute('data-sukitoku-ui')) {
       state.sukitokuUi[t.getAttribute('data-sukitoku-ui')] = t.value;
+    } else if (t.hasAttribute('data-lot-manual-pcs')) {
+      var mScope = t.getAttribute('data-lot-scope') || '';
+      var mKey = t.getAttribute('data-lot-key') || '';
+      var mLid = t.getAttribute('data-lot-id') || '';
+      var mAlloc = null;
+      if (mScope === 'ship') mAlloc = state.shipForm.lotAllocations && state.shipForm.lotAllocations[mKey];
+      else if (mScope === 'sale') mAlloc = state.salesForm.lineLots && state.salesForm.lineLots[mKey] && state.salesForm.lineLots[mKey].alloc;
+      else if (mScope === 'ja' && state.jaSlip) mAlloc = state.jaSlip.lotAlloc;
+      var mItem = mAlloc && (mAlloc.items || []).find(function (x) { return x.lotId === mLid; });
+      if (mItem) mItem.usedPieces = t.value;
     }
   }
 
@@ -9268,6 +10769,8 @@
           renderBody();
         } else if (jmKey === 'destination') {
           prefillJaPrices(state.jaSlip, true);
+          renderBody();
+        } else if (jmKey === 'shipDate') {
           renderBody();
         }
       }
@@ -9319,6 +10822,23 @@
     } else if (t.hasAttribute('data-ship-meta')) {
       var smChg = t.getAttribute('data-ship-meta');
       state.shipForm[smChg] = t.value;
+      if (smChg === 'shipDate') renderBody();
+    } else if (t.hasAttribute('data-ship-preset-field')) {
+      if (t.getAttribute('data-ship-preset-field') === 'quantity') renderBody();
+    } else if (t.hasAttribute('data-ship-custom-field') && t.type !== 'checkbox') {
+      var scChg = t.getAttribute('data-ship-custom-field');
+      if (scChg === 'cropName' || scChg === 'quantity') renderBody();
+    } else if (t.hasAttribute('data-slip-qty')) {
+      renderBody();
+    } else if (t.hasAttribute('data-custom-field') && t.type !== 'checkbox') {
+      var cChg = t.getAttribute('data-custom-field');
+      if (cChg === 'itemName' || cChg === 'quantity') renderBody();
+    } else if (t.hasAttribute('data-field-rate-filter')) {
+      state.fieldRateFilter[t.getAttribute('data-field-rate-filter')] = t.value;
+      renderBody();
+    } else if (t.hasAttribute('data-field-rate-check')) {
+      state.fieldRateFilter[t.getAttribute('data-field-rate-check')] = !!t.checked;
+      renderBody();
     } else if (t.hasAttribute('data-sales-meta')) {
       var sfChg = t.getAttribute('data-sales-meta');
       state.salesForm[sfChg] = t.value;
@@ -9396,6 +10916,9 @@
       } else if (opts.tab === 'sukitoku') {
         if (state.section === 'accounting') state.tab = 'sukitoku';
         else state.shipTab = 'sukitoku';
+      } else if (opts.tab === 'field-rates') {
+        if (state.section === 'accounting') state.tab = 'field-rates';
+        else state.shipTab = 'field-rates';
       } else if (opts.tab === 'list') {
         if (state.section === 'accounting') {
           state.tab = 'list';

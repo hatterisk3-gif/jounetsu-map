@@ -2324,6 +2324,7 @@ function applyCultivationMasterData() {
         // 拠点が既に選ばれていれば産地を同期
         onCpLocationChange();
         if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
+        if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
     }
 }
 
@@ -2456,6 +2457,7 @@ function onCpLocationChange() {
         checkCroptypeDB();
         if (typeof updateCpDefaultPlanName === 'function') updateCpDefaultPlanName();
         if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
+        if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
         return;
     }
 
@@ -2481,6 +2483,7 @@ function onCpLocationChange() {
     if (typeof updateCpDefaultPlanName === 'function') updateCpDefaultPlanName();
     if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
     if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
 }
 
 function fillCpTagAbbreviationInputs() {
@@ -4474,6 +4477,7 @@ function calcCp() {
     syncCpParamsToExistingPlans();
     updateCpCellsText();
     if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
 }
 
 function populateDefaultCpSelects() {
@@ -4640,6 +4644,7 @@ function renderCultivationPlanTable() {
 
     table.innerHTML = tHTML;
     cpPlans = [];
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.onTableRendered();
 
     // テーブルヘッダーの高さに左パネルヘッダーを同期＋縦スクロール時の固定
     setTimeout(() => {
@@ -4654,26 +4659,19 @@ function applyCpTableStickyHeader() {
     if (!table) return;
     const thead = table.querySelector('thead');
     if (!thead) return;
-    const rows = thead.querySelectorAll('tr');
-    const monthRow = rows[0];
-    const periodRow = rows[1];
-    if (monthRow) {
-        monthRow.querySelectorAll('th').forEach(th => {
+    const visibleRows = Array.from(thead.querySelectorAll('tr')).filter(r => r.style.display !== 'none');
+    let topOffset = 0;
+    visibleRows.forEach((row, idx) => {
+        const isLast = idx === visibleRows.length - 1;
+        const z = Math.max(2, 5 - idx);
+        row.querySelectorAll('th').forEach(th => {
             th.style.position = 'sticky';
-            th.style.top = '0px';
-            th.style.zIndex = '4';
-            th.style.boxShadow = '0 1px 0 #ddd';
+            th.style.top = topOffset + 'px';
+            th.style.zIndex = String(z);
+            th.style.boxShadow = isLast ? '0 2px 3px rgba(0,0,0,0.08)' : '0 1px 0 #ddd';
         });
-    }
-    if (periodRow) {
-        const top = monthRow ? monthRow.offsetHeight : 0;
-        periodRow.querySelectorAll('th').forEach(th => {
-            th.style.position = 'sticky';
-            th.style.top = top + 'px';
-            th.style.zIndex = '3';
-            th.style.boxShadow = '0 2px 3px rgba(0,0,0,0.08)';
-        });
-    }
+        topOffset += row.offsetHeight || 0;
+    });
 }
 
 function syncLeftHeaderHeight() {
@@ -5745,6 +5743,7 @@ function renderCpPlanRow(plan, options) {
               onclick="copyCpPlanRow('${plan.id}')"
               style="width:28px; height:18px; box-sizing:border-box; background:#fff; color:#1565C0; border:1px dashed #1976D2; border-radius:3px; cursor:pointer; font-size:12px; font-weight:bold; line-height:1; padding:0; flex-shrink:0;">＋</button>
         </div>
+        <div id="cpTempCardWarn_${plan.id}" class="cp-temp-card-warn" style="display:none;"></div>
         <div id="cpCardDetails_${plan.id}" style="display:none; margin-top:3px; font-size:10px; flex-direction:column; gap:2px; background:#fff; padding:3px; border-radius:4px; border:1px solid #bbdefb; box-sizing:border-box;">
           <div id="cpSeedProcure_${plan.id}" style="font-size:9px; color:#bf360c; font-weight:bold; line-height:1.25;"></div>
           <div id="cpFinance_${plan.id}" style="font-size:9px; line-height:1.3; font-weight:bold;"></div>
@@ -5846,6 +5845,7 @@ function renderCpPlanRow(plan, options) {
         }
         syncCpSemiAutoStepForPlan(plan.id);
         if (typeof updateCpSemiAutoHint === 'function') updateCpSemiAutoHint();
+        if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
         scheduleSyncAllRowHeights(50);
     }
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
@@ -5886,6 +5886,7 @@ function removeCpPlanRow(planId) {
     updateCpSemiAutoHint();
     if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
     if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
     if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
     if (typeof refreshCpVarietyOrdinals === 'function') refreshCpVarietyOrdinals();
@@ -6677,6 +6678,7 @@ function applyCpPaintBlockQty_(planId, kind, value) {
     }
     if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
     if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
     return true;
 }
 
@@ -7251,6 +7253,7 @@ function updateCpCellsText(planId, forceRatioRebuild) {
         if (window.PassionMapSolarSpacing && typeof window.PassionMapSolarSpacing.scheduleCalendarRefresh === 'function') {
             window.PassionMapSolarSpacing.scheduleCalendarRefresh();
         }
+        if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
     }
 }
 
@@ -8027,6 +8030,7 @@ function applyCpHarvestTargetPreview_(preview) {
     });
     if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
     if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
+    if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
     if (typeof window.pushCpEditHistory === 'function') window.pushCpEditHistory();
     return changed;
 }
@@ -11106,6 +11110,7 @@ function applyCpEditorSnapshot(snap) {
         if (typeof scheduleRefreshCpWorkSchedulePanel === 'function') scheduleRefreshCpWorkSchedulePanel();
         if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
         if (typeof refreshCpVarietyOrdinals === 'function') refreshCpVarietyOrdinals();
+        if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
         setTimeout(() => { if (typeof syncAllRowHeights === 'function') syncAllRowHeights(); }, 50);
     } finally {
         cpEditHistoryNavigating = false;
@@ -12037,6 +12042,7 @@ function setCpInitialSettingsOpen(open, options) {
             if (typeof syncAllRowHeights === 'function') syncAllRowHeights();
             if (typeof ensureCpRightScrollSpacer_ === 'function') ensureCpRightScrollSpacer_();
             if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
+            if (window.PassionMapTempGuide) window.PassionMapTempGuide.onCalendarShown();
         }, 30);
     } else if (opts.openStep != null) {
         openCpStep(opts.openStep, { skipExpand: true });
@@ -14651,6 +14657,7 @@ async function loadHistoryPlans(yearOverride, cropOverride, planTypeOverride, pl
             if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
             if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
             if (typeof syncCpInitialSettingsForExistingCards_ === 'function') syncCpInitialSettingsForExistingCards_();
+            if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
             finishCpLoadProgress(true, `${plans.length}件の計画（${resolvedName}）を読み込みました`);
             if (typeof fetchCultivationMaster === 'function') {
                 Promise.resolve().then(() => fetchCultivationMaster()).catch(() => { });
@@ -16939,6 +16946,11 @@ function buildCpSimpleCropGanttHtml(plannedCroptypes, crop) {
     }
 
     const PERIOD_LABELS = ['上前', '上後', '中前', '中後', '下前', '下後'];
+    const tempGuide = (window.PassionMapTempGuide && typeof window.PassionMapTempGuide.getSimpleGanttTempData === 'function')
+        ? window.PassionMapTempGuide.getSimpleGanttTempData(crop)
+        : null;
+    const over72 = tempGuide && Array.isArray(tempGuide.over72) ? tempGuide.over72 : null;
+    const overMonths = tempGuide && Array.isArray(tempGuide.overMonths) ? tempGuide.overMonths : null;
 
     let html = '<div style="overflow-x:auto; background:#fff; border:1px solid #cbd5e1; border-radius:6px; box-shadow:inset 0 1px 2px rgba(0,0,0,0.03);">';
     html += '<table style="min-width:620px; width:100%; border-collapse:collapse; font-size:10px; table-layout:fixed;">';
@@ -16949,14 +16961,34 @@ function buildCpSimpleCropGanttHtml(plannedCroptypes, crop) {
     for (let m = 1; m <= 12; m++) {
         html += `<th colspan="6" style="padding:4px 0; text-align:center; font-size:10px; color:#475569; font-weight:bold; border-right:1px solid #cbd5e1;">${m}月</th>`;
     }
-    html += '</tr></thead>';
+    html += '</tr>';
+    if (tempGuide && tempGuide.monthly) {
+        const isTmean = tempGuide.metric === 'tmean';
+        const metricLabel = isTmean ? '日平均' : '最高';
+        const mArr = isTmean ? tempGuide.monthly.tmean : tempGuide.monthly.tmax;
+        html += '<tr style="background:#fff8f8; border-bottom:1px solid #cbd5e1;">';
+        html += `<th style="padding:2px 6px; text-align:left; font-size:9px; color:#5d4037; font-weight:bold; white-space:nowrap; border-right:1px solid #cbd5e1;" title="${escCpSimple(tempGuide.location)}（${escCpSimple(tempGuide.years)}）">🌡️ 平年(${metricLabel})</th>`;
+        for (let m = 0; m < 12; m++) {
+            const val = Number(mArr[m]);
+            const isOver = (overMonths && overMonths[m]) || (isFinite(val) && val >= tempGuide.threshold);
+            const thBg = isOver ? '#ffcdd2' : '#f8fafc';
+            const thColor = isOver ? '#b71c1c' : '#475569';
+            const thTitle = `${m + 1}月平年（${metricLabel} ${isFinite(val) ? val.toFixed(1) : '-'}℃ / 最高 ${Number(tempGuide.monthly.tmax[m]).toFixed(1)}℃）` +
+                (isOver ? `\n🚫 ${crop || tempGuide.profile.displayName}上限(${tempGuide.threshold}℃)以上：${tempGuide.profile.reason}` : '');
+            html += `<th colspan="6" style="padding:2px 0; text-align:center; font-size:9px; font-weight:${isOver ? 'bold' : 'normal'}; background:${thBg}; color:${thColor}; border-right:1px solid #cbd5e1;" title="${escCpSimple(thTitle)}">${isFinite(val) ? Math.round(val) : '-'}℃${isOver ? '🚫' : ''}</th>`;
+        }
+        html += '</tr>';
+    }
+    html += '</thead>';
 
     // 2. 作型ごとのガント行
     html += '<tbody>';
+    const hotWarnRows = [];
     plannedCroptypes.forEach((type, idx) => {
         const sowing = new Set(normalizeCroptypeCellIndices(type.sowing));
         const planting = new Set(normalizeCroptypeCellIndices(type.planting));
         const harvesting = new Set(normalizeCroptypeCellIndices(type.harvesting));
+        let hasHotHarvest = false;
 
         const bgRow = (idx % 2 === 0) ? '#ffffff' : '#fafafa';
         html += `<tr style="background:${bgRow}; border-bottom:1px solid #e2e8f0;">`;
@@ -16972,12 +17004,14 @@ function buildCpSimpleCropGanttHtml(plannedCroptypes, crop) {
             const pIdx = col % 6;
             const isMonthEnd = (pIdx === 5);
             const borderRight = isMonthEnd ? 'border-right:1px solid #cbd5e1;' : 'border-right:1px dotted #f1f5f9;';
+            const isOverCol = !!(over72 && over72[col]);
 
             let cellBg = 'transparent';
             let taskText = '';
             if (harvesting.has(col)) {
                 cellBg = '#FF9800'; // 収穫
                 taskText = '収穫期';
+                if (isOverCol) hasHotHarvest = true;
             } else if (planting.has(col)) {
                 cellBg = '#4CAF50'; // 定植
                 taskText = '定植期';
@@ -16986,16 +17020,39 @@ function buildCpSimpleCropGanttHtml(plannedCroptypes, crop) {
                 taskText = '播種期';
             }
 
-            const title = taskText ? `${m}月${PERIOD_LABELS[pIdx]}：${taskText}（${type.name} / 品種: ${type.variety}）` : '';
-            html += `<td style="padding:0; height:20px; ${borderRight} text-align:center; vertical-align:middle;" title="${escCpSimple(title)}">`;
+            const overBgCss = isOverCol
+                ? 'background-image:repeating-linear-gradient(-45deg, rgba(229,57,53,0.14) 0px, rgba(229,57,53,0.14) 3px, rgba(255,235,238,0.22) 3px, rgba(255,235,238,0.22) 6px);'
+                : '';
+            let title = taskText ? `${m}月${PERIOD_LABELS[pIdx]}：${taskText}（${type.name} / 品種: ${type.variety}）` : '';
+            if (isOverCol && tempGuide) {
+                if (taskText === '収穫期') {
+                    title += `\n⚠️ 高温不可範囲(${tempGuide.threshold}℃以上)：${tempGuide.profile.reason}`;
+                } else if (!title) {
+                    title = `${m}月${PERIOD_LABELS[pIdx]}：高温栽培不可範囲（${tempGuide.threshold}℃以上）`;
+                }
+            }
+            const hotOutline = (isOverCol && taskText === '収穫期') ? 'outline:1.5px solid #d32f2f;' : '';
+            html += `<td style="padding:0; height:20px; ${borderRight} ${overBgCss} text-align:center; vertical-align:middle;" title="${escCpSimple(title)}">`;
             if (cellBg !== 'transparent') {
-                html += `<div style="width:100%; height:14px; background:${cellBg}; border-radius:2px; box-shadow:0 1px 2px rgba(0,0,0,0.12);"></div>`;
+                html += `<div style="width:100%; height:14px; background:${cellBg}; border-radius:2px; box-shadow:0 1px 2px rgba(0,0,0,0.12); ${hotOutline}"></div>`;
             }
             html += `</td>`;
         }
         html += '</tr>';
+        if (hasHotHarvest) hotWarnRows.push(type.name || type.variety || '作型');
     });
     html += '</tbody></table></div>';
+    if (tempGuide) {
+        const rangeText = tempGuide.rangeSummary
+            ? `栽培不可範囲: <b style="color:#b71c1c;">${escCpSimple(tempGuide.rangeSummary)}</b>（${escCpSimple(tempGuide.profile.reason)}）`
+            : '年間通して上限未満';
+        html += `<div style="margin-top:6px; padding:5px 8px; border-radius:5px; font-size:10px; line-height:1.4; background:${tempGuide.rangeSummary ? '#fff5f5' : '#f0fdf4'}; border:1px solid ${tempGuide.rangeSummary ? '#fecaca' : '#bbf7d0'}; color:#334155;">`;
+        html += `🌡️ <b>${escCpSimple(tempGuide.location)}</b>（${escCpSimple(tempGuide.years)}）基準：${escCpSimple(crop || tempGuide.profile.displayName)} 上限 <b>${tempGuide.threshold}℃以上</b> → ${rangeText}`;
+        if (hotWarnRows.length) {
+            html += `<div style="color:#b71c1c; font-weight:bold; margin-top:2px;">⚠️ 高温期の収穫を含む作型あり（${escCpSimple(hotWarnRows.join('、'))}）— 傷みやすく歩留まり低下の恐れ</div>`;
+        }
+        html += '</div>';
+    }
     return html;
 }
 window.buildCpSimpleCropGanttHtml = buildCpSimpleCropGanttHtml;

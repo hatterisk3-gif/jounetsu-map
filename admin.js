@@ -3371,13 +3371,44 @@ window.buildMachineWorkCategoryEditorHtml = (containerId, workCategoryStr) => {
 };
 
 window.getAdminHitchTypeOptionsList_ = () => {
-    const defaults = ['標準3点リンク（0・1形）', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'オートヒッチ', 'Sヒッチ（ヤンマー）', 'Aヒッチ（クボタ）', 'けん引フック'];
+    const defaults = (window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
+        ? MachineTaxonomy.DEFAULT_HITCH_TYPES
+        : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装'];
     const custom = Array.isArray(window.pdlHitchTypes) ? window.pdlHitchTypes : [];
     const fromMachines = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
         ? pdlMachines.map(m => String((m && m.hitch) || '').trim()).filter(Boolean)
         : [];
     return Array.from(new Set(defaults.concat(custom).concat(fromMachines)));
 };
+
+window.refreshAdminMachineLinkPicker_ = (mode, initialIds) => {
+    const isEdit = mode === 'edit';
+    const wrapId = isEdit ? 'edit_mac_link_wrap' : 'add_mac_link_wrap';
+    const wrap = document.getElementById(wrapId);
+    if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+    const typeEl = document.getElementById(isEdit ? 'edit_mac_type' : 'add_mac_type');
+    const hitchEl = document.getElementById(isEdit ? 'edit_mac_hitch' : 'add_mac_hitch');
+    const idEl = isEdit ? document.getElementById('edit_mac_id') : null;
+    const cls = isEdit ? 'edit-mac-link-chk' : 'add-mac-link-chk';
+    const selectedIds = (initialIds !== undefined)
+        ? initialIds
+        : MachineTaxonomy.collectLinkPickerIds(wrap, cls);
+    const callbackName = isEdit ? 'refreshAdminMachineLinkPickerEdit_' : 'refreshAdminMachineLinkPickerAdd_';
+    wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+        containerId: wrapId,
+        checkboxClass: cls,
+        type: typeEl ? typeEl.value : '',
+        hitch: hitchEl ? hitchEl.value : '',
+        selfId: idEl ? idEl.value : '',
+        selectedIds: selectedIds,
+        allMachines: window.pdlMachines || [],
+        hitchSelectId: isEdit ? 'edit_mac_hitch' : 'add_mac_hitch',
+        onChangeFnName: callbackName,
+        onChangeExpr: callbackName + '()'
+    });
+};
+window.refreshAdminMachineLinkPickerAdd_ = () => window.refreshAdminMachineLinkPicker_('add');
+window.refreshAdminMachineLinkPickerEdit_ = () => window.refreshAdminMachineLinkPicker_('edit');
 
 window.getAdminHitchTypeOptionsHtml_ = (selected) => {
     const cur = String(selected || '').trim();
@@ -3405,6 +3436,8 @@ window.addAdminHitchTypeFromForm_ = async (selectId) => {
     if (sel) {
         sel.innerHTML = window.getAdminHitchTypeOptionsHtml_(t);
         sel.value = t;
+        if (selectId === 'add_mac_hitch') window.refreshAdminMachineLinkPicker_('add');
+        else if (selectId === 'edit_mac_hitch') window.refreshAdminMachineLinkPicker_('edit');
     }
     if (typeof showAdminSyncToast === 'function') showAdminSyncToast(`✅ ヒッチ規格「${t}」を追加しました（同期中…）`, 'ok');
     try {
@@ -3413,6 +3446,8 @@ window.addAdminHitchTypeFromForm_ = async (selectId) => {
         if (sel) {
             sel.innerHTML = window.getAdminHitchTypeOptionsHtml_(t);
             sel.value = t;
+            if (selectId === 'add_mac_hitch') window.refreshAdminMachineLinkPicker_('add');
+            else if (selectId === 'edit_mac_hitch') window.refreshAdminMachineLinkPicker_('edit');
         }
         if (typeof showAdminSyncToast === 'function') showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
     } catch (e) {
@@ -5375,7 +5410,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 <div style="font-size:11px; color:#888; margin-top:-4px;">例：圃場 / 出荷 — ➕で追加、✏️で名称変更、➖でマスタから削除</div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">機械カテゴリ（機種）</label>
                 <div style="display:flex; gap:5px; align-items:center;">
-                  <select id="add_mac_type" class="form-input" style="flex:1; margin-bottom:0; padding:8px;" onchange="autoFillAdminMachineNumber_(true); syncAdminMachineWorkCategoryFromType_()">${getMachineTypeOptionsHtml('', '')}</select>
+                  <select id="add_mac_type" class="form-input" style="flex:1; margin-bottom:0; padding:8px;" onchange="autoFillAdminMachineNumber_(true); syncAdminMachineWorkCategoryFromType_(); refreshAdminMachineLinkPicker_('add')">${getMachineTypeOptionsHtml('', '')}</select>
                   <button type="button" onclick="addAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="機械カテゴリ（機種）を追加">➕</button>
                   <button type="button" onclick="renameAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="選択中の名称を編集">✏️</button>
                   <button type="button" onclick="removeAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; color:#c62828; cursor:pointer;" title="選択中を削除">➖</button>
@@ -5405,10 +5440,11 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 </div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">🔗 ヒッチ規格</label>
                 <div style="display:flex; gap:5px; align-items:center;">
-                  <select id="add_mac_hitch" class="form-input" style="flex:1; margin-bottom:0; padding:8px;">${window.getAdminHitchTypeOptionsHtml_('')}</select>
+                  <select id="add_mac_hitch" class="form-input" style="flex:1; margin-bottom:0; padding:8px;" onchange="refreshAdminMachineLinkPicker_('add')">${window.getAdminHitchTypeOptionsHtml_('')}</select>
                   <button type="button" onclick="addAdminHitchTypeFromForm_('add_mac_hitch')" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="ヒッチ規格を追加">➕</button>
                 </div>
-                <div style="font-size:11px; color:#888; margin-top:-4px;">トラクターと作業機に同じ規格を設定すると、作業記録で自動的に紐づきます</div>
+                <div style="font-size:11px; color:#888; margin-top:-4px;">トラクターと作業機に同じ規格を設定すると、同じ規格の相手が自動候補になります</div>
+                <div id="add_mac_link_wrap"></div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">作業カテゴリ（対応可能な作業）</label>
                 ${buildMachineWorkCategoryEditorHtml('add_mac_category_rows', '', '作業名 (例:草刈)')}
                 <label style="font-size:12px; font-weight:bold; color:#555;">定位置（看板を選択）*</label>
@@ -5603,7 +5639,10 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 const thumb2 = thumb2Url
                     ? `<img src="${String(thumb2Url).replace(/"/g, '&quot;')}" alt="写真2" title="写真2（型式・銘板）" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid #FFB74D; vertical-align:middle; margin-right:8px;">`
                     : '';
-                if (bits.length) subInfo = `${thumb}${thumb2}<div style="font-size:11px; color:#1565c0; margin-top:2px;">${bits.join(' / ')}</div>`;
+                const compatHtml = (window.MachineTaxonomy && typeof MachineTaxonomy.buildCompatibilityBadgeHtml === 'function')
+                    ? MachineTaxonomy.buildCompatibilityBadgeHtml(v, window.pdlMachines || [], { compact: true })
+                    : '';
+                if (bits.length || compatHtml) subInfo = `${thumb}${thumb2}${bits.length ? `<div style="font-size:11px; color:#1565c0; margin-top:2px;">${bits.join(' / ')}</div>` : ''}${compatHtml}`;
                 else if (thumb || thumb2) subInfo = `${thumb}${thumb2}`;
             }
 
@@ -5731,8 +5770,9 @@ window.openMasterDetail = (type, customEditHtml = null) => {
     if (type === 'inspection' && typeof window.initAdminInspectionSortHandlers_ === 'function') {
         window.initAdminInspectionSortHandlers_();
     }
-    if (type === 'machine' && !customEditHtml && typeof window.autoFillAdminMachineNumber_ === 'function') {
-        window.autoFillAdminMachineNumber_(true);
+    if (type === 'machine' && !customEditHtml) {
+        if (typeof window.autoFillAdminMachineNumber_ === 'function') window.autoFillAdminMachineNumber_(true);
+        if (typeof window.refreshAdminMachineLinkPicker_ === 'function') window.refreshAdminMachineLinkPicker_('add', []);
     }
     if (type === 'fertilizer' && !customEditHtml) {
         switchFertilizerMasterTab(window._fertilizerMasterActiveTab || 'registered');
@@ -8253,7 +8293,7 @@ window.openEditMachineMaster = (encodedStr) => {
             </div>
             <label class="form-label">機械カテゴリ（機種）</label>
             <div style="display:flex; gap:5px; align-items:center; margin-bottom:10px;">
-              <select id="edit_mac_type" class="form-input" style="flex:1; margin-bottom:0;">${getMachineTypeOptionsHtml(v.type || '', v.group || '')}</select>
+              <select id="edit_mac_type" class="form-input" style="flex:1; margin-bottom:0;" onchange="refreshAdminMachineLinkPicker_('edit')">${getMachineTypeOptionsHtml(v.type || '', v.group || '')}</select>
               <button type="button" onclick="addAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="機械カテゴリ（機種）を追加">➕</button>
               <button type="button" onclick="renameAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="選択中の名称を編集">✏️</button>
               <button type="button" onclick="removeAdminMachineTypeFromForm_()" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; color:#c62828; cursor:pointer;" title="選択中を削除">➖</button>
@@ -8270,9 +8310,10 @@ window.openEditMachineMaster = (encodedStr) => {
             <select id="edit_mac_fuel" class="form-input">${fuelOpts}</select>
             <label class="form-label">🔗 ヒッチ規格</label>
             <div style="display:flex; gap:5px; align-items:center; margin-bottom:10px;">
-              <select id="edit_mac_hitch" class="form-input" style="flex:1; margin-bottom:0;">${window.getAdminHitchTypeOptionsHtml_(v.hitch || '')}</select>
+              <select id="edit_mac_hitch" class="form-input" style="flex:1; margin-bottom:0;" onchange="refreshAdminMachineLinkPicker_('edit')">${window.getAdminHitchTypeOptionsHtml_(v.hitch || '')}</select>
               <button type="button" onclick="addAdminHitchTypeFromForm_('edit_mac_hitch')" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="ヒッチ規格を追加">➕</button>
             </div>
+            <div id="edit_mac_link_wrap" style="margin-bottom:10px;"></div>
             <label class="form-label">購入年月日</label>
             <input type="date" id="edit_mac_date" class="form-input" value="${purchaseDate}">
             <label class="form-label">定位置・片付け場所（看板）*</label>
@@ -8287,6 +8328,12 @@ window.openEditMachineMaster = (encodedStr) => {
         </div>
     `;
     openMasterDetail('machine', editHtml);
+    if (typeof window.refreshAdminMachineLinkPicker_ === 'function') {
+        const initLinkedIds = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+            ? MachineTaxonomy.getExplicitLinkedIds(v, window.pdlMachines || [])
+            : [];
+        window.refreshAdminMachineLinkPicker_('edit', initLinkedIds);
+    }
     const st = window.ensureAdminMacPhotoState_();
     st.edit = '';
     st.edit2 = '';
@@ -8746,6 +8793,9 @@ window.execMaster = async (type, act, val) => {
                 const name = window.buildAdminMachineDisplayName_(macType, machineNumber, model, macType || model || machineNumber, group, null, model2);
                 const fuel = (document.getElementById('add_mac_fuel') || {}).value || '';
                 const hitch = (document.getElementById('add_mac_hitch') || {}).value || '';
+                const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+                    ? MachineTaxonomy.collectLinkPickerIds('add_mac_link_wrap', 'add-mac-link-chk')
+                    : '';
                 const purchaseDate = document.getElementById('add_mac_date').value;
                 const workCategory = collectDetailWorksFromInputs('add_mac_category_rows');
                 const photoB64 = (window._adminMacPhoto && window._adminMacPhoto.add) || '';
@@ -8757,7 +8807,7 @@ window.execMaster = async (type, act, val) => {
                 if (!window.pdlMachines) window.pdlMachines = [];
                 window.pdlMachines.push({
                     id: tempId,
-                    name, machineNumber, workCategory, model, model2, type: macType, group, location, fuel, hitch, purchaseDate,
+                    name, machineNumber, workCategory, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds, purchaseDate,
                     photo: photoB64 || '',
                     photo2: photo2B64 || '',
                     signName, signId,
@@ -8800,7 +8850,7 @@ window.execMaster = async (type, act, val) => {
                 persistAdminInitCache_();
                 renderMasterSection();
                 enqueueAdminSync_(() => callGAS('addMachineToSign', {
-                    name, machineNumber, model, model2, type: macType, group, location, fuel, hitch, workCategory, purchaseDate,
+                    name, machineNumber, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds, workCategory, purchaseDate,
                     parts: "", photos,
                     photoBase64: photoB64, photoFilename: (name || 'machine').replace(/\s+/g, '_') + '.jpg',
                     photo2Base64: photo2B64, photo2Filename: (name || 'machine').replace(/\s+/g, '_') + '_plate.jpg',
@@ -8815,7 +8865,13 @@ window.execMaster = async (type, act, val) => {
                         m.signId = newMac.signId || signId;
                         if (newMac.name) m.name = newMac.name;
                     }
+                    if (newMac && newMac.id && targetMachineIds && window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+                        MachineTaxonomy.syncBidirectionalLinksInList(window.pdlMachines, newMac.id, targetMachineIds, '');
+                    }
                     persistAdminInitCache_();
+                    if (currentActiveMasterType === 'machine' && (!window.isAdminMasterFormBusy_ || !window.isAdminMasterFormBusy_())) {
+                        renderMasterSection();
+                    }
                     showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
                 }).catch(e => {
                     showAdminSyncToast('⚠️ 保存に失敗しました: ' + (e.message || e), 'error');
@@ -8854,6 +8910,9 @@ window.execMaster = async (type, act, val) => {
                 const name = window.buildAdminMachineDisplayName_(macType, number, model, macType || model || number, group, machineId, model2);
                 const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
                 const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
+                const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+                    ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')
+                    : '';
                 const date = (document.getElementById('edit_mac_date').value || '').replace(/-/g, '/');
                 const category = collectDetailWorksFromInputs('edit_mac_category_rows');
                 const signId = (document.getElementById('edit_mac_sign') || {}).value || '';
@@ -8868,15 +8927,22 @@ window.execMaster = async (type, act, val) => {
                     ? [{ filename: (name || 'machine').replace(/\s+/g, '_') + '.jpg', base64: photoB64 }]
                     : [];
                 const m = (window.pdlMachines || []).find(x => String(x.id) === String(machineId));
+                const prevLinkedIds = (m && window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+                    ? MachineTaxonomy.getExplicitLinkedIds(m, window.pdlMachines || [])
+                    : [];
                 if (m) {
                     m.name = name; m.machineNumber = number; m.model = model; m.model2 = model2;
                     m.type = macType; m.group = group; m.location = location; m.fuel = fuel; m.hitch = hitch;
+                    m.targetMachineIds = targetMachineIds;
                     m.purchaseDate = date; m.workCategory = category;
                     m.signId = signId; m.signName = signName;
                     if (photoB64) m.photo = photoB64;
                     else if (clearPhoto) m.photo = '';
                     if (photo2B64) m.photo2 = photo2B64;
                     else if (clearPhoto2) m.photo2 = '';
+                }
+                if (window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+                    MachineTaxonomy.syncBidirectionalLinksInList(window.pdlMachines, machineId, targetMachineIds, prevLinkedIds);
                 }
                 if (typeof window.refreshAdminMachineDisplayNames_ === 'function') window.refreshAdminMachineDisplayNames_();
                 if (window._adminMacPhoto) {
@@ -8889,7 +8955,7 @@ window.execMaster = async (type, act, val) => {
                 renderMasterSection();
                 showAdminSyncToast('✅ 反映しました（同期中…）', 'ok');
                 enqueueAdminSync_(() => callGAS('editMachineInMaster', {
-                    machineId, name, machineNumber: number, model, model2, type: macType, group, location, fuel, hitch,
+                    machineId, name, machineNumber: number, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds,
                     purchaseDate: date, workCategory: category, signId, signName,
                     photos,
                     photoBase64: photoB64, photoFilename: (name || 'machine').replace(/\s+/g, '_') + '.jpg',
@@ -11037,6 +11103,7 @@ function initMap() {
     window.map = map;
     window.loadedPolygons = loadedPolygons;
     if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
+    if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
 }
 window.initMap = initMap;
 
@@ -15393,6 +15460,8 @@ window.openM = (id) => {
     if (p.isMarker && signKeepsMaterials_(p)) {
         h += `<button type="button" onclick="openAdminMaterialForm_('${id}')" style="width:100%; margin-bottom:8px; background:#5D4037; color:#fff; border:none; border-radius:4px; padding:9px 0; font-size:13px; font-weight:bold; cursor:pointer;">📦 資材を登録</button>`;
     }
+    const safePrintId = String(id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    h += `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="width:100%; margin-bottom:8px; background:#1565C0; color:#fff; border:none; border-radius:4px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">🖨️ 道案内マップを拡大・印刷</button>`;
     if (!p.isMarker) {
         h += `<div style="display:flex;gap:4px;margin-bottom:4px;width:100%;"><button onclick="openAttr('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">情報変更</button><button onclick="actionEditShape('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">範囲変更</button></div>`;
         h += `<div style="display:flex;gap:4px;width:100%;"><button onclick="openCadRegistry('${id}')" style="flex:1;background:#FF9800;color:white;padding:8px 0;font-size:11px;border-radius:4px;border:none;white-space:nowrap;cursor:pointer;">🚜 農地CADを開く</button><button onclick="actionDelete('${id}')" style="flex:1;background:#ffebee;color:red;padding:8px 0;font-size:11px;border-radius:4px;border:1px solid #f44336;white-space:nowrap;cursor:pointer;">削除</button></div></div>`;

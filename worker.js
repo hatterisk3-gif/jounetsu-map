@@ -2085,7 +2085,9 @@ function renderInitData(data, opts) {
     : (window.MachineTaxonomy ? MachineTaxonomy.DEFAULT_VEHICLE_TYPES.slice() : ['軽トラ', '軽バン']);
   window.pdlHitchTypes = (data.pdl && Array.isArray(data.pdl.hitchTypes) && data.pdl.hitchTypes.length)
     ? data.pdl.hitchTypes.slice()
-    : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ'];
+    : ((window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
+      ? MachineTaxonomy.DEFAULT_HITCH_TYPES.slice()
+      : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装']);
 
   // キャッシュ→最新の再描画で旧範囲が残らないよう、参照切れ分も含めて消す
   clearWorkerFieldOverlays_();
@@ -3044,6 +3046,7 @@ function initMap() {
 
   map = new google.maps.Map(document.getElementById('map'), { center: centerPos, zoom: zoomLevel, maxZoom: 45, mapTypeId: 'hybrid', gestureHandling: 'greedy', mapTypeControl: false, fullscreenControl: false, streetViewControl: true, rotateControl: false, cameraControl: true, zoomControl: false, styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }] });
   window.map = map;
+  if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
 
   if (typeof window.setupStretchedZoom === 'function') {
     window.setupStretchedZoom(map, { maxZoom: 45 });
@@ -4377,13 +4380,16 @@ window.openMainMenu = (id) => {
 
   let bodyHtml = '';
 
+  const safePrintId = String(id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
   if (!p.isMarker && !isWorker2) {
     window._activeMainMenuFieldId = String(id);
     const cultSchedHtml = window.buildFieldMenuCultivationHtml_(id);
     const cultSchedWrap = `<div id="fieldMenuCultSchedWrap" data-field-id="${escapeFieldMenuHtml_(id)}" class="field-menu-cult-wrap" style="${cultSchedHtml ? '' : 'display:none;'}">${cultSchedHtml}</div>`;
-    // 圃場の場合：栽培歴作業予定（あれば）＋2列×3行のグリッド配置（端末サイズに応じてCSSで自動調整）
+    const lotRateWrap = `<div id="fieldMenuLotRateWrap" data-field-id="${escapeFieldMenuHtml_(id)}" style="display:none; margin-bottom:8px;"></div>`;
+    // 圃場の場合：栽培歴作業予定（あれば）＋出荷率・販売率（あれば）＋2列×3行のグリッド配置（端末サイズに応じてCSSで自動調整）
     bodyHtml = `
             ${cultSchedWrap}
+            ${lotRateWrap}
             <div class="field-infowindow-grid">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
@@ -4391,12 +4397,19 @@ window.openMainMenu = (id) => {
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFertilizerCalcModal('${id}')" style="background:#6D4C41;">🧪 肥料量計算</button>
               <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f;">⚠️ 問題を報告</button>
-            </div>`;
-    setTimeout(() => { window.refreshFieldMenuCultivationSchedules_(id, false); }, 0);
+            </div>
+            <button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" class="field-infowindow-btn-single" style="margin-top:6px; background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>`;
+    setTimeout(() => {
+      window.refreshFieldMenuCultivationSchedules_(id, false);
+      if (typeof window.refreshFieldMenuLotRate_ === 'function') {
+        window.refreshFieldMenuLotRate_(id, false);
+      }
+    }, 0);
   } else {
     window._activeMainMenuFieldId = '';
     // 看板マーカーまたは worker2 の場合
-    const navBtn = `<button type="button" onclick="executeNavigation('${id}')" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#4285F4;">🚗 ナビ開始</button>`;
+    const navBtn = `<button type="button" onclick="executeNavigation('${id}')" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#4285F4;">🚗 ナビ開始</button>`
+      + `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>`;
     let actions = `<div class="field-infowindow-actions-list">`;
     actions += `<button type="button" onclick="actionManagePhotos('${id}', 'growth')" class="field-infowindow-btn-single" style="background:#4CAF50;">📷 現地写真 (${growthCount})</button>`;
     let availableWorks = pdlWorkMaster || [];
@@ -20627,7 +20640,9 @@ window.isDieselFuelMachine_ = (m) => {
 // 🔗 ヒッチ連結（トラクター ⇔ アタッチメント）
 // 同じヒッチ規格を設定した機械同士を「連結できる組み合わせ」として扱う
 // ==========================================
-window.DEFAULT_HITCH_TYPES = ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ'];
+window.DEFAULT_HITCH_TYPES = (window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
+  ? MachineTaxonomy.DEFAULT_HITCH_TYPES.slice()
+  : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装'];
 
 window.getHitchTypeOptions_ = () => {
   const base = Array.isArray(window.pdlHitchTypes) && window.pdlHitchTypes.length
@@ -20636,7 +20651,7 @@ window.getHitchTypeOptions_ = () => {
   const used = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
     ? pdlMachines.map(m => window.getMachineHitch_(m))
     : [];
-  return Array.from(new Set(base.concat(used).map(h => String(h || '').trim()).filter(Boolean)));
+  return Array.from(new Set(window.DEFAULT_HITCH_TYPES.concat(base).concat(used).map(h => String(h || '').trim()).filter(Boolean)));
 };
 
 window.getMachineHitch_ = (m) => {
@@ -20657,24 +20672,54 @@ window.getMachinesByHitch_ = (hitches, excludeKeys) => {
   });
 };
 
-/** いま選択中の農機と同一ヒッチで、まだ選択されていない農機（＝付け忘れ候補） */
+/** いま選択中の農機と適合する未選択の農機（直接リンク済み＋同一ヒッチの相手） */
 window.getHitchLinkSuggestions_ = () => {
   const checked = Array.from(document.querySelectorAll('#field_machinery_section .used-machine-check:checked'));
-  if (!checked.length) return { hitches: [], items: [] };
-  const selectedKeys = [];
+  if (!checked.length) return { hitches: [], items: [], directIds: new Set() };
+  const selectedIds = new Set();
+  const selectedNames = new Set();
   const hitches = new Set();
+  const directIds = new Set();
+  const candMap = new Map();
+  const list = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
   checked.forEach(chk => {
     const id = String(chk.value || '').trim();
     const name = String(chk.getAttribute('data-name') || '').trim();
-    if (id) selectedKeys.push(id);
-    if (name) selectedKeys.push(name);
+    if (id) selectedIds.add(id);
+    if (name) selectedNames.add(name);
     const m = window.findMachineByIdOrName_(id) || window.findMachineByIdOrName_(name);
+    if (!m) return;
     const h = window.getMachineHitch_(m);
     if (h) hitches.add(h);
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.getCompatibleMachines === 'function') {
+      const compat = MachineTaxonomy.getCompatibleMachines(m, list);
+      compat.direct.forEach(t => {
+        const tid = String(t.id || t.name || '');
+        if (!tid) return;
+        directIds.add(tid);
+        if (!candMap.has(tid)) candMap.set(tid, t);
+      });
+      compat.byHitch.forEach(t => {
+        const tid = String(t.id || t.name || '');
+        if (!tid || candMap.has(tid)) return;
+        candMap.set(tid, t);
+      });
+    } else if (h) {
+      window.getMachinesByHitch_([h], []).forEach(t => {
+        const tid = String(t.id || t.name || '');
+        if (tid && !candMap.has(tid)) candMap.set(tid, t);
+      });
+    }
+  });
+  const items = Array.from(candMap.values()).filter(m => {
+    const mid = String(m.id || '');
+    const mname = String(m.name || '');
+    return !selectedIds.has(mid) && !selectedNames.has(mname);
   });
   return {
     hitches: Array.from(hitches),
-    items: window.getMachinesByHitch_(Array.from(hitches), selectedKeys)
+    items: items,
+    directIds: directIds
   };
 };
 
@@ -20708,15 +20753,16 @@ window.selectAllHitchLinked_ = async () => {
 
 // 「閉じる」はその時のヒッチ構成だけを対象にする（別のトラクターを選び直したら再表示）
 window.dismissHitchLinkSuggestions_ = () => {
-  window._hitchSuggestDismissedKey = window.getHitchLinkSuggestions_().hitches.slice().sort().join('|');
+  const res = window.getHitchLinkSuggestions_();
+  window._hitchSuggestDismissedKey = res.hitches.slice().sort().join('|') + '::' + res.items.map(m => m.id || m.name).sort().join(',');
   window.refreshHitchLinkSuggestions_();
 };
 
 window.refreshHitchLinkSuggestions_ = () => {
   const box = document.getElementById('hitch_link_suggest');
   if (!box) return;
-  const { hitches, items } = window.getHitchLinkSuggestions_();
-  const key = hitches.slice().sort().join('|');
+  const { hitches, items, directIds } = window.getHitchLinkSuggestions_();
+  const key = hitches.slice().sort().join('|') + '::' + items.map(m => m.id || m.name).sort().join(',');
   if (!items.length || (key && key === window._hitchSuggestDismissedKey)) {
     box.style.display = 'none';
     box.innerHTML = '';
@@ -20726,12 +20772,17 @@ window.refreshHitchLinkSuggestions_ = () => {
   const chips = items.map(m => {
     const key = String(m.id || m.name || '');
     const label = (window.MachineTaxonomy && MachineTaxonomy.getDisplayName) ? MachineTaxonomy.getDisplayName(m) : (m.name || key);
-    return `<button type="button" onclick="window.checkFieldMachineByKey_('${key.replace(/'/g, "\\'")}'); window.refreshHitchLinkSuggestions_();" style="background:#fff; border:1px solid #7E57C2; color:#4527A0; border-radius:16px; padding:5px 10px; font-size:12px; cursor:pointer;">＋ ${esc(label)}</button>`;
+    const isDirect = directIds && directIds.has(key);
+    const badge = isDirect ? 'リンク' : (window.getMachineHitch_(m) ? '規格一致' : '');
+    return `<button type="button" onclick="window.checkFieldMachineByKey_('${key.replace(/'/g, "\\'")}'); window.refreshHitchLinkSuggestions_();" style="background:#fff; border:1px solid #7E57C2; color:#4527A0; border-radius:16px; padding:5px 10px; font-size:12px; cursor:pointer;">＋ ${esc(label)}${badge ? ` <span style="font-size:10px; color:#2E7D32;">(${badge})</span>` : ''}</button>`;
   }).join('');
+  const titleText = hitches.length
+    ? `🔗 適合・リンク候補（${esc(hitches.join('・'))}）`
+    : '🔗 リンク済みの適合機械';
   box.style.display = 'block';
   box.innerHTML = `
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
-            <span style="font-size:12px; font-weight:bold; color:#4527A0;">🔗 同じヒッチ（${esc(hitches.join('・'))}）で使える機械</span>
+            <span style="font-size:12px; font-weight:bold; color:#4527A0;">${titleText}</span>
             <button type="button" onclick="window.dismissHitchLinkSuggestions_()" style="background:transparent; border:none; color:#999; font-size:11px; cursor:pointer;">閉じる</button>
           </div>
           <div style="font-size:11px; color:#666; margin-bottom:6px;">付け忘れがないか確認してください</div>
@@ -24188,22 +24239,25 @@ window.updateMaintenanceTargetInfoBadge = () => {
     locEl.textContent = locText;
   }
 
-  // 🔗 同じヒッチ規格の機械（トラクターを点検するならアタッチメントも合わせて確認）
+  // 🔗 適合トラクター・ロータリー・同一ヒッチ規格の機械
   const hitchRow = document.getElementById('m_info_hitch_row');
   if (hitchRow) {
     const hitch = (typeof window.getMachineHitch_ === 'function') ? window.getMachineHitch_(m) : '';
-    const linked = hitch ? window.getMachinesByHitch_([hitch], [m.id, m.name]) : [];
-    if (!hitch) {
+    const compat = (window.MachineTaxonomy && typeof MachineTaxonomy.getCompatibleMachines === 'function')
+      ? MachineTaxonomy.getCompatibleMachines(m, (typeof pdlMachines !== 'undefined' ? pdlMachines : []))
+      : { role: 'other', hitch: hitch, direct: [], byHitch: [], all: hitch ? window.getMachinesByHitch_([hitch], [m.id, m.name]) : [] };
+    if (!hitch && !compat.all.length) {
       hitchRow.style.display = 'none';
       hitchRow.innerHTML = '';
     } else {
-      const names = linked.map(x => (window.MachineTaxonomy && MachineTaxonomy.getDisplayName) ? MachineTaxonomy.getDisplayName(x) : (x.name || x.id));
+      const names = compat.all.map(x => (window.MachineTaxonomy && MachineTaxonomy.getDisplayName) ? MachineTaxonomy.getDisplayName(x) : (x.name || x.id));
       const esc = (s) => String(s || '').replace(/</g, '&lt;');
+      const roleLabel = compat.role === 'rotary' ? '適合トラクター' : (compat.role === 'tractor' ? '適合ロータリー・作業機' : '適合機械');
       hitchRow.style.display = 'block';
       hitchRow.innerHTML = names.length
-        ? `<span style="color:#4527A0;">🔗 <b>同じヒッチ(${esc(hitch)}):</b> ${esc(names.join('・'))}</span>
+        ? `<span style="color:#4527A0;">🔗 <b>${roleLabel}${hitch ? ` (${esc(hitch)})` : ''}:</b> ${esc(names.join('・'))}</span>
                  <div style="font-size:11px; color:#888; margin-top:2px;">連結して使う機械です。合わせて点検すると漏れがありません</div>`
-        : `<span style="color:#4527A0;">🔗 <b>ヒッチ:</b> ${esc(hitch)}</span>`;
+        : `<span style="color:#4527A0;">🔗 <b>ヒッチ規格:</b> ${esc(hitch)}</span>`;
     }
   }
 
@@ -33892,6 +33946,11 @@ window.refreshWorkHarvestQtySection = (preset) => {
             <button type="button" onclick="clearWorkHarvestContainerCount()" style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:8px 10px; font-size:12px; cursor:pointer;">クリア</button>
           </div>
           <div id="wh_total_display" style="font-size:13px; margin-top:4px; color:#2e7d32;">総量: --</div>
+          <label style="display:flex; align-items:center; gap:6px; margin-top:8px; padding:7px 9px; background:#fff; border:1px solid #a5d6a7; border-radius:6px; font-size:12px; color:#1b5e20; cursor:pointer; font-weight:bold;">
+            <input type="checkbox" id="wh_auto_create_lot" ${(!p.lotId && p.pendingLot !== false) ? 'checked' : ''}>
+            <span>🌱 保存と同時に収穫ロットを自動生成する（1畑選択時）</span>
+          </label>
+          ${p.lotId ? `<div style="font-size:11px; color:#1565c0; margin-top:4px; font-weight:bold;">📦 連携済みロット: ${String(p.lotId).replace(/</g, '&lt;')}</div>` : ''}
         `;
 
   if (preferContainer) {
@@ -33926,7 +33985,14 @@ window.collectWorkHarvestQty = () => {
   if (!containerType && !containerCount && (contentQty === '' || contentQty == null)) return null;
   if (!containerType || !(containerCount > 0)) return null;
   const qtyNum = (contentQty !== '' && isFinite(contentQty)) ? Number(contentQty) : 0;
-  const contentTotal = containerCount * qtyNum;
+  const scaleQtys = Array.isArray(window.workHarvestScaleItems)
+    ? window.workHarvestScaleItems.map(Number).filter(n => isFinite(n) && n >= 0)
+    : [];
+  const useScale = scaleQtys.length > 0 && scaleQtys.length === containerCount;
+  const contentTotal = useScale
+    ? Math.round(scaleQtys.reduce((s, v) => s + v, 0) * 100) / 100
+    : (containerCount * qtyNum);
+  const autoCreateLot = !!document.getElementById('wh_auto_create_lot')?.checked;
   const primaryCrop = window.getWorkRecordPrimaryCrop();
   let locationHint = '';
   try {
@@ -33937,6 +34003,7 @@ window.collectWorkHarvestQty = () => {
   } catch (e) { }
   return {
     pendingLot: true,
+    autoCreateLot,
     scope: scope === 'personal' ? 'personal' : 'group',
     crop: primaryCrop,
     containerType,
@@ -33944,7 +34011,8 @@ window.collectWorkHarvestQty = () => {
     contentUnit,
     contentQty: contentQty === '' ? '' : contentQty,
     contentTotal,
-    contentMode: 'uniform',
+    contentMode: useScale ? 'individual' : 'uniform',
+    contentQtys: useScale ? scaleQtys : undefined,
     uniformQty: contentQty === '' ? '' : contentQty,
     locationHint,
     recordedAt: new Date().toISOString()
@@ -35124,7 +35192,7 @@ window.ensureMachineItemEditorModal = () => {
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">③ 機械カテゴリ（機種）</label>
                   <div style="display:flex; gap:4px;">
-                    <select id="mie_type" class="form-input" onchange="updateMachineItemEditorAutoNumber_(); syncMachineItemEditorWorkCategoryFromType_()" style="flex:1; box-sizing:border-box; margin-bottom:0;">
+                    <select id="mie_type" class="form-input" onchange="updateMachineItemEditorAutoNumber_(); syncMachineItemEditorWorkCategoryFromType_(); refreshMachineItemEditorLinkPicker_()" style="flex:1; box-sizing:border-box; margin-bottom:0;">
                       <option value="">選択...</option>
                     </select>
                     <button type="button" onclick="addMachineTypeFromForm('mie_type')" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; background:#fff; cursor:pointer; flex-shrink:0;" title="追加">➕</button>
@@ -35163,11 +35231,12 @@ window.ensureMachineItemEditorModal = () => {
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🔗 ヒッチ規格</label>
                   <div style="display:flex; gap:4px;">
-                    <select id="mie_hitch" class="form-input" style="flex:1; box-sizing:border-box; margin-bottom:0;"></select>
+                    <select id="mie_hitch" class="form-input" onchange="refreshMachineItemEditorLinkPicker_()" style="flex:1; box-sizing:border-box; margin-bottom:0;"></select>
                     <button type="button" onclick="addHitchTypeFromForm('mie_hitch')" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; background:#fff; cursor:pointer; flex-shrink:0;" title="ヒッチ規格を追加">➕</button>
                   </div>
-                  <div style="font-size:11px; color:#888; margin-top:4px;">トラクターと作業機に同じ規格を設定すると、作業記録で自動的に紐づきます</div>
+                  <div style="font-size:11px; color:#888; margin-top:4px;">トラクターと作業機に同じ規格を設定すると、同じ規格の相手が自動候補になります</div>
                 </div>
+                <div id="mie_compat_link_wrap"></div>
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">作業カテゴリ（対応可能な作業）</label>
                   <div style="font-size:11px; color:#888; margin-bottom:6px; line-height:1.4;">カテゴリを選ぶと、その中の作業名だけ表示されます</div>
@@ -35513,6 +35582,9 @@ window.restoreMachineItemEditorGPhotosDraft_ = (draft) => {
   ensureSel('mie_group', f.group || f.mainCategory);
   ensureSel('mie_type', f.type);
   ensureSel('mie_hitch', f.hitch);
+  if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+    window.refreshMachineItemEditorLinkPicker_(f.targetMachineIds || '');
+  }
   ensureSel('mie_vehicle_location', f.location);
   ensureSel('mie_vehicle_main', f.mainCategory || f.group);
   ensureSel('mie_vehicle_type', f.vehicleType || f.type);
@@ -36090,6 +36162,9 @@ window.clearMachineItemEditorInputFields_ = () => {
   if (fuelSel) fuelSel.selectedIndex = 0;
   const hitchSel = document.getElementById('mie_hitch');
   if (hitchSel) hitchSel.selectedIndex = 0;
+  if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+    window.refreshMachineItemEditorLinkPicker_([]);
+  }
   if (typeof window.renderMachineItemEditorWorkCategoryRows_ === 'function') {
     window.renderMachineItemEditorWorkCategoryRows_('');
   }
@@ -36171,6 +36246,9 @@ window.applyMachineItemEditorQueueItem_ = (p, includeNumberAndPhoto) => {
     if (document.getElementById('mie_purchase_date')) document.getElementById('mie_purchase_date').value = String(p.purchaseDate || '').replace(/\//g, '-').slice(0, 10);
     if (document.getElementById('mie_fuel')) document.getElementById('mie_fuel').value = p.fuel || '';
     if (document.getElementById('mie_hitch')) document.getElementById('mie_hitch').value = p.hitch || '';
+    if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+      window.refreshMachineItemEditorLinkPicker_(includeNumberAndPhoto ? (p.targetMachineIds || '') : (p.targetMachineIds || ''));
+    }
     if (typeof window.renderMachineItemEditorWorkCategoryRows_ === 'function') {
       window.renderMachineItemEditorWorkCategoryRows_(p.workCategory || '');
     }
@@ -36339,6 +36417,9 @@ window.readMachineItemEditorFormFields_ = (kind) => {
     signId: signId,
     signName: signName,
     hitch: (document.getElementById('mie_hitch') || {}).value || '',
+    targetMachineIds: (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+      ? MachineTaxonomy.collectLinkPickerIds('mie_compat_link_wrap', 'mie-compat-link-chk')
+      : '',
     status: (document.getElementById('mie_status') || {}).value || '',
     fuelChecks: fuelChecks
   };
@@ -36791,6 +36872,30 @@ window.openMachineItemEditorModal = (opts) => {
     if (typeof window.renderMachineItemEditorWorkCategoryRows_ === 'function') {
       window.renderMachineItemEditorWorkCategoryRows_(item.workCategory || item.workTypes || '');
     }
+window.refreshMachineItemEditorLinkPicker_ = (initialIds) => {
+  const wrap = document.getElementById('mie_compat_link_wrap');
+  if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+  const st = window._machineItemEditorState || {};
+  const typeEl = document.getElementById('mie_type');
+  const hitchEl = document.getElementById('mie_hitch');
+  const selectedIds = (initialIds !== undefined)
+    ? initialIds
+    : MachineTaxonomy.collectLinkPickerIds(wrap, 'mie-compat-link-chk');
+  const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
+  wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+    containerId: 'mie_compat_link_wrap',
+    checkboxClass: 'mie-compat-link-chk',
+    type: typeEl ? typeEl.value : '',
+    hitch: hitchEl ? hitchEl.value : '',
+    selfId: st.mode === 'edit' ? st.itemId : '',
+    selectedIds: selectedIds,
+    allMachines: macs,
+    hitchSelectId: 'mie_hitch',
+    onChangeFnName: 'refreshMachineItemEditorLinkPicker_',
+    onChangeExpr: 'refreshMachineItemEditorLinkPicker_()'
+  });
+};
+
     if (document.getElementById('mie_hitch')) {
       const hitchSel = document.getElementById('mie_hitch');
       const hv = String(item.hitch || '').trim();
@@ -36798,6 +36903,12 @@ window.openMachineItemEditorModal = (opts) => {
         hitchSel.insertAdjacentHTML('beforeend', `<option value="${hv.replace(/"/g, '&quot;')}">${hv.replace(/</g, '&lt;')}</option>`);
       }
       hitchSel.value = hv;
+    }
+    if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+      const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+        ? MachineTaxonomy.getExplicitLinkedIds(item, (typeof pdlMachines !== 'undefined' ? pdlMachines : []))
+        : [];
+      window.refreshMachineItemEditorLinkPicker_(initLinked);
     }
     if (document.getElementById('mie_vehicle_main')) document.getElementById('mie_vehicle_main').value = normGroup || '自動車';
     if (document.getElementById('mie_vehicle_location')) document.getElementById('mie_vehicle_location').value = item.location || '';
@@ -36865,6 +36976,9 @@ window.openMachineItemEditorModal = (opts) => {
           }
         }
       }
+    }
+    if (kind !== 'vehicle' && typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+      window.refreshMachineItemEditorLinkPicker_([]);
     }
   }
 
@@ -37079,6 +37193,11 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
   const machineNumber = entry.machineNumber || (document.getElementById('mie_number') || {}).value || '';
   const type = entry.type || (document.getElementById('mie_type') || {}).value || '';
   const hitch = entry.hitch != null ? entry.hitch : ((document.getElementById('mie_hitch') || {}).value || '');
+  const targetMachineIds = entry.targetMachineIds != null
+    ? entry.targetMachineIds
+    : ((window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+      ? MachineTaxonomy.collectLinkPickerIds('mie_compat_link_wrap', 'mie-compat-link-chk')
+      : '');
   const workCategory = entry.workCategory != null
     ? entry.workCategory
     : (typeof window.collectMachineItemEditorWorkCategories_ === 'function' ? window.collectMachineItemEditorWorkCategories_() : '');
@@ -37103,6 +37222,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     machineNumber: machineNumber,
     type: type,
     hitch: hitch,
+    targetMachineIds: targetMachineIds,
     signId: signId,
     signName: signName,
     symptoms: entry.symptoms != null ? entry.symptoms : (st.symptoms || ''),
@@ -37122,6 +37242,14 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     payload.photoBase64 = photoBase64;
     payload.photoFilename = name.replace(/\s+/g, '_') + '.jpg';
   }
+  const prevTargetMachineIds = (entry.mode === 'edit' && entry.itemId && typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines))
+    ? ((() => {
+      const ex = pdlMachines.find(m => String(m.id) === String(entry.itemId));
+      return (ex && window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+        ? MachineTaxonomy.getExplicitLinkedIds(ex, pdlMachines)
+        : [];
+    })())
+    : [];
   let newMachine;
   if (entry.mode === 'edit' && entry.itemId) {
     payload.machineId = entry.itemId;
@@ -37130,7 +37258,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     newMachine = (res && res.machine) ? res.machine : Object.assign({}, payload, { id: entry.itemId, photo: photoBase64 || (payload.clearPhoto ? '' : (entry.existingPhoto || '')) });
   } else {
     const res = await safeCallGAS('addMachineToSign', payload);
-    newMachine = (res && res.id) ? res : { id: 'MAC_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: name, location: location, workCategory: payload.workCategory, group: group, fuel: fuel, model: model, model2: model2, purchaseDate: purchaseDate, type: type, hitch: hitch, signId: signId, signName: signName, status: '使用可能', photo: photoBase64 || '' };
+    newMachine = (res && res.id) ? res : { id: 'MAC_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: name, location: location, workCategory: payload.workCategory, group: group, fuel: fuel, model: model, model2: model2, purchaseDate: purchaseDate, type: type, hitch: hitch, targetMachineIds: targetMachineIds, signId: signId, signName: signName, status: '使用可能', photo: photoBase64 || '' };
   }
   if (typeof pdlMachines === 'undefined' || !Array.isArray(pdlMachines)) pdlMachines = [];
   window.pdlMachines = pdlMachines;
@@ -37149,6 +37277,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     type: type,
     machineNumber: machineNumber,
     hitch: hitch,
+    targetMachineIds: targetMachineIds,
     symptoms: payload.symptoms || '',
     maintenanceContents: payload.maintenanceContents || '',
     parts: payload.parts || '',
@@ -37156,6 +37285,9 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
   }, newMachine);
   if (existingIdx !== -1) pdlMachines[existingIdx] = Object.assign({}, pdlMachines[existingIdx], saved);
   else pdlMachines.push(saved);
+  if (saved.id && window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+    MachineTaxonomy.syncBidirectionalLinksInList(pdlMachines, saved.id, targetMachineIds, prevTargetMachineIds);
+  }
   if (entry.mode !== 'edit' && typeof window.assignFirstNumberToUnnumberedSiblingMachine_ === 'function') {
     window.assignFirstNumberToUnnumberedSiblingMachine_(saved);
   }
@@ -43597,6 +43729,7 @@ async function submitRecord() {
       const harvestQty = (typeof window.collectWorkHarvestQty === 'function')
         ? window.collectWorkHarvestQty()
         : null;
+      let autoCreatedLotId = '';
       if (harvestQty) {
         try {
           if (currentEditRecordId && activePolyId && loadedPolygons[activePolyId] && Array.isArray(loadedPolygons[activePolyId].photos)) {
@@ -43607,6 +43740,61 @@ async function submitRecord() {
             }
           }
         } catch (e) { }
+        try {
+          const fieldPolysForLot = (Array.isArray(selectedPolyIds) ? selectedPolyIds : [])
+            .filter(pid => loadedPolygons[pid] && !loadedPolygons[pid].isMarker);
+          if (harvestQty.autoCreateLot && !harvestQty.lotId && fieldPolysForLot.length === 1 && Number(harvestQty.containerCount || 0) > 0) {
+            const lotPolyId = fieldPolysForLot[0];
+            const lotPoly = loadedPolygons[lotPolyId];
+            const harvestYmd = (data && data.workDate)
+              || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+            const genLotId = `LOT-${harvestYmd.replace(/-/g, '').slice(2)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+            harvestQty.pendingLot = false;
+            harvestQty.lotId = genLotId;
+            autoCreatedLotId = genLotId;
+            const lotParams = {
+              lotId: genLotId,
+              location: harvestQty.locationHint || (lotPoly && lotPoly.location) || '',
+              crop: harvestQty.crop || (data && data.crop) || '',
+              containerType: harvestQty.containerType || '',
+              count: Number(harvestQty.containerCount || 0),
+              date: harvestYmd,
+              author: (typeof currentUser !== 'undefined' ? currentUser : '') || '',
+              fieldName: (lotPoly && lotPoly.name) || '',
+              polyId: lotPolyId,
+              contentUnit: harvestQty.contentUnit || '',
+              contentQty: (harvestQty.contentQty !== '' && harvestQty.contentQty != null) ? Number(harvestQty.contentQty) : '',
+              contentQtys: Array.isArray(harvestQty.contentQtys) ? harvestQty.contentQtys : undefined,
+              contentMode: harvestQty.contentMode || 'uniform',
+              uniformQty: (harvestQty.uniformQty !== '' && harvestQty.uniformQty != null) ? Number(harvestQty.uniformQty) : '',
+              note: `作業記録自動生成 (${(data && data.workName) || '収穫'})`
+            };
+            sideEffects.push({ action: 'saveGlobalHarvest', params: lotParams });
+            if (typeof window !== 'undefined') {
+              window.activeLots = Array.isArray(window.activeLots) ? window.activeLots : [];
+              window.activeLots.unshift({
+                lotId: genLotId,
+                crop: lotParams.crop,
+                containerType: lotParams.containerType,
+                initialCount: lotParams.count,
+                remain: lotParams.count,
+                location: lotParams.location,
+                status: '使用中',
+                contentUnit: lotParams.contentUnit,
+                contentQty: lotParams.contentQty,
+                contentTotal: Number(harvestQty.contentTotal || 0) || '',
+                contentMode: lotParams.contentMode,
+                contentQtys: lotParams.contentQtys || [],
+                fields: lotParams.fieldName,
+                polyId: lotPolyId,
+                harvestDate: harvestYmd
+              });
+              window._fieldLotRateCache = null;
+            }
+          }
+        } catch (eAutoLot) {
+          console.warn('autoCreateLot failed:', eAutoLot);
+        }
         data.harvestQty = harvestQty;
       }
 
@@ -44232,7 +44420,13 @@ async function submitRecord() {
     }
 
     if (typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast(files.length ? '✅ 記録を反映しました（写真同期中…）' : '✅ 記録を反映しました（同期中…）', 'ok');
+      const lotToastBit = (typeof autoCreatedLotId !== 'undefined' && autoCreatedLotId)
+        ? ` / ロット【${autoCreatedLotId}】生成`
+        : '';
+      window.showRecordSyncToast(
+        (files.length ? '✅ 記録を反映しました（写真同期中…' : '✅ 記録を反映しました（同期中…') + lotToastBit + '）',
+        'ok'
+      );
     }
 
     if (resumeClock) {
@@ -45152,6 +45346,7 @@ window.submitGlobalHarvest = async () => {
       contentLabel = `\n📏 中身: 個別設定（合計 ${totalFormatted}${contentUnit}）`;
     }
     const dateLabel = harvestDate ? `\n📅 日付: ${harvestDate}` : '';
+    window._fieldLotRateCache = null;
     if (typeof window.markPendingHarvestLotsResolved === 'function') {
       await window.markPendingHarvestLotsResolved(res.lotId);
     }
@@ -45234,6 +45429,11 @@ window.refreshLotList = async () => {
     if (lotLoad) lotLoad.done();
     if (meta) meta.innerText = `表示 ${window._lotListCache.length} 件` + ((res && res.total > window._lotListCache.length) ? ` / 全${res.total}件` : '');
     window.renderLotListRows();
+    if ((!window._fieldLotRateCache || !window._fieldLotRateCache.data) && typeof window.fetchFieldLotRateSummary_ === 'function') {
+      window.fetchFieldLotRateSummary_(false).then(() => {
+        if (document.getElementById('lot_list_body')) window.renderLotListRows();
+      }).catch(() => { });
+    }
   } catch (e) {
     window._lotListCache = [];
     if (lotLoad) lotLoad.done();
@@ -45277,6 +45477,28 @@ window.renderLotListRows = () => {
     } else if (unit || (l.contentQty !== '' && l.contentQty != null)) {
       contentBit = `中身: ${l.contentQty !== '' && l.contentQty != null ? l.contentQty : ''}${unit}`;
     }
+    const lotStat = window._fieldLotRateCache && window._fieldLotRateCache.data && window._fieldLotRateCache.data.lotsById
+      ? window._fieldLotRateCache.data.lotsById[String(l.lotId || '')]
+      : null;
+    const fmtLotQty = (v) => {
+      const num = Number(v || 0);
+      if (!isFinite(num)) return '0';
+      return Number.isInteger(num) ? String(num) : String(Math.round(num * 10) / 10);
+    };
+    const fmtLotRate = (v) => (v != null && isFinite(Number(v))) ? `${Number(v).toFixed(1)}%` : '-';
+    const lotUnit = lotStat ? (lotStat.qtyUnit || lotStat.unitLabel || unit) : unit;
+    const laterQty = lotStat ? (lotStat.laterDayShipped != null ? lotStat.laterDayShipped : ((lotStat.nextDayShipped || 0) + (lotStat.otherDayShipped || 0))) : 0;
+    const rateStripHtml = lotStat ? `
+              <div style="margin-top:6px; padding:6px 8px; border-radius:6px; background:#f4f8f5; border:1px solid #dcedc8; font-size:11px; color:#2e5b32; display:flex; flex-direction:column; gap:3px;">
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                  <span>📦 出荷 <b>${fmtLotQty(lotStat.shippedQty)}${lotUnit}</b> (<b>${fmtLotRate(lotStat.shipRate)}</b>)</span>
+                  <span style="color:#1565c0;">当日 ${fmtLotRate(lotStat.sameDayShipRate)} / 後日 ${fmtLotRate(lotStat.laterDayShipRate)}（出荷比 ${fmtLotRate(lotStat.sameDayShipShare)}/${fmtLotRate(lotStat.laterDayShipShare)}${laterQty > 0 ? ` ・${fmtLotQty(laterQty)}${lotUnit}` : ''}）</span>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                  <span>💰 販売 <b>${fmtLotQty(lotStat.soldQty)}${lotUnit}</b> (対出荷 <b>${fmtLotRate(lotStat.sellRateVsShip)}</b> / 対収穫 <b>${fmtLotRate(lotStat.sellRateVsHarvest)}</b>)</span>
+                  <span style="color:#c62828;">🗑️ 廃棄 <b>${fmtLotQty(lotStat.totalWasteQty)}${lotUnit}</b> (<b>${fmtLotRate(lotStat.wasteRate)}</b>：選別 ${fmtLotQty(lotStat.preShipWasteQty)} / 店頭 ${fmtLotQty(lotStat.storeWasteQty)})</span>
+                </div>
+              </div>` : '';
     return `<div style="padding:12px; border-bottom:1px solid #eee; background:#fff;">
              <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
                <div style="font-weight:bold; color:#1565c0; font-size:15px;">${l.lotId}</div>
@@ -45286,6 +45508,7 @@ window.renderLotListRows = () => {
              <div style="font-size:12px; color:#666; margin-top:2px;">📍 ${l.location || '未設定'}${contentBit ? ` ／ ${contentBit}` : ''}</div>
              <div style="font-size:11px; color:#888; margin-top:2px;">🕒 ${l.createdAt || '-'} ／ 👤 ${l.author || '-'}</div>
              ${l.fields ? `<div style="font-size:11px; color:#888; margin-top:2px;">圃場: ${l.fields}</div>` : ''}
+             ${rateStripHtml}
             <div style="display:flex; justify-content:flex-end; margin-top:8px;">
               <button type="button" onclick="openLotEditModal('${String(l.lotId).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" style="background:#FFF3E0; color:#EF6C00; border:1px solid #FFCC80; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:bold; cursor:pointer;">✏️ 編集</button>
             </div>
@@ -45335,8 +45558,16 @@ window.openLotEditModal = (lotId) => {
            <select id="lot_edit_status" class="form-input">${statusOptions}</select>
            <label class="form-label">📏 内容単位</label>
            <select id="lot_edit_content_unit" class="form-input">${typeof window.buildContentUnitOptionsHtml === 'function' ? window.buildContentUnitOptionsHtml(lot.contentUnit || '') : `<option value="${String(lot.contentUnit || '').replace(/"/g, '&quot;')}">${String(lot.contentUnit || '')}</option>`}</select>
-           <label class="form-label">🔢 内容個数</label>
-           <input type="number" id="lot_edit_content_qty" class="form-input" min="0" step="0.01" value="${lot.contentQty ?? ''}">
+           <div class="form-grid" style="margin-top:4px;">
+             <div>
+               <label class="form-label">🔢 内容個数</label>
+               <input type="number" id="lot_edit_content_qty" class="form-input" min="0" step="0.01" value="${lot.contentQty ?? ''}">
+             </div>
+             <div>
+               <label class="form-label">🗑️ 廃棄数（選別・傷み等）</label>
+               <input type="number" id="lot_edit_waste_qty" class="form-input" min="0" step="0.01" placeholder="例: 5" value="${lot.wasteQty ?? ''}">
+             </div>
+           </div>
            <label class="form-label">圃場</label>
            <textarea id="lot_edit_fields" class="form-input" rows="2">${String(lot.fields || '').replace(/</g, '&lt;')}</textarea>
            <div style="display:flex; gap:10px; margin-top:14px;">
@@ -45357,6 +45588,7 @@ window.saveLotEdit = async () => {
   const status = document.getElementById('lot_edit_status')?.value || '';
   const contentUnit = document.getElementById('lot_edit_content_unit')?.value || '';
   const contentQty = document.getElementById('lot_edit_content_qty')?.value || '';
+  const wasteQty = document.getElementById('lot_edit_waste_qty')?.value ?? '';
   const fields = document.getElementById('lot_edit_fields')?.value || '';
   if (!lotId) { customAlert('ロットIDが見つかりません'); return; }
   document.getElementById('modalBody').innerHTML = `<div style="padding:20px; text-align:center; color:#666;">更新中...</div>`;
@@ -45372,15 +45604,238 @@ window.saveLotEdit = async () => {
       status,
       contentUnit,
       contentQty,
+      wasteQty,
       fields,
       userName: currentUser
     });
     await (typeof loadInitData === 'function' ? loadInitData() : Promise.resolve());
+    window._fieldLotRateCache = null;
     customAlert(`ロット【${lotId}】を更新しました`);
     await window.openLotList(window._lotListState || {});
   } catch (e) {
     customAlert(`ロット更新に失敗しました: ${(e && e.message) || e}`);
     window.openLotEditModal(lotId);
+  }
+};
+
+// ===== 圃場別 出荷率・販売率（収穫ロット連動） =====
+window._fieldLotRateCache = null;
+window._fieldLotRateFetchingPromise = null;
+
+window.fetchFieldLotRateSummary_ = async (forceRefresh = false) => {
+  const now = Date.now();
+  if (!forceRefresh && window._fieldLotRateCache && window._fieldLotRateCache.data
+      && (now - window._fieldLotRateCache.fetchedAt < 120000)) {
+    return window._fieldLotRateCache.data;
+  }
+  if (!forceRefresh && window._fieldLotRateFetchingPromise) {
+    return await window._fieldLotRateFetchingPromise;
+  }
+  const p = (async () => {
+    const res = await callGAS('shipAcc_getFieldRateSummary', { ym: 'ALL' });
+    if (res && res.success !== false) {
+      window._fieldLotRateCache = { fetchedAt: Date.now(), data: res };
+      return res;
+    }
+    return null;
+  })();
+  window._fieldLotRateFetchingPromise = p;
+  try {
+    return await p;
+  } finally {
+    if (window._fieldLotRateFetchingPromise === p) {
+      window._fieldLotRateFetchingPromise = null;
+    }
+  }
+};
+
+window.getFieldLotRateForPoly_ = (polyId, summaryData) => {
+  if (!summaryData) return null;
+  const pid = String(polyId || '').trim();
+  if (pid && summaryData.byPolyId && summaryData.byPolyId[pid]) {
+    return summaryData.byPolyId[pid];
+  }
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons && pid) ? loadedPolygons[pid] : null;
+  const fName = p && p.name ? String(p.name).trim() : '';
+  if (fName && summaryData.byFieldName && summaryData.byFieldName[fName]) {
+    return summaryData.byFieldName[fName];
+  }
+  return null;
+};
+
+window.refreshFieldMenuLotRate_ = async (polyId, forceRefresh = false) => {
+  const wrap = document.getElementById('fieldMenuLotRateWrap');
+  if (!wrap) return;
+  const targetId = String(polyId || '');
+  if (String(wrap.getAttribute('data-field-id') || '') !== targetId) return;
+  try {
+    const summary = await window.fetchFieldLotRateSummary_(forceRefresh);
+    const wrapNow = document.getElementById('fieldMenuLotRateWrap');
+    if (!wrapNow || String(wrapNow.getAttribute('data-field-id') || '') !== targetId) return;
+    if (window._activeMainMenuFieldId && String(window._activeMainMenuFieldId) !== targetId) return;
+    const stat = window.getFieldLotRateForPoly_(targetId, summary);
+    if (!stat || !(Number(stat.lotCount || 0) > 0)) {
+      wrapNow.style.display = 'none';
+      wrapNow.innerHTML = '';
+      return;
+    }
+    const fmtQ = (v) => {
+      const n = Number(v || 0);
+      if (!isFinite(n)) return '0';
+      return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+    };
+    const fmtR = (v) => (v != null && isFinite(Number(v))) ? `${Number(v).toFixed(1)}%` : '-';
+    const unit = String(stat.unitLabel || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const samePct = stat.sameDayShipRate != null ? Math.max(0, Math.min(100, Number(stat.sameDayShipRate))) : 0;
+    const laterPct = stat.laterDayShipRate != null ? Math.max(0, Math.min(100 - samePct, Number(stat.laterDayShipRate))) : 0;
+    const sellHarvPct = stat.sellRateVsHarvest != null ? Math.max(0, Math.min(100, Number(stat.sellRateVsHarvest))) : 0;
+    const wastePct = stat.wasteRate != null ? Math.max(0, Math.min(100, Number(stat.wasteRate))) : 0;
+    const laterQty = stat.laterDayShipped != null ? stat.laterDayShipped : ((stat.nextDayShipped || 0) + (stat.otherDayShipped || 0));
+    const safeJsId = targetId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+    wrapNow.style.display = 'block';
+    wrapNow.innerHTML = `
+      <div style="background:linear-gradient(135deg,#f3f8f4 0%,#eef5fb 100%); border:1px solid #c5e1a5; border-radius:10px; padding:8px 10px; text-align:left; font-size:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
+          <b style="color:#1b5e20; font-size:12px;">🌾 収穫ロット実績 (${stat.lotCount}件)</b>
+          <button type="button" onclick="window.openFieldLotRateDetailModal_('${safeJsId}')" style="background:#fff; color:#1565c0; border:1px solid #90caf9; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:bold; cursor:pointer;">📊 詳細</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#333; margin-bottom:3px;">
+          <span>収穫 <b>${fmtQ(stat.harvestQty)}${unit}</b></span>
+          <span>出荷 <b>${fmtQ(stat.shippedQty)}${unit}</b> (<b style="color:#1565c0;">出荷率 ${fmtR(stat.shipRate)}</b>)</span>
+        </div>
+        <div style="height:6px; background:#e0e0e0; border-radius:99px; overflow:hidden; margin-bottom:3px; display:flex;">
+          <div style="width:${samePct}%; height:100%; background:#16a34a;" title="当日出荷"></div>
+          <div style="width:${laterPct}%; height:100%; background:#0ea5e9;" title="後日出荷"></div>
+        </div>
+        <div style="font-size:10px; color:#334155; margin-bottom:5px;">
+          当日 <b>${fmtR(stat.sameDayShipRate)}</b>(${fmtQ(stat.sameDayShipped)}) ／ 後日 <b>${fmtR(stat.laterDayShipRate)}</b>(${fmtQ(laterQty)}) <span style="color:#64748b;">[出荷比 ${fmtR(stat.sameDayShipShare)}/${fmtR(stat.laterDayShipShare)}]</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#333; margin-bottom:3px;">
+          <span>販売 <b>${fmtQ(stat.soldQty)}${unit}</b></span>
+          <span>対出荷 <b style="color:#2e7d32;">${fmtR(stat.sellRateVsShip)}</b> ／ 対収穫 <b style="color:#ef6c00;">${fmtR(stat.sellRateVsHarvest)}</b></span>
+        </div>
+        <div style="height:6px; background:#e0e0e0; border-radius:99px; overflow:hidden; margin-bottom:5px;">
+          <div style="width:${sellHarvPct}%; height:100%; background:#43a047;"></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#333; margin-bottom:3px;">
+          <span>🗑️ 廃棄 <b>${fmtQ(stat.totalWasteQty)}${unit}</b> (<b style="color:#c62828;">廃棄率 ${fmtR(stat.wasteRate)}</b>)</span>
+          <span style="font-size:10px; color:#666;">選別 ${fmtQ(stat.preShipWasteQty)} / 店頭 ${fmtQ(stat.storeWasteQty)}</span>
+        </div>
+        <div style="height:6px; background:#e0e0e0; border-radius:99px; overflow:hidden;">
+          <div style="width:${wastePct}%; height:100%; background:#e53935;"></div>
+        </div>
+      </div>
+    `;
+  } catch (e) {
+    console.warn('refreshFieldMenuLotRate_ failed:', e);
+  }
+};
+
+window.openFieldLotRateDetailModal_ = async (polyId, forceRefresh = false) => {
+  const modalBody = document.getElementById('modalBody');
+  const modalEl = document.getElementById('modal');
+  if (!modalBody || !modalEl) return;
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[polyId] : null;
+  const fieldTitle = (p && p.name) ? p.name : String(polyId || '圃場');
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const safeJsId = String(polyId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  modalBody.innerHTML = `
+    <h3 style="color:#2e7d32; margin-top:0;">🌾 ${esc(fieldTitle)} 出荷率・販売率</h3>
+    <div style="padding:20px; text-align:center; color:#666;">集計データを読み込み中...</div>
+  `;
+  modalEl.style.display = 'flex';
+
+  try {
+    const summary = await window.fetchFieldLotRateSummary_(forceRefresh);
+    const stat = window.getFieldLotRateForPoly_(polyId, summary);
+    if (!stat || !(Number(stat.lotCount || 0) > 0)) {
+      modalBody.innerHTML = `
+        <h3 style="color:#2e7d32; margin-top:0;">🌾 ${esc(fieldTitle)} 出荷率・販売率</h3>
+        <div style="padding:18px; text-align:center; color:#777; font-size:13px;">この圃場の収穫ロットデータはまだありません。</div>
+        <div style="display:flex; gap:10px; margin-top:12px;">
+          <button type="button" onclick="document.getElementById('modal').style.display='none'" style="background:#ccc; color:#333; flex:1; padding:10px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">閉じる</button>
+        </div>
+      `;
+      return;
+    }
+
+    const fmtQ = (v) => {
+      const n = Number(v || 0);
+      if (!isFinite(n)) return '0';
+      return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+    };
+    const fmtR = (v) => (v != null && isFinite(Number(v))) ? `${Number(v).toFixed(1)}%` : '-';
+    const unit = esc(stat.unitLabel || '');
+    const lots = Array.isArray(stat.lots) ? stat.lots : [];
+    const statLaterQty = stat.laterDayShipped != null ? stat.laterDayShipped : ((stat.nextDayShipped || 0) + (stat.otherDayShipped || 0));
+    const lotRowsHtml = lots.map(l => {
+      const lUnit = esc(l.qtyUnit || l.unitLabel || stat.unitLabel || '');
+      const lLater = l.laterDayShipped != null ? l.laterDayShipped : ((l.nextDayShipped || 0) + (l.otherDayShipped || 0));
+      return `
+        <div style="padding:10px; border-bottom:1px solid #eee; background:#fff;">
+          <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+            <b style="color:#1565c0; font-size:13px;">${esc(l.lotId)}</b>
+            <span style="font-size:11px; color:#666;">📅 ${esc(l.harvestDate || '-')} ／ 🌱 ${esc(l.crop || '-')}</span>
+          </div>
+          <div style="font-size:12px; color:#333; margin-top:4px; display:flex; flex-wrap:wrap; gap:8px;">
+            <span>収穫: <b>${fmtQ(l.harvestQty)}${lUnit}</b></span>
+            <span>出荷: <b>${fmtQ(l.shippedQty)}${lUnit}</b> (<b style="color:#1565c0;">${fmtR(l.shipRate)}</b>)</span>
+            <span>販売: <b>${fmtQ(l.soldQty)}${lUnit}</b> (対出荷 <b>${fmtR(l.sellRateVsShip)}</b> / 対収穫 <b>${fmtR(l.sellRateVsHarvest)}</b>)</span>
+          </div>
+          <div style="font-size:11px; color:#475569; margin-top:2px;">
+            当日出荷: ${fmtQ(l.sameDayShipped)}${lUnit} (<b>${fmtR(l.sameDayShipRate)}</b>) ／ 後日出荷: ${fmtQ(lLater)}${lUnit} (<b>${fmtR(l.laterDayShipRate)}</b>) <span style="color:#64748b;">[出荷比 ${fmtR(l.sameDayShipShare)} / ${fmtR(l.laterDayShipShare)}]</span>
+          </div>
+          <div style="font-size:11px; color:#c62828; margin-top:2px;">
+            🗑️ 廃棄: <b>${fmtQ(l.totalWasteQty)}${lUnit}</b> (廃棄率 <b>${fmtR(l.wasteRate)}</b>：選別・未出荷 ${fmtQ(l.preShipWasteQty)}[${fmtR(l.preShipWasteRate)}] / 店頭 ${fmtQ(l.storeWasteQty)}[対出荷 ${fmtR(l.storeWasteRateVsShip)}])
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    modalBody.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <h3 style="color:#2e7d32; margin:0;">🌾 ${esc(fieldTitle)} 収穫〜販売トレーサビリティ</h3>
+        <button type="button" onclick="window.openFieldLotRateDetailModal_('${safeJsId}', true)" style="background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">🔄 再集計</button>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-bottom:10px;">
+        <div style="background:#f1f8e9; border:1px solid #c5e1a5; border-radius:8px; padding:8px;">
+          <div style="font-size:11px; color:#558b2f;">総収穫量 (${stat.lotCount}ロット)</div>
+          <div style="font-size:18px; font-weight:bold; color:#1b5e20;">${fmtQ(stat.harvestQty)}${unit}</div>
+        </div>
+        <div style="background:#e3f2fd; border:1px solid #90caf9; border-radius:8px; padding:8px;">
+          <div style="font-size:11px; color:#1565c0;">出荷量 ／ 出荷率</div>
+          <div style="font-size:16px; font-weight:bold; color:#0d47a1;">${fmtQ(stat.shippedQty)}${unit} (${fmtR(stat.shipRate)})</div>
+          <div style="font-size:10px; color:#1976d2;">当日 ${fmtR(stat.sameDayShipRate)}(${fmtQ(stat.sameDayShipped)}) ／ 後日 ${fmtR(stat.laterDayShipRate)}(${fmtQ(statLaterQty)})</div>
+          <div style="font-size:10px; color:#475569;">出荷内訳比: 当日 ${fmtR(stat.sameDayShipShare)} ／ 後日 ${fmtR(stat.laterDayShipShare)}</div>
+        </div>
+        <div style="background:#fff3e0; border:1px solid #ffcc80; border-radius:8px; padding:8px;">
+          <div style="font-size:11px; color:#e65100;">販売量 ／ 販売率</div>
+          <div style="font-size:16px; font-weight:bold; color:#bf360c;">${fmtQ(stat.soldQty)}${unit} (${fmtR(stat.sellRateVsShip)})</div>
+          <div style="font-size:10px; color:#e65100;">対出荷 ${fmtR(stat.sellRateVsShip)} ／ 対収穫 ${fmtR(stat.sellRateVsHarvest)}</div>
+        </div>
+        <div style="background:#ffebee; border:1px solid #ef9a9a; border-radius:8px; padding:8px;">
+          <div style="font-size:11px; color:#b71c1c;">🗑️ 廃棄量 ／ 廃棄率</div>
+          <div style="font-size:16px; font-weight:bold; color:#c62828;">${fmtQ(stat.totalWasteQty)}${unit} (${fmtR(stat.wasteRate)})</div>
+          <div style="font-size:10px; color:#b71c1c;">選別 ${fmtQ(stat.preShipWasteQty)}(${fmtR(stat.preShipWasteRate)}) ／ 店頭 ${fmtQ(stat.storeWasteQty)}(対出荷 ${fmtR(stat.storeWasteRateVsShip)})</div>
+        </div>
+      </div>
+      <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:4px;">📦 ロット別明細</div>
+      <div style="max-height:42vh; overflow-y:auto; border:1px solid #e0e0e0; border-radius:8px; background:#fafafa;">
+        ${lotRowsHtml || '<div style="padding:12px; text-align:center; color:#888;">明細なし</div>'}
+      </div>
+      <div style="display:flex; gap:10px; margin-top:12px;">
+        <button type="button" onclick="openLotList()" style="background:#2e7d32; color:#fff; flex:1; padding:10px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">📋 ロット一覧へ</button>
+        <button type="button" onclick="document.getElementById('modal').style.display='none'" style="background:#ccc; color:#333; flex:1; padding:10px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">閉じる</button>
+      </div>
+    `;
+  } catch (e) {
+    modalBody.innerHTML = `
+      <h3 style="color:#c62828; margin-top:0;">取得エラー</h3>
+      <div style="font-size:13px; color:#c62828; margin-bottom:12px;">${esc((e && e.message) || e)}</div>
+      <button type="button" onclick="document.getElementById('modal').style.display='none'" style="background:#ccc; color:#333; width:100%; padding:10px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">閉じる</button>
+    `;
   }
 };
 
@@ -45869,6 +46324,7 @@ window.openMachineStatusUI = (signId) => {
                                   <div>
                                       <div style="font-weight:bold; font-size:14px; color:#1a73e8;">🔢 番号: ${m.machineNumber || '未設定'}</div>
                                       <div style="font-size:11px; color:#777; margin-top:4px;">型式: ${m.model || '-'} / 分類: ${m.workCategory || '-'}</div>
+                                      ${(window.MachineTaxonomy && typeof MachineTaxonomy.buildCompatibilityBadgeHtml === 'function') ? MachineTaxonomy.buildCompatibilityBadgeHtml(m, pdlMachines, { compact: true }) : ''}
                                   </div>
                                   <div style="text-align:right;">
                                       <div style="font-size:11px; color:#666; margin-bottom:2px;">現在の置き場所</div>
@@ -46037,6 +46493,21 @@ window.addVehicleTypeFromForm = async (selectId) => {
   }
   const sel = selectId ? document.getElementById(selectId) : null;
   if (sel) sel.value = t;
+  if (selectId === 'mie_hitch' && typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+    window.refreshMachineItemEditorLinkPicker_();
+  } else if (selectId === 'new_mac_hitch' && typeof window.refreshSignNewMachineLinkPicker_ === 'function') {
+    if (!Array.from(sel.options).some(o => o.value === t)) {
+      sel.insertAdjacentHTML('beforeend', `<option value="${t.replace(/"/g, '&quot;')}">${t.replace(/</g, '&lt;')}</option>`);
+    }
+    sel.value = t;
+    window.refreshSignNewMachineLinkPicker_();
+  } else if (selectId === 'edit_mac_hitch' && typeof window.refreshSignEditMachineLinkPicker_ === 'function') {
+    if (!Array.from(sel.options).some(o => o.value === t)) {
+      sel.insertAdjacentHTML('beforeend', `<option value="${t.replace(/"/g, '&quot;')}">${t.replace(/</g, '&lt;')}</option>`);
+    }
+    sel.value = t;
+    window.refreshSignEditMachineLinkPicker_();
+  }
 };
 
 window.addHitchTypeFromForm = async (selectId) => {
@@ -46073,6 +46544,21 @@ window.addHitchTypeFromForm = async (selectId) => {
   }
   const sel = selectId ? document.getElementById(selectId) : null;
   if (sel) sel.value = t;
+  if (selectId === 'mie_hitch' && typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
+    window.refreshMachineItemEditorLinkPicker_();
+  } else if (selectId === 'new_mac_hitch' && typeof window.refreshSignNewMachineLinkPicker_ === 'function') {
+    if (!Array.from(sel.options).some(o => o.value === t)) {
+      sel.insertAdjacentHTML('beforeend', `<option value="${t.replace(/"/g, '&quot;')}">${t.replace(/</g, '&lt;')}</option>`);
+    }
+    sel.value = t;
+    window.refreshSignNewMachineLinkPicker_();
+  } else if (selectId === 'edit_mac_hitch' && typeof window.refreshSignEditMachineLinkPicker_ === 'function') {
+    if (!Array.from(sel.options).some(o => o.value === t)) {
+      sel.insertAdjacentHTML('beforeend', `<option value="${t.replace(/"/g, '&quot;')}">${t.replace(/</g, '&lt;')}</option>`);
+    }
+    sel.value = t;
+    window.refreshSignEditMachineLinkPicker_();
+  }
   if (typeof showToast === 'function') {
     showToast(`✅ ヒッチ規格「${t}」を追加しました`);
   }
@@ -46215,9 +46701,56 @@ window.addMachineCategoryFromForm = window.addMachineGroupFromForm;
 window.renameMachineCategoryFromForm = window.renameMachineGroupFromForm;
 window.removeMachineCategoryFromForm = window.removeMachineGroupFromForm;
 
+window.refreshSignNewMachineLinkPicker_ = (initialIds) => {
+  const wrap = document.getElementById('new_mac_link_wrap');
+  if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+  const typeEl = document.getElementById('new_mac_type');
+  const hitchEl = document.getElementById('new_mac_hitch');
+  const selectedIds = (initialIds !== undefined)
+    ? initialIds
+    : MachineTaxonomy.collectLinkPickerIds(wrap, 'new-mac-link-chk');
+  const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
+  wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+    containerId: 'new_mac_link_wrap',
+    checkboxClass: 'new-mac-link-chk',
+    type: typeEl ? typeEl.value : '',
+    hitch: hitchEl ? hitchEl.value : '',
+    selfId: '',
+    selectedIds: selectedIds,
+    allMachines: macs,
+    hitchSelectId: 'new_mac_hitch',
+    onChangeFnName: 'refreshSignNewMachineLinkPicker_',
+    onChangeExpr: 'refreshSignNewMachineLinkPicker_()'
+  });
+};
+
+window.refreshSignEditMachineLinkPicker_ = (initialIds) => {
+  const wrap = document.getElementById('edit_mac_link_wrap');
+  if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+  const typeEl = document.getElementById('edit_mac_type');
+  const hitchEl = document.getElementById('edit_mac_hitch');
+  const selectedIds = (initialIds !== undefined)
+    ? initialIds
+    : MachineTaxonomy.collectLinkPickerIds(wrap, 'edit-mac-link-chk');
+  const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
+  wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+    containerId: 'edit_mac_link_wrap',
+    checkboxClass: 'edit-mac-link-chk',
+    type: typeEl ? typeEl.value : '',
+    hitch: hitchEl ? hitchEl.value : '',
+    selfId: window._signEditMachineId || '',
+    selectedIds: selectedIds,
+    allMachines: macs,
+    hitchSelectId: 'edit_mac_hitch',
+    onChangeFnName: 'refreshSignEditMachineLinkPicker_',
+    onChangeExpr: 'refreshSignEditMachineLinkPicker_()'
+  });
+};
+
 window.openNewMachineModal = (signId, signName) => {
   window.newMachinePendingFiles = [];
   const locOpts = '<option value="">拠点を選択...</option>' + (pdlLocations || []).map(l => `<option value="${String(l).replace(/"/g, '&quot;')}">${l}</option>`).join('');
+  const hitchOpts = '<option value="">ヒッチなし / 指定なし</option>' + window.getHitchTypeOptions_().map(h => `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`).join('');
 
   const html = `
            <div style="text-align:left;">
@@ -46238,7 +46771,7 @@ window.openNewMachineModal = (signId, signName) => {
                <div style="flex:1;">
                  <label class="form-label" style="font-size:11px; margin-bottom:2px;">機械カテゴリ</label>
                  <div style="display:flex; gap:4px;">
-                   <select id="new_mac_type" class="form-input" style="flex:1; margin-bottom:0;">
+                   <select id="new_mac_type" class="form-input" onchange="refreshSignNewMachineLinkPicker_()" style="flex:1; margin-bottom:0;">
                      <option value="">選択...</option>
                      ${(pdlMachineTypes || []).map(t => `<option value="${String(t).replace(/"/g, '&quot;')}">${t}</option>`).join('')}
                    </select>
@@ -46274,6 +46807,14 @@ window.openNewMachineModal = (signId, signName) => {
                  </select>
                </div>
              </div>
+             <div style="margin-bottom:10px;">
+               <label class="form-label" style="font-size:11px; margin-bottom:2px;">🔗 ヒッチ規格</label>
+               <div style="display:flex; gap:4px;">
+                 <select id="new_mac_hitch" class="form-input" onchange="refreshSignNewMachineLinkPicker_()" style="flex:1; margin-bottom:0;">${hitchOpts}</select>
+                 <button type="button" onclick="addHitchTypeFromForm('new_mac_hitch')" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer;" title="ヒッチ規格を追加">➕</button>
+               </div>
+             </div>
+             <div id="new_mac_link_wrap" style="margin-bottom:10px;"></div>
 
              ${window.buildWorkCategoryFieldHTML('new_mac_category_rows', '作業分類')}
 
@@ -46293,6 +46834,7 @@ window.openNewMachineModal = (signId, signName) => {
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('modal').style.display = 'flex';
   window.renderWorkCategoryRows('new_mac_category_rows', ['']);
+  window.refreshSignNewMachineLinkPicker_([]);
 };
 
 window.handleNewMachinePhoto = (input) => {
@@ -46324,6 +46866,10 @@ window.execAddMachineToSign = async (signId, signName) => {
   const group = (document.getElementById('new_mac_group') || {}).value || '';
   const location = (document.getElementById('new_mac_location') || {}).value || '';
   const fuel = (document.getElementById('new_mac_fuel') || {}).value || '';
+  const hitch = (document.getElementById('new_mac_hitch') || {}).value || '';
+  const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+    ? MachineTaxonomy.collectLinkPickerIds('new_mac_link_wrap', 'new-mac-link-chk')
+    : '';
   const workCategory = window.collectWorkCategoryValue('new_mac_category_rows');
   const purchaseDate = document.getElementById('new_mac_date').value;
   let name = '';
@@ -46349,7 +46895,7 @@ window.execAddMachineToSign = async (signId, signName) => {
     for (let f of window.newMachinePendingFiles) { const b64 = await resizeImg(f); photos.push({ filename: f.name, base64: b64 }); }
 
     const newMac = await safeCallGAS('addMachineToSign', {
-      name, machineNumber: number, model, type, group, location, fuel, workCategory, purchaseDate, parts: "", photos, signId, signName, userName: currentUser
+      name, machineNumber: number, model, type, group, location, fuel, hitch, targetMachineIds, workCategory, purchaseDate, parts: "", photos, signId, signName, userName: currentUser
     });
 
     const newId = (newMac && newMac.id) ? newMac.id : `MAC_${Date.now()}`;
@@ -46363,12 +46909,17 @@ window.execAddMachineToSign = async (signId, signName) => {
       group: (newMac && newMac.group) ? newMac.group : group,
       location: (newMac && newMac.location) ? newMac.location : location,
       fuel: (newMac && newMac.fuel) ? newMac.fuel : fuel,
+      hitch: (newMac && newMac.hitch) ? newMac.hitch : hitch,
+      targetMachineIds: (newMac && newMac.targetMachineIds) ? newMac.targetMachineIds : targetMachineIds,
       signName: (newMac && newMac.signName) ? newMac.signName : signName,
       signId: (newMac && newMac.signId) ? newMac.signId : signId,
       parts: (newMac && newMac.parts) ? newMac.parts : '',
       currentLocName: signName,
       currentLocId: signId
     });
+    if (newId && targetMachineIds && window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+      MachineTaxonomy.syncBidirectionalLinksInList(pdlMachines, newId, targetMachineIds, '');
+    }
     document.getElementById('modal').style.display = 'none';
     customAlert(`「${name}」をマスタに登録し、定位置を\n【${signName}】に設定しました！`);
     if (window._openMachineFromIrrigation) {
@@ -46690,21 +47241,29 @@ window.handleRefuelMachineChange = () => {
     let attOpts = '<option value="">なし</option>';
     if (mId) {
       const cleanMId = String(mId).trim(); // 選択された車両IDの空白を除去
+      const selectedMachine = pdlMachines.find(x => String(x && x.id) === cleanMId || String(x && x.name) === cleanMId) || null;
+      const compatList = (selectedMachine && window.MachineTaxonomy && typeof MachineTaxonomy.getCompatibleMachines === 'function')
+        ? MachineTaxonomy.getCompatibleMachines(selectedMachine, pdlMachines).all
+        : [];
+      const compatIds = new Set(compatList.map(x => String(x && x.id)));
 
       const matchedAttach = pdlMachines.filter(m => {
-        // アタッチメントでなければ除外
+        if (!m || String(m.id) === cleanMId) return false;
+        if (compatIds.has(String(m.id)) && (!window.MachineTaxonomy || !MachineTaxonomy.isTractor(m))) return true;
+        // 旧データ互換: アタッチメント分類 + P列（対応農機ID）
         if (!m.category || !m.category.includes('アタッチメント')) return false;
-        // P列（対応農機ID）が空なら除外
         if (!m.targetMachineIds) return false;
-
-        // カンマや読点で区切り、前後の空白を除去して配列にする
         const targetIds = String(m.targetMachineIds).split(/[,、]/).map(id => id.trim());
-
-        // 一致するかチェック
         return targetIds.includes(cleanMId);
       });
 
-      attOpts += matchedAttach.map(m => `<option value="${m.name}" data-category="${m.category}">${m.name}</option>`).join('');
+      attOpts += matchedAttach.map(m => {
+        const label = (window.MachineTaxonomy && typeof MachineTaxonomy.getDisplayName === 'function')
+          ? (MachineTaxonomy.getDisplayName(m) || m.name)
+          : m.name;
+        const catAttr = String(m.category || m.type || '').replace(/"/g, '&quot;');
+        return `<option value="${String(m.name || label).replace(/"/g, '&quot;')}" data-category="${catAttr}">${String(label).replace(/</g, '&lt;')}</option>`;
+      }).join('');
     }
     attachSelect.innerHTML = attOpts;
 
@@ -47175,6 +47734,7 @@ window.openMaintenanceForm = (machineId, signId) => {
 window.openEditMachineModal = (machineId, signId, opts) => {
   const m = pdlMachines.find(x => x.id === machineId);
   if (!m) return;
+  window._signEditMachineId = machineId;
   window._editMachineReturnTo = (opts && opts.returnTo) || '';
   const cancelAction = window._editMachineReturnTo === 'maintHistory'
     ? "openWorkerMachineMaintHistoryModal_()"
@@ -47192,6 +47752,13 @@ window.openEditMachineModal = (machineId, signId, opts) => {
     if (!f) return `<option value="">-- 選択 --</option>`;
     return `<option value="${f}" ${fuel === f ? 'selected' : ''}>${f}</option>`;
   }).join('');
+  const curHitch = window.getMachineHitch_(m);
+  const hitchList = window.getHitchTypeOptions_().slice();
+  if (curHitch && !hitchList.includes(curHitch)) hitchList.push(curHitch);
+  const hitchOpts = '<option value="">ヒッチなし / 指定なし</option>' + hitchList.map(h => {
+    const sel = String(h) === curHitch ? 'selected' : '';
+    return `<option value="${String(h).replace(/"/g, '&quot;')}" ${sel}>${String(h).replace(/</g, '&lt;')}</option>`;
+  }).join('');
 
   document.getElementById('modalBody').innerHTML = `
               <h3 style="margin-top:0; color:#1976D2; border-bottom:2px solid #1976D2; padding-bottom:8px;">✏️ 農機マスタの設定</h3>
@@ -47204,7 +47771,7 @@ window.openEditMachineModal = (machineId, signId, opts) => {
                   <div style="flex:1;">
                     <label class="form-label">機械カテゴリ</label>
                     <div style="display:flex; gap:4px;">
-                      <select id="edit_mac_type" class="form-input" style="flex:1; margin-bottom:0;">
+                      <select id="edit_mac_type" class="form-input" onchange="refreshSignEditMachineLinkPicker_()" style="flex:1; margin-bottom:0;">
                         <option value="">選択...</option>
                         ${(pdlMachineTypes || []).map(t => `<option value="${String(t).replace(/"/g, '&quot;')}" ${String(t) === String(m.type || '') ? 'selected' : ''}>${t}</option>`).join('')}
                       </select>
@@ -47231,6 +47798,14 @@ window.openEditMachineModal = (machineId, signId, opts) => {
                   <div style="flex:1;"><label class="form-label">購入年月日</label><input type="date" id="edit_mac_date" class="form-input" value="${(m.purchaseDate || '').replace(/\//g, '-')}" style="margin-bottom:0;"></div>
                   <div style="flex:1;"><label class="form-label">燃料</label><select id="edit_mac_fuel" class="form-input" style="margin-bottom:0;">${fuelOpts}</select></div>
               </div>
+              <div style="margin-bottom:10px;">
+                  <label class="form-label">🔗 ヒッチ規格</label>
+                  <div style="display:flex; gap:4px;">
+                    <select id="edit_mac_hitch" class="form-input" onchange="refreshSignEditMachineLinkPicker_()" style="flex:1; margin-bottom:0;">${hitchOpts}</select>
+                    <button type="button" onclick="addHitchTypeFromForm('edit_mac_hitch')" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer;" title="ヒッチ規格を追加">➕</button>
+                  </div>
+              </div>
+              <div id="edit_mac_link_wrap" style="margin-bottom:10px;"></div>
               ${window.buildWorkCategoryFieldHTML('edit_mac_category_rows', '作業分類')}
               
               <div style="display:flex; gap:10px; margin-top:15px;">
@@ -47240,6 +47815,10 @@ window.openEditMachineModal = (machineId, signId, opts) => {
           `;
   document.getElementById('modal').style.display = 'flex';
   window.renderWorkCategoryRows('edit_mac_category_rows', window.parseWorkCategoryList(m.workCategory));
+  const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+    ? MachineTaxonomy.getExplicitLinkedIds(m, pdlMachines)
+    : [];
+  window.refreshSignEditMachineLinkPicker_(initLinked);
 };
 
 // 編集の保存処理
@@ -47253,6 +47832,13 @@ window.execEditMachine = async (machineId, signId) => {
   const group = (document.getElementById('edit_mac_group') || {}).value || '';
   const location = (document.getElementById('edit_mac_location') || {}).value || '';
   const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
+  const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
+  const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+    ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')
+    : '';
+  const prevLinkedIds = (m && window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+    ? MachineTaxonomy.getExplicitLinkedIds(m, pdlMachines)
+    : [];
   const date = document.getElementById('edit_mac_date').value.replace(/-/g, '/');
   const category = window.collectWorkCategoryValue('edit_mac_category_rows');
   const returnTo = window._editMachineReturnTo || '';
@@ -47262,10 +47848,17 @@ window.execEditMachine = async (machineId, signId) => {
     await callGAS('editMachineInMaster', {
       machineId: machineId, name: name, machineNumber: number, model: model,
       type: type, group: group, location: location, fuel: fuel,
+      hitch: hitch, targetMachineIds: targetMachineIds,
       purchaseDate: date, workCategory: category
     });
-    m.name = name; m.machineNumber = number; m.model = model; m.purchaseDate = date; m.workCategory = category;
-    m.type = type; m.group = group; m.location = location; m.fuel = fuel;
+    if (m) {
+      m.name = name; m.machineNumber = number; m.model = model; m.purchaseDate = date; m.workCategory = category;
+      m.type = type; m.group = group; m.location = location; m.fuel = fuel;
+      m.hitch = hitch; m.targetMachineIds = targetMachineIds;
+    }
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+      MachineTaxonomy.syncBidirectionalLinksInList(pdlMachines, machineId, targetMachineIds, prevLinkedIds);
+    }
     window._editMachineReturnTo = '';
     if (returnTo === 'maintHistory' && typeof window.openWorkerMachineMaintHistoryModal_ === 'function') {
       await window.openWorkerMachineMaintHistoryModal_();
@@ -59634,8 +60227,9 @@ window.renderWorkerInspectionItemSetup_ = (opts) => {
     modal.id = 'workerInspItemSetupModal';
     document.body.appendChild(modal);
   }
+  modal.setAttribute('data-no-swipe-back', '1');
   modal.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:130000; display:flex; justify-content:center; align-items:flex-end; padding:0; box-sizing:border-box;';
-  modal.innerHTML = `<div style="background:#fff; width:100%; max-width:520px; max-height:92vh; border-radius:16px 16px 0 0; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 -8px 24px rgba(0,0,0,0.25);">
+  modal.innerHTML = `<div style="background:#fff; width:100%; max-width:520px; max-height:92vh; border-radius:16px 16px 0 0; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 -8px 24px rgba(0,0,0,0.25);" onclick="event.stopPropagation()">
     <div style="background:${headerBg}; color:#fff; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-shrink:0;">
       <div style="min-width:0;">
         <div style="font-weight:bold; font-size:15px;">${esc(ctx.inspectionType)}項目の設定</div>
@@ -59668,9 +60262,8 @@ window.renderWorkerInspectionItemSetup_ = (opts) => {
       <button type="button" onclick="closeWorkerInspectionItemSetup_()" style="flex:1; background:#f5f5f5; color:#444; border:1px solid #ddd; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる</button>
     </div>
   </div>`;
-  modal.onclick = (ev) => {
-    if (ev.target === modal) window.closeWorkerInspectionItemSetup_();
-  };
+  // 背景タップ・ドラッグ誤操作で入力中の設定画面が閉じないよう、× / 閉じるボタンのみで閉じる
+  modal.onclick = null;
   if (opts.focusItem) {
     const el = document.getElementById('wis_item');
     if (el) {

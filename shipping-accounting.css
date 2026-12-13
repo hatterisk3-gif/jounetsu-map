@@ -152,6 +152,11 @@
   border-color: #fecaca;
 }
 
+.shipacc-kpi-card.is-waste {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
 .shipacc-kpi-label {
   font-size: 11px;
   font-weight: 700;
@@ -174,6 +179,7 @@
 .shipacc-kpi-card.is-expense .shipacc-kpi-val { color: #c2410c; }
 .shipacc-kpi-card.is-profit .shipacc-kpi-val { color: #1d4ed8; }
 .shipacc-kpi-card.is-loss .shipacc-kpi-val { color: #b91c1c; }
+.shipacc-kpi-card.is-waste .shipacc-kpi-val { color: #b91c1c; }
 
 .shipacc-kpi-sub {
   font-size: 10px;
@@ -1488,6 +1494,216 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 8px;
+}
+
+/* ロット選択・圃場率UI */
+.shipacc-lot-picker {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px dashed #86efac;
+  font-size: 12px;
+}
+
+.shipacc-lot-picker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.shipacc-lot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shipacc-lot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.shipacc-lot-chip:hover {
+  border-color: #22c55e;
+  background: #f8fafc;
+}
+
+.shipacc-lot-chip.is-selected {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+}
+
+.shipacc-lot-chip.is-recent {
+  border-color: #4ade80;
+}
+
+.shipacc-lot-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.shipacc-lot-chip.is-selected .shipacc-lot-tag {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.shipacc-lot-alloc {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #bbf7d0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shipacc-lot-alloc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid #dcfce7;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.shipacc-badge-field {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.shipacc-badge-unlinked {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+  cursor: pointer;
+}
+
+.shipacc-rate-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.shipacc-rate-label {
+  min-width: 72px;
+  color: #475569;
+  font-weight: 700;
+}
+
+.shipacc-rate-track {
+  flex: 1;
+  display: flex;
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  min-width: 60px;
+}
+
+.shipacc-rate-fill-ship {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #16a34a);
+  border-radius: 999px;
+}
+
+.shipacc-rate-fill-sameday {
+  height: 100%;
+  background: #16a34a;
+}
+
+.shipacc-rate-fill-laterday {
+  height: 100%;
+  background: #0ea5e9;
+}
+
+.shipacc-rate-fill-sellship {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #1d4ed8);
+  border-radius: 999px;
+}
+
+.shipacc-rate-fill-sellharv {
+  height: 100%;
+  background: linear-gradient(90deg, #a855f7, #7e22ce);
+  border-radius: 999px;
+}
+
+.shipacc-rate-fill-waste {
+  height: 100%;
+  background: linear-gradient(90deg, #f87171, #dc2626);
+  border-radius: 999px;
+}
+
+.shipacc-rate-sub {
+  font-size: 10px;
+  color: #64748b;
+  margin-top: 2px;
+  padding-left: 78px;
+  line-height: 1.3;
+}
+
+.shipacc-rate-val {
+  min-width: 48px;
+  text-align: right;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.shipacc-field-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.shipacc-field-card-head {
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.shipacc-field-card-head:hover {
+  background: #f8fafc;
+}
+
+.shipacc-field-card-body {
+  padding: 10px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.shipacc-lot-subrow {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
 }
 
 @media (max-width: 640px) {

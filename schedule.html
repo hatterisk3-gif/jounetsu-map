@@ -16,11 +16,12 @@
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000562"></script>
   <link rel="stylesheet" href="schedule.css?v=1788600000586">
-  <link rel="stylesheet" href="cad.css?v=1788600000540">
+  <link rel="stylesheet" href="cad.css?v=1788600000593">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
-  <link rel="stylesheet" href="map-filter.css?v=1788600000415">
+  <link rel="stylesheet" href="map-filter.css?v=1788600000593">
+  <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
-  <link rel="stylesheet" href="shipping-accounting.css?v=1788600000589">
+  <link rel="stylesheet" href="shipping-accounting.css?v=1788600000593">
   <link rel="stylesheet" href="shipping-master.css?v=1788600000528">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
@@ -36,6 +37,7 @@
     }
   </script>
   <script src="swipe-back.js?v=1788600000549" defer></script>
+  <script src="i18n.js?v=1788600000593" defer></script>
 </head>
 
 <body>
@@ -1393,7 +1395,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000589';
+    const cacheBust = '1788600000593';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1518,11 +1520,13 @@
       .then(() => appendScript('weather-agri.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('weather-agri.js')))
       .then(() => appendScript('location-pin.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('map-filter.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('map-print-guide.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('schedule.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('schedule.js')))
       .then(() => appendScript('rain-radar.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('find-hub.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('cad.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cad.js')))
       .then(() => appendScript('cad-planting.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cad-planting.js')))
+      .then(() => appendScript('cad-fertilizer.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('day-planner.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('day-planner.js')))
       .then(() => appendScript('shift-generator.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('shift-generator.js')))
       .then(() => appendScript('work-assign-engine.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('work-assign-engine.js')))
@@ -1536,6 +1540,7 @@
       .then(() => appendScript('variety_maker_catalog.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('variety_maker_catalog.js')))
       .then(() => appendScript('cultivation.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cultivation.js')))
       .then(() => appendScript('cultivation-solar-spacing.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('cultivation-temp-guide.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('cost_calc.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('cost_calc.js')))
       .then(() => appendScript('crop_work.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('crop_work.js')))
       .then(() => appendScript('cultivation-setting.js?v=' + cacheBust).catch(function () { }))
@@ -1599,6 +1604,8 @@
       <div style="display:flex; gap:8px; align-items:center;">
         <button type="button" onclick="openCadPlantingModal()"
           style="background:#2E7D32; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🌱 栽植</button>
+        <button type="button" onclick="openCadFertilizerModal()"
+          style="background:#E65100; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🧪 施肥</button>
         <button type="button" onclick="openCad3DPreview()"
           style="background:#1565C0; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🧊
           3D</button>

@@ -12,7 +12,9 @@ let pendingMachinePhotoBase64 = "";
 let machineGroups = ["圃場", "出荷"];
 let machineTypes = ["トラクター", "ドローン"];
 let vehicleTypes = ["軽トラ", "軽バン", "軽四", "普通車"];
-let hitchTypes = ["3点リンク 0形", "3点リンク 1形", "3点リンク 2形", "オートヒッチ Aタイプ", "オートヒッチ Bタイプ", "スライドヒッチ"];
+let hitchTypes = (typeof window !== 'undefined' && window.MachineTaxonomy && Array.isArray(window.MachineTaxonomy.DEFAULT_HITCH_TYPES))
+    ? window.MachineTaxonomy.DEFAULT_HITCH_TYPES.slice()
+    : ["3点リンク 0形", "3点リンク 1形", "3点リンク 2形", "特殊3点リンク（ワンタッチ）", "特殊3点リンクBヒッチ", "Sヒッチ", "Aヒッチ", "Bヒッチ", "Lヒッチ", "オートヒッチ Aタイプ", "オートヒッチ Bタイプ", "スライドヒッチ", "直装"];
 let machineCategories = machineTypes; // 互換エイリアス（機械名＝旧機種）
 let maintenanceRecords = [];
 let fuelRecords = [];
@@ -708,6 +710,7 @@ function openMachineRegisterModal(editId) {
     if (typeSel) {
         typeSel.onchange = function() {
             autoSetNextMachineNumber(true);
+            refreshMachineModalLinkPicker_();
         };
     }
     
@@ -747,6 +750,10 @@ function openMachineRegisterModal(editId) {
         document.getElementById('regModel').value = existing.model || existing.modelType || '';
         document.getElementById('regFuel').value = existing.fuel || existing.fuelType || '';
         setHitchSelectValue('regHitch', existing.hitch || '');
+        const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+            ? MachineTaxonomy.getExplicitLinkedIds(existing, machines)
+            : [];
+        refreshMachineModalLinkPicker_(initLinked);
         const photoUrl = getDriveDirectImageUrl(existing.photo);
         document.getElementById('photoPreview').innerHTML = photoUrl
             ? `<img src="${photoUrl}" style="max-width:100%; max-height:140px; border-radius:4px;">`
@@ -764,15 +771,42 @@ function openMachineRegisterModal(editId) {
         document.getElementById('photoPreview').innerHTML = '';
         // 新規登録時は選択された機械カテゴリの（既存台数 + 1）を自動補完
         autoSetNextMachineNumber(true);
+        refreshMachineModalLinkPicker_([]);
     }
     
     document.getElementById('modalMachineRegister').style.display = "flex";
 }
 
+function refreshMachineModalLinkPicker_(initialIds) {
+    const wrap = document.getElementById('regMachineLinkWrap');
+    if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+    const typeEl = document.getElementById('regMachineType');
+    const hitchEl = document.getElementById('regHitch');
+    const editEl = document.getElementById('regMachineEditId');
+    const selectedIds = (initialIds !== undefined)
+        ? initialIds
+        : MachineTaxonomy.collectLinkPickerIds(wrap, 'reg-mac-link-chk');
+    wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+        containerId: 'regMachineLinkWrap',
+        checkboxClass: 'reg-mac-link-chk',
+        type: typeEl ? typeEl.value : '',
+        hitch: hitchEl ? hitchEl.value : '',
+        selfId: editEl ? editEl.value : '',
+        selectedIds: selectedIds,
+        allMachines: machines,
+        hitchSelectId: 'regHitch',
+        onChangeFnName: 'refreshMachineModalLinkPicker_',
+        onChangeExpr: 'refreshMachineModalLinkPicker_()'
+    });
+}
+
 /** ヒッチ規格プルダウン。マスタ未登録でも既存機械に入っている値は選べるようにする */
 function getHitchTypeList() {
+    const base = (window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
+        ? MachineTaxonomy.DEFAULT_HITCH_TYPES
+        : [];
     const fromMachines = Object.values(machines || {}).map(m => String((m && m.hitch) || '').trim());
-    return Array.from(new Set((hitchTypes || []).concat(fromMachines).map(h => String(h || '').trim()).filter(Boolean)));
+    return Array.from(new Set(base.concat(hitchTypes || []).concat(fromMachines).map(h => String(h || '').trim()).filter(Boolean)));
 }
 
 function updateHitchSelectOptions(selectId) {
@@ -806,6 +840,7 @@ async function removeSelectedHitchType() {
         else hitchTypes = hitchTypes.filter(h => h !== val);
         updateHitchSelectOptions('regHitch');
         sel.value = '';
+        refreshMachineModalLinkPicker_();
     } catch (e) {
         alert(e.message || 'ヒッチ規格の削除に失敗しました');
     }
@@ -901,11 +936,13 @@ async function addHitchTypeToMaster(val) {
         hitchTypes = Array.isArray(updated) && updated.length ? updated : [...hitchTypes, val];
         updateHitchSelectOptions('regHitch');
         setHitchSelectValue('regHitch', val);
+        refreshMachineModalLinkPicker_();
         showToast('ヒッチ規格を追加しました');
     } catch (e) {
         if (!hitchTypes.includes(val)) hitchTypes.push(val);
         updateHitchSelectOptions('regHitch');
         setHitchSelectValue('regHitch', val);
+        refreshMachineModalLinkPicker_();
         alert('ヒッチ規格マスタへの保存に失敗したため、この画面のみに追加しました: ' + e.message);
     }
 }
@@ -1032,6 +1069,12 @@ async function saveMachineRegistration() {
     }
     let group = document.getElementById('regMachineGroup').value;
     if (window.MachineTaxonomy) group = MachineTaxonomy.normalizeMainCategory('machine', group);
+    const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+        ? MachineTaxonomy.collectLinkPickerIds('regMachineLinkWrap', 'reg-mac-link-chk')
+        : '';
+    const prevLinkedIds = (existing && window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+        ? MachineTaxonomy.getExplicitLinkedIds(existing, machines)
+        : [];
     let m = {
         id: existing ? existing.id : undefined,
         name: displayName,
@@ -1044,6 +1087,7 @@ async function saveMachineRegistration() {
         type: typeName,
         fuel: document.getElementById('regFuel').value,
         hitch: (document.getElementById('regHitch') || {}).value || '',
+        targetMachineIds: targetMachineIds,
         workCategory: collectRegWorkCategoryValue(),
         signId: signId,
         signName: signName,
@@ -1065,7 +1109,12 @@ async function saveMachineRegistration() {
     try {
         const res = await callGAS('machine_saveMachine', m);
         const saved = (res && res.machine) ? res.machine : m;
-        if (saved.id) machines[saved.id] = Object.assign({}, existing || {}, saved);
+        if (saved.id) {
+            machines[saved.id] = Object.assign({}, existing || {}, saved);
+            if (window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+                MachineTaxonomy.syncBidirectionalLinksInList(machines, saved.id, targetMachineIds, prevLinkedIds);
+            }
+        }
         pendingMachinePhotoBase64 = "";
         persistMachineAllCache_();
         closeModal('modalMachineRegister');
@@ -1487,6 +1536,7 @@ function renderMachineList() {
                     <div style="font-weight:bold; color:#333;">${statusIcon} ${(window.MachineTaxonomy && MachineTaxonomy.getDisplayName) ? MachineTaxonomy.getDisplayName(m) : (m.name || '(未設定)')}</div>
                     <div style="font-size:12px; color:#666;">${sub}</div>
                     <div style="font-size:11px; color:#888;">📍 拠点: ${hub}${pin === '📍' ? ' / 地図ピンあり' : ''}</div>
+                    ${(window.MachineTaxonomy && typeof MachineTaxonomy.buildCompatibilityBadgeHtml === 'function') ? MachineTaxonomy.buildCompatibilityBadgeHtml(m, machines, { compact: true }) : ''}
                 </div>
                 <div style="display:flex; flex-direction:column; gap:4px; flex-shrink:0;" onclick="event.stopPropagation();">
                     <button type="button" onclick="editMachineFromList('${safeId}')" style="background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:4px; padding:6px 10px; font-size:11px; font-weight:bold; cursor:pointer;">編集</button>
@@ -1557,13 +1607,17 @@ function loadMachineSettings() {
             const photoHtml = photoUrl
                 ? `<div style="margin-bottom:8px;"><img src="${photoUrl}" style="max-width:100%; max-height:120px; border-radius:6px;"></div>`
                 : '';
+            const compatHtml = (window.MachineTaxonomy && typeof MachineTaxonomy.buildCompatibilityBadgeHtml === 'function')
+                ? MachineTaxonomy.buildCompatibilityBadgeHtml(m, machines, { compact: false })
+                : '';
             detailEl.innerHTML =
                 photoHtml +
                 `機番: <b>${m.machineNumber || m.serialNo || '-'}</b><br>` +
                 `グループ: <b>${m.group || '-'}</b> / カテゴリ: <b>${m.type || '-'}</b><br>` +
                 `型式: <b>${m.model || m.modelType || '-'}</b> / 燃料: <b>${m.fuel || m.fuelType || '-'}</b><br>` +
                 `拠点名: <b>${m.location || '-'}</b>${(m.lat && m.lng) ? ' <span style="color:#888; font-size:12px;">(地図ピンあり)</span>' : ''}<br>` +
-                `稼働状況: <b>${m.status || '使用可能'}</b>`;
+                `稼働状況: <b>${m.status || '使用可能'}</b>` +
+                (compatHtml ? `<div style="margin-top:6px;">${compatHtml}</div>` : '');
         }
         panel.style.display = "block";
     } else {

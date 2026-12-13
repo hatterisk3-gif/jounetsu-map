@@ -1032,6 +1032,7 @@
                   ${curBadge}
                 </div>
                 <div style="font-weight:bold; color:${titleColor}; font-size:15px; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(labelMachine_(m))}</div>
+                ${(!isVeh && window.MachineTaxonomy && typeof MachineTaxonomy.buildCompatibilityBadgeHtml === 'function') ? MachineTaxonomy.buildCompatibilityBadgeHtml(m, machines, { compact: true }) : ''}
                 ${latestLine}
                 ${miniPhotos}
               </div>
@@ -1697,6 +1698,13 @@
       const statusList = ['使用可能', '使用中', '整備中', '故障中'];
       if (statusVal && !statusList.includes(statusVal)) statusList.unshift(statusVal);
       const purchaseDate = String(m.purchaseDate || '').replace(/\//g, '-').slice(0, 10);
+      const hitchVal = String(m.hitch || m.hitchType || '').trim();
+      const baseHitchList = (window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
+        ? MachineTaxonomy.DEFAULT_HITCH_TYPES
+        : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装'];
+      const customHitches = Array.isArray(window.pdlHitchTypes) ? window.pdlHitchTypes : [];
+      const fromMacHitches = machines.map(x => String((x && (x.hitch || x.hitchType)) || '').trim()).filter(Boolean);
+      const hitchOptions = [...new Set(baseHitchList.concat(customHitches).concat(fromMacHitches).concat(hitchVal ? [hitchVal] : []))];
 
       specFieldsHtml = `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
@@ -1708,7 +1716,7 @@
           </div>
           <div>
             <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">機械カテゴリ *</label>
-            <input type="text" id="maint_mst_type" list="maint_mst_type_list" value="${esc(m.type || '')}" placeholder="例: トラクター / 動噴" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
+            <input type="text" id="maint_mst_type" list="maint_mst_type_list" value="${esc(m.type || '')}" oninput="refreshMaintMasterLinkPicker_()" onchange="refreshMaintMasterLinkPicker_()" placeholder="例: トラクター / 動噴" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
             <datalist id="maint_mst_type_list">${typeSuggestions.map(t => `<option value="${esc(t)}"></option>`).join('')}</datalist>
           </div>
         </div>
@@ -1734,8 +1742,11 @@
             </select>
           </div>
           <div>
-            <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">ヒッチ規格</label>
-            <input type="text" id="maint_mst_hitch" value="${esc(m.hitch || '')}" placeholder="例: A2 / 直装" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
+            <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">🔗 ヒッチ規格</label>
+            <select id="maint_mst_hitch" onchange="refreshMaintMasterLinkPicker_()" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
+              <option value="">ヒッチなし / 指定なし</option>
+              ${hitchOptions.map(h => `<option value="${esc(h)}" ${h === hitchVal ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+            </select>
           </div>
           <div>
             <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">稼働状況</label>
@@ -1744,6 +1755,7 @@
             </select>
           </div>
         </div>
+        <div id="maint_mst_link_wrap" style="margin-bottom:8px;"></div>
         <div style="display:grid; grid-template-columns:1fr 1.4fr; gap:8px; margin-bottom:8px;">
           <div>
             <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">購入年月日</label>
@@ -1813,6 +1825,35 @@
           style="padding:12px 14px; background:#ccc; color:#333; border:none; border-radius:8px; font-weight:bold; cursor:pointer; font-size:13px;">閉じる</button>
       </div>
     `;
+    if (!isVeh) {
+      window._maintMasterEditingId = id;
+      const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+        ? MachineTaxonomy.getExplicitLinkedIds(m, machines)
+        : [];
+      refreshMaintMasterLinkPicker_(initLinked);
+    }
+  }
+
+  function refreshMaintMasterLinkPicker_(initialIds) {
+    const wrap = document.getElementById('maint_mst_link_wrap');
+    if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+    const typeEl = document.getElementById('maint_mst_type');
+    const hitchEl = document.getElementById('maint_mst_hitch');
+    const selectedIds = (initialIds !== undefined)
+      ? initialIds
+      : MachineTaxonomy.collectLinkPickerIds(wrap, 'maint-mst-link-chk');
+    wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+      containerId: 'maint_mst_link_wrap',
+      checkboxClass: 'maint-mst-link-chk',
+      type: typeEl ? typeEl.value : '',
+      hitch: hitchEl ? hitchEl.value : '',
+      selfId: window._maintMasterEditingId || '',
+      selectedIds: selectedIds,
+      allMachines: getMachines_(),
+      hitchSelectId: 'maint_mst_hitch',
+      onChangeFnName: 'refreshMaintMasterLinkPicker_',
+      onChangeExpr: 'refreshMaintMasterLinkPicker_()'
+    });
   }
 
   function updateLocalMachineCache_(updatedMachine) {
@@ -1926,6 +1967,12 @@
         const machineNumber = String((document.getElementById('maint_mst_number') || {}).value || '').trim();
         const fuel = String((document.getElementById('maint_mst_fuel') || {}).value || '').trim();
         const hitch = String((document.getElementById('maint_mst_hitch') || {}).value || '').trim();
+        const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
+          ? MachineTaxonomy.collectLinkPickerIds('maint_mst_link_wrap', 'maint-mst-link-chk')
+          : String(m.targetMachineIds || '');
+        const prevLinkedIds = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
+          ? MachineTaxonomy.getExplicitLinkedIds(m, getMachines_())
+          : [];
         const status = String((document.getElementById('maint_mst_status') || {}).value || '使用可能').trim();
         const purchaseDate = String((document.getElementById('maint_mst_date') || {}).value || '').trim();
         const workCategory = String((document.getElementById('maint_mst_work_cat') || {}).value || '').trim();
@@ -1936,6 +1983,7 @@
 
         const payload = {
           id: m.id,
+          machineId: m.id,
           name: newName,
           group,
           type,
@@ -1944,6 +1992,7 @@
           machineNumber,
           fuel,
           hitch,
+          targetMachineIds,
           status,
           purchaseDate,
           workCategory,
@@ -1959,6 +2008,10 @@
         }
         Object.assign(m, payload);
         updateLocalMachineCache_(m);
+        if (window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {
+          try { MachineTaxonomy.syncBidirectionalLinksInList(window.pdlMachines, m.id, targetMachineIds, prevLinkedIds); } catch (eSync1) { }
+          try { if (typeof pdlMachines !== 'undefined') MachineTaxonomy.syncBidirectionalLinksInList(pdlMachines, m.id, targetMachineIds, prevLinkedIds); } catch (eSync2) { }
+        }
       }
 
       if (ret === 'list') {
@@ -2018,4 +2071,5 @@
   window.openWorkerMaintMachineEdit_ = openMaintMachineMasterModal_;
   window.saveMaintMachineMaster_ = saveMaintMachineMaster_;
   window.onMaintMasterHubChange_ = onMaintMasterHubChange_;
+  window.refreshMaintMasterLinkPicker_ = refreshMaintMasterLinkPicker_;
 })();

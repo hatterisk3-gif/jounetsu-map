@@ -10,6 +10,7 @@
 
 /* アプリ内Googleマップ表示中は、地図の操作ボタンと色分けを重ねない */
 html.in-app-gmap-open #mapLayerFilterRoot,
+html.in-app-gmap-open #mapPrintGuideFabRoot,
 html.in-app-gmap-open .schedule-side-fabs,
 html.in-app-gmap-open #scheduleLegendUI,
 html.in-app-gmap-open #viewpointToast,

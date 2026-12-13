@@ -40,16 +40,23 @@ async function authorizeUser(req: Request) {
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
   const { data: memberships, error: memErr } = await supabaseAdmin
     .from("org_members")
-    .select("id")
+    .select("id, org_id")
     .eq("auth_user_id", userData.user.id)
-    .eq("is_active", true)
-    .limit(1);
+    .eq("is_active", true);
 
   if (memErr || !memberships || !memberships.length) {
     return { error: "有効な所属組織が見つかりません", status: 403 as const };
   }
 
-  return { userId: userData.user.id };
+  const orgIds = Array.from(
+    new Set(
+      memberships
+        .map((m: Record<string, unknown>) => String(m?.org_id || "").trim())
+        .filter(Boolean),
+    ),
+  );
+
+  return { userId: userData.user.id, orgIds };
 }
 
 function stripJsonFence(raw: string): string {
@@ -1142,6 +1149,191 @@ async function handleFetchProductImage(params: Record<string, unknown>) {
   return { dataUrl: `data:${mimeType};base64,${bytesToBase64(bytes)}`, mimeType, size: bytes.byteLength };
 }
 
+const TRANSLATE_TARGET_LANG_LABELS: Record<string, string> = {
+  en: "English",
+  vi: "Vietnamese (Tiếng Việt)",
+  id: "Indonesian (Bahasa Indonesia)",
+  zh: "Simplified Chinese (简体中文)",
+  ne: "Nepali (नेपाली)",
+  my: "Burmese / Myanmar (မြန်မာဘာသာ)",
+  tl: "Tagalog / Filipino",
+};
+
+async function sha256HexShort(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest).slice(0, 16))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function handleTranslateBatch(
+  apiKey: string,
+  models: string[],
+  params: Record<string, unknown>,
+  auth: { userId: string; orgIds: string[] },
+) {
+  const targetLang = String(params.targetLang || "").trim().toLowerCase();
+  const targetLangLabel = TRANSLATE_TARGET_LANG_LABELS[targetLang];
+  if (!targetLangLabel) {
+    throw new Error(`未対応の翻訳先言語です: ${targetLang}`);
+  }
+
+  const requestedOrgId = String(params.orgId || "").trim();
+  const orgId = requestedOrgId && auth.orgIds.includes(requestedOrgId)
+    ? requestedOrgId
+    : (auth.orgIds[0] || "");
+  if (!orgId) {
+    throw new Error("翻訳対象の組織を解決できませんでした");
+  }
+
+  const rawTexts = Array.isArray(params.texts) ? params.texts : [];
+  const uniqueTexts: string[] = [];
+  const seen = new Set<string>();
+  let totalChars = 0;
+
+  for (const item of rawTexts) {
+    const cleaned = String(item ?? "").trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    const clipped = cleaned.slice(0, 1200);
+    if (uniqueTexts.length >= 50 || totalChars + clipped.length > 12000) break;
+    seen.add(clipped);
+    uniqueTexts.push(clipped);
+    totalChars += clipped.length;
+  }
+
+  if (!uniqueTexts.length) {
+    return {
+      targetLang,
+      translations: {} as Record<string, string>,
+      cacheHits: 0,
+      translatedCount: 0,
+      model: "",
+    };
+  }
+
+  const hashedItems = await Promise.all(
+    uniqueTexts.map(async (text) => ({
+      text,
+      hash: await sha256HexShort(text),
+    })),
+  );
+
+  const translations: Record<string, string> = {};
+  let cacheHits = 0;
+  let supabaseAdmin: ReturnType<typeof createClient> | null = null;
+
+  try {
+    const supabaseUrl = getEnvOrThrow("SUPABASE_URL");
+    const serviceRoleKey = getEnvOrThrow("SUPABASE_SERVICE_ROLE_KEY");
+    supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+
+    const hashes = hashedItems.map((x) => x.hash);
+    const { data: cachedRows, error: cacheErr } = await supabaseAdmin
+      .from("translation_cache")
+      .select("source_hash, translated_text")
+      .eq("org_id", orgId)
+      .eq("target_lang", targetLang)
+      .in("source_hash", hashes);
+
+    if (!cacheErr && Array.isArray(cachedRows)) {
+      const byHash = new Map<string, string>();
+      for (const row of cachedRows) {
+        const h = String((row as Record<string, unknown>).source_hash || "");
+        const t = String((row as Record<string, unknown>).translated_text || "");
+        if (h && t) byHash.set(h, t);
+      }
+      for (const item of hashedItems) {
+        const hit = byHash.get(item.hash);
+        if (hit) {
+          translations[item.text] = hit;
+          cacheHits += 1;
+        }
+      }
+    } else if (cacheErr) {
+      console.warn("[gemini-proxy translateBatch cache read fallback]", cacheErr.message);
+    }
+  } catch (err) {
+    console.warn("[gemini-proxy translateBatch cache init fallback]", err);
+  }
+
+  const misses = hashedItems.filter((item) => !translations[item.text]);
+  let usedModel = "";
+  let translatedCount = 0;
+
+  if (misses.length > 0) {
+    const inputList = misses.map((m, idx) => ({ i: idx, t: m.text }));
+    const prompt = [
+      `You are translating UI text, announcements, field memos, work instructions, and farming manuals from Japanese into ${targetLangLabel} for the Japanese agricultural operations web app "情熱MAP" (Passion MAP).`,
+      "",
+      "Rules:",
+      "- Use natural, practical terminology for farm workers in the target language (e.g. 圃場=field/plot, 畝=ridge/bed, 定植=transplanting, 播種=seeding/sowing, 収穫=harvesting, 防除=pest/disease control, 灌水=irrigation, 追肥=top dressing, 鶏糞=poultry manure, 出勤/退勤/休憩=clock in/clock out/break, 農薬=pesticide, 資材=materials/supplies, 出荷=shipping).",
+      "- Keep numbers, dates, units (a, m², L, kg, ℃, %, v2.85), emojis, URLs, and punctuation intact.",
+      "- Keep short UI labels and buttons concise so they fit mobile screens.",
+      "- Proper nouns like person names or field codes (e.g., A-1, 第2ハウス) should be preserved or transliterated naturally.",
+      `- Return STRICT JSON only in the format: {"translations": {"0": "...", "1": "..."}} covering every index 0..${misses.length - 1}.`,
+      "",
+      "Items:",
+      JSON.stringify(inputList),
+    ].join("\n");
+
+    const payload = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+        thinkingConfig: { thinkingLevel: "minimal" },
+      },
+    };
+
+    const { data, model } = await callGeminiApi(apiKey, models, "translateBatch", payload);
+    usedModel = model;
+
+    const rawMap = (data && typeof data === "object" && "translations" in (data as Record<string, unknown>))
+      ? ((data as Record<string, unknown>).translations as Record<string, unknown>)
+      : (data as Record<string, unknown>);
+
+    const rowsToUpsert: Array<Record<string, unknown>> = [];
+    for (let idx = 0; idx < misses.length; idx++) {
+      const miss = misses[idx];
+      const val = rawMap ? rawMap[String(idx)] : undefined;
+      const translated = typeof val === "string" ? val.trim() : "";
+      if (!translated) continue;
+      translations[miss.text] = translated;
+      translatedCount += 1;
+      rowsToUpsert.push({
+        org_id: orgId,
+        target_lang: targetLang,
+        source_hash: miss.hash,
+        source_text: miss.text,
+        translated_text: translated,
+        model: usedModel,
+      });
+    }
+
+    if (supabaseAdmin && rowsToUpsert.length > 0) {
+      try {
+        const { error: upsertErr } = await supabaseAdmin
+          .from("translation_cache")
+          .upsert(rowsToUpsert, { onConflict: "org_id,target_lang,source_hash" });
+        if (upsertErr) {
+          console.warn("[gemini-proxy translateBatch cache write fallback]", upsertErr.message);
+        }
+      } catch (err) {
+        console.warn("[gemini-proxy translateBatch cache write error]", err);
+      }
+    }
+  }
+
+  return {
+    targetLang,
+    translations,
+    cacheHits,
+    translatedCount,
+    model: usedModel,
+  };
+}
+
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -1203,6 +1395,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "fetchProductImage":
         data = await handleFetchProductImage(params);
+        break;
+      case "translateBatch":
+        data = await handleTranslateBatch(apiKey, models, params, auth);
         break;
       default:
         return jsonResponse(

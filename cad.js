@@ -819,8 +819,9 @@ window.updateCadSvgOverlay = (opts) => {
             textNode.setAttribute('dominant-baseline', 'central');
             textNode.setAttribute('style', 'pointer-events: none; paint-order: stroke; stroke: #000000; stroke-width: 4px;');
             try {
-                if (typeof window.applyCadUneSvgLabelText === 'function' && !hideLength) {
-                    window.applyCadUneSvgLabelText(textNode, p, baseLabel);
+                const fertActive = typeof window.cadIsFertilizerMapLabelActive === 'function' && window.cadIsFertilizerMapLabelActive();
+                if (typeof window.applyCadUneSvgLabelText === 'function' && (!hideLength || fertActive)) {
+                    window.applyCadUneSvgLabelText(textNode, p, baseLabel, { hideLength: hideLength });
                 } else {
                     const title = typeof window.getCadUneLabelTitle === 'function'
                         ? window.getCadUneLabelTitle(p, baseLabel)
@@ -1394,7 +1395,7 @@ window.estimateCadRidgeLabelScreenSize = (textOrNode) => {
             const lines = Array.from(tspans).map(t => t.textContent || '');
             const maxLen = Math.max(...lines.map(s => s.length), 1);
             const w = Math.max(fontSize * 0.7, maxLen * fontSize * 0.62) + 10;
-            const h = (tspans.length > 1 ? fontSize * 2.2 : fontSize) + 10;
+            const h = (tspans.length > 1 ? fontSize * (1 + (tspans.length - 1) * 1.05) : fontSize) + 10;
             return { w, h };
         }
     }
@@ -1612,7 +1613,8 @@ window.saveCadStateToHistory = () => {
         frontEdgeIndexes: Array.isArray(window.cadFrontEdgeIndexes) ? window.cadFrontEdgeIndexes.slice() : [],
         ridgeGapRatio: window.cadRidgeGapRatio,
         pinNumFontSize: window.cadPinNumFontSize || 24,
-        plantingConfig: window.cadPlantingConfig ? JSON.parse(JSON.stringify(window.cadPlantingConfig)) : null
+        plantingConfig: window.cadPlantingConfig ? JSON.parse(JSON.stringify(window.cadPlantingConfig)) : null,
+        fertilizerConfig: window.cadFertilizerConfig ? JSON.parse(JSON.stringify(window.cadFertilizerConfig)) : null
     };
 
     const stateStr = JSON.stringify(state);
@@ -1751,6 +1753,9 @@ window.loadCadStateFromHistory = (index) => {
     window.cadPlantingConfig = state.plantingConfig ? JSON.parse(JSON.stringify(state.plantingConfig)) : null;
     if (typeof window.cadInvalidatePlantingCache === 'function') window.cadInvalidatePlantingCache();
     if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
+    window.cadFertilizerConfig = state.fertilizerConfig ? JSON.parse(JSON.stringify(state.fertilizerConfig)) : null;
+    if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
+    if (typeof window.cadRenderFertilizerSaveTabBadge === 'function') window.cadRenderFertilizerSaveTabBadge();
 
     window.reassignLabels();
     window.cadAlignMapHeading();
@@ -1837,7 +1842,7 @@ window.handleMapClick = (pageX, pageY, tapTarget) => {
             return;
         }
         const onPopupOrHandle = (tapTarget && typeof tapTarget.closest === 'function')
-            ? tapTarget.closest('#cadRidgePopup, [data-cad-handle="1"]')
+            ? tapTarget.closest('#cadRidgePopup, #cadFertMapHud, [data-cad-handle="1"]')
             : null;
         if (!onPopupOrHandle && ((Array.isArray(window.cadSelectedRidgeIds) && window.cadSelectedRidgeIds.length > 0) || window.cadSelectedRidgeId)) {
             if (typeof window.cadClearRidgeSelection === 'function') {
@@ -2083,7 +2088,7 @@ window.initCadTouchEvents = () => {
     const checkIgnoreDrag = (target) => {
         if (window.cadPinDragging) return true;
         if (!target) return false;
-        if (typeof target.closest === 'function' && target.closest('#cadRidgePopup, #cadMultiRidgeEditPanel, [data-cad-handle="1"]')) {
+        if (typeof target.closest === 'function' && target.closest('#cadRidgePopup, #cadMultiRidgeEditPanel, #cadFertMapHud, [data-cad-handle="1"]')) {
             return true;
         }
         if (typeof target.closest === 'function' && target.closest('[data-cad-pin="1"], .cad-equip-pin, .cad-equip-pin-wrap, .cad-pin-del-btn, .cad-pin-icon, .cad-pin-name, .cad-pin-num')) {
@@ -2657,8 +2662,10 @@ window.openCADMode = async (id, opts) => {
         window.cadDrawingCrops = [];
     }
     window.cadPlantingConfig = null;
+    window.cadFertilizerConfig = null;
     window.cadLinkedCultivationPlan = null;
     if (typeof window.cadInvalidatePlantingCache === 'function') window.cadInvalidatePlantingCache();
+    if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
     document.getElementById('cadTargetName').innerText = blank ? (p.name + " (新規)") : (p.name + " (最新の図面を読込中...)");
     document.getElementById('cadOverlay').style.display = 'flex';
@@ -2814,6 +2821,8 @@ window.openCADMode = async (id, opts) => {
         }
         if (typeof window.cadSyncSaveButtons_ === 'function') window.cadSyncSaveButtons_();
         if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
+        if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
+        if (typeof window.cadRenderFertilizerSaveTabBadge === 'function') window.cadRenderFertilizerSaveTabBadge();
 
         // 起動直後の状態を履歴0番目として保存
         setTimeout(() => {
@@ -2971,7 +2980,14 @@ window.renderCadSavedData = (savedDataStr) => {
         } else {
             window.cadPlantingConfig = saved.plantingConfig || null;
         }
+        if (saved.fertilizerConfig && typeof window.cadSetFertilizerConfig === 'function') {
+            window.cadSetFertilizerConfig(saved.fertilizerConfig, { silent: true });
+        } else {
+            window.cadFertilizerConfig = saved.fertilizerConfig || null;
+        }
         if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
+        if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
+        if (typeof window.cadRenderFertilizerSaveTabBadge === 'function') window.cadRenderFertilizerSaveTabBadge();
         switchCadTab(2);
         return true;
     } catch (e) {
@@ -3068,8 +3084,11 @@ window.closeCADMode = (opts) => {
     if (typeof window.cadClearMakuraEdgePick === 'function') window.cadClearMakuraEdgePick();
     if (typeof window.cadStopGpsPinPlace === 'function') window.cadStopGpsPinPlace({ silent: true });
     if (typeof window.closeCadPlantingModal === 'function') window.closeCadPlantingModal();
+    if (typeof window.closeCadFertilizerModal === 'function') window.closeCadFertilizerModal();
     window.cadPlantingConfig = null;
+    window.cadFertilizerConfig = null;
     window.cadLinkedCultivationPlan = null;
+    if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
     if (overlay) overlay.style.display = 'none';
     window.cadClearLines(true);
     if (window.cadTargetPolygon) window.cadTargetPolygon.setMap(null);
@@ -3639,27 +3658,35 @@ window.getCadUneLabelTitle = (poly, baseIdx) => {
     return title;
 };
 
-/** SVGテキストノードに畝番号＋長さ(m)を2行でセット */
-window.applyCadUneSvgLabelText = (textNode, poly, baseIdx) => {
+/** SVGテキストノードに畝番号＋長さ(m)＋施肥量を最大3行でセット */
+window.applyCadUneSvgLabelText = (textNode, poly, baseIdx, opts) => {
     if (!textNode) return;
+    const hideLength = !!(opts && opts.hideLength);
     const title = window.getCadUneLabelTitle(poly, baseIdx);
-    const lenStr = window.formatCadUneLengthMeters(window.estimateCadUneLengthMeters(poly));
+    const lenStr = hideLength ? '' : window.formatCadUneLengthMeters(window.estimateCadUneLengthMeters(poly));
+    const fertStr = (typeof window.cadFormatRidgeFertilizerLabel === 'function')
+        ? window.cadFormatRidgeFertilizerLabel(poly)
+        : '';
     const x = textNode.getAttribute('x') || '0';
     while (textNode.firstChild) textNode.removeChild(textNode.firstChild);
-    const t1 = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
-    t1.setAttribute('x', x);
-    t1.setAttribute('dy', lenStr ? '-0.55em' : '0');
-    t1.textContent = title;
-    textNode.appendChild(t1);
-    if (lenStr) {
-        const t2 = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
-        t2.setAttribute('x', x);
-        t2.setAttribute('dy', '1.15em');
-        t2.setAttribute('font-size', '18');
-        t2.textContent = lenStr;
-        textNode.appendChild(t2);
-    }
-    textNode.setAttribute('data-has-length', lenStr ? '1' : '0');
+
+    const lines = [{ text: title, fontSize: '', fill: '' }];
+    if (lenStr) lines.push({ text: lenStr, fontSize: '18', fill: '' });
+    if (fertStr) lines.push({ text: fertStr, fontSize: '18', fill: '#FFE082' });
+
+    const firstDy = lines.length === 1 ? '0' : (lines.length === 2 ? '-0.55em' : '-1.05em');
+    const nextDy = lines.length === 2 ? '1.15em' : '1.1em';
+
+    lines.forEach((ln, idx) => {
+        const ts = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+        ts.setAttribute('x', x);
+        ts.setAttribute('dy', idx === 0 ? firstDy : nextDy);
+        if (ln.fontSize) ts.setAttribute('font-size', ln.fontSize);
+        if (ln.fill) ts.setAttribute('fill', ln.fill);
+        ts.textContent = ln.text;
+        textNode.appendChild(ts);
+    });
+    textNode.setAttribute('data-has-length', (lenStr || fertStr) ? '1' : '0');
 };
 
 /**
@@ -10331,6 +10358,8 @@ window.cadGenerateLines = () => {
         window.cadSvgNeedsRebuild = true;
         if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay();
         if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
+        if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
+        if (typeof window.cadRenderFertilizerSaveTabBadge === 'function') window.cadRenderFertilizerSaveTabBadge();
 
         if (successCount === 0) alert("⚠️ 畝が生成できませんでした。畝数の設定などを確認してください。");
         else { const mode1El = document.getElementById('cadMode1'); if (mode1El && mode1El.style.display === 'block') switchCadTab(2); }
@@ -11317,6 +11346,7 @@ window.cadBuildRidgeControlMarkup_ = (prefix) => {
     const widthInputId = prefix + 'WidthCmInput';
     const gapRowId = prefix + 'GapRow';
     const labelId = prefix + 'Label';
+    const fertInfoId = prefix + 'FertInfo';
     const rangeBtnId = prefix + 'RangeBtn';
     return `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
@@ -11328,6 +11358,7 @@ window.cadBuildRidgeControlMarkup_ = (prefix) => {
                 <button type="button" onclick="cadClearRidgeSelection()" style="background:#616161; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-weight:bold; font-size:11px; cursor:pointer;">✖ 解除</button>
             </div>
         </div>
+        <div id="${fertInfoId}" style="display:none; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; background:rgba(230,81,0,0.22); border:1px solid rgba(255,183,77,0.45); border-radius:6px; padding:5px 8px; margin-bottom:6px; font-size:11px; color:#FFE0B2;"></div>
         <div style="display:flex; align-items:center; gap:4px; margin-bottom:6px;">
             <span style="font-size:11px; color:#81D4FA; font-weight:bold; min-width:58px;">↔ 左右移動</span>
             <button type="button"
@@ -11493,6 +11524,27 @@ window.cadRefreshRidgeSelectionUi_ = () => {
 
     const lbl = document.getElementById('cadPopupLabel');
     if (lbl) lbl.textContent = titleText;
+    const fertInfoEl = document.getElementById('cadPopupFertInfo');
+    if (fertInfoEl) {
+        const fertSummary = typeof window.cadComputeSelectionFertilizerSummary === 'function'
+            ? window.cadComputeSelectionFertilizerSummary(selected)
+            : null;
+        if (fertSummary) {
+            const areaLabel = selected.length === 1 ? '面積' : '合計面積';
+            const escFn = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const fertHtml = fertSummary.hasFertilizer && fertSummary.items.length
+                ? ' ｜ 🧪 ' + fertSummary.items.map((it) => `${escFn(it.name)} <strong>${escFn(it.formatted)}</strong>`).join(' / ')
+                : ' ｜ <span style="color:#cbd5e1;">施肥未設定</span>';
+            fertInfoEl.style.display = 'flex';
+            fertInfoEl.innerHTML = `
+                <span style="min-width:0; line-height:1.35;">📐 ${areaLabel} <strong>${fertSummary.totalAreaM2}m²</strong>${fertHtml}</span>
+                <button type="button" onclick="openCadFertilizerModal()" style="background:#E65100; color:#fff; border:none; padding:3px 8px; border-radius:4px; font-weight:bold; font-size:10px; cursor:pointer; flex-shrink:0;">🧪 施肥</button>
+            `;
+        } else {
+            fertInfoEl.style.display = 'none';
+            fertInfoEl.innerHTML = '';
+        }
+    }
     const wInp = document.getElementById('cadPopupWidthCmInput');
     if (wInp && repCm != null && document.activeElement !== wInp) {
         wInp.value = String(repCm);
@@ -11656,8 +11708,9 @@ window.reassignLabels = () => {
         }
 
         if (poly._svgTextNode) {
-            if (!hideLength && typeof window.applyCadUneSvgLabelText === 'function') {
-                window.applyCadUneSvgLabelText(poly._svgTextNode, poly, idxStr);
+            const fertActive = typeof window.cadIsFertilizerMapLabelActive === 'function' && window.cadIsFertilizerMapLabelActive();
+            if ((!hideLength || fertActive) && typeof window.applyCadUneSvgLabelText === 'function') {
+                window.applyCadUneSvgLabelText(poly._svgTextNode, poly, idxStr, { hideLength: hideLength });
             } else {
                 const title = typeof window.getCadUneLabelTitle === 'function'
                     ? window.getCadUneLabelTitle(poly, idxStr)
@@ -11671,6 +11724,8 @@ window.reassignLabels = () => {
     });
 
     if (typeof window.cadDetachAllRidgesFromMap === 'function') window.cadDetachAllRidgesFromMap();
+    if (typeof window.cadRenderFertilizerMapHud === 'function') window.cadRenderFertilizerMapHud();
+    if (typeof window.cadRenderFertilizerSaveTabBadge === 'function') window.cadRenderFertilizerSaveTabBadge();
 };
 
 /** CAD共通: 現在のログインユーザー名を安全に取得（admin.html / schedule.html 両対応） */
@@ -12337,6 +12392,9 @@ window.saveUneSim = async (opts) => {
     const plantingPayload = typeof window.cadGetPlantingSavePayload === 'function'
         ? window.cadGetPlantingSavePayload()
         : { plantingConfig: window.cadPlantingConfig || null, plantingSummary: null };
+    const fertilizerPayload = typeof window.cadGetFertilizerSavePayload === 'function'
+        ? window.cadGetFertilizerSavePayload()
+        : { fertilizerConfig: window.cadFertilizerConfig || null, fertilizerSummary: null };
 
     const simDataStr = JSON.stringify({
         angle: angleEl && angleEl.value ? angleEl.value : 0,
@@ -12358,7 +12416,9 @@ window.saveUneSim = async (opts) => {
         drawingName: window.cadDrawingName || '',
         drawingCrops: window.cadDrawingCrops || [],
         plantingConfig: plantingPayload.plantingConfig,
-        plantingSummary: plantingPayload.plantingSummary
+        plantingSummary: plantingPayload.plantingSummary,
+        fertilizerConfig: fertilizerPayload.fertilizerConfig,
+        fertilizerSummary: fertilizerPayload.fertilizerSummary
     });
 
     const historyDrawingName = window.cadDrawingName
