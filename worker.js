@@ -6385,8 +6385,10 @@ window.pickFieldPhotoFolderSources_ = async (opts) => {
     window.renderFieldPhotoFolderSelectGrid_();
   }
 
-  // Chromium系: フォルダごと読み込み → 送信済みを除外した一覧をアプリ内で見せる
-  if (typeof window.showDirectoryPicker === 'function') {
+  // PC Chromium系のみフォルダごと読み込み（スマホでは写真ギャラリーではなくOSファイラが開くため使わない）
+  const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+    || ((navigator.maxTouchPoints || 0) > 1 && window.innerWidth <= 1024);
+  if (!isMobileDevice && typeof window.showDirectoryPicker === 'function') {
     try {
       const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
       const status = document.getElementById('fp_folder_sel_status');
@@ -9523,9 +9525,10 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
           📸 カメラ
           <input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
         </label>
-        <button type="button" onclick="openFieldPhotoFolderSelectModal_()" style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px; border:none;">
+        <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
           🖼️ フォルダ
-        </button>
+          <input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
+        </label>
       </div>
 
       <div id="field_photo_dedup_notice"></div>
