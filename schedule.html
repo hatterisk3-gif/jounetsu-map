@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
+  <link rel="stylesheet" href="cultivation-multi.css?v=1788600000596">
   <link rel="stylesheet" href="find-hub.css?v=1788600000574">
   <script type="importmap">
     {
@@ -1304,6 +1305,9 @@
         onclick="openCultivationPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'">📝
         栽培計画を立てる</button>
       <button
+        onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'">🥗
+        多品目栽培計画（畝別）</button>
+      <button
         onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'">📍
         圃場から栽培計画</button>
       <button
@@ -1395,7 +1399,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000594';
+    const cacheBust = '1788600000596';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1574,6 +1578,7 @@
         }
       }).catch(function () { }))
       .then(() => appendScript('cultivation-diagram.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('cultivation-multi.js?v=' + cacheBust).catch(function () { }))
       .then(() => finishScheduleBootstrapIfReady())
       .catch(err => {
         console.error('予定確認アプリの読み込み失敗', err);

@@ -381,7 +381,8 @@
     saveQuotation: { category: 'estimate', label: '見積を保存' },
     saveOpsRoute: { category: 'system', label: '操作索引を保存' },
     cultivationDiagram_save: { category: 'cultivation', label: '栽培指標図を保存' },
-    saveCultivationDiagram: { category: 'cultivation', label: '栽培指標図を保存' }
+    saveCultivationDiagram: { category: 'cultivation', label: '栽培指標図を保存' },
+    multiCropPlan_save: { category: 'cultivation', label: '多品目栽培計画を保存' }
   };
 
   function wrapActionWithCacheInvalidation_(key, handlerFn) {
@@ -22599,6 +22600,272 @@
   }
 
   registerCultivationDiagramHandlers_();
+
+  function multiCropClampPos_(v) {
+    if (v === '' || v == null) return null;
+    var n = Number(v);
+    if (!isFinite(n)) return null;
+    n = Math.round(n * 100) / 100;
+    if (n < 1) n = 1;
+    if (n > 24.99) n = 24.99;
+    return n;
+  }
+
+  function multiCropNormalizeDot_(v, fallback) {
+    var s = String(v || '').trim().toLowerCase();
+    if (s === 'red' || s === 'blue' || s === 'none') return s;
+    return fallback || 'none';
+  }
+
+  function multiCropNormalizeRow_(r, idx) {
+    r = (r && typeof r === 'object') ? r : {};
+    var id = String(r.id || '').trim().slice(0, 64) || ('mcr_' + idx + '_' + Math.random().toString(36).slice(2, 6));
+    var lightRaw = String(r.light || '').trim();
+    var light = (lightRaw === '○' || lightRaw === '×') ? lightRaw : '';
+    var spacingNum = (r.spacing === '' || r.spacing == null) ? '' : Number(r.spacing);
+    var spacing = (spacingNum !== '' && isFinite(spacingNum) && spacingNum >= 0) ? Math.round(spacingNum * 1000) / 1000 : '';
+    var rowLinesNum = (r.rowLines === '' || r.rowLines == null) ? '' : Number(r.rowLines);
+    var rowLines = (rowLinesNum !== '' && isFinite(rowLinesNum) && rowLinesNum > 0) ? Math.min(20, Math.round(rowLinesNum)) : '';
+    var qtyNum = (r.quantity === '' || r.quantity == null) ? '' : Number(r.quantity);
+    var quantity = (qtyNum !== '' && isFinite(qtyNum) && qtyNum >= 0) ? Math.round(qtyNum) : '';
+
+    var rawMarks = Array.isArray(r.extraMarks) ? r.extraMarks : [];
+    var extraMarks = [];
+    for (var mi = 0; mi < rawMarks.length && extraMarks.length < 24; mi++) {
+      var m = rawMarks[mi];
+      if (!m || typeof m !== 'object') continue;
+      var mp = multiCropClampPos_(m.pos);
+      if (mp == null) continue;
+      extraMarks.push({
+        pos: mp,
+        color: String(m.color || '').trim().toLowerCase() === 'red' ? 'red' : 'blue'
+      });
+    }
+
+    var rawAnns = Array.isArray(r.annotations) ? r.annotations : [];
+    var annotations = [];
+    for (var ai = 0; ai < rawAnns.length && annotations.length < 24; ai++) {
+      var a = rawAnns[ai];
+      if (!a || typeof a !== 'object') continue;
+      var ap = multiCropClampPos_(a.pos);
+      var at = String(a.text || '').trim().slice(0, 30);
+      if (ap == null || !at) continue;
+      annotations.push({ pos: ap, text: at });
+    }
+
+    return {
+      id: id,
+      ridgeNo: String(r.ridgeNo == null ? '1' : r.ridgeNo).trim().slice(0, 20) || '1',
+      crop: String(r.crop || '').trim().slice(0, 60),
+      variety: String(r.variety || '').trim().slice(0, 80),
+      family: String(r.family || '').trim().slice(0, 30),
+      rotation: String(r.rotation == null ? '' : r.rotation).trim().slice(0, 20),
+      ph: String(r.ph || '').trim().slice(0, 24),
+      light: light,
+      spacing: spacing,
+      rowLines: rowLines,
+      quantity: quantity,
+      sowStart: multiCropClampPos_(r.sowStart),
+      sowEnd: multiCropClampPos_(r.sowEnd),
+      sowDot: multiCropNormalizeDot_(r.sowDot, 'red'),
+      growStart: multiCropClampPos_(r.growStart),
+      growEnd: multiCropClampPos_(r.growEnd),
+      growDot: multiCropNormalizeDot_(r.growDot, 'blue'),
+      harvestStart: multiCropClampPos_(r.harvestStart),
+      harvestEnd: multiCropClampPos_(r.harvestEnd),
+      extraMarks: extraMarks,
+      annotations: annotations,
+      memo: String(r.memo || '').trim().slice(0, 200),
+      sortOrder: isFinite(Number(r.sortOrder)) ? Math.round(Number(r.sortOrder)) : idx
+    };
+  }
+
+  function multiCropNormalizeRidgeMeta_(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).slice(0, 200).forEach(function (k) {
+      var rk = String(k || '').trim().slice(0, 20);
+      var src = raw[k];
+      if (!rk || !src || typeof src !== 'object') return;
+      var lm = (src.lengthM === '' || src.lengthM == null) ? '' : Number(src.lengthM);
+      var wm = (src.widthM === '' || src.widthM == null) ? '' : Number(src.widthM);
+      out[rk] = {
+        lengthM: (lm !== '' && isFinite(lm) && lm >= 0) ? Math.round(lm * 100) / 100 : '',
+        widthM: (wm !== '' && isFinite(wm) && wm >= 0) ? Math.round(wm * 100) / 100 : '',
+        note: String(src.note || '').trim().slice(0, 120)
+      };
+    });
+    return out;
+  }
+
+  function multiCropNormalizeWorkPlan_(raw) {
+    raw = (raw && typeof raw === 'object') ? raw : {};
+    var customItems = {};
+    if (raw.customItems && typeof raw.customItems === 'object') {
+      Object.keys(raw.customItems).slice(0, 36).forEach(function (ck) {
+        var key = String(ck || '').trim();
+        if (!/^(?:[1-9]|1[0-2])-[0-2]$/.test(key)) return;
+        var list = Array.isArray(raw.customItems[ck]) ? raw.customItems[ck] : [];
+        var cleanList = [];
+        for (var i = 0; i < list.length && cleanList.length < 30; i++) {
+          var it = list[i];
+          if (!it || typeof it !== 'object') continue;
+          var txt = String(it.text || '').trim().slice(0, 80);
+          if (!txt) continue;
+          cleanList.push({
+            id: String(it.id || '').trim().slice(0, 48) || ('wp_' + i),
+            text: txt,
+            color: String(it.color || '').trim() === 'red' ? 'red' : ''
+          });
+        }
+        if (cleanList.length) customItems[key] = cleanList;
+      });
+    }
+    var hiddenAutoKeys = [];
+    if (Array.isArray(raw.hiddenAutoKeys)) {
+      raw.hiddenAutoKeys.slice(0, 300).forEach(function (k) {
+        var s = String(k || '').trim().slice(0, 120);
+        if (s && hiddenAutoKeys.indexOf(s) < 0) hiddenAutoKeys.push(s);
+      });
+    }
+    var weatherNotes = {};
+    if (raw.weatherNotes && typeof raw.weatherNotes === 'object') {
+      Object.keys(raw.weatherNotes).slice(0, 36).forEach(function (ck) {
+        var key = String(ck || '').trim();
+        if (!/^(?:[1-9]|1[0-2])-[0-2]$/.test(key)) return;
+        var v = String(raw.weatherNotes[ck] || '').trim().slice(0, 60);
+        if (v) weatherNotes[key] = v;
+      });
+    }
+    var tempOverrides = {};
+    if (raw.tempOverrides && typeof raw.tempOverrides === 'object') {
+      Object.keys(raw.tempOverrides).slice(0, 36).forEach(function (ck) {
+        var key = String(ck || '').trim();
+        if (!/^(?:[1-9]|1[0-2])-[0-2]$/.test(key)) return;
+        var val = raw.tempOverrides[ck];
+        if (val === '' || val == null) return;
+        var n = Number(val);
+        if (isFinite(n) && n >= -40 && n <= 50) {
+          tempOverrides[key] = Math.round(n * 10) / 10;
+        }
+      });
+    }
+    return {
+      title: String(raw.title || '').trim().slice(0, 120),
+      showPrep: raw.showPrep !== false,
+      showCare: raw.showCare !== false,
+      showHarvestStart: raw.showHarvestStart !== false,
+      showRidgeNums: raw.showRidgeNums === true,
+      showTemps: raw.showTemps !== false,
+      customItems: customItems,
+      hiddenAutoKeys: hiddenAutoKeys,
+      weatherNotes: weatherNotes,
+      tempOverrides: tempOverrides
+    };
+  }
+
+  function multiCropNormalizePlan_(v, settingKey) {
+    v = (v && typeof v === 'object') ? v : {};
+    var id = String(v.id || '').trim().slice(0, 80);
+    if (!id && settingKey && String(settingKey).indexOf('cultmulti.plan.') === 0) {
+      id = String(settingKey).slice('cultmulti.plan.'.length);
+    }
+    var sm = parseInt(v.startMonth, 10);
+    if (!isFinite(sm) || sm < 1 || sm > 12) sm = 3;
+    var span = parseInt(v.monthSpan, 10);
+    if (!isFinite(span) || span < 3 || span > 18) span = 10;
+    var em = parseInt(v.endMonth, 10);
+    if (!isFinite(em) || em < 1 || em > 12) {
+      em = ((sm - 1 + span - 1) % 12) + 1;
+    }
+    var rawRows = Array.isArray(v.rows) ? v.rows : [];
+    var rows = rawRows.slice(0, 400).map(function (r, idx) {
+      return multiCropNormalizeRow_(r, idx);
+    });
+    var fy = String(v.fiscalYear || '').trim().slice(0, 12);
+    var title = String(v.title || '').trim().slice(0, 120);
+    return {
+      id: id,
+      settingKey: String(settingKey || (id ? ('cultmulti.plan.' + id) : '')).trim(),
+      title: title,
+      fiscalYear: fy || String(new Date().getFullYear()),
+      location: String(v.location || '').trim().slice(0, 60),
+      fieldId: String(v.fieldId || '').trim().slice(0, 80),
+      fieldName: String(v.fieldName || '').trim().slice(0, 80),
+      startMonth: sm,
+      endMonth: em,
+      monthSpan: span,
+      ridgeMeta: multiCropNormalizeRidgeMeta_(v.ridgeMeta),
+      rows: rows,
+      workPlan: multiCropNormalizeWorkPlan_(v.workPlan),
+      memo: String(v.memo || '').trim().slice(0, 500),
+      createdAt: String(v.createdAt || '').trim(),
+      updatedAt: String(v.updatedAt || '').trim(),
+      updatedBy: String(v.updatedBy || '').trim().slice(0, 60)
+    };
+  }
+
+  function registerMultiCropPlanHandlers_() {
+    registerAction('multiCropPlan_list', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(
+        'org_settings',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=like.' + encodeURIComponent('cultmulti.plan.*')
+      );
+      var items = (Array.isArray(rows) ? rows : []).map(function (r) {
+        return multiCropNormalizePlan_(r && r.value, r && r.setting_key);
+      }).filter(function (it) {
+        return !!it.id;
+      });
+      items.sort(function (a, b) {
+        var ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+        var tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+        return tb - ta;
+      });
+      return { success: true, items: items };
+    });
+
+    registerAction('multiCropPlan_save', async function (params) {
+      params = params || {};
+      var src = (params.item && typeof params.item === 'object') ? params.item : params;
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || (src && src.updatedBy) || '').trim().slice(0, 60);
+      var norm = multiCropNormalizePlan_(src, src && src.settingKey);
+      if (!norm.title) {
+        norm.title = (norm.fiscalYear ? norm.fiscalYear + '年 ' : '') + '多品目栽培計画';
+      }
+      var id = norm.id || ('mcp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      var nowIso = new Date().toISOString();
+      var settingKey = 'cultmulti.plan.' + id;
+      var saved = Object.assign({}, norm, {
+        id: id,
+        settingKey: settingKey,
+        createdAt: norm.createdAt || nowIso,
+        updatedAt: nowIso,
+        updatedBy: userName || norm.updatedBy || ''
+      });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: saved,
+        updated_by: saved.updatedBy
+      });
+      return { success: true, item: saved };
+    });
+
+    registerAction('multiCropPlan_delete', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('多品目計画IDが必要です');
+      var orgId = await resolveCurrentOrgId_();
+      var row = await shipAccFindByPrefixAndId_(orgId, 'cultmulti.plan.', id, params.settingKey || ('cultmulti.plan.' + id));
+      if (!row) return { success: true, id: id };
+      await shipAccDeleteSetting_(orgId, row.setting_key);
+      return { success: true, id: id };
+    });
+  }
+
+  registerMultiCropPlanHandlers_();
 
   function registerActivityHistoryHandlers_() {
     function normActUserKey_(name) {

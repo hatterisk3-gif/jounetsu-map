@@ -1,7 +1,7 @@
-<!-- 栽培計画モード選択モーダル（シンプルモード／通常モード） -->
+<!-- 栽培計画モード選択モーダル（シンプルモード／通常モード／多品目モード） -->
 <div id="cpModeSelectModal"
   style="display:none; position:fixed; inset:0; z-index:11000; background:rgba(0,0,0,0.68); align-items:center; justify-content:center; padding:16px; box-sizing:border-box;">
-  <div style="background:#fff; border-radius:14px; width:min(94vw, 600px); max-height:92vh; overflow-y:auto; box-shadow:0 12px 40px rgba(0,0,0,0.3); display:flex; flex-direction:column; box-sizing:border-box; animation:cpStepPanelIn 0.2s ease forwards;">
+  <div style="background:#fff; border-radius:14px; width:min(96vw, 880px); max-height:92vh; overflow-y:auto; box-shadow:0 12px 40px rgba(0,0,0,0.3); display:flex; flex-direction:column; box-sizing:border-box; animation:cpStepPanelIn 0.2s ease forwards;">
     
     <!-- モーダルヘッダー -->
     <div style="padding:18px 22px 14px; border-bottom:1px solid #ECEFF1; display:flex; justify-content:space-between; align-items:center;">
@@ -14,8 +14,8 @@
       <span style="cursor:pointer; font-size:26px; line-height:1; color:#9E9E9E; padding:0 4px;" onclick="closeCpModeSelectModal()">×</span>
     </div>
 
-    <!-- モーダルボディ: 2枚の選択カード -->
-    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+    <!-- モーダルボディ: 3枚の選択カード -->
+    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:repeat(3, 1fr); gap:16px;">
       
       <!-- カード1: ⚡ シンプルモード（おすすめ） -->
       <div onclick="selectCultivationMode('simple')" class="cp-mode-choice-card cp-mode-choice-card--simple"
@@ -49,6 +49,25 @@
         </div>
         <button type="button" class="cp-btn-secondary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; font-size:14px; font-weight:bold; border-radius:8px; border-color:#81C784; color:#2E7D32; background:#F1F8E9; pointer-events:none;">
           📋 通常モードで作成
+        </button>
+      </div>
+
+      <!-- カード3: 🥗 多品目（畝別）モード -->
+      <div onclick="selectCultivationMode('multi')" class="cp-mode-choice-card cp-mode-choice-card--multi"
+        style="border:2px solid #80CBC4; background:linear-gradient(180deg, #F0FDFA 0%, #FFFFFF 100%); border-radius:12px; padding:18px 16px; cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; transition:all 0.2s ease; box-shadow:0 4px 14px rgba(0,137,123,0.12); position:relative;">
+        <div style="position:absolute; top:-10px; right:12px; background:linear-gradient(135deg, #00897B 0%, #26A69A 100%); color:#fff; font-size:10px; font-weight:bold; padding:2px 8px; border-radius:999px; letter-spacing:0.04em; box-shadow:0 2px 6px rgba(0,137,123,0.35);">
+          📋 畝別一覧
+        </div>
+        <div>
+          <div style="font-size:32px; margin-bottom:6px; line-height:1;">🥗</div>
+          <div style="font-size:16px; font-weight:bold; color:#004D40; margin-bottom:4px;">多品目（畝別）モード</div>
+          <div style="font-size:11px; font-weight:bold; color:#00897B; margin-bottom:8px;">畝ごとの連作・作型ガント一覧</div>
+          <div style="font-size:12px; color:#555; line-height:1.5;">
+            畝ごとに複数品目を縦にまとめ、<b>科目・連作年数・pH・株間・播種〜収穫チャート</b>を一表で管理します。
+          </div>
+        </div>
+        <button type="button" class="cp-btn-primary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; background:linear-gradient(135deg, #00897B 0%, #00695C 100%); border:none; font-size:14px; font-weight:bold; border-radius:8px; box-shadow:0 2px 6px rgba(0,137,123,0.3); pointer-events:none;">
+          🥗 多品目モードで作成
         </button>
       </div>
 
@@ -2406,6 +2425,10 @@
         border-color: #43A047 !important;
         box-shadow: 0 6px 20px rgba(67,160,71,0.22) !important;
       }
+      .cp-mode-choice-card--multi:hover {
+        border-color: #00897B !important;
+        box-shadow: 0 6px 20px rgba(0,137,123,0.24) !important;
+      }
 
       .cp-simple-layout {
         display: grid;
@@ -2538,12 +2561,15 @@
         }
       }
 
-      @media (max-width: 640px) {
+      @media (max-width: 780px) {
         #cpModeSelectModal .cp-mode-choice-grid {
           grid-template-columns: 1fr !important;
           padding: 14px !important;
           gap: 12px !important;
         }
+      }
+
+      @media (max-width: 640px) {
         .cp-simple-header-bar {
           padding: 10px 12px !important;
           margin-bottom: 10px !important;

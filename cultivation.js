@@ -9633,17 +9633,62 @@ function renderSavedPlanListHtml_(list, isLoadMode) {
     return html;
 }
 
-function paintSavedPlanList_(container, list, isLoadMode, syncNote) {
+function renderMultiCropSavedSectionHtml_(multiList) {
+    if (!Array.isArray(multiList) || !multiList.length) return '';
+    const esc = (s) => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    let html = '<div style="margin-bottom:14px; padding:10px; background:#F0FDFA; border:1.5px solid #80CBC4; border-radius:10px;">';
+    html += '<div style="font-size:13px; font-weight:bold; color:#00695C; margin-bottom:8px;">🥗 多品目栽培計画（畝別モード）— ' + multiList.length + '件</div>';
+    html += '<div style="display:flex; flex-direction:column; gap:8px;">';
+    multiList.forEach(it => {
+        const upd = it.updatedAt
+            ? new Date(it.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+            : '';
+        const rows = Array.isArray(it.rows) ? it.rows : [];
+        const ridgeSet = {};
+        rows.forEach(r => { if (r && r.ridgeNo != null) ridgeSet[String(r.ridgeNo)] = true; });
+        const safeId = String(it.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        html += `
+          <div style="background:#fff; border:1px solid #B2DFDB; border-radius:8px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="flex:1; min-width:160px;">
+              <div style="font-size:15px; font-weight:bold; color:#0F172A;">${esc(it.title || '無題の多品目計画')}</div>
+              <div style="font-size:11.5px; color:#475569; margin-top:2px;">${esc(it.fiscalYear || '')}年度 ／ ${esc(it.location || '拠点未設定')}${it.fieldName ? ' ／ ' + esc(it.fieldName) : ''} ／ ${Object.keys(ridgeSet).length}畝・${rows.length}作付け${upd ? ' ／ 更新 ' + esc(upd) : ''}</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" onclick="event.stopPropagation(); closePlanListModal(); if (window.openMultiCropPlanModal) window.openMultiCropPlanModal({ planId: '${safeId}' });" style="background:#00897B; color:#fff; border:none; border-radius:6px; padding:8px 12px; font-weight:bold; font-size:12px; cursor:pointer;">📂 開く</button>
+              <button type="button" onclick="event.stopPropagation(); deleteMultiCropPlanFromList_('${safeId}');" style="background:#fff; color:#c62828; border:1px solid #ef9a9a; border-radius:6px; padding:8px 10px; font-weight:bold; font-size:12px; cursor:pointer;">🗑 削除</button>
+            </div>
+          </div>`;
+    });
+    html += '</div></div>';
+    return html;
+}
+
+async function deleteMultiCropPlanFromList_(id) {
+    if (!id) return;
+    if (!confirm('この多品目栽培計画を削除しますか？')) return;
+    try {
+        await callGAS('multiCropPlan_delete', { id: id });
+        showPlanListModal({ mode: currentPlanListMode });
+    } catch (e) {
+        alert('削除に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+window.deleteMultiCropPlanFromList_ = deleteMultiCropPlanFromList_;
+
+function paintSavedPlanList_(container, list, isLoadMode, syncNote, multiList) {
     if (!container) return;
     const enriched = enrichSavedPlanListMeta_(list);
-    if (!enriched.length) {
+    const multiHtml = renderMultiCropSavedSectionHtml_(multiList);
+    if (!enriched.length && !multiHtml) {
         container.innerHTML = '<div style="text-align: center; color: #666; font-size: 14px; padding: 20px;">保存済みの計画はありません。<br>「栽培計画を立てる」→「計画を保存」してください。</div>';
         return;
     }
     const note = syncNote
         ? `<div id="cpPlanListSyncNote" style="font-size:11px; color:#888; margin:0 0 8px; padding:6px 8px; background:#f5f5f5; border-radius:4px;">${syncNote}</div>`
         : '';
-    container.innerHTML = note + renderSavedPlanListHtml_(enriched, isLoadMode);
+    const standardHtml = enriched.length ? renderSavedPlanListHtml_(enriched, isLoadMode) : '';
+    container.innerHTML = note + multiHtml + standardHtml;
 }
 
 async function showPlanListModal(options) {
@@ -9664,27 +9709,31 @@ async function showPlanListModal(options) {
     const cached = getCachedSavedPlanList_();
     const hasCache = !!(cached && cached.length);
     if (hasCache) {
-        paintSavedPlanList_(container, cached, isLoadMode, '端末キャッシュを表示中… 最新を取得しています');
+        paintSavedPlanList_(container, cached, isLoadMode, '端末キャッシュを表示中… 最新を取得しています', []);
     } else {
         container.innerHTML = '<div style="text-align:center; color:#666; font-size:14px; padding:28px;">栽培計画一覧を読み込み中...</div>';
     }
 
     try {
         const listEpoch = cpSavedPlanListCacheEpoch_;
-        const list = await callGAS('getSavedCultivationPlanList');
+        const [list, multiRes] = await Promise.all([
+            callGAS('getSavedCultivationPlanList'),
+            callGAS('multiCropPlan_list').catch(() => ({ items: [] }))
+        ]);
+        const multiItems = (multiRes && Array.isArray(multiRes.items)) ? multiRes.items : [];
         // 取得中に削除されていたら古い一覧で上書きしない
         if (listEpoch === cpSavedPlanListCacheEpoch_) {
             bumpCpSavedPlanListCacheEpoch_();
             setCachedSavedPlanList_(list);
-            paintSavedPlanList_(container, Array.isArray(list) ? list : [], isLoadMode, '');
+            paintSavedPlanList_(container, Array.isArray(list) ? list : [], isLoadMode, '', multiItems);
         } else {
-            paintSavedPlanList_(container, getCachedSavedPlanList_() || [], isLoadMode, '');
+            paintSavedPlanList_(container, getCachedSavedPlanList_() || [], isLoadMode, '', multiItems);
         }
     } catch (e) {
         console.warn('計画一覧の取得失敗:', e);
         const latestCache = getCachedSavedPlanList_();
         if (latestCache && latestCache.length) {
-            paintSavedPlanList_(container, latestCache, isLoadMode, '最新の取得に失敗したため、前回の一覧を表示しています');
+            paintSavedPlanList_(container, latestCache, isLoadMode, '最新の取得に失敗したため、前回の一覧を表示しています', []);
         } else {
             container.innerHTML = '<div style="text-align: center; color: #666; font-size: 14px; padding: 20px;">保存済みの計画はありません。<br>「栽培計画を立てる」→「計画を保存」してください。</div>';
         }
@@ -18008,6 +18057,14 @@ function selectCultivationMode(mode) {
         skipModeChoice: true
     });
     window._pendingCpOpenOptions = null;
+    if (mode === 'multi') {
+        if (typeof window.openMultiCropPlanModal === 'function') {
+            window.openMultiCropPlanModal(opts);
+        } else {
+            alert('多品目モードの読み込み中です。数秒待ってから再度お試しください。');
+        }
+        return;
+    }
     openCultivationPlanModal(opts);
 }
 window.selectCultivationMode = selectCultivationMode;
