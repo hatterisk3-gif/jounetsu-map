@@ -908,6 +908,99 @@ Deno.serve(async (req: Request) => {
           .eq("org_id", org.id)
           .eq("is_active", true);
 
+        // ログイン済みアカウントへのGoogle連携（総合案内所の「Googleを連携する」ボタン）
+        const googleLinkUserId = String(params.linkUserId || "").trim();
+        const googleLinkPassword = String(params.linkPassword || "");
+        if (googleLinkUserId) {
+          const bearerMember = await resolveCallerFromBearer(
+            req,
+            supabaseAdmin,
+            supabaseAnon,
+            org.id,
+          );
+          let targetMember: MemberRow | null =
+            bearerMember && bearerMember.login_id === googleLinkUserId
+              ? bearerMember
+              : null;
+
+          if (!targetMember && googleLinkPassword) {
+            const found = ((members || []) as MemberRow[]).find(
+              (m) => m.login_id === googleLinkUserId,
+            );
+            if (
+              found &&
+              (await verifyMemberPassword(supabaseAdmin, found.id, googleLinkPassword))
+            ) {
+              targetMember = found;
+            }
+          }
+
+          if (!targetMember) {
+            data = {
+              success: false,
+              message:
+                "ログイン情報を確認できませんでした。いったんサインアウトして再ログインしてから、もう一度お試しください",
+            };
+            break;
+          }
+
+          const usedByOther = ((members || []) as MemberRow[]).find(
+            (m) =>
+              m.id !== targetMember!.id &&
+              ((profile.sub && m.google_uid === profile.sub) ||
+                (profile.email &&
+                  String(m.email || "").toLowerCase() === profile.email)),
+          );
+          if (usedByOther) {
+            data = {
+              success: false,
+              message:
+                "このGoogleアカウントは、すでに別のアカウントに連携されています",
+            };
+            break;
+          }
+
+          const linkPatch: Record<string, string> = { google_uid: profile.sub };
+          if (!targetMember.email && profile.email) {
+            linkPatch.email = profile.email;
+          }
+          const { error: linkErr } = await supabaseAdmin
+            .from("org_members")
+            .update(linkPatch)
+            .eq("id", targetMember.id);
+          if (linkErr) {
+            data = {
+              success: false,
+              message: `Google連携の保存に失敗しました: ${linkErr.message}`,
+            };
+            break;
+          }
+          const linkedMember: MemberRow = {
+            ...targetMember,
+            google_uid: profile.sub,
+            email: targetMember.email || profile.email,
+          };
+          const session = await mintSessionForMember(
+            supabaseAdmin,
+            supabaseAnon,
+            linkedMember,
+          );
+          await writeAuditLog(
+            supabaseAdmin,
+            org.id,
+            linkedMember.id,
+            linkedMember.display_name,
+            "Google連携",
+            "システム",
+            `既存アカウントへGoogle連携 (${profile.email})`,
+          );
+          data = buildLoginResponse(org, linkedMember, session, {
+            status: "linked",
+            message: `Googleアカウント（${profile.email}）を連携しました`,
+          });
+          break;
+        }
+
         const matched = ((members || []) as MemberRow[]).find(
           (m) =>
             (profile.sub && m.google_uid === profile.sub) ||

@@ -2715,6 +2715,263 @@ window.renderSunshinePanelHtml = () => {
   `;
 };
 
+const MAP_WEATHER_HUD_TTL_MS = 5 * 60 * 1000;
+const MAP_WEATHER_HUD_MOVE_THRESHOLD = 0.015;
+const MAP_WEATHER_HUD_DEBOUNCE_MS = 450;
+const MAP_WEATHER_HUD_CACHE_MAX = 50;
+const _mapWeatherHudCache = new Map();
+let _mapWeatherHudLastPos = null;
+let _mapWeatherHudLastAt = 0;
+let _mapWeatherHudDebounceTimer = null;
+let _mapWeatherHudSeq = 0;
+let _mapWeatherHudAbort = null;
+let _mapWeatherHudRefreshTimer = null;
+let _mapWeatherHudInitialized = false;
+let _mapWeatherHudVisibilityBound = false;
+
+function toFiniteWeatherNum_(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function windDirToJp8_(deg) {
+  const d = toFiniteWeatherNum_(deg);
+  if (d === null) return '';
+  const dirs = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+  return dirs[Math.round((((d % 360) + 360) % 360) / 45) % 8];
+}
+
+function getTokyoHourlyNowIndex_(hourly) {
+  if (!hourly || !Array.isArray(hourly.time) || !hourly.time.length) return -1;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tokyo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false
+    }).formatToParts(new Date());
+    const mapParts = {};
+    parts.forEach((p) => { mapParts[p.type] = p.value; });
+    const hourStr = mapParts.hour === '24' ? '00' : mapParts.hour;
+    const prefix = `${mapParts.year}-${mapParts.month}-${mapParts.day}T${hourStr}:00`;
+    const exactIdx = hourly.time.indexOf(prefix);
+    if (exactIdx >= 0) return exactIdx;
+  } catch (e) { }
+  return 0;
+}
+
+function extractCurrentMapWeather_(data) {
+  const cur = (data && data.current) ? data.current : {};
+  const cw = (data && data.current_weather) ? data.current_weather : {};
+  const hourly = (data && data.hourly) ? data.hourly : null;
+  const hIdx = getTokyoHourlyNowIndex_(hourly);
+  const hourlyVal = (key) => (hourly && hIdx >= 0 && Array.isArray(hourly[key])) ? hourly[key][hIdx] : null;
+
+  const pickNum = (...candidates) => {
+    for (let i = 0; i < candidates.length; i++) {
+      const n = toFiniteWeatherNum_(candidates[i]);
+      if (n !== null) return n;
+    }
+    return null;
+  };
+
+  return {
+    temp: pickNum(cur.temperature_2m, cw.temperature, hourlyVal('temperature_2m')),
+    humidity: pickNum(cur.relative_humidity_2m, hourlyVal('relative_humidity_2m')),
+    windSpeed: pickNum(cur.wind_speed_10m, cw.windspeed, hourlyVal('wind_speed_10m')),
+    windDir: pickNum(cur.wind_direction_10m, cw.winddirection, hourlyVal('wind_direction_10m')),
+    rain: pickNum(cur.precipitation, hourlyVal('precipitation')),
+    time: cur.time || cw.time || (hourly && hIdx >= 0 ? hourly.time[hIdx] : '') || ''
+  };
+}
+
+function setMapWeatherHudCache_(key, metrics, nowMs) {
+  if (_mapWeatherHudCache.has(key)) _mapWeatherHudCache.delete(key);
+  _mapWeatherHudCache.set(key, { metrics, at: nowMs });
+  while (_mapWeatherHudCache.size > MAP_WEATHER_HUD_CACHE_MAX) {
+    const oldestKey = _mapWeatherHudCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    _mapWeatherHudCache.delete(oldestKey);
+  }
+}
+
+function renderWorkerMapWeatherHud_(metrics, meta) {
+  const hud = document.getElementById('workerMapWeatherHud');
+  if (!hud) return;
+  hud.classList.remove('is-loading');
+  if (!metrics) return;
+
+  const tempEl = document.getElementById('wmwTemp');
+  const humEl = document.getElementById('wmwHum');
+  const windEl = document.getElementById('wmwWind');
+  const rainEl = document.getElementById('wmwRain');
+
+  const tempItem = tempEl ? tempEl.closest('.wmw-item--temp') : null;
+  const windItem = windEl ? windEl.closest('.wmw-item--wind') : null;
+  const rainItem = rainEl ? rainEl.closest('.wmw-item--rain') : null;
+
+  const tempStr = metrics.temp !== null ? `${metrics.temp.toFixed(1)}℃` : '--℃';
+  if (tempEl) tempEl.textContent = tempStr;
+  if (tempItem) {
+    tempItem.classList.toggle('is-hot', metrics.temp !== null && metrics.temp >= 30);
+    tempItem.classList.toggle('is-cold', metrics.temp !== null && metrics.temp <= 2);
+  }
+
+  const humStr = metrics.humidity !== null ? `${Math.round(metrics.humidity)}%` : '--%';
+  if (humEl) humEl.textContent = humStr;
+
+  const windDirStr = windDirToJp8_(metrics.windDir);
+  const windSpeedStr = metrics.windSpeed !== null ? `${metrics.windSpeed.toFixed(1)}m/s` : '--m/s';
+  if (windEl) {
+    windEl.textContent = windSpeedStr;
+    if (windDirStr) {
+      const dirSpan = document.createElement('span');
+      dirSpan.className = 'wmw-wind-dir';
+      dirSpan.textContent = windDirStr;
+      windEl.appendChild(dirSpan);
+    }
+  }
+  if (windItem) {
+    const isAlert = metrics.windSpeed !== null && metrics.windSpeed >= 10;
+    const isWarn = !isAlert && metrics.windSpeed !== null && metrics.windSpeed >= 5;
+    windItem.classList.toggle('is-alert', isAlert);
+    windItem.classList.toggle('is-warn', isWarn);
+  }
+
+  const rainStr = metrics.rain !== null ? `${metrics.rain.toFixed(1)}mm` : '--mm';
+  if (rainEl) rainEl.textContent = rainStr;
+  if (rainItem) {
+    rainItem.classList.toggle('is-wet', metrics.rain !== null && metrics.rain > 0);
+  }
+
+  const timeMatch = String(metrics.time || '').match(/T(\d{2}:\d{2})/);
+  const obsTime = timeMatch ? `${timeMatch[1]}現在` : '現在値';
+  const coordText = (meta && Number.isFinite(meta.lat) && Number.isFinite(meta.lng))
+    ? `${meta.lat.toFixed(3)}, ${meta.lng.toFixed(3)}`
+    : '表示中の地点';
+  const windFull = windDirStr ? `${windSpeedStr} (${windDirStr})` : windSpeedStr;
+  hud.title = `地図表示地点 (${coordText}) ${obsTime}｜気温 ${tempStr} / 湿度 ${humStr} / 風 ${windFull} / 降水量 ${rainStr} ※タップで詳細予報`;
+}
+
+function updateWorkerMapWeatherHudFromWeatherData_(data, lat, lng) {
+  if (!data || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  const metrics = extractCurrentMapWeather_(data);
+  const now = Date.now();
+  const cacheKey = `${latNum.toFixed(2)},${lngNum.toFixed(2)}`;
+  setMapWeatherHudCache_(cacheKey, metrics, now);
+
+  const center = (typeof map !== 'undefined' && map && typeof map.getCenter === 'function') ? map.getCenter() : null;
+  const isNearCurrentCenter = !center || (Math.abs(center.lat() - latNum) < 0.02 && Math.abs(center.lng() - lngNum) < 0.02);
+  if (!_mapWeatherHudLastPos || isNearCurrentCenter) {
+    _mapWeatherHudInitialized = true;
+    _mapWeatherHudLastPos = { lat: latNum, lng: lngNum };
+    _mapWeatherHudLastAt = now;
+    renderWorkerMapWeatherHud_(metrics, { lat: latNum, lng: lngNum });
+  }
+}
+
+async function fetchMapWeatherHudNow_(force) {
+  if (typeof map === 'undefined' || !map || typeof map.getCenter !== 'function') return;
+  const hud = document.getElementById('workerMapWeatherHud');
+  if (!hud) return;
+
+  const center = map.getCenter();
+  if (!center) return;
+  const lat = center.lat();
+  const lng = center.lng();
+  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+  const now = Date.now();
+
+  if (!force && _mapWeatherHudLastPos && (now - _mapWeatherHudLastAt) < MAP_WEATHER_HUD_TTL_MS) {
+    const diffLat = Math.abs(lat - _mapWeatherHudLastPos.lat);
+    const diffLng = Math.abs(lng - _mapWeatherHudLastPos.lng);
+    if (diffLat < MAP_WEATHER_HUD_MOVE_THRESHOLD && diffLng < MAP_WEATHER_HUD_MOVE_THRESHOLD) {
+      return;
+    }
+  }
+
+  const cached = _mapWeatherHudCache.get(cacheKey);
+  if (!force && cached && (now - cached.at) < MAP_WEATHER_HUD_TTL_MS) {
+    _mapWeatherHudInitialized = true;
+    _mapWeatherHudLastPos = { lat, lng };
+    _mapWeatherHudLastAt = cached.at;
+    renderWorkerMapWeatherHud_(cached.metrics, { lat, lng });
+    return;
+  }
+
+  const seq = ++_mapWeatherHudSeq;
+  if (_mapWeatherHudAbort) {
+    try { _mapWeatherHudAbort.abort(); } catch (e) { }
+  }
+  _mapWeatherHudAbort = (typeof AbortController === 'function') ? new AbortController() : null;
+  hud.classList.add('is-loading');
+
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=Asia%2FTokyo`;
+    const fetchOpts = _mapWeatherHudAbort ? { signal: _mapWeatherHudAbort.signal } : undefined;
+    const res = await fetch(url, fetchOpts);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (seq !== _mapWeatherHudSeq) return;
+
+    const metrics = extractCurrentMapWeather_(data);
+    const fetchedAt = Date.now();
+    setMapWeatherHudCache_(cacheKey, metrics, fetchedAt);
+    _mapWeatherHudInitialized = true;
+    _mapWeatherHudLastPos = { lat, lng };
+    _mapWeatherHudLastAt = fetchedAt;
+    renderWorkerMapWeatherHud_(metrics, { lat, lng });
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    if (seq === _mapWeatherHudSeq) {
+      hud.classList.remove('is-loading');
+    }
+    console.warn('地図表示地点の気象HUD取得エラー:', e);
+  }
+}
+
+function scheduleMapWeatherHudFetch_(opts) {
+  opts = opts || {};
+  if (!_mapWeatherHudInitialized || opts.immediate) {
+    if (_mapWeatherHudDebounceTimer) {
+      clearTimeout(_mapWeatherHudDebounceTimer);
+      _mapWeatherHudDebounceTimer = null;
+    }
+    fetchMapWeatherHudNow_(!!opts.force);
+    return;
+  }
+  if (_mapWeatherHudDebounceTimer) clearTimeout(_mapWeatherHudDebounceTimer);
+  _mapWeatherHudDebounceTimer = setTimeout(() => {
+    _mapWeatherHudDebounceTimer = null;
+    fetchMapWeatherHudNow_(!!opts.force);
+  }, MAP_WEATHER_HUD_DEBOUNCE_MS);
+}
+
+window.refreshWorkerMapWeatherHud = () => scheduleMapWeatherHudFetch_({ immediate: true, force: true });
+
+function startMapWeatherHudAutoRefresh_() {
+  if (!_mapWeatherHudRefreshTimer) {
+    _mapWeatherHudRefreshTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && typeof map !== 'undefined' && map) {
+        fetchMapWeatherHudNow_(true);
+      }
+    }, MAP_WEATHER_HUD_TTL_MS);
+  }
+  if (!_mapWeatherHudVisibilityBound) {
+    _mapWeatherHudVisibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && typeof map !== 'undefined' && map) {
+        fetchMapWeatherHudNow_(false);
+      }
+    });
+  }
+}
+
 async function fetchWeatherAndUpdateUI(options) {
   options = options || {};
   const explicit = isFinite(Number(options.lat)) && isFinite(Number(options.lng));
@@ -2774,6 +3031,9 @@ async function fetchWeatherAndUpdateUI(options) {
     let btnWeather = document.getElementById('btnWeather');
     if (placeId === 'here' && btnWeather) {
       btnWeather.innerHTML = `<span class="worker-top-chip-emoji">${emoji}</span><span class="worker-top-chip-label">明${tomorrowEmoji}</span>`;
+    }
+    if (placeId === 'here') {
+      updateWorkerMapWeatherHudFromWeatherData_(data, lat, lng);
     }
 
     if (typeof window.holdWeatherFetch === 'function') window.holdWeatherFetch(ctx);
@@ -3649,6 +3909,7 @@ function initMap() {
   };
 
   fetchTyphoonInfo(); // 起動時に台風情報を取得
+  startMapWeatherHudAutoRefresh_();
 
   map.addListener('idle', () => {
     if (typeof window.saveSharedMapView_ === 'function') {
@@ -3660,6 +3921,7 @@ function initMap() {
       localStorage.setItem('lastZoom', map.getZoom());
     }
     fetchWeatherAndUpdateUI();
+    scheduleMapWeatherHudFetch_();
   });
 
   document.getElementById('btnCurrentLocation').onclick = () => {

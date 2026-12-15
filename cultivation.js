@@ -9638,7 +9638,7 @@ function renderMultiCropSavedSectionHtml_(multiList) {
     const esc = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     let html = '<div style="margin-bottom:14px; padding:10px; background:#F0FDFA; border:1.5px solid #80CBC4; border-radius:10px;">';
-    html += '<div style="font-size:13px; font-weight:bold; color:#00695C; margin-bottom:8px;">🥗 多品目栽培計画（畝別モード）— ' + multiList.length + '件</div>';
+    html += '<div style="font-size:13px; font-weight:bold; color:#00695C; margin-bottom:8px;">🥗 多品目栽培計画（圃場別モード）— ' + multiList.length + '件</div>';
     html += '<div style="display:flex; flex-direction:column; gap:8px;">';
     multiList.forEach(it => {
         const upd = it.updatedAt

@@ -1,7 +1,7 @@
 /**
- * 情熱MAP 多品目栽培計画（畝別ガント）モード (cultivation-multi.js)
- * - 畝ごとの多品目栽培計画表（畝縦結合・科目・連作年数・適正pH・光・株間・数量・月別ガント）
- * - 直接ドラッグ描画／詳細ダイアログ／連作・pH診断／圃場CAD畝取込／印刷・CSV／クラウド保存
+ * 情熱MAP 多品目栽培計画（圃場別ガント）モード (cultivation-multi.js)
+ * - 圃場・畝ごとの多品目栽培計画表（畝縦結合・科目・連作年数・適正pH・光・株間・数量・月別ガント）
+ * - 直接ドラッグ描画／詳細ダイアログ／連作・pH診断／地図から圃場選択＆畝CAD連携／印刷・CSV／クラウド保存
  */
 (function (global) {
   'use strict';
@@ -139,12 +139,20 @@
     return (prefix || 'mc') + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   }
 
-  function findCropPreset(cropName) {
+  function findCropPresetExact(cropName) {
     var s = String(cropName || '').trim();
     if (!s) return null;
     for (var i = 0; i < CROP_PRESETS.length; i++) {
       if (CROP_PRESETS[i].name === s) return CROP_PRESETS[i];
     }
+    return null;
+  }
+
+  function findCropPreset(cropName) {
+    var exact = findCropPresetExact(cropName);
+    if (exact) return exact;
+    var s = String(cropName || '').trim();
+    if (!s) return null;
     for (var j = 0; j < CROP_PRESETS.length; j++) {
       if (s.indexOf(CROP_PRESETS[j].name) === 0 || CROP_PRESETS[j].name.indexOf(s) === 0) {
         return CROP_PRESETS[j];
@@ -261,9 +269,9 @@
       location: opts.location || '',
       fieldId: opts.fieldId || '',
       fieldName: opts.fieldName || '',
-      startMonth: 3,
+      startMonth: 1,
       endMonth: 12,
-      monthSpan: 10,
+      monthSpan: 12,
       ridgeMeta: opts.ridgeMeta ? Object.assign({}, opts.ridgeMeta) : {},
       rows: Array.isArray(opts.rows) ? opts.rows : [],
       workPlan: createDefaultWorkPlan(),
@@ -316,14 +324,14 @@
     var rows = [
       { ridgeNo: '0', crop: 'ムカゴ', family: 'ヤマノイモ', rotation: '2〜3', ph: '6.0~6.5', light: '', spacing: 1, quantity: 3, growStart: 5.0, growEnd: 10.0, growDot: 'none', harvestStart: 10.0, harvestEnd: 10.95 },
 
-      { ridgeNo: '1', crop: 'キャベツ', family: 'アブラナ', rotation: '2〜3', ph: '5.5~7.0', light: '', spacing: 0.6, quantity: 9, harvestStart: 3.0, harvestEnd: 3.95 },
+      { ridgeNo: '1', crop: 'キャベツ', family: 'アブラナ', rotation: '2〜3', ph: '5.5~7.0', light: '', spacing: 0.6, quantity: 9, harvestStart: 1.0, harvestEnd: 3.95 },
       { ridgeNo: '1', crop: 'サトイモ', family: 'サトイモ', rotation: '2〜3', ph: '6.0~6.5', light: '', spacing: 0.4, quantity: 7, sowStart: 4.95, sowEnd: 6.0, sowDot: 'blue', growStart: 6.0, growEnd: 10.35, growDot: 'none', harvestStart: 10.35, harvestEnd: 10.65 },
       { ridgeNo: '1', crop: 'ニンニク', family: 'ユリ', rotation: '0', ph: '6.0~6.5', light: '', spacing: 0.15, quantity: 85, sowStart: 10.65, sowEnd: 11.3, sowDot: 'blue', growStart: 11.3, growEnd: 12.99, growDot: 'none' },
       { ridgeNo: '1', crop: 'トウモロコシ', family: 'イネ', rotation: '0', ph: '5.0~7.5', light: '', spacing: 0.3, quantity: 18, sowStart: 5.1, sowEnd: 5.6, sowDot: 'red', growStart: 5.6, growEnd: 7.45, growDot: 'none', harvestStart: 7.45, harvestEnd: 7.9 },
       { ridgeNo: '1', crop: 'プチベール', family: 'アブラナ', rotation: '2〜3', ph: '6.0~6.5', light: '', spacing: 0.45, quantity: 9, growStart: 8.0, growEnd: 11.1, growDot: 'blue', harvestStart: 11.1, harvestEnd: 12.99 },
 
       { ridgeNo: '2', crop: 'ナス', family: 'ナス', rotation: '5', ph: '6.0~7.3', light: '×', spacing: 0.6, quantity: 4, growStart: 5.65, growEnd: 6.4, growDot: 'blue', harvestStart: 6.4, harvestEnd: 10.95 },
-      { ridgeNo: '2', crop: 'エンドウマメ', family: 'マメ', rotation: '5', ph: '6.0~7.0', light: '', spacing: 0.3, quantity: 18, growStart: 3.0, growEnd: 5.05, growDot: 'none', harvestStart: 5.05, harvestEnd: 6.35 },
+      { ridgeNo: '2', crop: 'エンドウマメ', family: 'マメ', rotation: '5', ph: '6.0~7.0', light: '', spacing: 0.3, quantity: 18, growStart: 1.0, growEnd: 5.05, growDot: 'none', harvestStart: 5.05, harvestEnd: 6.35 },
       { ridgeNo: '2', crop: 'キャベツ', family: 'アブラナ', rotation: '2〜3', ph: '5.5~7.0', light: '', spacing: 0.6, quantity: 9, growStart: 9.0, growEnd: 11.1, growDot: 'blue', harvestStart: 11.1, harvestEnd: 12.99, annotations: [{ pos: 8.15, text: '寒冷紗' }] },
       { ridgeNo: '2', crop: 'レタス', family: 'キク', rotation: '1', ph: '6.0~7.0', light: '○', spacing: 0.6, quantity: 9, growStart: 9.1, growEnd: 10.0, growDot: 'blue', harvestStart: 10.0, harvestEnd: 11.45, annotations: [{ pos: 8.15, text: '寒冷紗' }] },
 
@@ -332,7 +340,7 @@
       { ridgeNo: '3', crop: 'ブロッコリー', family: 'アブラナ', rotation: '2〜3', ph: '5.5~7.0', light: '○', spacing: 0.45, quantity: 7, growStart: 3.7, growEnd: 5.95, growDot: 'blue', harvestStart: 5.95, harvestEnd: 7.4, annotations: [{ pos: 3.05, text: '茎' }] },
       { ridgeNo: '3', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.01, quantity: 1260, sowStart: 9.15, sowEnd: 11.15, sowDot: 'red', annotations: [{ pos: 8.8, text: '苗' }] },
 
-      { ridgeNo: '4', crop: 'ネギ', family: 'ユリ', rotation: '0', ph: '5.7~7.4', light: '×', spacing: 0.15, quantity: 42, sowStart: 3.0, sowEnd: 4.0, sowDot: 'none' },
+      { ridgeNo: '4', crop: 'ネギ', family: 'ユリ', rotation: '0', ph: '5.7~7.4', light: '×', spacing: 0.15, quantity: 42, sowStart: 1.0, sowEnd: 4.0, sowDot: 'none' },
       { ridgeNo: '4', crop: 'ズッキーニ', family: 'ウリ', rotation: '0', ph: '6.0~6.5', light: '', spacing: 0.6, quantity: 7, sowStart: 4.0, sowEnd: 5.15, sowDot: 'red', growStart: 5.15, growEnd: 6.45, growDot: 'blue', harvestStart: 6.45, harvestEnd: 8.45, extraMarks: [{ pos: 4.85, color: 'blue' }, { pos: 4.98, color: 'red' }], annotations: [{ pos: 3.45, text: 'P' }, { pos: 5.15, text: '時間差' }] },
       { ridgeNo: '4', crop: 'ハクサイ', family: 'アブラナ', rotation: '2〜3', ph: '5.0~7.0', light: '○', spacing: 0.6, quantity: 26, growStart: 8.65, growEnd: 11.1, growDot: 'blue', harvestStart: 11.1, harvestEnd: 11.95 },
       { ridgeNo: '4', crop: 'シソ', family: 'シソ', rotation: '0', ph: '5.5~7.0', light: '○', spacing: 0.15, quantity: 104, sowStart: 3.7, sowEnd: 4.45, sowDot: 'red', growStart: 4.45, growEnd: 6.5, growDot: 'blue', harvestStart: 6.5, harvestEnd: 8.95, annotations: [{ pos: 3.1, text: '赤シソ' }] },
@@ -350,28 +358,28 @@
       { ridgeNo: '7', crop: 'ホウレンソウ', family: 'アカザ', rotation: '0', ph: '6.0~8.2', light: '×', spacing: 0.15, quantity: 104, sowStart: 9.55, sowEnd: 10.1, sowDot: 'red', growStart: 10.1, growEnd: 10.7, growDot: 'none', harvestStart: 10.7, harvestEnd: 11.95 },
       { ridgeNo: '7', crop: 'ネギ', family: 'ユリ', rotation: '0', ph: '5.7~7.4', light: '×', spacing: 0.15, quantity: 104, growStart: 4.0, growEnd: 10.0, growDot: 'blue', harvestStart: 10.0, harvestEnd: 12.99 },
 
-      { ridgeNo: '8', crop: 'コマツナ', family: 'アブラナ', rotation: '1', ph: '5.2~6.5', light: '○', spacing: 0.15, quantity: 208, harvestStart: 3.0, harvestEnd: 4.5 },
+      { ridgeNo: '8', crop: 'コマツナ', family: 'アブラナ', rotation: '1', ph: '5.2~6.5', light: '○', spacing: 0.15, quantity: 208, harvestStart: 1.0, harvestEnd: 4.5 },
       { ridgeNo: '8', crop: 'トウガラシ', family: 'ナス', rotation: '5', ph: '5.5~6.7', light: '×', spacing: 0.5, quantity: 8, growStart: 5.5, growEnd: 6.55, growDot: 'blue', harvestStart: 6.55, harvestEnd: 10.95 },
       { ridgeNo: '8', crop: 'トウモロコシ', family: 'イネ', rotation: '0', ph: '5.0~7.5', light: '', spacing: 0.3, quantity: 26, sowStart: 4.65, sowEnd: 5.15, sowDot: 'red', growStart: 5.15, growEnd: 7.45, growDot: 'none', harvestStart: 7.45, harvestEnd: 7.9 },
       { ridgeNo: '8', crop: 'ブロッコリー', family: 'アブラナ', rotation: '2〜3', ph: '5.5~7.0', light: '○', spacing: 0.45, quantity: 9, growStart: 8.0, growEnd: 10.5, growDot: 'blue', harvestStart: 10.5, harvestEnd: 12.99 },
 
-      { ridgeNo: '9', crop: 'ホウレンソウ', family: 'アカザ', rotation: '0', ph: '6.0~8.2', light: '×', spacing: 0.15, quantity: 104, harvestStart: 3.0, harvestEnd: 4.45 },
+      { ridgeNo: '9', crop: 'ホウレンソウ', family: 'アカザ', rotation: '0', ph: '6.0~8.2', light: '×', spacing: 0.15, quantity: 104, harvestStart: 1.0, harvestEnd: 4.45 },
       { ridgeNo: '9', crop: 'キュウリ', family: 'ウリ', rotation: '5', ph: '5.5~7.2', light: '×', spacing: 0.5, quantity: 5, growStart: 5.55, growEnd: 6.0, growDot: 'blue', harvestStart: 6.0, harvestEnd: 8.45, annotations: [{ pos: 5.05, text: '棚' }, { pos: 11.0, text: '不織布' }] },
       { ridgeNo: '9', crop: 'インゲンマメ', family: 'マメ', rotation: '2〜3', ph: '5.5~6.8', light: '○', spacing: 0.3, quantity: 7, sowStart: 4.0, sowEnd: 4.65, sowDot: 'red', growStart: 4.65, growEnd: 5.45, growDot: 'blue', harvestStart: 5.45, harvestEnd: 7.5, annotations: [{ pos: 3.1, text: 'P棚' }] },
       { ridgeNo: '9', crop: 'ニガウリ', family: 'ウリ', rotation: '1', ph: '6.0~7.5', light: '', spacing: 0.5, quantity: 2, sowStart: 5.0, sowEnd: 5.95, sowDot: 'red', growStart: 5.95, growEnd: 7.5, growDot: 'blue', harvestStart: 7.5, harvestEnd: 9.9, annotations: [{ pos: 4.5, text: 'P棚' }] },
       { ridgeNo: '9', crop: 'コマツナ', family: 'アブラナ', rotation: '1', ph: '5.2~6.5', light: '○', spacing: 0.15, quantity: 208, sowStart: 10.7, sowEnd: 11.15, sowDot: 'red', growStart: 11.15, growEnd: 12.99, growDot: 'none' },
 
-      { ridgeNo: '10', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 3.0, growEnd: 4.5, growDot: 'none', harvestStart: 4.5, harvestEnd: 6.1 },
+      { ridgeNo: '10', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 1.0, growEnd: 4.5, growDot: 'none', harvestStart: 4.5, harvestEnd: 6.1 },
       { ridgeNo: '10', crop: 'キュウリ', family: 'ウリ', rotation: '5', ph: '5.5~7.2', light: '×', spacing: 0.5, quantity: 4, growStart: 6.45, growEnd: 7.0, growDot: 'blue', harvestStart: 7.0, harvestEnd: 9.45 },
       { ridgeNo: '10', crop: 'インゲンマメ', family: 'マメ', rotation: '2〜3', ph: '5.5~6.8', light: '○', spacing: 0.3, quantity: 7, sowStart: 5.95, sowEnd: 6.65, sowDot: 'red', growStart: 6.65, growEnd: 8.0, growDot: 'none', harvestStart: 8.0, harvestEnd: 9.95, annotations: [{ pos: 3.1, text: 'ナリブシ' }, { pos: 5.05, text: '棚' }] },
       { ridgeNo: '10', crop: 'ニガウリ', family: 'ウリ', rotation: '1', ph: '6.0~7.5', light: '', spacing: 0.5, quantity: 2, sowStart: 5.5, sowEnd: 6.45, sowDot: 'red', growStart: 6.45, growEnd: 8.5, growDot: 'blue', harvestStart: 8.5, harvestEnd: 10.45, annotations: [{ pos: 5.1, text: 'P棚' }] },
       { ridgeNo: '10', crop: 'ホウレンソウ', family: 'アカザ', rotation: '0', ph: '6.0~8.2', light: '×', spacing: 0.15, quantity: 208, sowStart: 10.75, sowEnd: 11.4, sowDot: 'red', growStart: 11.4, growEnd: 12.99, growDot: 'none' },
 
-      { ridgeNo: '11', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 3.0, growEnd: 6.0, growDot: 'none', harvestStart: 6.0, harvestEnd: 6.2 },
+      { ridgeNo: '11', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 1.0, growEnd: 6.0, growDot: 'none', harvestStart: 6.0, harvestEnd: 6.2 },
       { ridgeNo: '11', crop: 'シロウリ', family: 'ウリ', rotation: '5', ph: '6.0~6.5', light: '×', spacing: 0.5, quantity: 16, sowStart: 7.05, sowEnd: 7.5, sowDot: 'red', growStart: 7.5, growEnd: 8.4, growDot: 'none', harvestStart: 8.4, harvestEnd: 8.95 },
       { ridgeNo: '11', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 11.05, growEnd: 12.99, growDot: 'blue' },
 
-      { ridgeNo: '12', crop: 'ニンジン', family: 'セリ', rotation: '0', ph: '5.5~7.0', light: '○', spacing: 0.15, quantity: 208, harvestStart: 3.0, harvestEnd: 4.0 },
+      { ridgeNo: '12', crop: 'ニンジン', family: 'セリ', rotation: '0', ph: '5.5~7.0', light: '○', spacing: 0.15, quantity: 208, harvestStart: 1.0, harvestEnd: 4.0 },
       { ridgeNo: '12', crop: 'ラッカセイ', family: 'マメ', rotation: '2〜3', ph: '5.0~6.6', light: '', spacing: 0.3, quantity: 52, sowStart: 5.0, sowEnd: 5.75, sowDot: 'red', growStart: 5.75, growEnd: 10.4, growDot: 'blue', harvestStart: 10.4, harvestEnd: 10.65 },
       { ridgeNo: '12', crop: 'タマネギ', family: 'ユリ', rotation: '0', ph: '6.0~7.8', light: '×', spacing: 0.15, quantity: 208, growStart: 11.05, growEnd: 12.99, growDot: 'blue' },
 
@@ -380,8 +388,8 @@
       { ridgeNo: '13', crop: 'アスパラナ', family: 'アブラナ', rotation: '1', ph: '6.0~6.5', light: '', spacing: 0.15, quantity: 104, growStart: 4.55, growEnd: 5.5, growDot: 'blue', harvestStart: 5.5, harvestEnd: 6.5 },
       { ridgeNo: '13', crop: 'ニンジン', family: 'セリ', rotation: '0', ph: '5.5~7.0', light: '○', spacing: 0.15, quantity: 208, sowStart: 8.2, sowEnd: 8.65, sowDot: 'red', growStart: 8.65, growEnd: 11.0, growDot: 'none', harvestStart: 11.0, harvestEnd: 12.99 },
 
-      { ridgeNo: '14', crop: 'ニンニク', family: 'ユリ', rotation: '0', ph: '6.0~6.5', light: '', spacing: 0.15, quantity: 125, growStart: 3.0, growEnd: 5.85, growDot: 'none', harvestStart: 5.85, harvestEnd: 6.15 },
-      { ridgeNo: '14', crop: 'プチベール', family: 'アブラナ', rotation: '2〜3', ph: '6.0~6.5', light: '', spacing: 0.45, quantity: 7, harvestStart: 3.0, harvestEnd: 4.95 },
+      { ridgeNo: '14', crop: 'ニンニク', family: 'ユリ', rotation: '0', ph: '6.0~6.5', light: '', spacing: 0.15, quantity: 125, growStart: 1.0, growEnd: 5.85, growDot: 'none', harvestStart: 5.85, harvestEnd: 6.15 },
+      { ridgeNo: '14', crop: 'プチベール', family: 'アブラナ', rotation: '2〜3', ph: '6.0~6.5', light: '', spacing: 0.45, quantity: 7, harvestStart: 1.0, harvestEnd: 4.95 },
       { ridgeNo: '14', crop: 'ホウレンソウ', family: 'アカザ', rotation: '0', ph: '6.0~8.2', light: '×', spacing: 0.15, quantity: 83, sowStart: 5.0, sowEnd: 5.45, sowDot: 'red', growStart: 5.45, growEnd: 6.1, growDot: 'none', harvestStart: 6.1, harvestEnd: 6.5 },
       { ridgeNo: '14', crop: 'ジャガイモ', family: 'ナス', rotation: '2〜3', ph: '5.0~6.0', light: '', spacing: 0.3, quantity: 26, sowStart: 8.15, sowEnd: 8.95, sowDot: 'red', growStart: 9.2, growEnd: 12.1, growDot: 'blue', harvestStart: 12.1, harvestEnd: 12.99, extraMarks: [{ pos: 8.7, color: 'blue' }] },
 
@@ -396,9 +404,9 @@
       location: '',
       fieldId: '',
       fieldName: '',
-      startMonth: 3,
+      startMonth: 1,
       endMonth: 12,
-      monthSpan: 10,
+      monthSpan: 12,
       ridgeMeta: {},
       rows: rows.map(function (r, i) { return normalizeRow(r, i); }),
       workPlan: createDefaultWorkPlan(),
@@ -411,8 +419,8 @@
 
   function getTimelineMonths(plan) {
     var p = plan || state.plan || createEmptyPlan();
-    var start = parseInt(p.startMonth, 10) || 3;
-    var span = parseInt(p.monthSpan, 10) || 10;
+    var start = parseInt(p.startMonth, 10) || 1;
+    var span = parseInt(p.monthSpan, 10) || 12;
     var arr = [];
     for (var i = 0; i < span; i++) {
       var valBase = start + i;
@@ -661,24 +669,24 @@
       '<div class="cm-surface">',
       '  <div class="cm-header">',
       '    <div class="cm-header-left">',
-      '      <h3 class="cm-brand-title">🥗 多品目栽培計画（畝別）</h3>',
+      '      <h3 class="cm-brand-title">🥗 多品目栽培計画（圃場別）</h3>',
       '      <div class="cm-view-tabs" role="tablist">',
-      '        <button type="button" class="cm-view-tab is-active" data-cm-view="gantt">📊 畝別ガント表</button>',
+      '        <button type="button" class="cm-view-tab is-active" data-cm-view="gantt">📊 圃場別ガント表</button>',
       '        <button type="button" class="cm-view-tab" data-cm-view="workplan">📅 年度作業計画書</button>',
       '      </div>',
       '      <input type="text" id="cmTitleInput" class="cm-title-input" placeholder="計画名（例: 2026年 本圃 多品目）">',
       '      <select id="cmYearSelect" class="cm-header-select" title="年度"></select>',
       '      <select id="cmLocationSelect" class="cm-header-select" title="拠点"></select>',
       '      <select id="cmSpanPresetSelect" class="cm-header-select" title="表示期間">',
+      '        <option value="1:12">1月〜12月（12ヶ月）</option>',
       '        <option value="3:10">3月〜12月（10ヶ月）</option>',
-      '        <option value="1:12">1月〜12月（通年12ヶ月）</option>',
       '        <option value="3:12">3月〜翌2月（12ヶ月）</option>',
       '      </select>',
       '      <span id="cmDraftBadge" class="cm-draft-badge">新規作成</span>',
       '    </div>',
       '    <div class="cm-header-actions">',
       '      <button type="button" class="cm-btn" id="cmBtnList">📂 計画一覧</button>',
-      '      <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 圃場CAD取込</button>',
+      '      <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 地図から圃場を選択</button>',
       '      <button type="button" class="cm-btn cm-btn--warn" id="cmBtnCheck">⚠️ 連作チェック</button>',
       '      <button type="button" class="cm-btn" id="cmBtnPrint">🖨️ 印刷</button>',
       '      <button type="button" class="cm-btn" id="cmBtnCsv">📥 CSV</button>',
@@ -881,37 +889,6 @@
       '  </div>',
       '</div>',
 
-      /* 圃場CAD取込サブモーダル */
-      '<div class="cm-submodal" id="cmCadImportModal">',
-      '  <div class="cm-submodal-card">',
-      '    <div class="cm-submodal-head">',
-      '      <h4>🗺️ 圃場CADから畝を取り込む</h4>',
-      '      <button type="button" class="cm-close-btn" id="cmCadImportClose">×</button>',
-      '    </div>',
-      '    <div class="cm-submodal-body">',
-      '      <div class="cm-field" style="margin-bottom:10px;">',
-      '        <label>対象の圃場</label>',
-      '        <select id="cmCadFieldSelect" class="cm-select"></select>',
-      '      </div>',
-      '      <div class="cm-field" style="margin-bottom:10px;">',
-      '        <label>取り込み方式</label>',
-      '        <select id="cmCadImportMode" class="cm-select">',
-      '          <option value="append">既存の畝に追加（空の作物行を作成）</option>',
-      '          <option value="replace">現在の畝枠を置き換えて新規作成</option>',
-      '        </select>',
-      '      </div>',
-      '      <div id="cmCadPreviewBox" class="cm-section-box" style="font-size:12px;">圃場を選択するとCAD上の畝本数・長さをプレビューします。</div>',
-      '    </div>',
-      '    <div class="cm-submodal-foot">',
-      '      <span></span>',
-      '      <div style="display:flex; gap:6px;">',
-      '        <button type="button" class="cm-btn" id="cmCadImportCancel">キャンセル</button>',
-      '        <button type="button" class="cm-btn cm-btn--primary" id="cmCadImportExec">畝を取り込む</button>',
-      '      </div>',
-      '    </div>',
-      '  </div>',
-      '</div>',
-
       /* 連作・pH診断サブモーダル */
       '<div class="cm-submodal" id="cmCheckModal">',
       '  <div class="cm-submodal-card cm-submodal-card--wide">',
@@ -942,7 +919,7 @@
       '    </div>',
       '    <div class="cm-submodal-body">',
       '      <div class="cm-section-box" style="margin-top:0;">',
-      '        <div class="cm-section-title"><span>🌱 自動生成された作業（畝別ガント連動）</span></div>',
+      '        <div class="cm-section-title"><span>🌱 自動生成された作業（圃場別ガント連動）</span></div>',
       '        <div id="cmWorkCellAutoList"></div>',
       '      </div>',
       '      <div class="cm-section-box">',
@@ -965,6 +942,18 @@
       '</div>'
     ].join('\n');
     document.body.appendChild(root);
+
+    if (!document.getElementById('cmMapPickBanner')) {
+      var pickBanner = document.createElement('div');
+      pickBanner.id = 'cmMapPickBanner';
+      pickBanner.className = 'cm-map-pick-banner';
+      pickBanner.innerHTML = [
+        '<div id="cmMapPickMsg">🗺️ 対象の圃場を地図からタップしてください</div>',
+        '<button type="button" id="cmMapPickCancelBtn" class="cm-map-pick-cancel">キャンセル（計画画面へ戻る）</button>'
+      ].join('');
+      document.body.appendChild(pickBanner);
+      document.getElementById('cmMapPickCancelBtn').onclick = cancelMapFieldPickForMultiCrop;
+    }
 
     var datalist = document.getElementById('cmCropPresetDatalist');
     if (datalist) {
@@ -1021,9 +1010,9 @@
 
     var spanSel = document.getElementById('cmSpanPresetSelect');
     if (spanSel && state.plan) {
-      var key = (state.plan.startMonth || 3) + ':' + (state.plan.monthSpan || 10);
+      var key = (state.plan.startMonth || 1) + ':' + (state.plan.monthSpan || 12);
       if (!spanSel.querySelector('option[value="' + key + '"]')) {
-        key = '3:10';
+        key = '1:12';
       }
       spanSel.value = key;
     }
@@ -1114,11 +1103,11 @@
     if (!state.plan.rows || !state.plan.rows.length) {
       wrap.innerHTML = [
         '<div class="cm-empty-state">',
-        '  <h4>🥗 多品目栽培計画を始めましょう</h4>',
-        '  <p>畝ごとに複数の作物を縦に並べて、科目・連作年数・適正pH・株間・数量と月別スケジュール（播種・定植・収穫）を一画面で管理できます。</p>',
+        '  <h4>🥗 多品目栽培計画（圃場別）を始めましょう</h4>',
+        '  <p>地図から圃場を選んで畝CADを取り込み、科目・連作年数・適正pH・株間・数量と月別スケジュールを一画面で管理できます。</p>',
         '  <div class="cm-empty-actions">',
-        '    <button type="button" class="cm-btn cm-btn--primary" id="cmEmptyAddRidge">＋ 最初の畝を追加</button>',
-        '    <button type="button" class="cm-btn" id="cmEmptyCadImport">🗺️ 圃場CADから畝を取込</button>',
+        '    <button type="button" class="cm-btn cm-btn--primary" id="cmEmptyCadImport">🗺️ 地図から圃場を選択</button>',
+        '    <button type="button" class="cm-btn" id="cmEmptyAddRidge">＋ 手動で畝を追加</button>',
         '    <button type="button" class="cm-btn" id="cmEmptyLoadSample">📋 サンプル計画で試す</button>',
         '  </div>',
         '</div>'
@@ -1126,14 +1115,14 @@
       var b1 = document.getElementById('cmEmptyAddRidge');
       if (b1) b1.onclick = addNewRidge;
       var b2 = document.getElementById('cmEmptyCadImport');
-      if (b2) b2.onclick = openCadImportModal;
+      if (b2) b2.onclick = startMapFieldPickForMultiCrop;
       var b3 = document.getElementById('cmEmptyLoadSample');
       if (b3) b3.onclick = loadSampleWithConfirm;
       return;
     }
 
     var months = getTimelineMonths(state.plan);
-    var startM = parseInt(state.plan.startMonth, 10) || 3;
+    var startM = parseInt(state.plan.startMonth, 10) || 1;
     var span = months.length;
 
     var headMonthsHtml = months.map(function (m) {
@@ -1280,8 +1269,8 @@
 
   function calcPosFromPointerEvent(cellEl, clientX) {
     var rect = cellEl.getBoundingClientRect();
-    var startM = parseInt(state.plan && state.plan.startMonth, 10) || 3;
-    var span = parseInt(state.plan && state.plan.monthSpan, 10) || 10;
+    var startM = parseInt(state.plan && state.plan.startMonth, 10) || 1;
+    var span = parseInt(state.plan && state.plan.monthSpan, 10) || 12;
     var ratio = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
     ratio = Math.max(0, Math.min(1, ratio));
     var raw = startM + ratio * span;
@@ -1338,8 +1327,8 @@
 
   function updateDragPreview() {
     if (!state.drag || !state.drag.preview || !state.plan) return;
-    var startM = parseInt(state.plan.startMonth, 10) || 3;
-    var span = parseInt(state.plan.monthSpan, 10) || 10;
+    var startM = parseInt(state.plan.startMonth, 10) || 1;
+    var span = parseInt(state.plan.monthSpan, 10) || 12;
     var lo = Math.min(state.drag.startPos, state.drag.endPos);
     var hi = Math.max(state.drag.startPos, state.drag.endPos);
     if (hi - lo < 0.16) hi = Math.min(startM + span - 0.01, lo + 0.33);
@@ -1363,8 +1352,8 @@
 
     var r = state.plan && state.plan.rows[d.rowIdx];
     if (!r) return;
-    var startM = parseInt(state.plan.startMonth, 10) || 3;
-    var span = parseInt(state.plan.monthSpan, 10) || 10;
+    var startM = parseInt(state.plan.startMonth, 10) || 1;
+    var span = parseInt(state.plan.monthSpan, 10) || 12;
     var lo = Math.min(d.startPos, d.endPos);
     var hi = Math.max(d.startPos, d.endPos);
     if (hi - lo < 0.16) {
@@ -1521,7 +1510,9 @@
     });
 
     document.getElementById('cmEditRidgeNo').value = r.ridgeNo || '1';
-    document.getElementById('cmEditCrop').value = r.crop || '';
+    var cropInput = document.getElementById('cmEditCrop');
+    cropInput.value = r.crop || '';
+    cropInput.dataset.lastPresetCrop = String(r.crop || '').trim();
     document.getElementById('cmEditVariety').value = r.variety || '';
     document.getElementById('cmEditFamily').value = r.family || '';
     document.getElementById('cmEditRotation').value = r.rotation || '';
@@ -1907,120 +1898,131 @@
     return Math.round(len * 10) / 10;
   }
 
-  function getLoadedFieldPolygons() {
-    var list = [];
-    var raw = global.loadedPolygons || global._schedInitPolygonsById || {};
-    Object.keys(raw).forEach(function (k) {
-      var p = raw[k];
-      if (!p || p.isMarker || !p.name) return;
-      list.push(p);
+  function extractCadRidgesFromPolygon_(p) {
+    var shapes = (typeof global.getCadRidgeShapes === 'function') ? global.getCadRidgeShapes(p) : [];
+    if (!shapes || !shapes.length) return [];
+    return shapes.map(function (entry, i) {
+      var lbl = (typeof global.getCadRidgeLabel === 'function')
+        ? global.getCadRidgeLabel(entry.une, entry.index)
+        : String((entry.index != null ? entry.index : i) + 1);
+      var mNum = String(lbl).match(/\d+/);
+      var ridgeNo = mNum ? mNum[0] : String(i + 1);
+      var lenM = computePolyLineLengthM(entry.coords);
+      return { ridgeNo: ridgeNo, label: lbl, lengthM: lenM };
     });
-    list.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ja'); });
-    return list;
   }
 
-  async function previewCadFieldRidges(fieldId) {
-    var box = document.getElementById('cmCadPreviewBox');
-    if (!box) return;
-    var raw = global.loadedPolygons || global._schedInitPolygonsById || {};
-    var p = raw[fieldId];
-    if (!p) {
-      box.textContent = '圃場を選択してください。';
-      return [];
-    }
-    box.textContent = 'CAD畝データを読み込み中...';
-    try {
-      if (typeof global.ensureFullCadUneSimData_ === 'function') {
-        await global.ensureFullCadUneSimData_(p);
+  function replacePlanWithCadRidges_(p, items, opts) {
+    opts = opts || {};
+    if (!p || !items || !items.length) return false;
+    if (!state.plan) state.plan = createEmptyPlan();
+    if (!opts.skipConfirm && state.plan.rows && state.plan.rows.length) {
+      if (!confirm('現在の表を圃場「' + (p.name || '') + '」の畝CAD（' + items.length + '本）で置き換えますか？\n（二重計画を防ぐため置き換えで取り込みます）')) {
+        return false;
       }
-      var shapes = (typeof global.getCadRidgeShapes === 'function') ? global.getCadRidgeShapes(p) : [];
-      if (!shapes || !shapes.length) {
-        box.innerHTML = '<b>' + esc(p.name) + '</b> には畝CADデータがありません。畝番号を指定して手動で追加できます。';
-        return [];
-      }
-      var items = shapes.map(function (entry, i) {
-        var lbl = (typeof global.getCadRidgeLabel === 'function')
-          ? global.getCadRidgeLabel(entry.une, entry.index)
-          : String((entry.index != null ? entry.index : i) + 1);
-        var mNum = String(lbl).match(/\d+/);
-        var ridgeNo = mNum ? mNum[0] : String(i + 1);
-        var lenM = computePolyLineLengthM(entry.coords);
-        return { ridgeNo: ridgeNo, label: lbl, lengthM: lenM };
-      });
-      box.innerHTML = '<div><b>' + esc(p.name) + '</b>：<b>' + items.length + '本</b>の畝を検出</div>' +
-        '<div style="margin-top:4px; color:#475569; max-height:110px; overflow:auto;">' +
-        items.slice(0, 24).map(function (it) {
-          return '畝' + esc(it.ridgeNo) + (it.lengthM ? ('(' + it.lengthM + 'm)') : '');
-        }).join(' / ') +
-        (items.length > 24 ? ' …他' + (items.length - 24) + '本' : '') +
-        '</div>';
-      return items;
-    } catch (e) {
-      box.textContent = 'CADデータの取得に失敗しました: ' + (e && e.message ? e.message : e);
-      return [];
     }
-  }
-
-  function openCadImportModal() {
-    var modal = document.getElementById('cmCadImportModal');
-    var sel = document.getElementById('cmCadFieldSelect');
-    if (!modal || !sel) return;
-    var fields = getLoadedFieldPolygons();
-    if (!fields.length) {
-      sel.innerHTML = '<option value="">（読み込み済みの圃場がありません）</option>';
-      document.getElementById('cmCadPreviewBox').textContent = 'スケジュール画面で圃場データを読み込んだ後にご利用いただけます。';
-    } else {
-      sel.innerHTML = fields.map(function (p) {
-        return '<option value="' + esc(p.id) + '">' + esc(p.name) + (p.location ? ('（' + esc(p.location) + '）') : '') + '</option>';
-      }).join('');
-      if (state.plan && state.plan.fieldId) sel.value = state.plan.fieldId;
-      previewCadFieldRidges(sel.value);
+    state.plan.rows = [];
+    state.plan.ridgeMeta = {};
+    state.plan.fieldId = p.id || '';
+    state.plan.fieldName = p.name || '';
+    if (p.location) {
+      state.plan.location = p.location;
+      state.cachedDekadTemps = null;
     }
-    modal.style.display = 'flex';
-  }
-
-  function closeCadImportModal() {
-    var m = document.getElementById('cmCadImportModal');
-    if (m) m.style.display = 'none';
-  }
-
-  async function executeCadImport() {
-    var sel = document.getElementById('cmCadFieldSelect');
-    if (!sel || !sel.value) { closeCadImportModal(); return; }
-    var fieldId = sel.value;
-    var raw = global.loadedPolygons || global._schedInitPolygonsById || {};
-    var p = raw[fieldId];
-    var items = await previewCadFieldRidges(fieldId);
-    if (!items.length) return;
-
-    var mode = document.getElementById('cmCadImportMode').value || 'append';
-    if (mode === 'replace') {
-      if (state.plan && state.plan.rows && state.plan.rows.length && !confirm('現在の表を置き換えてCADの畝を取り込みますか？')) return;
-      state.plan.rows = [];
-      state.plan.ridgeMeta = {};
+    var curTitle = String(state.plan.title || '').trim();
+    if (!curTitle || /^\d+年\s*多品目栽培計画/.test(curTitle)) {
+      state.plan.title = (state.plan.fiscalYear || new Date().getFullYear()) + '年 ' + (p.name || '') + ' 多品目栽培計画';
     }
-    state.plan.fieldId = fieldId;
-    state.plan.fieldName = p ? p.name : '';
-    if (p && p.location && !state.plan.location) state.plan.location = p.location;
-    state.plan.ridgeMeta = state.plan.ridgeMeta || {};
 
-    var existingRidges = {};
-    (state.plan.rows || []).forEach(function (r) { existingRidges[String(r.ridgeNo)] = true; });
-
+    var seen = {};
     items.forEach(function (it, idx) {
-      state.plan.ridgeMeta[it.ridgeNo] = Object.assign({}, state.plan.ridgeMeta[it.ridgeNo] || {}, {
-        lengthM: it.lengthM || ''
-      });
-      if (!existingRidges[it.ridgeNo]) {
-        state.plan.rows.push(normalizeRow({ ridgeNo: it.ridgeNo, crop: '', rotation: '0' }, state.plan.rows.length + idx));
-        existingRidges[it.ridgeNo] = true;
+      state.plan.ridgeMeta[it.ridgeNo] = { lengthM: it.lengthM || '' };
+      if (!seen[it.ridgeNo]) {
+        state.plan.rows.push(normalizeRow({ ridgeNo: it.ridgeNo, crop: '', rotation: '0' }, idx));
+        seen[it.ridgeNo] = true;
       }
     });
     sortPlanRowsInPlace(state.plan);
-    closeCadImportModal();
     markDirty(true);
     renderPlan();
+    return true;
   }
+
+  function startMapFieldPickForMultiCrop() {
+    ensureModalDom();
+    var modal = document.getElementById('cmPlanModal');
+    if (modal) modal.style.display = 'none';
+    global.isMultiCropMapPicking = true;
+    var banner = document.getElementById('cmMapPickBanner');
+    if (banner) banner.style.display = 'flex';
+    var msg = document.getElementById('cmMapPickMsg');
+    if (msg) msg.textContent = '🗺️ 対象の圃場を地図からタップしてください';
+    try {
+      if (typeof global.infoWindow !== 'undefined' && global.infoWindow) global.infoWindow.close();
+    } catch (e) {}
+  }
+
+  function cancelMapFieldPickForMultiCrop() {
+    global.isMultiCropMapPicking = false;
+    var banner = document.getElementById('cmMapPickBanner');
+    if (banner) banner.style.display = 'none';
+    var modal = document.getElementById('cmPlanModal');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  async function handleMultiCropMapFieldClick(p) {
+    if (!p || p.isMarker) {
+      if (typeof global.customAlert === 'function') global.customAlert('圃場（エリア）をタップしてください。');
+      else alert('圃場（エリア）をタップしてください。');
+      return;
+    }
+    global.isMultiCropMapPicking = false;
+    var banner = document.getElementById('cmMapPickBanner');
+    if (banner) banner.style.display = 'none';
+
+    if (typeof global.ensureFullCadUneSimData_ === 'function') {
+      try { await global.ensureFullCadUneSimData_(p); } catch (e) {}
+    }
+    var items = extractCadRidgesFromPolygon_(p);
+    if (items.length > 0) {
+      var modal = document.getElementById('cmPlanModal');
+      if (modal) modal.style.display = 'flex';
+      replacePlanWithCadRidges_(p, items);
+      return;
+    }
+
+    var goCad = confirm(
+      '圃場「' + (p.name || '') + '」には畝CADデータがありません。\n' +
+      'このまま畝CAD生成モードを開いて畝を作成しますか？\n' +
+      '（CADで保存すると自動的にこの計画へ取り込まれます）'
+    );
+    if (!goCad || typeof global.openCADMode !== 'function') {
+      var mBack = document.getElementById('cmPlanModal');
+      if (mBack) mBack.style.display = 'flex';
+      if (goCad && typeof global.openCADMode !== 'function') {
+        alert('畝CAD機能（openCADMode）が読み込まれていません。');
+      }
+      return;
+    }
+
+    global._onCadClosedForMultiCrop = async function (info) {
+      var fid = (info && info.fieldId) || p.id;
+      var latestP = (global.loadedPolygons && fid && global.loadedPolygons[fid]) ? global.loadedPolygons[fid] : p;
+      if (typeof global.ensureFullCadUneSimData_ === 'function') {
+        try { await global.ensureFullCadUneSimData_(latestP); } catch (e) {}
+      }
+      var newItems = extractCadRidgesFromPolygon_(latestP);
+      var mReturn = document.getElementById('cmPlanModal');
+      if (mReturn) mReturn.style.display = 'flex';
+      if (newItems.length > 0) {
+        replacePlanWithCadRidges_(latestP, newItems);
+      } else {
+        renderPlan();
+      }
+    };
+    global.openCADMode(p.id, { blank: true });
+  }
+  global.handleMultiCropMapFieldClick = handleMultiCropMapFieldClick;
 
   async function openCheckModal() {
     var modal = document.getElementById('cmCheckModal');
@@ -2757,7 +2759,7 @@
     document.getElementById('cmBtnClose').onclick = closeMultiCropPlanModal;
     document.getElementById('cmBtnSave').onclick = saveCurrentPlan;
     document.getElementById('cmBtnList').onclick = openPlanListModal;
-    document.getElementById('cmBtnCadImport').onclick = openCadImportModal;
+    document.getElementById('cmBtnCadImport').onclick = startMapFieldPickForMultiCrop;
     document.getElementById('cmBtnCheck').onclick = openCheckModal;
     document.getElementById('cmBtnPrint').onclick = function () {
       if (state.viewMode === 'workplan') printWorkPlan();
@@ -2796,9 +2798,9 @@
     });
     document.getElementById('cmSpanPresetSelect').addEventListener('change', function (e) {
       if (!state.plan) return;
-      var parts = String(e.target.value || '3:10').split(':');
-      var sm = parseInt(parts[0], 10) || 3;
-      var sp = parseInt(parts[1], 10) || 10;
+      var parts = String(e.target.value || '1:12').split(':');
+      var sm = parseInt(parts[0], 10) || 1;
+      var sp = parseInt(parts[1], 10) || 12;
       state.plan.startMonth = sm;
       state.plan.monthSpan = sp;
       state.plan.endMonth = ((sm - 1 + sp - 1) % 12) + 1;
@@ -2867,14 +2869,25 @@
       markDirty(true);
       renderPlan();
     };
-    document.getElementById('cmEditCrop').addEventListener('change', function (e) {
-      var preset = findCropPreset(e.target.value);
+    function applyCropPresetMetaToEditFields(cropName, exactOnly) {
+      var trimmed = String(cropName || '').trim();
+      var cropInp = document.getElementById('cmEditCrop');
+      if (!trimmed || (cropInp && cropInp.dataset.lastPresetCrop === trimmed)) return;
+      var preset = exactOnly ? findCropPresetExact(trimmed) : findCropPreset(trimmed);
       if (!preset) return;
-      if (!document.getElementById('cmEditFamily').value) document.getElementById('cmEditFamily').value = preset.family;
-      if (!document.getElementById('cmEditRotation').value) document.getElementById('cmEditRotation').value = preset.rotation;
-      if (!document.getElementById('cmEditPh').value) document.getElementById('cmEditPh').value = preset.ph;
-      if (!document.getElementById('cmEditLight').value) document.getElementById('cmEditLight').value = preset.light;
-      if (!document.getElementById('cmEditSpacing').value) document.getElementById('cmEditSpacing').value = preset.spacing;
+      document.getElementById('cmEditFamily').value = preset.family || '';
+      document.getElementById('cmEditRotation').value = preset.rotation != null ? String(preset.rotation) : '';
+      document.getElementById('cmEditPh').value = preset.ph || '';
+      document.getElementById('cmEditLight').value = preset.light || '';
+      document.getElementById('cmEditSpacing').value = preset.spacing != null ? preset.spacing : '';
+      if (cropInp) cropInp.dataset.lastPresetCrop = trimmed;
+    }
+
+    document.getElementById('cmEditCrop').addEventListener('input', function (e) {
+      applyCropPresetMetaToEditFields(e.target.value, true);
+    });
+    document.getElementById('cmEditCrop').addEventListener('change', function (e) {
+      applyCropPresetMetaToEditFields(e.target.value, false);
     });
     document.getElementById('cmBtnApplyPresetTimeline').onclick = function () {
       var preset = findCropPreset(document.getElementById('cmEditCrop').value);
@@ -2882,11 +2895,12 @@
         alert('プリセットに一致する作物が見つかりません。');
         return;
       }
-      document.getElementById('cmEditFamily').value = preset.family;
-      document.getElementById('cmEditRotation').value = preset.rotation;
-      document.getElementById('cmEditPh').value = preset.ph;
-      document.getElementById('cmEditLight').value = preset.light;
-      document.getElementById('cmEditSpacing').value = preset.spacing;
+      document.getElementById('cmEditFamily').value = preset.family || '';
+      document.getElementById('cmEditRotation').value = preset.rotation != null ? String(preset.rotation) : '';
+      document.getElementById('cmEditPh').value = preset.ph || '';
+      document.getElementById('cmEditLight').value = preset.light || '';
+      document.getElementById('cmEditSpacing').value = preset.spacing != null ? preset.spacing : '';
+      document.getElementById('cmEditCrop').dataset.lastPresetCrop = String(document.getElementById('cmEditCrop').value || '').trim();
       var tl = preset.defaultTimeline || {};
       setNearestPeriodSelect('cmEditSowStart', tl.sowStart);
       setNearestPeriodSelect('cmEditSowEnd', tl.sowEnd);
@@ -2932,7 +2946,7 @@
     };
     document.getElementById('cmBtnAddAnnRow').onclick = function () {
       var cur = collectEditAnnotationsFromDom();
-      var startM = parseInt(state.plan && state.plan.startMonth, 10) || 3;
+      var startM = parseInt(state.plan && state.plan.startMonth, 10) || 1;
       cur.push({ pos: startM, text: '' });
       renderEditAnnotationsList(cur);
     };
@@ -2977,14 +2991,6 @@
       if (delBtn) {
         deletePlanById(delBtn.getAttribute('data-del-plan'));
       }
-    });
-
-    // CAD取込モーダル
-    document.getElementById('cmCadImportClose').onclick = closeCadImportModal;
-    document.getElementById('cmCadImportCancel').onclick = closeCadImportModal;
-    document.getElementById('cmCadImportExec').onclick = executeCadImport;
-    document.getElementById('cmCadFieldSelect').addEventListener('change', function (e) {
-      previewCadFieldRidges(e.target.value);
     });
 
     // 連作チェックモーダル

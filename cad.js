@@ -3049,7 +3049,7 @@ window.cadShowCloseConfirmModal_ = () => {
     discardBtn.textContent = hasUnsaved ? '保存せずに閉じる' : '閉じる';
     discardBtn.onclick = () => {
         closeModal();
-        window.closeCADMode({ force: true });
+        window.closeCADMode({ force: true, saved: true, savedFieldId: p.id });
     };
     btnWrap.appendChild(discardBtn);
 
@@ -3078,6 +3078,7 @@ window.closeCADMode = (opts) => {
         window.cadShowCloseConfirmModal_();
         return;
     }
+    const closingFieldId = (opts && opts.savedFieldId) || window.cadTargetId || '';
     const confirmModal = document.getElementById('cadCloseConfirmModal');
     if (confirmModal) confirmModal.remove();
     if (typeof window.cadClearRidgeSelection === 'function') window.cadClearRidgeSelection();
@@ -3093,6 +3094,11 @@ window.closeCADMode = (opts) => {
     window.cadClearLines(true);
     if (window.cadTargetPolygon) window.cadTargetPolygon.setMap(null);
     window.cadTargetId = null;
+    if (typeof window._onCadClosedForMultiCrop === 'function') {
+        const cb = window._onCadClosedForMultiCrop;
+        window._onCadClosedForMultiCrop = null;
+        try { cb({ fieldId: closingFieldId, saved: !!(opts && opts.saved) }); } catch (eCb) { }
+    }
 };
 
 /** 栽培計画の畝間をCAD基準畝幅へ連動 */
@@ -12505,7 +12511,7 @@ window.saveUneSim = async (opts) => {
         } else {
             alert(overwrite ? '💾 この図面を上書き保存しました！' : '💾 描画した地形とピンをすべて保存しました！');
         }
-        window.closeCADMode({ force: true });
+        window.closeCADMode({ force: true, saved: true, savedFieldId: p.id });
     } catch (e) {
         console.error(e);
         alert("保存中にエラーが発生しました。");

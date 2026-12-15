@@ -25,7 +25,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000567">
+  <link rel="stylesheet" href="worker.css?v=1788600000600">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
@@ -752,6 +752,9 @@
             マネジメント</button>
           <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
             style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🗺️管理画面</button>
+          <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
+            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🏠
+            総合案内所</button>
           <button type="button" onclick="closeAccountMenu(); executeLogout();"
             style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;">🚪
             ログアウト</button>
@@ -799,6 +802,16 @@
         <span class="worker-top-chip-emoji">📖</span><span class="worker-top-chip-label">マニュアル</span>
       </button>
     </div>
+    <button type="button" id="workerMapWeatherHud" class="worker-map-weather-hud" onclick="openWeatherModal()"
+      title="地図で表示中の地点の天気（気温・湿度・風速・降水量）※タップで詳細予報" aria-live="polite">
+      <span class="wmw-item wmw-item--temp"><span class="wmw-icon" aria-hidden="true">🌡️</span><span class="wmw-label">気温</span><span class="wmw-val" id="wmwTemp">--℃</span></span>
+      <span class="wmw-sep" aria-hidden="true"></span>
+      <span class="wmw-item wmw-item--hum"><span class="wmw-icon" aria-hidden="true">💧</span><span class="wmw-label">湿度</span><span class="wmw-val" id="wmwHum">--%</span></span>
+      <span class="wmw-sep" aria-hidden="true"></span>
+      <span class="wmw-item wmw-item--wind"><span class="wmw-icon" aria-hidden="true">💨</span><span class="wmw-label">風</span><span class="wmw-val" id="wmwWind">--m/s</span></span>
+      <span class="wmw-sep" aria-hidden="true"></span>
+      <span class="wmw-item wmw-item--rain"><span class="wmw-icon" aria-hidden="true">☔</span><span class="wmw-label">雨</span><span class="wmw-val" id="wmwRain">--mm</span></span>
+    </button>
   </div>
 
   <div id="map"></div>
@@ -907,17 +920,17 @@
   <script src="weather-agri.js?v=1788600000586"></script>
   <script src="api-client.js?v=1788600000579"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000596"></script>
+  <script src="supabase-bridge.js?v=1788600000600"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
   <script src="map-print-guide.js?v=1788600000593"></script>
-  <script src="worker.js?v=1788600000594"></script>
+  <script src="worker.js?v=1788600000600"></script>
   <script src="rain-radar.js?v=1788600000571"></script>
   <script src="inventory.js?v=1788600000586"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000593"></script>
-  <script src="release-notes.js?v=1788600000596"></script>
+  <script src="release-notes.js?v=1788600000600"></script>
   <script src="tracking.js?v=1788600000586"></script>
   <script>
     if ('serviceWorker' in navigator) {

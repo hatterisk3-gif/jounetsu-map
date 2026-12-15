@@ -2247,7 +2247,9 @@ function updateMapVisuals() {
               google.maps.event.trigger(map, 'zoom_changed');
             });
           }
-          if (window.isFieldCultivationMode) {
+          if (window.isMultiCropMapPicking && typeof window.handleMultiCropMapFieldClick === 'function') {
+            window.handleMultiCropMapFieldClick(p);
+          } else if (window.isFieldCultivationMode) {
             handleFieldCultivationClick(p);
           } else if (window.isMapSelectingField) {
             handleMapSelectFieldToggle(p);

@@ -22771,9 +22771,9 @@
       id = String(settingKey).slice('cultmulti.plan.'.length);
     }
     var sm = parseInt(v.startMonth, 10);
-    if (!isFinite(sm) || sm < 1 || sm > 12) sm = 3;
+    if (!isFinite(sm) || sm < 1 || sm > 12) sm = 1;
     var span = parseInt(v.monthSpan, 10);
-    if (!isFinite(span) || span < 3 || span > 18) span = 10;
+    if (!isFinite(span) || span < 3 || span > 18) span = 12;
     var em = parseInt(v.endMonth, 10);
     if (!isFinite(em) || em < 1 || em > 12) {
       em = ((sm - 1 + span - 1) % 12) + 1;

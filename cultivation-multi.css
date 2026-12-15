@@ -347,7 +347,7 @@
 
 .cm-table {
   width: 100%;
-  min-width: 1060px;
+  min-width: 1120px;
   border-collapse: collapse;
   table-layout: fixed;
   background: #fff;
@@ -580,7 +580,7 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: repeat(var(--cm-months, 10), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cm-months, 12), minmax(0, 1fr));
   pointer-events: none;
 }
 
@@ -1221,4 +1221,42 @@
     flex-direction: column;
     align-items: center;
   }
+}
+
+/* 地図から圃場選択バナー */
+.cm-map-pick-banner {
+  display: none;
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10015;
+  width: min(92vw, 390px);
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(0, 105, 92, 0.96);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cm-map-pick-cancel {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.35);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cm-map-pick-cancel:hover {
+  background: rgba(15, 23, 42, 0.55);
 }

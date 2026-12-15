@@ -15,7 +15,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000562"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000586">
+  <link rel="stylesheet" href="schedule.css?v=1788600000600">
   <link rel="stylesheet" href="cad.css?v=1788600000593">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
-  <link rel="stylesheet" href="cultivation-multi.css?v=1788600000596">
+  <link rel="stylesheet" href="cultivation-multi.css?v=1788600000600">
   <link rel="stylesheet" href="find-hub.css?v=1788600000574">
   <script type="importmap">
     {
@@ -75,6 +75,8 @@
             class="sched-account-item sched-account-item-admin" style="display:none;">🗺️ 管理者画面</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
             class="sched-account-item sched-account-item-work" style="display:none;">🚜 作業画面</button>
+          <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
+            class="sched-account-item sched-account-item-hub">🏠 総合案内所</button>
           <button type="button" onclick="closeAccountMenu(); executeLogout();"
             class="sched-account-item sched-account-item-out">🚪 ログアウト</button>
         </div>
@@ -1306,7 +1308,7 @@
         栽培計画を立てる</button>
       <button
         onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'">🥗
-        多品目栽培計画（畝別）</button>
+        多品目栽培計画（圃場別）</button>
       <button
         onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'">📍
         圃場から栽培計画</button>
@@ -1399,7 +1401,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000596';
+    const cacheBust = '1788600000600';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）

@@ -1569,6 +1569,113 @@ body.bulk-work-memo-map-picking .worker-top-bar {
   display: none !important;
 }
 
+/* 地図表示地点の常時表示気象HUD（気温・湿度・風速・降水量） */
+button.worker-map-weather-hud {
+  pointer-events: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 28px;
+  margin: -2px 0 0 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+button.worker-map-weather-hud:hover,
+button.worker-map-weather-hud:active {
+  background: rgba(15, 23, 42, 0.94);
+}
+
+.worker-map-weather-hud.is-loading .wmw-val {
+  opacity: 0.65;
+}
+
+.worker-map-weather-hud .wmw-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.worker-map-weather-hud .wmw-icon {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.worker-map-weather-hud .wmw-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.worker-map-weather-hud .wmw-val {
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.worker-map-weather-hud .wmw-wind-dir {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.88);
+  margin-left: 2px;
+}
+
+.worker-map-weather-hud .wmw-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.worker-map-weather-hud .wmw-item--temp.is-hot .wmw-val {
+  color: #fca5a5;
+}
+
+.worker-map-weather-hud .wmw-item--temp.is-cold .wmw-val {
+  color: #93c5fd;
+}
+
+.worker-map-weather-hud .wmw-item--hum .wmw-val {
+  color: #e0f2fe;
+}
+
+.worker-map-weather-hud .wmw-item--wind.is-warn .wmw-val {
+  color: #fde047;
+}
+
+.worker-map-weather-hud .wmw-item--wind.is-alert .wmw-val {
+  color: #fca5a5;
+}
+
+.worker-map-weather-hud .wmw-item--rain.is-wet .wmw-val {
+  color: #7dd3fc;
+}
+
+.worker-top-bar.is-hidden + .worker-map-weather-hud,
+body.ridge-measuring-mode .worker-map-weather-hud,
+body.bulk-work-memo-map-picking .worker-map-weather-hud,
+html.in-app-gmap-open .worker-map-weather-hud,
+html.mp-studio-open .worker-map-weather-hud {
+  display: none !important;
+}
+
 /* スマホ：検索とチップを段ごとに詰め、中央寄せの空き行を出さない */
 @media (max-width: 720px) {
   .control-panel {
@@ -1642,6 +1749,32 @@ body.bulk-work-memo-map-picking .worker-top-bar {
 
   .worker-top-chip-label {
     font-size: 11px;
+  }
+
+  button.worker-map-weather-hud {
+    padding: 3px 10px;
+    gap: 6px;
+    font-size: 11px;
+    min-height: 26px;
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .worker-map-weather-hud .wmw-label {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  button.worker-map-weather-hud {
+    padding: 3px 7px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+
+  .worker-map-weather-hud .wmw-wind-dir {
+    display: none;
   }
 }
 
