@@ -194,6 +194,10 @@
       <div id="loginError" style="color:red; margin-bottom:10px; font-size:13px;"></div>
 
       <div id="workerAuthLogin">
+        <div id="workerOrgSelectWrap" style="display:none; background:#e3f2fd; border:1px solid #42a5f5; border-radius:6px; padding:8px; margin-bottom:10px; text-align:left;">
+          <div style="font-size:12px; font-weight:bold; color:#1565c0; margin-bottom:6px;">ログインする農園を選択してください</div>
+          <div id="workerOrgSelectList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
         <button type="button" id="workerGoogleLoginBtn" onclick="startWorkerGoogleAuth('login')"
           style="display:flex; align-items:center; justify-content:center; gap:8px; width:90%; margin:0 auto 8px; padding:11px 12px; border-radius:6px; border:1px solid #ccc; background:#fff; color:#222; font-size:14px; font-weight:bold; cursor:pointer;">
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -206,7 +210,7 @@
             <path fill="#34A853"
               d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
           </svg>
-          <span>Googleでログイン / 新規登録</span>
+          <span>Googleでログイン</span>
         </button>
         <button type="button" id="workerLineLoginBtn" onclick="startWorkerLineAuth('login')"
           style="display:flex; align-items:center; justify-content:center; gap:8px; width:90%; margin:0 auto 10px; padding:11px 12px; border-radius:6px; border:none; background:#06C755; color:#fff; font-size:14px; font-weight:bold; cursor:pointer;">
@@ -214,17 +218,28 @@
             <path
               d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314" />
           </svg>
-          <span>LINEでログイン / 新規登録</span>
+          <span>LINEでログイン</span>
         </button>
-        <div style="font-size:11px; color:#888; margin:6px 0 8px;">またはスタッフIDでログイン</div>
-        <input type="text" id="loginId" class="login-input" placeholder="ユーザー名" autocomplete="username">
+        <div style="font-size:11px; color:#888; margin:6px 0 8px;">またはスタッフID / メールでログイン</div>
+        <input type="text" id="loginOrgId" class="login-input" placeholder="農園コード（任意・既存農園は空欄可）" autocomplete="organization">
+        <input type="text" id="loginId" class="login-input" placeholder="ユーザー名 または メールアドレス" autocomplete="username">
         <input type="password" id="loginPw" class="login-input" placeholder="パスワード" autocomplete="current-password">
         <button class="login-btn" id="loginBtn" onclick="executeLogin()">ログイン</button>
       </div>
 
       <div id="workerAuthSignup" style="display:none; text-align:left;">
-        <p style="font-size:12px; color:#666; margin:0 0 10px 0; line-height:1.4; text-align:center;">
-          作業員アカウントを作成します。<br>権限変更は管理者マイページから行えます。</p>
+        <p style="font-size:12px; color:#666; margin:0 0 8px 0; line-height:1.4; text-align:center;">
+          招待コードで農園に参加登録します。<br>
+          <a href="index.html?mode=create_org" style="color:#2e7d32; font-weight:bold; text-decoration:underline;">新しく農園を開設する方はこちら</a>
+        </p>
+        <div style="width:90%; margin:0 auto 10px; box-sizing:border-box; background:#f5f7fa; border:1px solid #cfd8dc; border-radius:6px; padding:8px;">
+          <label style="display:block; font-size:11px; font-weight:bold; color:#555; margin-bottom:4px;">招待コード</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="signupInviteCode" placeholder="例: AB12CD34" style="flex:1; padding:8px; border:1px solid #ccc; border-radius:4px; font-size:14px; text-transform:uppercase; box-sizing:border-box;" onkeydown="if(event.key==='Enter') validateWorkerInviteCode()">
+            <button type="button" id="workerValidateInviteBtn" onclick="validateWorkerInviteCode()" style="padding:8px 10px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">確認</button>
+          </div>
+          <div id="workerInviteBanner" style="display:none; margin-top:6px; background:#e8f5e9; border:1px solid #81c784; border-radius:4px; padding:6px 8px; font-size:11px; color:#1b5e20;"></div>
+        </div>
         <button type="button" id="workerGoogleSignupBtn" onclick="startWorkerGoogleAuth('signup')"
           style="display:flex; align-items:center; justify-content:center; gap:8px; width:90%; margin:0 auto 8px; padding:11px 12px; border-radius:6px; border:1px solid #ccc; background:#fff; color:#222; font-size:14px; font-weight:bold; cursor:pointer;">
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -260,13 +275,13 @@
         </div>
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin:0 5% 4px;">拠点名</label>
         <select id="signupLocation" class="login-input" style="background:#fff;">
-          <option value="">読み込み中...</option>
+          <option value="">招待コードを確認してください</option>
         </select>
         <label id="workerSignupEmailLabel"
           style="display:block; font-size:12px; font-weight:bold; color:#555; margin:0 5% 4px;">メールアドレス</label>
         <input type="email" id="signupEmail" class="login-input" placeholder="example@mail.com" autocomplete="email">
         <button class="login-btn" id="signupBtn" onclick="submitWorkerSignup()"
-          style="background:#2e7d32;">登録する</button>
+          style="background:#2e7d32;">招待コードで登録する</button>
       </div>
     </div>
   </div>
@@ -918,19 +933,19 @@
   <script src="map-loading.js?v=1788600000562"></script>
   <script src="machine-taxonomy.js?v=1788600000593"></script>
   <script src="weather-agri.js?v=1788600000586"></script>
-  <script src="api-client.js?v=1788600000579"></script>
+  <script src="api-client.js?v=1788600000602"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000600"></script>
+  <script src="supabase-bridge.js?v=1788600000602"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
   <script src="map-print-guide.js?v=1788600000593"></script>
-  <script src="worker.js?v=1788600000600"></script>
+  <script src="worker.js?v=1788600000602"></script>
   <script src="rain-radar.js?v=1788600000571"></script>
   <script src="inventory.js?v=1788600000586"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000593"></script>
-  <script src="release-notes.js?v=1788600000600"></script>
+  <script src="release-notes.js?v=1788600000602"></script>
   <script src="tracking.js?v=1788600000586"></script>
   <script>
     if ('serviceWorker' in navigator) {

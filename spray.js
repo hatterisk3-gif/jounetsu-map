@@ -104,13 +104,17 @@ async function executeLogin(isAuto, options) {
   }
   if (!isAuto && btn) { btn.textContent = "通信中..."; btn.disabled = true; }
   try {
-    const result = await callGAS("login", { orgId: "default", userId: id, password: pw });
+    const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem("passionMapOrgId") || localStorage.getItem("pMapAdminOrgId") || "default");
+    const result = await callGAS("login", { orgId: curOrg, userId: id, password: pw });
     if (!result || !result.success) throw new Error((result && result.message) || "ログイン失敗");
-    localStorage.setItem("passionMapUserId", id);
+    localStorage.setItem("passionMapUserId", result.userId || id);
     localStorage.setItem("passionMapUserPw", pw);
     localStorage.setItem("passionMapUserName", result.name || "");
     localStorage.setItem("passionMapUserRole", result.role || "作業員");
     localStorage.setItem("spreadsheetId", result.spreadsheetId);
+    if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === "function") {
+      window.PassionMapOrg.setCurrentOrg(result.orgSlug || curOrg || "default", result.orgId || "", result.orgName || "", result.role === "管理者");
+    }
     document.getElementById("loginScreen").style.display = "none";
     loginReady = true;
     if (fromCache) {

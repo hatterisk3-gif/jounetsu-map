@@ -26,7 +26,6 @@
         .btn-schedule { background-color: #2196F3; }
         .btn-admin { background-color: #d32f2f; }
         .btn-mgmt { background-color: #1e293b; border: 1px solid #d97706; color: #fde68a; }
-        .btn-drone { background-color: #E65100; }
         .btn-signup { background-color: #2e7d32; }
         .btn-muted { background-color: #555; }
         .portal-role-pill {
@@ -390,6 +389,7 @@
 
         <h1>情熱MAP 総合案内所 (v1.60)</h1>
         <div id="portalRolePillWrap" style="display:none;">
+            <span id="portalOrgPill" class="portal-role-pill" style="display:none; background:#1b2838; border-color:#4fc3f7; color:#b3e5fc; margin-right:6px;"></span>
             <span id="portalRolePill" class="portal-role-pill"></span>
         </div>
 
@@ -419,7 +419,6 @@
             <a href="admin.html" id="btnAdminMap" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
             <a href="schedule.html" id="btnScheduleMap" class="btn btn-schedule">📅 予定 MAP を開く</a>
             <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード</a>
-            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンバトル</a>
         </div>
 
         <button type="button" class="btn btn-other-toggle" id="btnOtherLinksToggle" onclick="toggleOtherLinks()" aria-expanded="false" aria-controls="otherLinksPanel">
@@ -427,7 +426,6 @@
         </button>
         <div id="otherLinksPanel" class="other-links" hidden>
             <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
-            <a href="drone-battle.html" id="btnDroneOther" class="btn btn-drone">🛸 ドローンバトル</a>
         </div>
         <div id="appShareToast" class="share-toast" role="status" aria-live="polite"></div>
         <div style="margin-top:16px; font-size:12px;"><a href="privacy.html" style="color:#9e9e9e; text-decoration:underline;">プライバシーポリシー</a></div>
@@ -466,17 +464,23 @@
             <div id="authSectionLogin">
                 <p class="account-hint">既存のアカウントでログインします。<br>ログイン状態はすべてのMAPに自動引き継ぎされます。</p>
                 <div id="loginMsg" class="account-msg" aria-live="polite"></div>
+                <div id="portalOrgSelectWrap" style="display:none; background:#1b262c; border:1px solid #4fc3f7; border-radius:8px; padding:10px; margin-bottom:10px;">
+                    <div style="font-size:12px; font-weight:bold; color:#81d4fa; margin-bottom:6px;">ログインする農園を選択してください</div>
+                    <div id="portalOrgSelectList" style="display:flex; flex-direction:column; gap:6px;"></div>
+                </div>
                 <button type="button" class="btn-google" id="btnGoogleLogin" onclick="startPortalGoogleAuth('login')">
                     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-                    <span>Googleでログイン / 新規登録</span>
+                    <span>Googleでログイン</span>
                 </button>
                 <button type="button" class="btn-line" id="btnLineLogin" onclick="startPortalLineAuth('login')">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>
-                    <span>LINEでログイン / 新規登録</span>
+                    <span>LINEでログイン</span>
                 </button>
-                <div class="auth-divider">またはスタッフIDでログイン</div>
-                <label class="account-label" for="loginUserId">スタッフID</label>
-                <input class="account-input" id="loginUserId" type="text" autocomplete="username" placeholder="例: tanaka" onkeydown="if(event.key==='Enter') submitLogin()">
+                <div class="auth-divider">またはスタッフID / メールでログイン</div>
+                <label class="account-label" for="loginOrgId">農園コード（任意・メールログイン時は不要）</label>
+                <input class="account-input" id="loginOrgId" type="text" autocomplete="organization" placeholder="例: farm-xxxx（既存農園は空欄可）" onkeydown="if(event.key==='Enter') submitLogin()">
+                <label class="account-label" for="loginUserId">スタッフID または メールアドレス</label>
+                <input class="account-input" id="loginUserId" type="text" autocomplete="username" placeholder="例: tanaka または name@mail.com" onkeydown="if(event.key==='Enter') submitLogin()">
                 <label class="account-label" for="loginPassword">パスワード</label>
                 <input class="account-input" id="loginPassword" type="password" autocomplete="current-password" placeholder="パスワード" onkeydown="if(event.key==='Enter') submitLogin()">
                 <button type="button" class="btn btn-worker" id="loginBtn" onclick="submitLogin()" style="margin-bottom:8px;">ログインする</button>
@@ -484,8 +488,23 @@
 
             <!-- 新規登録フォーム -->
             <div id="authSectionSignup" style="display:none;">
-                <p class="account-hint">作業員アカウントを作成できます。<br>権限の変更は管理者用MAPのマイページから行えます。</p>
+                <div style="display:flex; gap:6px; margin-bottom:10px;">
+                    <button type="button" id="signupModeBtnCreateOrg" onclick="switchPortalSignupMode('create_org')" style="flex:1; padding:8px 6px; border-radius:7px; border:1px solid #4CAF50; background:#1f3524; color:#c8e6c9; font-size:12px; font-weight:bold; cursor:pointer;">🌱 新しい農園を開設</button>
+                    <button type="button" id="signupModeBtnInvite" onclick="switchPortalSignupMode('invite')" style="flex:1; padding:8px 6px; border-radius:7px; border:1px solid #555; background:#2a2a2a; color:#bbb; font-size:12px; font-weight:normal; cursor:pointer;">🎫 招待コードで参加</button>
+                </div>
+                <p id="signupModeHint" class="account-hint" style="margin-bottom:8px;">あなた専用の農園スペースを新規作成します（無料プラン・管理者として開始）。</p>
                 <div id="signupMsg" class="account-msg" aria-live="polite"></div>
+
+                <!-- 招待コード検証ブロック（招待参加モード時のみ表示） -->
+                <div id="signupInviteFields" style="display:none; background:#1f242d; border:1px solid #455a64; border-radius:8px; padding:10px; margin-bottom:10px;">
+                    <label class="account-label" for="signupInviteCode" style="margin-top:0;">招待コード</label>
+                    <div style="display:flex; gap:6px;">
+                        <input class="account-input" id="signupInviteCode" type="text" placeholder="例: AB12CD34" style="margin-bottom:0; flex:1; text-transform:uppercase;" onkeydown="if(event.key==='Enter') validatePortalInviteCode()">
+                        <button type="button" id="btnValidateInvite" onclick="validatePortalInviteCode()" style="padding:8px 12px; border:none; border-radius:6px; background:#0288d1; color:#fff; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">確認</button>
+                    </div>
+                    <div id="signupInviteBanner" style="display:none; margin-top:8px; background:#1b3320; border:1px solid #4CAF50; border-radius:6px; padding:7px 9px; font-size:12px; color:#c8e6c9;"></div>
+                </div>
+
                 <button type="button" class="btn-google" id="btnGoogleSignup" onclick="startPortalGoogleAuth('signup')">
                     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
                     <span id="btnGoogleSignupText">Googleアカウントで自動入力・登録</span>
@@ -495,8 +514,20 @@
                     <span id="btnLineSignupText">LINEアカウントで自動入力・登録</span>
                 </button>
                 <div id="signupGoogleLinkedBanner" style="display:none; background:#1e2d24; border:1px solid #388e3c; border-radius:6px; padding:8px 10px; margin-bottom:10px; font-size:12px; color:#c8e6c9;"></div>
-                <div class="auth-divider">登録情報</div>
-                <label class="account-label" for="signupUserName">ユーザー名</label>
+
+                <!-- 農園開設用フィールド -->
+                <div id="signupCreateOrgFields">
+                    <div class="auth-divider">農園情報</div>
+                    <label class="account-label" for="signupOrgName">農園名（屋号・会社名）</label>
+                    <input class="account-input" id="signupOrgName" type="text" placeholder="例: 〇〇農園">
+                    <label class="account-label" for="signupOrgSlug">農園コード（任意・半角英小文字/数字/ハイフン）</label>
+                    <input class="account-input" id="signupOrgSlug" type="text" placeholder="空欄で自動発行（例: yamada-farm）">
+                    <label class="account-label" for="signupInitialLocation">最初の拠点名</label>
+                    <input class="account-input" id="signupInitialLocation" type="text" value="メイン農場" placeholder="例: 本社農場">
+                </div>
+
+                <div class="auth-divider">アカウント情報</div>
+                <label class="account-label" for="signupUserName">ユーザー名（ログインID）</label>
                 <input class="account-input" id="signupUserName" type="text" autocomplete="username" placeholder="ログインに使う名前">
                 <div id="signupPasswordWrap">
                     <label class="account-label" for="signupPassword" id="signupPasswordLabel">パスワード（4文字以上）</label>
@@ -504,13 +535,15 @@
                     <label class="account-label" for="signupPasswordConfirm">パスワード（確認）</label>
                     <input class="account-input" id="signupPasswordConfirm" type="password" autocomplete="new-password">
                 </div>
-                <label class="account-label" for="signupLocation">拠点名</label>
-                <select class="account-input" id="signupLocation" style="width:100%;">
-                  <option value="">読み込み中...</option>
-                </select>
+                <div id="signupLocationSelectWrap" style="display:none;">
+                    <label class="account-label" for="signupLocation">拠点名</label>
+                    <select class="account-input" id="signupLocation" style="width:100%;">
+                      <option value="">招待コードを確認してください</option>
+                    </select>
+                </div>
                 <label class="account-label" for="signupEmail" id="signupEmailLabel">メールアドレス</label>
                 <input class="account-input" id="signupEmail" type="email" autocomplete="email" placeholder="example@mail.com">
-                <button type="button" class="btn btn-signup" id="signupBtn" onclick="submitSignup()" style="margin-bottom:8px;">登録する</button>
+                <button type="button" class="btn btn-signup" id="signupBtn" onclick="submitSignup()" style="margin-bottom:8px;">新しい農園を開設する</button>
             </div>
             </div>
 
@@ -518,11 +551,26 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000579"></script>
+    <script src="api-client.js?v=1788600000602"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000600"></script>
+    <script src="supabase-bridge.js?v=1788600000602"></script>
   <script>
-      const PORTAL_ORG_ID = 'default';
+      function getPortalUrlOrg_() {
+        return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
+          ? window.PassionMapOrg.getUrlOrgSlug()
+          : '';
+      }
+      function getPortalUrlInvite_() {
+        return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlInviteCode === 'function')
+          ? window.PassionMapOrg.getUrlInviteCode()
+          : '';
+      }
+      function getPortalCurrentOrgSlug_() {
+        if (window.PassionMapOrg && typeof window.PassionMapOrg.getCurrentOrgSlug === 'function') {
+          return window.PassionMapOrg.getCurrentOrgSlug();
+        }
+        return (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default').trim() || 'default';
+      }
 
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js?v=portal-share5', { scope: '/' }).catch(function () { });
@@ -645,14 +693,19 @@
           if (signupSec) signupSec.style.display = 'block';
           if (tabLogin) { tabLogin.style.color = '#aaa'; tabLogin.style.borderBottomColor = 'transparent'; tabLogin.style.fontWeight = 'normal'; }
           if (tabSignup) { tabSignup.style.color = '#a5d6a7'; tabSignup.style.borderBottomColor = '#4CAF50'; tabSignup.style.fontWeight = 'bold'; }
-          const first = document.getElementById('signupUserName');
-          if (first) setTimeout(function() { first.focus(); }, 50);
-          loadPortalSignupLocations();
+          switchPortalSignupMode(_portalSignupMode || 'create_org');
         } else {
           if (loginSec) loginSec.style.display = 'block';
           if (signupSec) signupSec.style.display = 'none';
           if (tabLogin) { tabLogin.style.color = '#a5d6a7'; tabLogin.style.borderBottomColor = '#4CAF50'; tabLogin.style.fontWeight = 'bold'; }
           if (tabSignup) { tabSignup.style.color = '#aaa'; tabSignup.style.borderBottomColor = 'transparent'; tabSignup.style.fontWeight = 'normal'; }
+          const orgEl = document.getElementById('loginOrgId');
+          if (orgEl && !orgEl.value.trim()) {
+            const urlOrg = getPortalUrlOrg_();
+            const savedOrg = (localStorage.getItem('passionMapOrgId') || '').trim();
+            if (urlOrg) orgEl.value = urlOrg;
+            else if (savedOrg && savedOrg !== 'default') orgEl.value = savedOrg;
+          }
           const first = document.getElementById('loginUserId');
           if (first) setTimeout(function() { first.focus(); }, 50);
         }
@@ -723,7 +776,14 @@
         if (formsWrap) formsWrap.style.display = 'none';
         if (title) title.textContent = '👤 アカウント';
         if (info) {
+          const orgName = (localStorage.getItem('passionMapOrgName') || '').trim();
+          const orgSlug = getPortalCurrentOrgSlug_();
+          const orgDisplay = orgName ? `${orgName} (${orgSlug})` : orgSlug;
           info.innerHTML = `
+            <div class="account-session-row">
+              <span class="account-session-label">所属農園</span>
+              <span class="account-session-value">${escapeHtml(orgDisplay)}</span>
+            </div>
             <div class="account-session-row">
               <span class="account-session-label">表示名</span>
               <span class="account-session-value">${escapeHtml(userName || userId)}</span>
@@ -784,26 +844,37 @@
       }
 
       async function callPortalGAS(action, params) {
-        return callGAS(action, Object.assign({ orgId: PORTAL_ORG_ID }, params || {}));
+        return callGAS(action, params || {});
       }
 
       function saveLoginLocal(userId, password, name, role, spreadsheetId, extra) {
         try {
-          const rawRole = normalizePortalRawRole_(extra && extra.rawRole, role);
+          const ex = extra || {};
+          const rawRole = normalizePortalRawRole_(ex.rawRole, role);
           const compatRole = (rawRole === 'worker') ? '作業員' : '管理者';
+          const resolvedOrgSlug = String(ex.orgSlug || getPortalCurrentOrgSlug_() || 'default').trim() || 'default';
+          const resolvedOrgUuid = String(ex.orgId || '').trim();
+          const resolvedOrgName = String(ex.orgName || '').trim();
           localStorage.setItem('passionMapUserId', userId || '');
           localStorage.setItem('passionMapUserPw', password || '');
           localStorage.setItem('passionMapUserName', name || '');
           localStorage.setItem('passionMapUserRole', compatRole);
           localStorage.setItem('passionMapUserRawRole', rawRole);
           if (spreadsheetId) localStorage.setItem('spreadsheetId', spreadsheetId);
-          localStorage.setItem('passionMapOrgId', PORTAL_ORG_ID);
-          if (extra && extra.location != null) {
-            localStorage.setItem('passionMapUserLocation', extra.location || '');
+          if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+            window.PassionMapOrg.setCurrentOrg(resolvedOrgSlug, resolvedOrgUuid, resolvedOrgName, rawRole !== 'worker');
+          } else {
+            localStorage.setItem('passionMapOrgId', resolvedOrgSlug);
+            if (resolvedOrgUuid) localStorage.setItem('passionMapOrgUuid', resolvedOrgUuid);
+            if (resolvedOrgName) localStorage.setItem('passionMapOrgName', resolvedOrgName);
+            if (rawRole !== 'worker') localStorage.setItem('pMapAdminOrgId', resolvedOrgSlug);
+          }
+          if (ex.location != null) {
+            localStorage.setItem('passionMapUserLocation', ex.location || '');
           }
 
           if (rawRole !== 'worker') {
-            localStorage.setItem('pMapAdminOrgId', PORTAL_ORG_ID);
+            localStorage.setItem('pMapAdminOrgId', resolvedOrgSlug);
             localStorage.setItem('pMapAdminId', userId || '');
             localStorage.setItem('pMapAdminPw', password || '');
             localStorage.setItem('pMapAdminName', name || '');
@@ -820,32 +891,88 @@
 
       let _portalGoogleAccessToken = '';
       let _portalLineAccessToken = '';
+      let _portalSignupMode = 'create_org';
+      let _portalValidatedInvite = null;
 
-      async function loadPortalSignupLocations(prefetchedLocations) {
+      function switchPortalSignupMode(mode) {
+        _portalSignupMode = (mode === 'invite') ? 'invite' : 'create_org';
+        const btnCreate = document.getElementById('signupModeBtnCreateOrg');
+        const btnInvite = document.getElementById('signupModeBtnInvite');
+        const hint = document.getElementById('signupModeHint');
+        const createWrap = document.getElementById('signupCreateOrgFields');
+        const inviteWrap = document.getElementById('signupInviteFields');
+        const locSelectWrap = document.getElementById('signupLocationSelectWrap');
+        const submitBtn = document.getElementById('signupBtn');
+
+        const isInvite = _portalSignupMode === 'invite';
+        if (btnCreate) {
+          btnCreate.style.borderColor = isInvite ? '#555' : '#4CAF50';
+          btnCreate.style.background = isInvite ? '#2a2a2a' : '#1f3524';
+          btnCreate.style.color = isInvite ? '#bbb' : '#c8e6c9';
+          btnCreate.style.fontWeight = isInvite ? 'normal' : 'bold';
+        }
+        if (btnInvite) {
+          btnInvite.style.borderColor = isInvite ? '#4CAF50' : '#555';
+          btnInvite.style.background = isInvite ? '#1f3524' : '#2a2a2a';
+          btnInvite.style.color = isInvite ? '#c8e6c9' : '#bbb';
+          btnInvite.style.fontWeight = isInvite ? 'bold' : 'normal';
+        }
+        if (createWrap) createWrap.style.display = isInvite ? 'none' : 'block';
+        if (inviteWrap) inviteWrap.style.display = isInvite ? 'block' : 'none';
+        if (locSelectWrap) locSelectWrap.style.display = isInvite ? 'block' : 'none';
+        if (hint) {
+          hint.textContent = isInvite
+            ? '農園の管理者から共有された招待コードで参加します。'
+            : 'あなた専用の農園スペースを新規作成します（無料プラン・オーナー権限で開始）。';
+        }
+        if (submitBtn) {
+          submitBtn.textContent = isInvite ? '招待コードで参加登録する' : '新しい農園を開設する';
+        }
+      }
+
+      async function validatePortalInviteCode(overrideCode) {
+        const codeInput = document.getElementById('signupInviteCode');
+        const code = String(overrideCode != null ? overrideCode : (codeInput ? codeInput.value : '')).trim().toUpperCase();
+        if (codeInput && code) codeInput.value = code;
+        const banner = document.getElementById('signupInviteBanner');
+        const btn = document.getElementById('btnValidateInvite');
+        if (!code) {
+          _portalValidatedInvite = null;
+          if (banner) { banner.style.display = 'none'; banner.textContent = ''; }
+          setMsg('signupMsg', '招待コードを入力してください', false);
+          return null;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = '確認中'; }
+        setMsg('signupMsg', '', true);
+        try {
+          const data = await callPortalGAS('validateInvite', { inviteCode: code });
+          if (!data || !data.success) {
+            _portalValidatedInvite = null;
+            if (banner) { banner.style.display = 'none'; banner.textContent = ''; }
+            setMsg('signupMsg', (data && data.message) || '招待コードが無効です', false);
+            return null;
+          }
+          _portalValidatedInvite = data;
+          if (banner) {
+            banner.style.display = 'block';
+            banner.innerHTML = '✅ 参加先: <strong>' + escapeHtml(data.orgName || data.orgSlug) + '</strong>（権限: ' + escapeHtml(data.roleLabel || data.role || '作業者') + '）';
+          }
+          await loadPortalSignupLocations(data.locations || [], data.defaultLocation || '');
+          setMsg('signupMsg', '招待コードを確認しました。必要事項を入力して登録してください。', true);
+          return data;
+        } catch (e) {
+          _portalValidatedInvite = null;
+          setMsg('signupMsg', e.message || String(e), false);
+          return null;
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '確認'; }
+        }
+      }
+
+      async function loadPortalSignupLocations(prefetchedLocations, defaultLoc) {
         const sel = document.getElementById('signupLocation');
         if (!sel) return;
-        if (Array.isArray(prefetchedLocations) && prefetchedLocations.length) {
-          let html = '<option value="">拠点を選択...</option>';
-          prefetchedLocations.forEach(function(l) {
-            const v = String(l || '').trim();
-            if (!v) return;
-            html += '<option value="' + escapeHtml(v) + '">' + escapeHtml(v) + '</option>';
-          });
-          sel.innerHTML = html;
-          sel.setAttribute('data-loaded', '1');
-          return;
-        }
-        if (sel.getAttribute('data-loaded') === '1') return;
-        sel.innerHTML = '<option value="">読み込み中...</option>';
-        try {
-          const data = await callPortalGAS('getSignupOptions', {});
-          if (data && data.googleClientId) {
-            try { localStorage.setItem('passionMapGoogleClientId', String(data.googleClientId).trim()); } catch (e) {}
-          }
-          if (data && data.lineChannelId) {
-            try { localStorage.setItem('passionMapLineChannelId', String(data.lineChannelId).trim()); } catch (e) {}
-          }
-          const locs = (data && Array.isArray(data.locations)) ? data.locations : [];
+        const applyLocs = function (locs) {
           let html = '<option value="">拠点を選択...</option>';
           locs.forEach(function(l) {
             const v = String(l || '').trim();
@@ -854,20 +981,81 @@
           });
           if (!locs.length) html += '<option value="" disabled>拠点マスタが空です</option>';
           sel.innerHTML = html;
+          if (defaultLoc) {
+            sel.value = defaultLoc;
+          } else if (locs.length === 1) {
+            sel.value = locs[0];
+          }
           sel.setAttribute('data-loaded', '1');
+        };
+        if (Array.isArray(prefetchedLocations)) {
+          applyLocs(prefetchedLocations);
+          return;
+        }
+        const inviteCode = (_portalValidatedInvite && _portalValidatedInvite.inviteCode) || (document.getElementById('signupInviteCode') ? document.getElementById('signupInviteCode').value.trim() : '');
+        if (!inviteCode) {
+          sel.innerHTML = '<option value="">招待コードを確認してください</option>';
+          return;
+        }
+        sel.innerHTML = '<option value="">読み込み中...</option>';
+        try {
+          const data = await callPortalGAS('getSignupOptions', { inviteCode: inviteCode });
+          if (data && data.googleClientId) {
+            try { localStorage.setItem('passionMapGoogleClientId', String(data.googleClientId).trim()); } catch (e) {}
+          }
+          if (data && data.lineChannelId) {
+            try { localStorage.setItem('passionMapLineChannelId', String(data.lineChannelId).trim()); } catch (e) {}
+          }
+          const locs = (data && Array.isArray(data.locations)) ? data.locations : [];
+          applyLocs(locs);
         } catch (e) {
           sel.innerHTML = '<option value="">拠点の取得に失敗しました</option>';
         }
       }
 
-      function applyPortalGoogleSignupProfile_(profile, accessToken, locations) {
+      function renderPortalOrgSelector_(orgs, onPick) {
+        const wrap = document.getElementById('portalOrgSelectWrap');
+        const list = document.getElementById('portalOrgSelectList');
+        if (!wrap || !list) return;
+        if (!Array.isArray(orgs) || !orgs.length) {
+          wrap.style.display = 'none';
+          list.innerHTML = '';
+          return;
+        }
+        list.innerHTML = '';
+        orgs.forEach(function (o) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-worker';
+          btn.style.marginBottom = '0';
+          btn.style.padding = '9px 10px';
+          btn.style.fontSize = '13px';
+          btn.textContent = '🌱 ' + (o.orgName || o.orgSlug) + '（' + (o.roleLabel || o.role || '') + ' / ' + (o.userId || '') + '）';
+          btn.addEventListener('click', function () {
+            wrap.style.display = 'none';
+            onPick(o);
+          });
+          list.appendChild(btn);
+        });
+        wrap.style.display = 'block';
+      }
+
+      function applyPortalGoogleSignupProfile_(profile, accessToken, opts) {
+        const o = opts || {};
         _portalGoogleAccessToken = accessToken || '';
         _portalLineAccessToken = '';
         switchAuthTab('signup');
-        if (Array.isArray(locations) && locations.length) {
-          loadPortalSignupLocations(locations);
+        if (o.inviteCode || _portalValidatedInvite || _portalSignupMode === 'invite') {
+          switchPortalSignupMode('invite');
+          if (o.inviteCode) {
+            const codeEl = document.getElementById('signupInviteCode');
+            if (codeEl) codeEl.value = o.inviteCode;
+          }
         } else {
-          loadPortalSignupLocations();
+          switchPortalSignupMode('create_org');
+        }
+        if (Array.isArray(o.locations) && o.locations.length) {
+          loadPortalSignupLocations(o.locations, o.defaultLocation || '');
         }
         const nameEl = document.getElementById('signupUserName');
         const emailEl = document.getElementById('signupEmail');
@@ -889,24 +1077,30 @@
         }
         if (banner && profile) {
           banner.style.display = 'block';
-          banner.innerHTML = '✅ Google連携済み: <strong>' + escapeHtml(profile.email || '') + '</strong><br><span style="font-size:11px; color:#a5d6a7;">パスワード入力は不要です。拠点名を選んで「登録する」を押してください。</span>';
+          banner.innerHTML = '✅ Google連携済み: <strong>' + escapeHtml(profile.email || '') + '</strong><br><span style="font-size:11px; color:#a5d6a7;">パスワード入力は不要です。必要項目を入力して登録してください。</span>';
         }
         if (gBtnText) {
           gBtnText.textContent = '別のGoogleアカウントを選び直す';
         }
-        setMsg('signupMsg', 'あと「拠点名」を選択して「登録する」を押してください', true);
-        const locEl = document.getElementById('signupLocation');
-        if (locEl) setTimeout(function() { locEl.focus(); }, 80);
+        setMsg('signupMsg', _portalSignupMode === 'invite' ? '招待コード・拠点を確認して登録してください' : '農園名を入力して「新しい農園を開設する」を押してください', true);
       }
 
-      function applyPortalLineSignupProfile_(profile, lineAccessToken, locations) {
+      function applyPortalLineSignupProfile_(profile, lineAccessToken, opts) {
+        const o = opts || {};
         _portalLineAccessToken = lineAccessToken || '';
         _portalGoogleAccessToken = '';
         switchAuthTab('signup');
-        if (Array.isArray(locations) && locations.length) {
-          loadPortalSignupLocations(locations);
+        if (o.inviteCode || _portalValidatedInvite || _portalSignupMode === 'invite') {
+          switchPortalSignupMode('invite');
+          if (o.inviteCode) {
+            const codeEl = document.getElementById('signupInviteCode');
+            if (codeEl) codeEl.value = o.inviteCode;
+          }
         } else {
-          loadPortalSignupLocations();
+          switchPortalSignupMode('create_org');
+        }
+        if (Array.isArray(o.locations) && o.locations.length) {
+          loadPortalSignupLocations(o.locations, o.defaultLocation || '');
         }
         const nameEl = document.getElementById('signupUserName');
         const emailEl = document.getElementById('signupEmail');
@@ -928,14 +1122,12 @@
         }
         if (banner && profile) {
           banner.style.display = 'block';
-          banner.innerHTML = '✅ LINE連携済み: <strong>' + escapeHtml(profile.name || '') + '</strong><br><span style="font-size:11px; color:#a5d6a7;">パスワード・メール入力は不要です。拠点名を選んで「登録する」を押してください。</span>';
+          banner.innerHTML = '✅ LINE連携済み: <strong>' + escapeHtml(profile.name || '') + '</strong><br><span style="font-size:11px; color:#a5d6a7;">パスワード・メール入力は不要です。必要項目を入力して登録してください。</span>';
         }
         if (lBtnText) {
           lBtnText.textContent = '別のLINEアカウントを選び直す';
         }
-        setMsg('signupMsg', 'あと「拠点名」を選択して「登録する」を押してください', true);
-        const locEl = document.getElementById('signupLocation');
-        if (locEl) setTimeout(function() { locEl.focus(); }, 80);
+        setMsg('signupMsg', _portalSignupMode === 'invite' ? '招待コード・拠点を確認して登録してください' : '農園名を入力して「新しい農園を開設する」を押してください', true);
       }
 
       async function startPortalLineAuth(fromMode) {
@@ -952,6 +1144,18 @@
           const userNameVal = (fromMode === 'signup' && document.getElementById('signupUserName'))
             ? (document.getElementById('signupUserName').value || '').trim()
             : '';
+          const inviteCodeVal = (fromMode === 'signup' && _portalSignupMode === 'invite' && document.getElementById('signupInviteCode'))
+            ? (document.getElementById('signupInviteCode').value || '').trim().toUpperCase()
+            : '';
+          const orgNameVal = (fromMode === 'signup' && _portalSignupMode === 'create_org' && document.getElementById('signupOrgName'))
+            ? (document.getElementById('signupOrgName').value || '').trim()
+            : '';
+          const orgSlugVal = (fromMode === 'signup' && _portalSignupMode === 'create_org' && document.getElementById('signupOrgSlug'))
+            ? (document.getElementById('signupOrgSlug').value || '').trim()
+            : '';
+          const loginOrgVal = (fromMode === 'login')
+            ? ((document.getElementById('loginOrgId') ? document.getElementById('loginOrgId').value.trim() : '') || getPortalUrlOrg_())
+            : '';
           const linkUserId = (fromMode === 'link') ? (localStorage.getItem('passionMapUserId') || '') : '';
           const linkPassword = (fromMode === 'link') ? (localStorage.getItem('passionMapUserPw') || '') : '';
           await window.PassionMapLineAuth.startRedirect({
@@ -959,7 +1163,12 @@
             location: locVal,
             userName: userNameVal,
             linkUserId: linkUserId,
-            linkPassword: linkPassword
+            linkPassword: linkPassword,
+            orgId: (fromMode === 'link') ? getPortalCurrentOrgSlug_() : loginOrgVal,
+            inviteCode: inviteCodeVal,
+            signupMode: (fromMode === 'signup') ? _portalSignupMode : '',
+            orgName: orgNameVal,
+            orgSlug: orgSlugVal
           });
         } catch (e) {
           setMsg(msgId, e.message || String(e), false);
@@ -972,16 +1181,31 @@
         if (!cb) return;
         const fromMode = cb.fromMode || 'login';
         openAccountModal(fromMode === 'signup' ? 'signup' : 'login');
+        if (fromMode === 'signup' && cb.signupMode) {
+          switchPortalSignupMode(cb.signupMode);
+          if (cb.inviteCode && document.getElementById('signupInviteCode')) {
+            document.getElementById('signupInviteCode').value = cb.inviteCode;
+          }
+          if (cb.orgName && document.getElementById('signupOrgName')) {
+            document.getElementById('signupOrgName').value = cb.orgName;
+          }
+          if (cb.orgSlug && document.getElementById('signupOrgSlug')) {
+            document.getElementById('signupOrgSlug').value = cb.orgSlug;
+          }
+        }
         const msgId = (fromMode === 'signup') ? 'signupMsg' : ((fromMode === 'link') ? 'loggedInMsg' : 'loginMsg');
+        setMsg(msgId, 'LINEアカウントを照合しています...', true);
         if (cb.error) {
           setMsg(msgId, cb.error, false);
           return;
         }
-        setMsg(msgId, 'LINEアカウントを照合しています...', true);
         try {
           const data = await callPortalGAS('lineAuth', {
             code: cb.code,
             redirectUri: cb.redirectUri,
+            orgId: cb.orgId || '',
+            strictOrg: !!cb.orgId,
+            inviteCode: cb.inviteCode || '',
             location: cb.location || '',
             userName: cb.userName || '',
             linkUserId: cb.linkUserId || '',
@@ -991,10 +1215,38 @@
             setMsg('loggedInMsg', data.message || 'LINE連携が完了しました', true);
             return;
           }
-          if (data && data.status === 'needs_signup' && data.lineProfile) {
-            applyPortalLineSignupProfile_(data.lineProfile, data.lineAccessToken || '', data.locations);
-            if (data.success === false && data.message) {
-              setMsg('signupMsg', data.message, false);
+          if (data && data.status === 'select_org' && Array.isArray(data.orgs)) {
+            renderPortalOrgSelector_(data.orgs, async function (picked) {
+              setMsg('loginMsg', '農園へログインしています...', true);
+              const res2 = await callPortalGAS('lineAuth', {
+                lineAccessToken: data.lineAccessToken || '',
+                orgId: picked.orgSlug,
+                strictOrg: true
+              });
+              if (!res2 || !res2.success) {
+                setMsg('loginMsg', (res2 && res2.message) || 'LINEログインに失敗しました', false);
+                return;
+              }
+              saveLoginLocal(res2.userId || res2.name || '', '', res2.name || res2.userId || '', res2.role || '作業員', res2.spreadsheetId || '', {
+                location: res2.location || '',
+                rawRole: res2.rawRole || '',
+                orgId: res2.orgId || '',
+                orgSlug: res2.orgSlug || picked.orgSlug,
+                orgName: res2.orgName || picked.orgName || ''
+              });
+              setMsg('loginMsg', `LINEログイン完了 (${res2.name || res2.userId})`, true);
+              setTimeout(function() { closeAccountModal(); }, 500);
+            });
+            setMsg('loginMsg', data.message || 'ログインする農園を選択してください', true);
+            return;
+          }
+          if (data && (data.status === 'needs_signup' || data.status === 'needs_invite_signup') && data.lineProfile) {
+            applyPortalLineSignupProfile_(data.lineProfile, data.lineAccessToken || '', {
+              locations: data.locations,
+              inviteCode: data.inviteCode || cb.inviteCode || ''
+            });
+            if (data.message) {
+              setMsg('signupMsg', data.message, data.success !== false);
             }
             return;
           }
@@ -1008,7 +1260,10 @@
           const userRole = data.role || '作業員';
           saveLoginLocal(userId, password, userName, userRole, data.spreadsheetId || '', {
             location: data.location || cb.location || '',
-            rawRole: data.rawRole || ''
+            rawRole: data.rawRole || '',
+            orgId: data.orgId || '',
+            orgSlug: data.orgSlug || '',
+            orgName: data.orgName || ''
           });
           setMsg(msgId, (data.status === 'registered' ? 'LINEアカウントで新規登録しました' : `LINEログイン完了 (${userName})`), true);
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
@@ -1038,7 +1293,7 @@
         try {
           const accessToken = await window.PassionMapGoogleAuth.requestAccessToken();
           setMsg(msgId, 'Googleアカウントを照合しています...', true);
-          const locVal = (fromMode === 'signup' && document.getElementById('signupLocation'))
+          const locVal = (fromMode === 'signup' && _portalSignupMode === 'invite' && document.getElementById('signupLocation'))
             ? (document.getElementById('signupLocation').value || '').trim()
             : '';
           const userNameVal = (fromMode === 'signup' && document.getElementById('signupUserName'))
@@ -1047,12 +1302,22 @@
           const pwVal = (fromMode === 'signup' && document.getElementById('signupPassword'))
             ? (document.getElementById('signupPassword').value || '')
             : '';
+          const inviteCodeVal = (fromMode === 'signup' && _portalSignupMode === 'invite' && document.getElementById('signupInviteCode'))
+            ? (document.getElementById('signupInviteCode').value || '').trim().toUpperCase()
+            : '';
+          const loginOrgVal = (fromMode === 'login')
+            ? ((document.getElementById('loginOrgId') ? document.getElementById('loginOrgId').value.trim() : '') || getPortalUrlOrg_())
+            : '';
 
+          // 開設モードのときはまずプロファイルだけ確認するため googleAuth を組織未指定で呼ぶ
           const linkUserId = (fromMode === 'link') ? (localStorage.getItem('passionMapUserId') || '') : '';
           const linkPassword = (fromMode === 'link') ? (localStorage.getItem('passionMapUserPw') || '') : '';
 
           const data = await callPortalGAS('googleAuth', {
             accessToken: accessToken,
+            orgId: (fromMode === 'link') ? getPortalCurrentOrgSlug_() : loginOrgVal,
+            strictOrg: !!loginOrgVal,
+            inviteCode: inviteCodeVal,
             location: locVal,
             userName: userNameVal,
             password: pwVal,
@@ -1069,10 +1334,39 @@
             return;
           }
 
-          if (data && data.status === 'needs_signup' && data.googleProfile) {
-            applyPortalGoogleSignupProfile_(data.googleProfile, accessToken, data.locations);
-            if (data.success === false && data.message) {
-              setMsg('signupMsg', data.message, false);
+          if (data && data.status === 'select_org' && Array.isArray(data.orgs)) {
+            renderPortalOrgSelector_(data.orgs, async function (picked) {
+              setMsg('loginMsg', '農園へログインしています...', true);
+              const res2 = await callPortalGAS('googleAuth', {
+                accessToken: accessToken,
+                orgId: picked.orgSlug,
+                strictOrg: true
+              });
+              if (!res2 || !res2.success) {
+                setMsg('loginMsg', (res2 && res2.message) || 'Googleログインに失敗しました', false);
+                return;
+              }
+              saveLoginLocal(res2.userId || res2.name || '', '', res2.name || res2.userId || '', res2.role || '作業員', res2.spreadsheetId || '', {
+                location: res2.location || '',
+                rawRole: res2.rawRole || '',
+                orgId: res2.orgId || '',
+                orgSlug: res2.orgSlug || picked.orgSlug,
+                orgName: res2.orgName || picked.orgName || ''
+              });
+              setMsg('loginMsg', `Googleログイン完了 (${res2.name || res2.userId})`, true);
+              setTimeout(function() { closeAccountModal(); }, 500);
+            });
+            setMsg('loginMsg', data.message || 'ログインする農園を選択してください', true);
+            return;
+          }
+
+          if (data && (data.status === 'needs_signup' || data.status === 'needs_invite_signup') && data.googleProfile) {
+            applyPortalGoogleSignupProfile_(data.googleProfile, accessToken, {
+              locations: data.locations,
+              inviteCode: data.inviteCode || inviteCodeVal || ''
+            });
+            if (data.message) {
+              setMsg('signupMsg', data.message, data.success !== false);
             }
             return;
           }
@@ -1082,13 +1376,26 @@
             return;
           }
 
+          // signupタブで「新しい農園を開設」中に既に他農園アカウントがあるGoogleを選んだ場合は自動入力して新規農園開設も可能にする
+          if (fromMode === 'signup' && _portalSignupMode === 'create_org' && data.status === 'logged_in') {
+            applyPortalGoogleSignupProfile_({
+              email: data.email || '',
+              name: data.name || ''
+            }, accessToken, {});
+            setMsg('signupMsg', 'Googleアカウント情報を入力しました。新しい農園名を入力して「新しい農園を開設する」を押してください。', true);
+            return;
+          }
+
           const userId = data.userId || data.name || '';
           const password = data.password || '';
           const userName = data.name || userId;
           const userRole = data.role || '作業員';
           saveLoginLocal(userId, password, userName, userRole, data.spreadsheetId || '', {
             location: data.location || locVal || '',
-            rawRole: data.rawRole || ''
+            rawRole: data.rawRole || '',
+            orgId: data.orgId || '',
+            orgSlug: data.orgSlug || '',
+            orgName: data.orgName || ''
           });
           setMsg(msgId, (data.status === 'registered' ? 'Googleアカウントで新規登録しました' : `Googleログイン完了 (${userName})`), true);
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
@@ -1107,10 +1414,10 @@
       }
 
       async function submitSignup() {
+        const isInvite = _portalSignupMode === 'invite';
         const userName = (document.getElementById('signupUserName').value || '').trim();
         const password = document.getElementById('signupPassword').value || '';
         const confirm = document.getElementById('signupPasswordConfirm').value || '';
-        const location = (document.getElementById('signupLocation').value || '').trim();
         const email = (document.getElementById('signupEmail').value || '').trim();
         const btn = document.getElementById('signupBtn');
         const isGoogleLinked = !!_portalGoogleAccessToken;
@@ -1144,10 +1451,6 @@
             return;
           }
         }
-        if (!location) {
-          setMsg('signupMsg', '拠点名を選択してください', false);
-          return;
-        }
         if (!isLineLinked && !email) {
           setMsg('signupMsg', 'メールアドレスを入力してください', false);
           return;
@@ -1157,42 +1460,111 @@
           return;
         }
 
-        if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
+        if (isInvite) {
+          const inviteCode = (document.getElementById('signupInviteCode') ? document.getElementById('signupInviteCode').value : '').trim().toUpperCase();
+          const location = (document.getElementById('signupLocation') ? document.getElementById('signupLocation').value : '').trim();
+          if (!inviteCode) {
+            setMsg('signupMsg', '招待コードを入力して「確認」を押してください', false);
+            return;
+          }
+          if (!location) {
+            setMsg('signupMsg', '拠点名を選択してください', false);
+            return;
+          }
+          if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
+          setMsg('signupMsg', '', true);
+          try {
+            const data = await callPortalGAS('signup', {
+              inviteCode: inviteCode,
+              userId: userName,
+              userName: userName,
+              password: password,
+              location: location,
+              email: email,
+              googleAccessToken: _portalGoogleAccessToken || '',
+              lineAccessToken: _portalLineAccessToken || ''
+            });
+            if (!data || !data.success) {
+              setMsg('signupMsg', (data && data.message) || '登録に失敗しました', false);
+              return;
+            }
+            const savedPw = data.password || password;
+            saveLoginLocal(data.userId || userName, savedPw, data.name || userName, data.role || '作業員', data.spreadsheetId, {
+              location: data.location || location,
+              rawRole: data.rawRole || 'worker',
+              orgId: data.orgId || '',
+              orgSlug: data.orgSlug || '',
+              orgName: data.orgName || ''
+            });
+            _portalGoogleAccessToken = '';
+            _portalLineAccessToken = '';
+            setMsg('signupMsg', data.message || '登録完了しました', true);
+            document.getElementById('signupPassword').value = '';
+            document.getElementById('signupPasswordConfirm').value = '';
+            if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
+              await PassionMapTerms.ensureAccepted({ userId: data.userId || userName });
+            }
+            setTimeout(function() { closeAccountModal(); }, 800);
+          } catch (e) {
+            setMsg('signupMsg', e.message || String(e), false);
+          } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '招待コードで参加登録する'; }
+          }
+          return;
+        }
+
+        // 新しい農園を開設モード
+        const orgName = (document.getElementById('signupOrgName') ? document.getElementById('signupOrgName').value : '').trim();
+        const orgSlug = (document.getElementById('signupOrgSlug') ? document.getElementById('signupOrgSlug').value : '').trim().toLowerCase();
+        const initialLocation = (document.getElementById('signupInitialLocation') ? document.getElementById('signupInitialLocation').value : '').trim() || 'メイン農場';
+        if (!orgName || orgName.length < 2) {
+          setMsg('signupMsg', '農園名（2文字以上）を入力してください', false);
+          return;
+        }
+        if (orgSlug && !/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(orgSlug)) {
+          setMsg('signupMsg', '農園コードは4〜32文字の半角英小文字・数字・ハイフンで入力してください', false);
+          return;
+        }
+
+        if (btn) { btn.disabled = true; btn.textContent = '農園を開設中...'; }
         setMsg('signupMsg', '', true);
         try {
-          const data = await callPortalGAS('signup', {
+          const data = await callPortalGAS('createOrganization', {
+            orgName: orgName,
+            orgSlug: orgSlug,
+            location: initialLocation,
             userId: userName,
             userName: userName,
             password: password,
-            location: location,
             email: email,
             googleAccessToken: _portalGoogleAccessToken || '',
             lineAccessToken: _portalLineAccessToken || ''
           });
           if (!data || !data.success) {
-            setMsg('signupMsg', (data && data.message) || '登録に失敗しました', false);
+            setMsg('signupMsg', (data && data.message) || '農園の開設に失敗しました', false);
             return;
           }
           const savedPw = data.password || password;
-          saveLoginLocal(userName, savedPw, data.name || userName, '作業員', data.spreadsheetId, {
-            location: data.location || location,
-            rawRole: 'worker'
+          saveLoginLocal(data.userId || userName, savedPw, data.name || userName, '管理者', data.spreadsheetId, {
+            location: data.location || initialLocation,
+            rawRole: data.rawRole || 'owner',
+            orgId: data.orgId || '',
+            orgSlug: data.orgSlug || orgSlug,
+            orgName: data.orgName || orgName
           });
           _portalGoogleAccessToken = '';
           _portalLineAccessToken = '';
-          setMsg('signupMsg', '登録完了。作業員用 MAP を開けます', true);
+          setMsg('signupMsg', data.message || `農園「${orgName}」を開設しました`, true);
           document.getElementById('signupPassword').value = '';
           document.getElementById('signupPasswordConfirm').value = '';
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
-            await PassionMapTerms.ensureAccepted({ userId: userName });
+            await PassionMapTerms.ensureAccepted({ userId: data.userId || userName });
           }
-          setTimeout(function() {
-            closeAccountModal();
-          }, 800);
+          setTimeout(function() { closeAccountModal(); }, 900);
         } catch (e) {
           setMsg('signupMsg', e.message || String(e), false);
         } finally {
-          if (btn) { btn.disabled = false; btn.textContent = '登録する'; }
+          if (btn) { btn.disabled = false; btn.textContent = '新しい農園を開設する'; }
         }
       }
 
@@ -1316,7 +1688,8 @@
         try {
           [
             'passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole',
-            'passionMapUserRawRole', 'passionMapUserDept', 'passionMapUserLocation', 'passionMapOrgId',
+            'passionMapUserRawRole', 'passionMapUserDept', 'passionMapUserLocation',
+            'passionMapOrgId', 'passionMapOrgUuid', 'passionMapOrgName',
             'pMapAdminId', 'pMapAdminPw', 'pMapAdminName', 'pMapAdminOrgId', 'pMapAdminInitData',
             'spreadsheetId', 'passionMapSupabaseSession', 'passionMapInitData'
           ].forEach(function (key) { localStorage.removeItem(key); });
@@ -1361,12 +1734,23 @@
         }
 
         const pillWrap = document.getElementById('portalRolePillWrap');
+        const orgPill = document.getElementById('portalOrgPill');
         const pill = document.getElementById('portalRolePill');
         if (pillWrap && pill) {
           if (effectiveRole === 'guest') {
             pillWrap.style.display = 'none';
+            if (orgPill) orgPill.style.display = 'none';
           } else {
             const meta = getPortalRoleMeta_(effectiveRole);
+            const orgLabel = (localStorage.getItem('passionMapOrgName') || localStorage.getItem('passionMapOrgId') || '').trim();
+            if (orgPill) {
+              if (orgLabel) {
+                orgPill.textContent = '🌱 ' + orgLabel;
+                orgPill.style.display = 'inline-flex';
+              } else {
+                orgPill.style.display = 'none';
+              }
+            }
             pill.textContent = meta.icon + ' ' + meta.label + (isDev && _devPreviewMode ? '（プレビュー）' : '');
             pill.style.background = meta.bg;
             pill.style.borderColor = meta.border;
@@ -1381,12 +1765,10 @@
         const btnAdmin = document.getElementById('btnAdminMap');
         const btnSchedule = document.getElementById('btnScheduleMap');
         const btnMgmt = document.getElementById('btnManagementPortal');
-        const btnDroneMain = document.getElementById('btnDroneMain');
         const btnOtherToggle = document.getElementById('btnOtherLinksToggle');
         const otherPanel = document.getElementById('otherLinksPanel');
 
         const showGuest = (effectiveRole === 'guest');
-        const showWorkerOnly = (effectiveRole === 'worker');
         const showAdmin = (effectiveRole === 'admin');
         const showOwnerOrDev = (effectiveRole === 'owner' || effectiveRole === 'developer');
 
@@ -1397,7 +1779,6 @@
         if (btnAdmin) btnAdmin.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnSchedule) btnSchedule.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnMgmt) btnMgmt.style.display = showOwnerOrDev ? 'block' : 'none';
-        if (btnDroneMain) btnDroneMain.style.display = showWorkerOnly ? 'block' : 'none';
 
         const showOtherGroup = (showAdmin || showOwnerOrDev);
         if (btnOtherToggle) btnOtherToggle.style.display = showOtherGroup ? 'block' : 'none';
@@ -1470,8 +1851,17 @@
             localStorage.setItem('passionMapUserName', res.userName);
             changed = true;
           }
+          if (window.PassionMapOrg && (res.orgSlug || res.orgId || res.orgName)) {
+            const prevOrgSlug = localStorage.getItem('passionMapOrgId') || '';
+            const prevOrgName = localStorage.getItem('passionMapOrgName') || '';
+            window.PassionMapOrg.setCurrentOrg(res.orgSlug || prevOrgSlug, res.orgId || '', res.orgName || '', nextRaw !== 'worker');
+            if ((res.orgSlug && res.orgSlug !== prevOrgSlug) || (res.orgName && res.orgName !== prevOrgName)) {
+              changed = true;
+            }
+          }
           if (nextRaw !== 'worker') {
-            localStorage.setItem('pMapAdminOrgId', PORTAL_ORG_ID);
+            const curSlug = getPortalCurrentOrgSlug_();
+            localStorage.setItem('pMapAdminOrgId', curSlug);
             localStorage.setItem('pMapAdminId', res.userId || userId);
             if (res.userName) localStorage.setItem('pMapAdminName', res.userName);
           }
@@ -1480,6 +1870,7 @@
       }
 
       async function submitLogin() {
+        const orgSlug = (document.getElementById('loginOrgId') ? document.getElementById('loginOrgId').value : '').trim();
         const userId = (document.getElementById('loginUserId').value || '').trim();
         const password = document.getElementById('loginPassword').value || '';
         const btn = document.getElementById('loginBtn');
@@ -1492,34 +1883,52 @@
         if (btn) { btn.disabled = true; btn.textContent = 'ログイン確認中...'; }
         setMsg('loginMsg', '', true);
 
-        try {
+        const performLogin = async function (targetOrgSlug) {
           const data = await callPortalGAS('login', {
+            orgId: targetOrgSlug || '',
             userId: userId,
             password: password
           });
+
+          if (data && data.status === 'select_org' && Array.isArray(data.orgs)) {
+            renderPortalOrgSelector_(data.orgs, async function (picked) {
+              setMsg('loginMsg', '農園へログイン中...', true);
+              await performLogin(picked.orgSlug);
+            });
+            setMsg('loginMsg', data.message || 'ログインする農園を選択してください', true);
+            return;
+          }
 
           if (!data || data.success === false) {
             setMsg('loginMsg', (data && data.message) || 'IDまたはパスワードが違います', false);
             return;
           }
 
-          const userName = data.name || userId;
+          const finalUserId = data.userId || userId;
+          const userName = data.name || finalUserId;
           const userRole = data.role || '作業員';
           const spreadsheetId = data.spreadsheetId || '';
 
-          saveLoginLocal(userId, password, userName, userRole, spreadsheetId, {
+          saveLoginLocal(finalUserId, password, userName, userRole, spreadsheetId, {
             location: data.location || '',
-            rawRole: data.rawRole || ''
+            rawRole: data.rawRole || '',
+            orgId: data.orgId || '',
+            orgSlug: data.orgSlug || targetOrgSlug || '',
+            orgName: data.orgName || ''
           });
           setMsg('loginMsg', `ログイン完了 (${userName})`, true);
           updateLoginDisplay();
           if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
-            await PassionMapTerms.ensureAccepted({ userId: userId });
+            await PassionMapTerms.ensureAccepted({ userId: finalUserId });
           }
 
           setTimeout(function() {
             closeAccountModal();
           }, 600);
+        };
+
+        try {
+          await performLogin(orgSlug);
         } catch (e) {
           setMsg('loginMsg', e.message || String(e), false);
         } finally {
@@ -1531,6 +1940,22 @@
         updateLoginDisplay();
         handlePortalLineCallback_();
         syncPortalRoleFromServer_();
+        if (!isLoggedInPortal()) {
+          const inv = getPortalUrlInvite_();
+          const urlOrg = getPortalUrlOrg_();
+          const modeParam = (urlParams.get('mode') || '').trim();
+          if (urlOrg && document.getElementById('loginOrgId')) {
+            document.getElementById('loginOrgId').value = urlOrg;
+          }
+          if (inv) {
+            openAccountModal('signup');
+            switchPortalSignupMode('invite');
+            validatePortalInviteCode(inv);
+          } else if (modeParam === 'create_org') {
+            openAccountModal('signup');
+            switchPortalSignupMode('create_org');
+          }
+        }
       });
       window.addEventListener('pageshow', function() {
         updateLoginDisplay();

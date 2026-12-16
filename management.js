@@ -43,7 +43,11 @@
       return Promise.reject(new Error('通信クライアントが読み込まれていません'));
     }
     var orgId = '';
-    try { orgId = localStorage.getItem('passionMapOrgId') || PORTAL_ORG_ID; } catch (e) { orgId = PORTAL_ORG_ID; }
+    try {
+      orgId = (global.PassionMapOrg && typeof global.PassionMapOrg.getCurrentOrgSlug === 'function')
+        ? global.PassionMapOrg.getCurrentOrgSlug()
+        : (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || PORTAL_ORG_ID);
+    } catch (e) { orgId = PORTAL_ORG_ID; }
     var uid = '';
     var uname = '';
     try {
@@ -100,17 +104,24 @@
     }
   }
 
-  function saveLoginLocal(userId, password, name, role, spreadsheetId, location) {
+  function saveLoginLocal(userId, password, name, role, spreadsheetId, location, extraOrg) {
     try {
+      var ex = extraOrg || {};
+      var resolvedSlug = String(ex.orgSlug || (global.PassionMapOrg && global.PassionMapOrg.getCurrentOrgSlug ? global.PassionMapOrg.getCurrentOrgSlug() : '') || PORTAL_ORG_ID).trim() || PORTAL_ORG_ID;
       localStorage.setItem('passionMapUserId', userId || '');
       localStorage.setItem('passionMapUserPw', password || '');
       localStorage.setItem('passionMapUserName', name || '');
       localStorage.setItem('passionMapUserRole', role || '作業員');
+      if (ex.rawRole) localStorage.setItem('passionMapUserRawRole', ex.rawRole);
       if (spreadsheetId) localStorage.setItem('spreadsheetId', spreadsheetId);
-      localStorage.setItem('passionMapOrgId', PORTAL_ORG_ID);
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+        global.PassionMapOrg.setCurrentOrg(resolvedSlug, ex.orgId || '', ex.orgName || '', role === '管理者');
+      } else {
+        localStorage.setItem('passionMapOrgId', resolvedSlug);
+      }
       if (location != null) localStorage.setItem('passionMapUserLocation', location || '');
       if (role === '管理者') {
-        localStorage.setItem('pMapAdminOrgId', PORTAL_ORG_ID);
+        localStorage.setItem('pMapAdminOrgId', resolvedSlug);
         localStorage.setItem('pMapAdminId', userId || '');
         localStorage.setItem('pMapAdminPw', password || '');
         localStorage.setItem('pMapAdminName', name || '');
@@ -1175,12 +1186,17 @@
     }
     if (btn) { btn.disabled = true; btn.textContent = '確認中...'; }
     try {
-      var data = await callApi('login', { userId: uid, password: pw });
+      var data = await callApi('login', { orgId: (uid.indexOf('@') >= 0 && !localStorage.getItem('passionMapOrgId')) ? '' : undefined, userId: uid, password: pw });
       if (!data || data.success === false) {
         if (errEl) { errEl.textContent = (data && data.message) || 'ログインに失敗しました'; errEl.style.display = 'block'; }
         return;
       }
-      saveLoginLocal(uid, pw, data.name || uid, data.role || '作業員', data.spreadsheetId || '', data.location || '');
+      saveLoginLocal(data.userId || uid, pw, data.name || uid, data.role || '作業員', data.spreadsheetId || '', data.location || '', {
+        orgSlug: data.orgSlug || '',
+        orgId: data.orgId || '',
+        orgName: data.orgName || '',
+        rawRole: data.rawRole || ''
+      });
       await loadDashboard();
     } catch (e) {
       if (errEl) { errEl.textContent = e.message || String(e); errEl.style.display = 'block'; }

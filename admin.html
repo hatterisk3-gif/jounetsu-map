@@ -30,8 +30,13 @@
     <div class="login-box">
       <h2 style="color:#4CAF50;">情熱MAP 管理画面 (v2.31)</h2>
       <div id="loginError" style="color:red; margin-bottom:10px; font-size:14px; font-weight:bold;"></div>
-      <input type="text" id="loginId" class="login-input" placeholder="スタッフID">
-      <input type="password" id="loginPw" class="login-input" placeholder="パスワード">
+      <div id="adminOrgSelectWrap" style="display:none; background:#e3f2fd; border:1px solid #42a5f5; border-radius:6px; padding:8px; margin-bottom:10px; text-align:left;">
+        <div style="font-size:12px; font-weight:bold; color:#1565c0; margin-bottom:6px;">ログインする農園を選択してください</div>
+        <div id="adminOrgSelectList" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+      <input type="text" id="loginOrgId" class="login-input" placeholder="農園コード（任意・既存農園は空欄可）" autocomplete="organization">
+      <input type="text" id="loginId" class="login-input" placeholder="スタッフID または メールアドレス" autocomplete="username">
+      <input type="password" id="loginPw" class="login-input" placeholder="パスワード" autocomplete="current-password">
       <button class="login-btn" id="loginBtn" onclick="executeLogin()">管理者としてログイン</button>
     </div>
   </div>
@@ -1040,19 +1045,19 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000579" defer></script>
+  <script src="api-client.js?v=1788600000602" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000600" defer></script>
+  <script src="supabase-bridge.js?v=1788600000602" defer></script>
   <script src="location-pin.js?v=1788600000540" defer></script>
   <script src="map-filter.js?v=1788600000503" defer></script>
   <script src="map-print-guide.js?v=1788600000593" defer></script>
   <script src="machine-taxonomy.js?v=1788600000593" defer></script>
-  <script src="admin.js?v=1788600000593" defer></script>
+  <script src="admin.js?v=1788600000602" defer></script>
   <script src="inventory.js?v=1788600000586" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000600" defer></script>
+  <script src="release-notes.js?v=1788600000602" defer></script>
   <script src="tracking.js?v=1788600000586" defer></script>
   <script src="cad.js?v=1788600000600" defer></script>
   <script src="cad-planting.js?v=1788600000589" defer></script>

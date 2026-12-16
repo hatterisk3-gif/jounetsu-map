@@ -528,7 +528,7 @@
     }
     if (cid) return cid;
     try {
-      var res = await callGAS('getSignupOptions', { orgId: 'default' });
+      var res = await callGAS('getSignupOptions', {});
       if (res && res.googleClientId) {
         cid = String(res.googleClientId).trim();
         if (cid) {
@@ -698,7 +698,7 @@
     }
     if (cid) return cid;
     try {
-      var res = await callGAS('getSignupOptions', { orgId: 'default' });
+      var res = await callGAS('getSignupOptions', {});
       if (res && res.lineChannelId) {
         cid = String(res.lineChannelId).trim();
         if (cid) {
@@ -756,7 +756,12 @@
         location: o.location || '',
         userName: o.userName || '',
         linkUserId: o.linkUserId || '',
-        linkPassword: o.linkPassword || ''
+        linkPassword: o.linkPassword || '',
+        orgId: o.orgId || '',
+        inviteCode: o.inviteCode || '',
+        signupMode: o.signupMode || '',
+        orgName: o.orgName || '',
+        orgSlug: o.orgSlug || ''
       }));
     } catch (e) {}
     var authUrl =
@@ -810,9 +815,95 @@
       location: (pending && pending.location) || '',
       userName: (pending && pending.userName) || '',
       linkUserId: (pending && pending.linkUserId) || '',
-      linkPassword: (pending && pending.linkPassword) || ''
+      linkPassword: (pending && pending.linkPassword) || '',
+      orgId: (pending && pending.orgId) || '',
+      inviteCode: (pending && pending.inviteCode) || '',
+      signupMode: (pending && pending.signupMode) || '',
+      orgName: (pending && pending.orgName) || '',
+      orgSlug: (pending && pending.orgSlug) || ''
     };
   }
+
+  function getUrlSearchParam_(key) {
+    try {
+      if (typeof window === 'undefined' || !window.location || !window.location.search) return '';
+      var sp = new URLSearchParams(window.location.search);
+      return String(sp.get(key) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function getUrlOrgSlug_() {
+    return getUrlSearchParam_('org').toLowerCase();
+  }
+
+  function getUrlInviteCode_() {
+    return getUrlSearchParam_('invite').toUpperCase();
+  }
+
+  function getCurrentOrgSlug_() {
+    var fromUrl = getUrlOrgSlug_();
+    if (fromUrl) return fromUrl;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        var s = String(localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || '').trim();
+        if (s) return s;
+      }
+    } catch (e) {}
+    return 'default';
+  }
+
+  function getCurrentOrgName_() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return String(localStorage.getItem('passionMapOrgName') || '').trim();
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function setCurrentOrg_(slug, uuid, name, isAdmin) {
+    var cleanSlug = String(slug || '').trim();
+    var cleanUuid = String(uuid || '').trim();
+    var cleanName = String(name || '').trim();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (cleanSlug) {
+          localStorage.setItem('passionMapOrgId', cleanSlug);
+          if (isAdmin) {
+            localStorage.setItem('pMapAdminOrgId', cleanSlug);
+          }
+        }
+        if (cleanUuid) {
+          localStorage.setItem('passionMapOrgUuid', cleanUuid);
+        }
+        if (cleanName) {
+          localStorage.setItem('passionMapOrgName', cleanName);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function clearCurrentOrg_() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('passionMapOrgId');
+        localStorage.removeItem('passionMapOrgUuid');
+        localStorage.removeItem('passionMapOrgName');
+        localStorage.removeItem('pMapAdminOrgId');
+      }
+    } catch (e) {}
+  }
+
+  global.PassionMapOrg = {
+    getUrlOrgSlug: getUrlOrgSlug_,
+    getUrlInviteCode: getUrlInviteCode_,
+    getCurrentOrgSlug: getCurrentOrgSlug_,
+    getCurrentOrgName: getCurrentOrgName_,
+    setCurrentOrg: setCurrentOrg_,
+    clearCurrentOrg: clearCurrentOrg_
+  };
 
   global.PassionMapLineAuth = {
     getChannelId: resolveLineChannelId_,

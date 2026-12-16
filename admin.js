@@ -1811,10 +1811,17 @@ function saveAdminCredentials(id, pw, name) {
 }
 
 function restoreAdminLoginForm() {
-    const id = localStorage.getItem('pMapAdminId');
-    const pw = localStorage.getItem('pMapAdminPw');
+    const id = localStorage.getItem('pMapAdminId') || localStorage.getItem('passionMapUserId');
+    const pw = localStorage.getItem('pMapAdminPw') || localStorage.getItem('passionMapUserPw');
+    const urlOrg = (window.PassionMapOrg && window.PassionMapOrg.getUrlOrgSlug) ? window.PassionMapOrg.getUrlOrgSlug() : '';
+    const savedOrg = (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || '').trim();
+    const loginOrg = document.getElementById('loginOrgId');
     const loginId = document.getElementById('loginId');
     const loginPw = document.getElementById('loginPw');
+    if (loginOrg) {
+        if (urlOrg) loginOrg.value = urlOrg;
+        else if (savedOrg && savedOrg !== 'default') loginOrg.value = savedOrg;
+    }
     if (id && loginId) loginId.value = id;
     if (pw && loginPw) loginPw.value = pw;
     return !!(id && pw);
@@ -1904,8 +1911,40 @@ function countInitPolygons_(data) {
     return (data && Array.isArray(data.polygons)) ? data.polygons.length : 0;
 }
 
+function renderAdminOrgSelector_(orgs, onPick) {
+    const wrap = document.getElementById('adminOrgSelectWrap');
+    const list = document.getElementById('adminOrgSelectList');
+    if (!wrap || !list) return;
+    if (!Array.isArray(orgs) || !orgs.length) {
+        wrap.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+    list.innerHTML = '';
+    orgs.forEach(o => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'login-btn';
+        btn.style.margin = '0';
+        btn.style.padding = '8px 10px';
+        btn.style.fontSize = '13px';
+        btn.textContent = `🌱 ${o.orgName || o.orgSlug}（${o.roleLabel || o.role || ''} / ${o.userId || ''}）`;
+        btn.addEventListener('click', () => {
+            wrap.style.display = 'none';
+            onPick(o);
+        });
+        list.appendChild(btn);
+    });
+    wrap.style.display = 'block';
+}
+
 async function executeLogin(isAuto = false, options = {}) {
     const fromCache = !!(options && options.fromCache);
+    const orgInputEl = document.getElementById('loginOrgId');
+    const urlOrg = (window.PassionMapOrg && window.PassionMapOrg.getUrlOrgSlug) ? window.PassionMapOrg.getUrlOrgSlug() : '';
+    const explicitOrg = options.orgSlug != null
+        ? String(options.orgSlug).trim()
+        : String((orgInputEl ? orgInputEl.value : '') || urlOrg || (isAuto ? (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || '') : '')).trim();
     const id = document.getElementById('loginId').value;
     const pw = document.getElementById('loginPw').value;
     const btn = document.getElementById('loginBtn');
@@ -1926,18 +1965,30 @@ async function executeLogin(isAuto = false, options = {}) {
         // 自動/キャッシュ起動は短め。長リトライでデータ取得が始まらないのを防ぐ
         const loginTimeout = fromCache || isAuto ? 45000 : 60000;
         const loginRetries = fromCache || isAuto ? 1 : 2;
-        const res = await callGAS('login', { orgId: 'default', userId: id, password: pw }, loginRetries, {
+        const res = await callGAS('login', { orgId: explicitOrg, userId: id, password: pw }, loginRetries, {
             timeoutMs: loginTimeout,
             timeoutStepMs: 15000,
             softNetRetries: fromCache || isAuto ? 1 : 2
         });
+        if (res && res.status === 'select_org' && Array.isArray(res.orgs)) {
+            if (btn) { btn.innerText = "管理者としてログイン"; btn.disabled = false; }
+            renderAdminOrgSelector_(res.orgs, async (picked) => {
+                if (orgInputEl) orgInputEl.value = picked.orgSlug;
+                await executeLogin(false, { orgSlug: picked.orgSlug });
+            });
+            if (err) {
+                err.style.color = '#1565c0';
+                err.innerText = res.message || 'ログインする農園を選択してください';
+            }
+            return;
+        }
         if (res.success) {
             if (window.__pmLoggingOut) return;
             if (res.role !== "管理者") {
                 window._adminLoginConfirmed = false;
                 window._adminCacheSessionActive = false;
                 document.getElementById('loginScreen').style.display = 'flex';
-                if (err) err.innerText = "⛔ 管理者権限がありません";
+                if (err) { err.style.color = 'red'; err.innerText = "⛔ 管理者権限がありません"; }
                 if (btn) { btn.disabled = false; btn.innerText = "管理者としてログイン"; }
                 try {
                     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
@@ -1953,10 +2004,13 @@ async function executeLogin(isAuto = false, options = {}) {
             setTimeout(refreshAdminMapSize, 50);
             window._adminCacheLoginRetryCount = 0;
 
-            localStorage.setItem('passionMapUserId', id);
+            const resolvedUserId = res.userId || id;
+            const resolvedOrgSlug = res.orgSlug || explicitOrg || 'default';
+            localStorage.setItem('passionMapUserId', resolvedUserId);
             localStorage.setItem('passionMapUserPw', pw);
             localStorage.setItem('passionMapUserName', res.name);
             localStorage.setItem('passionMapUserRole', res.role || '管理者');
+            if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
             if (res.dept != null) localStorage.setItem('passionMapUserDept', res.dept || '');
             if (res.location != null) {
                 localStorage.setItem('passionMapUserLocation', res.location || '');
@@ -1965,10 +2019,16 @@ async function executeLogin(isAuto = false, options = {}) {
                 }
             }
             localStorage.setItem('spreadsheetId', res.spreadsheetId);
-            localStorage.setItem('pMapAdminOrgId', 'default');
-            localStorage.setItem('pMapAdminId', id);
+            localStorage.setItem('pMapAdminOrgId', resolvedOrgSlug);
+            localStorage.setItem('pMapAdminId', resolvedUserId);
             localStorage.setItem('pMapAdminPw', pw);
             localStorage.setItem('pMapAdminName', res.name);
+            if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+                window.PassionMapOrg.setCurrentOrg(resolvedOrgSlug, res.orgId || '', res.orgName || '', true);
+            }
+            if (orgInputEl && resolvedOrgSlug && resolvedOrgSlug !== 'default') {
+                orgInputEl.value = resolvedOrgSlug;
+            }
 
             if (typeof window.refreshAccountNameButtons === 'function') {
                 window.refreshAccountNameButtons();
@@ -12542,7 +12602,8 @@ window.vpEnsureAccountLocationLoaded_ = async function () {
         // 3) GAS 緊急モード等のフォールバック（ID/PW がある場合）
         if (id && pw) {
             try {
-                const loginRes = await callGAS('login', { orgId: 'default', userId: id, password: pw }, 1, { timeoutMs: 20000 });
+                const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
+                const loginRes = await callGAS('login', { orgId: curOrg, userId: id, password: pw }, 1, { timeoutMs: 20000 });
                 if (loginRes && loginRes.success && String(loginRes.location || '').trim()) {
                     const loc = String(loginRes.location || '').trim();
                     try { localStorage.setItem('passionMapUserLocation', loc); } catch (e) { }
@@ -16035,7 +16096,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mapInitPromise.then(() => applyPendingMapDeepLink());
 
     // ログイン処理やキャッシュ読み込みは即座に実行（地図の初期化を待たない）
-    const orgId = localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId');
+    const orgId = ((window.PassionMapOrg && window.PassionMapOrg.getUrlOrgSlug) ? window.PassionMapOrg.getUrlOrgSlug() : '') || localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default';
     const role = localStorage.getItem('passionMapUserRole') || '';
     const adminId = localStorage.getItem('pMapAdminId') || '';
     const adminPw = localStorage.getItem('pMapAdminPw') || '';
@@ -16554,7 +16615,40 @@ window.openMyPage = function () {
     `;
 
     if (isAdmin) {
+        const orgSlugDisp = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem('passionMapOrgId') || 'default');
+        const orgNameDisp = (localStorage.getItem('passionMapOrgName') || '').trim();
+        const escTxt = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
         html += `
+        <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待リンク管理</h4>
+        <div id="orgInviteInfoBox" style="background:#f1f8e9; border:1px solid #c5e1a5; border-radius:8px; padding:10px; margin-bottom:10px; font-size:13px;">
+            <div><strong>農園名:</strong> <span id="orgInviteOrgName">${escTxt(orgNameDisp || orgSlugDisp)}</span></div>
+            <div style="margin-top:4px;"><strong>農園コード:</strong> <code id="orgInviteOrgSlug" style="background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #ddd;">${escTxt(orgSlugDisp)}</code>
+                <button type="button" onclick="copyOrgLoginUrl()" style="margin-left:6px; padding:3px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔗 専用URLをコピー</button>
+            </div>
+        </div>
+        <div style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:10px; margin-bottom:8px;">
+            <div style="font-size:12px; font-weight:bold; color:#444; margin-bottom:6px;">➕ 新しい招待リンクを発行</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
+                <select id="inviteRoleSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
+                    <option value="worker">権限: 作業者</option>
+                    <option value="admin">権限: 管理者</option>
+                </select>
+                <select id="inviteLocationSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
+                    <option value="">初期拠点: 指定なし</option>
+                </select>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:8px;">
+                <input type="text" id="inviteLabelInput" placeholder="メモ(例: 春採用)" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+                <input type="number" id="inviteMaxUsesInput" min="1" placeholder="上限人数(空=無制限)" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+                <input type="number" id="inviteExpDaysInput" min="1" max="365" value="30" placeholder="有効日数" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+            </div>
+            <button type="button" id="createInviteBtn" onclick="createOrgInviteFromMyPage()" style="width:100%; background:#2e7d32; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🎫 招待リンクを発行する</button>
+            <div id="orgInviteManageMsg" style="margin-top:6px; font-size:12px; font-weight:bold;"></div>
+        </div>
+        <div id="orgInviteListBox" style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:8px; max-height:200px; overflow-y:auto; margin-bottom:8px;">
+            <div style="text-align:center; color:#999; font-size:12px; padding:10px;">読み込み中...</div>
+        </div>
+
         <h4 style="color:#555; margin-bottom:8px; margin-top:20px;">👥 ユーザー権限・部署・拠点の変更</h4>
         <p style="font-size:12px; color:#777; margin:0 0 8px 0; line-height:1.4;">管理者はユーザーの権限（管理者／作業員）、所属部署、所属拠点を変更できます。最後の管理者は作業員に変更できません。所属拠点は看板登録時に自動選択されます。</p>
         <div id="userRoleManageMsg" style="min-height:18px; margin-bottom:8px; font-size:13px; font-weight:bold;"></div>
@@ -16570,7 +16664,194 @@ window.openMyPage = function () {
     `;
     document.getElementById('modalBody').innerHTML = html;
     document.getElementById('modal').style.display = 'flex';
-    if (isAdmin) loadUserRoleManageList();
+    if (isAdmin) {
+        loadOrgInvitesPanel();
+        loadUserRoleManageList();
+    }
+};
+
+window.setOrgInviteManageMsg = function (text, ok) {
+    const el = document.getElementById('orgInviteManageMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = ok ? '#2e7d32' : '#c62828';
+};
+
+function buildOrgAppUrl_(queryParams) {
+    const u = new URL('index.html', window.location.href);
+    u.search = '';
+    u.hash = '';
+    Object.keys(queryParams || {}).forEach(k => {
+        if (queryParams[k]) u.searchParams.set(k, queryParams[k]);
+    });
+    return u.toString();
+}
+
+window.copyTextWithFeedback_ = async function (text, msgSetter, label) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+        msgSetter(`${label}をコピーしました: ${text}`, true);
+    } catch (e) {
+        msgSetter(`${label}: ${text}`, true);
+    }
+};
+
+window.copyOrgLoginUrl = function () {
+    const slugEl = document.getElementById('orgInviteOrgSlug');
+    const slug = (slugEl ? slugEl.textContent : '') || ((window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default');
+    const url = buildOrgAppUrl_({ org: slug });
+    window.copyTextWithFeedback_(url, window.setOrgInviteManageMsg, '農園専用URL');
+};
+
+window.copyOrgInviteLink = function (code) {
+    const url = buildOrgAppUrl_({ invite: code });
+    window.copyTextWithFeedback_(url, window.setOrgInviteManageMsg, '招待リンク');
+};
+
+window.loadOrgInvitesPanel = async function () {
+    const listBox = document.getElementById('orgInviteListBox');
+    if (!listBox) return;
+    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
+    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
+    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
+    try {
+        const res = await callGAS('listOrgInvites', {
+            orgId: orgSlug,
+            adminUserId: adminUserId,
+            adminPassword: adminPassword
+        });
+        if (!res || res.success === false) {
+            listBox.innerHTML = `<div style="text-align:center; color:#c62828; font-size:12px; padding:10px;">${(res && res.message) || '招待一覧の取得に失敗しました'}</div>`;
+            return;
+        }
+        if (res.org) {
+            const nameEl = document.getElementById('orgInviteOrgName');
+            const slugEl = document.getElementById('orgInviteOrgSlug');
+            if (nameEl && res.org.name) nameEl.textContent = res.org.name;
+            if (slugEl && res.org.slug) slugEl.textContent = res.org.slug;
+            if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+                window.PassionMapOrg.setCurrentOrg(res.org.slug, res.org.id, res.org.name, true);
+            }
+        }
+        const locSel = document.getElementById('inviteLocationSelect');
+        if (locSel && Array.isArray(res.locations)) {
+            const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+            locSel.innerHTML = '<option value="">初期拠点: 指定なし</option>' + res.locations.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
+        }
+        const invites = Array.isArray(res.invites) ? res.invites : [];
+        if (!invites.length) {
+            listBox.innerHTML = '<div style="text-align:center; color:#888; font-size:12px; padding:10px;">発行済みの招待コードはまだありません</div>';
+            return;
+        }
+        const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        listBox.innerHTML = invites.map(inv => {
+            const expired = inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now();
+            const maxed = inv.maxUses != null && inv.usedCount >= inv.maxUses;
+            const active = inv.isActive && !expired && !maxed;
+            const statusText = !inv.isActive ? '無効' : (expired ? '期限切れ' : (maxed ? '上限到達' : '有効'));
+            const statusBg = active ? '#e8f5e9' : '#ffebee';
+            const statusColor = active ? '#2e7d32' : '#c62828';
+            const expStr = inv.expiresAt ? new Date(inv.expiresAt).toLocaleDateString('ja-JP') : '無期限';
+            const usageStr = inv.maxUses != null ? `${inv.usedCount}/${inv.maxUses}回` : `${inv.usedCount}回`;
+            return `
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 6px; border-bottom:1px solid #eee; font-size:12px;">
+                <div style="flex:1; min-width:0;">
+                  <div>
+                    <code style="font-weight:bold; font-size:13px; background:#fff; padding:1px 5px; border:1px solid #ccc; border-radius:4px;">${esc(inv.code)}</code>
+                    <span style="display:inline-block; margin-left:4px; padding:1px 6px; border-radius:10px; font-size:10px; font-weight:bold; background:${statusBg}; color:${statusColor};">${statusText}</span>
+                    <span style="margin-left:4px; color:#555;">[${esc(inv.roleLabel || inv.role)}]</span>
+                  </div>
+                  <div style="font-size:11px; color:#777; margin-top:2px;">
+                    ${inv.label ? esc(inv.label) + ' ・ ' : ''}${inv.defaultLocation ? '拠点:' + esc(inv.defaultLocation) + ' ・ ' : ''}使用:${usageStr} ・ 期限:${expStr}
+                  </div>
+                </div>
+                <div style="display:flex; gap:4px; flex-shrink:0;">
+                  ${active ? `<button type="button" onclick="copyOrgInviteLink('${esc(inv.code)}')" style="padding:5px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">コピー</button>` : ''}
+                  ${inv.isActive ? `<button type="button" onclick="revokeOrgInviteFromMyPage('${esc(inv.id)}','${esc(inv.code)}')" style="padding:5px 8px; background:#e53935; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">無効化</button>` : ''}
+                </div>
+              </div>
+            `;
+        }).join('');
+    } catch (e) {
+        listBox.innerHTML = `<div style="text-align:center; color:#c62828; font-size:12px; padding:10px;">${String(e.message || e)}</div>`;
+    }
+};
+
+window.createOrgInviteFromMyPage = async function () {
+    const btn = document.getElementById('createInviteBtn');
+    const role = (document.getElementById('inviteRoleSelect') || {}).value || 'worker';
+    const defaultLocation = (document.getElementById('inviteLocationSelect') || {}).value || '';
+    const label = String((document.getElementById('inviteLabelInput') || {}).value || '').trim();
+    const maxUsesRaw = String((document.getElementById('inviteMaxUsesInput') || {}).value || '').trim();
+    const expDaysRaw = String((document.getElementById('inviteExpDaysInput') || {}).value || '').trim();
+    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
+    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
+    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
+
+    if (btn) { btn.disabled = true; btn.textContent = '発行中...'; }
+    window.setOrgInviteManageMsg('', true);
+    try {
+        const res = await callGAS('createOrgInvite', {
+            orgId: orgSlug,
+            adminUserId: adminUserId,
+            adminPassword: adminPassword,
+            rawRole: role,
+            defaultLocation: defaultLocation,
+            label: label,
+            maxUses: maxUsesRaw ? Number(maxUsesRaw) : null,
+            expiresInDays: expDaysRaw ? Number(expDaysRaw) : null
+        });
+        if (!res || res.success === false) {
+            window.setOrgInviteManageMsg((res && res.message) || '発行に失敗しました', false);
+            return;
+        }
+        const code = res.invite && res.invite.code;
+        if (code) {
+            window.copyOrgInviteLink(code);
+        } else {
+            window.setOrgInviteManageMsg('招待リンクを発行しました', true);
+        }
+        if (document.getElementById('inviteLabelInput')) document.getElementById('inviteLabelInput').value = '';
+        await loadOrgInvitesPanel();
+    } catch (e) {
+        window.setOrgInviteManageMsg(String(e.message || e), false);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🎫 招待リンクを発行する'; }
+    }
+};
+
+window.revokeOrgInviteFromMyPage = async function (inviteId, code) {
+    if (!confirm(`招待コード「${code}」を無効化しますか？`)) return;
+    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
+    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
+    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
+    try {
+        const res = await callGAS('revokeOrgInvite', {
+            orgId: orgSlug,
+            adminUserId: adminUserId,
+            adminPassword: adminPassword,
+            inviteId: inviteId
+        });
+        if (!res || res.success === false) {
+            window.setOrgInviteManageMsg((res && res.message) || '無効化に失敗しました', false);
+            return;
+        }
+        window.setOrgInviteManageMsg(`招待コード「${code}」を無効化しました`, true);
+        await loadOrgInvitesPanel();
+    } catch (e) {
+        window.setOrgInviteManageMsg(String(e.message || e), false);
+    }
 };
 
 window.setUserRoleManageMsg = function (text, ok) {

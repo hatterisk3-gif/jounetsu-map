@@ -289,7 +289,8 @@ async function executeLogin(isAuto = false, options = {}) {
     if (!isAuto && btn) { btn.innerText = "認証中..."; btn.disabled = true; }
 
     try {
-        const res = await callGAS('login', { orgId: 'default', userId: id, password: pw });
+        const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default');
+        const res = await callGAS('login', { orgId: curOrg, userId: id, password: pw });
         if (res.success) {
             if (window.__pmLoggingOut) return;
             if (res.role !== "管理者") {
@@ -303,15 +304,21 @@ async function executeLogin(isAuto = false, options = {}) {
             if (err) err.innerText = '';
             setTimeout(() => { try { if (typeof refreshAdminMapSize === 'function') refreshAdminMapSize(); } catch (e) {} }, 50);
 
-            localStorage.setItem('passionMapUserId', id);
+            const resolvedUserId = res.userId || id;
+            const resolvedOrgSlug = res.orgSlug || curOrg || 'default';
+            localStorage.setItem('passionMapUserId', resolvedUserId);
             localStorage.setItem('passionMapUserPw', pw);
             localStorage.setItem('passionMapUserName', res.name);
             localStorage.setItem('passionMapUserRole', res.role || '管理者');
+            if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
             localStorage.setItem('spreadsheetId', res.spreadsheetId);
-            localStorage.setItem('pMapAdminOrgId', 'default');
-            localStorage.setItem('pMapAdminId', id);
+            localStorage.setItem('pMapAdminOrgId', resolvedOrgSlug);
+            localStorage.setItem('pMapAdminId', resolvedUserId);
             localStorage.setItem('pMapAdminPw', pw);
             localStorage.setItem('pMapAdminName', res.name);
+            if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+                window.PassionMapOrg.setCurrentOrg(resolvedOrgSlug, res.orgId || '', res.orgName || '', true);
+            }
 
             if (fromCache || hasCache) {
                 loadInitData({ background: true });

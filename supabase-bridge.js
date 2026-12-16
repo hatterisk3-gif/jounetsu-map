@@ -73,6 +73,8 @@
 
   function setSession(session) {
     memorySession_ = session || null;
+    cachedOrgId_ = '';
+    invalidateInitDataCacheP2_();
     try {
       if (session) {
         localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
@@ -523,7 +525,13 @@
         var json = await res.json().catch(function () { return null; });
         var sess = json && json.status === 'success' && json.data && json.data.success && json.data.supabaseSession;
         if (sess && sess.access_token) {
-          var sessToSave = Object.assign({}, sess, { loginId: creds.userId });
+          var sessToSave = Object.assign({}, sess, {
+            loginId: (json.data && json.data.userId) || creds.userId,
+            orgId: (json.data && json.data.orgId) || '',
+            orgSlug: (json.data && json.data.orgSlug) || creds.orgId || '',
+            orgName: (json.data && json.data.orgName) || '',
+            memberId: (json.data && json.data.memberId) || ''
+          });
           setSession(sessToSave);
           return String(sessToSave.access_token);
         }
@@ -663,11 +671,21 @@
       throw new Error((json && (json.message || json.error)) || ('認証サーバーエラー (' + res.status + ')'));
     }
     if (json.data && json.data.supabaseSession) {
-      var sessToSave = Object.assign({}, json.data.supabaseSession);
-      if (params && params.userId && !sessToSave.loginId) {
-        sessToSave.loginId = String(params.userId);
-      }
+      var d = json.data;
+      var sessToSave = Object.assign({}, d.supabaseSession);
+      if (d.userId) sessToSave.loginId = String(d.userId);
+      else if (params && params.userId && !sessToSave.loginId) sessToSave.loginId = String(params.userId);
+      if (d.orgId) sessToSave.orgId = String(d.orgId);
+      if (d.orgSlug) sessToSave.orgSlug = String(d.orgSlug);
+      if (d.orgName) sessToSave.orgName = String(d.orgName);
+      if (d.memberId) sessToSave.memberId = String(d.memberId);
       setSession(sessToSave);
+      try {
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+          var isAdminRole = String(d.role || '') === '管理者' || d.rawRole === 'owner' || d.rawRole === 'admin' || d.rawRole === 'developer';
+          global.PassionMapOrg.setCurrentOrg(d.orgSlug || '', d.orgId || '', d.orgName || '', isAdminRole);
+        }
+      } catch (eOrg) {}
     }
     return json.data;
   }
@@ -857,6 +875,11 @@
     var authActions = [
       'login',
       'signup',
+      'createOrganization',
+      'validateInvite',
+      'listOrgInvites',
+      'createOrgInvite',
+      'revokeOrgInvite',
       'getSignupOptions',
       'googleAuth',
       'lineAuth',
@@ -1795,7 +1818,9 @@
   async function resolveCurrentOrgId_() {
     if (config_.orgId) return String(config_.orgId);
     var sess = getSession();
-    if (sess && sess.orgId) return String(sess.orgId);
+    if (sess && sess.orgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(sess.orgId))) {
+      return String(sess.orgId);
+    }
     if (cachedOrgId_) return cachedOrgId_;
     var rows = await restFetch('rest/v1/organizations?select=id&is_active=eq.true&limit=1');
     if (Array.isArray(rows) && rows.length && rows[0].id) {
@@ -15373,6 +15398,10 @@
       if (!hit) {
         return { success: false, message: 'メンバー情報が見つかりません' };
       }
+      var orgRows = await restFetch(
+        'rest/v1/organizations?id=eq.' + encOrg + '&select=id,slug,name&limit=1'
+      ).catch(function () { return []; });
+      var orgInfo = (Array.isArray(orgRows) && orgRows[0]) ? orgRows[0] : null;
       var rawRole = normalizeDbRoleP5_(hit.role);
       return {
         success: true,
@@ -15381,7 +15410,10 @@
         role: isAdminMemberRoleP5_(rawRole) ? '管理者' : '作業員',
         rawRole: rawRole,
         location: String(hit.location || '').trim(),
-        dept: String(hit.department || '').trim()
+        dept: String(hit.department || '').trim(),
+        orgId: orgInfo ? String(orgInfo.id || orgId) : orgId,
+        orgSlug: orgInfo ? String(orgInfo.slug || '').trim() : '',
+        orgName: orgInfo ? String(orgInfo.name || '').trim() : ''
       };
     });
 

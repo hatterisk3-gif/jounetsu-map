@@ -406,12 +406,16 @@ async function executeLogin(isAuto, options) {
     document.getElementById("loginScreen").style.display = "none";
     loginReady = true;
     try {
-      const result = await callGAS("login", { orgId: "default", userId: id, password: pw });
+      const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem("passionMapOrgId") || localStorage.getItem("pMapAdminOrgId") || "default");
+      const result = await callGAS("login", { orgId: curOrg, userId: id, password: pw });
       if (result && result.success) {
         currentUserName = result.name || currentUserName;
         localStorage.setItem("passionMapUserName", result.name || "");
         localStorage.setItem("passionMapUserRole", result.role || "作業員");
         if (result.spreadsheetId) localStorage.setItem("spreadsheetId", result.spreadsheetId);
+        if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === "function") {
+          window.PassionMapOrg.setCurrentOrg(result.orgSlug || curOrg || "default", result.orgId || "", result.orgName || "", result.role === "管理者");
+        }
       } else {
         showMapSyncToast("⚠️ ログイン確認に失敗（キャッシュで続行）", "error");
       }
@@ -427,13 +431,17 @@ async function executeLogin(isAuto, options) {
     ? AppLoading.start({ label: "鶏糞散布を準備中...", detail: "ログインを確認しています", current: 0, total: 2, delay: 0 })
     : null;
   try {
-    const result = await callGAS("login", { orgId: "default", userId: id, password: pw });
+    const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem("passionMapOrgId") || localStorage.getItem("pMapAdminOrgId") || "default");
+    const result = await callGAS("login", { orgId: curOrg, userId: id, password: pw });
     if (!result || !result.success) throw new Error((result && result.message) || "ログイン失敗");
-    localStorage.setItem("passionMapUserId", id);
+    localStorage.setItem("passionMapUserId", result.userId || id);
     localStorage.setItem("passionMapUserPw", pw);
     localStorage.setItem("passionMapUserName", result.name || "");
     localStorage.setItem("passionMapUserRole", result.role || "作業員");
     localStorage.setItem("spreadsheetId", result.spreadsheetId);
+    if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === "function") {
+      window.PassionMapOrg.setCurrentOrg(result.orgSlug || curOrg || "default", result.orgId || "", result.orgName || "", result.role === "管理者");
+    }
     currentUserName = result.name || "";
     document.getElementById("loginScreen").style.display = "none";
     loginReady = true;

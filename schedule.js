@@ -112,9 +112,10 @@ async function executeLogin(options) {
   }
 
   try {
+    const curOrg = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default');
     const result = await callGAS(
       'login',
-      { orgId: 'default', userId: id, password: pw },
+      { orgId: curOrg, userId: id, password: pw },
       2,
       { timeoutMs: 60000 }
     );
@@ -123,14 +124,19 @@ async function executeLogin(options) {
       document.getElementById('loginScreen').style.display = 'none';
       const errEl = document.getElementById('loginError');
       if (errEl) errEl.innerText = '';
-      localStorage.setItem('passionMapUserId', id);
+      const resolvedUserId = result.userId || id;
+      localStorage.setItem('passionMapUserId', resolvedUserId);
       localStorage.setItem('passionMapUserPw', pw);
       localStorage.setItem('passionMapUserName', result.name);
-      window.currentUser = result.name || id;
+      window.currentUser = result.name || resolvedUserId;
       localStorage.setItem('passionMapUserRole', result.role || '管理者');
+      if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
       if (result.dept != null) localStorage.setItem('passionMapUserDept', result.dept || '');
       if (result.location != null) localStorage.setItem('passionMapUserLocation', result.location || '');
       localStorage.setItem('spreadsheetId', result.spreadsheetId);
+      if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+        window.PassionMapOrg.setCurrentOrg(result.orgSlug || curOrg || 'default', result.orgId || '', result.orgName || '', result.role === '管理者');
+      }
       window._scheduleCacheLoginRetryCount = 0;
 
       if (typeof window.refreshAccountNameButtons === 'function') {

@@ -12,12 +12,12 @@
   var DEFAULT_FIND_URL = 'https://www.google.com/android/find/';
 
   var CATEGORY_META = {
-    all: { key: 'all', label: 'すべて', emoji: '📡', color: '#0f766e', bg: '#CCFBF1' },
-    vehicle: { key: 'vehicle', label: '車両', emoji: '🛻', color: '#1565C0', bg: '#E3F2FD' },
-    machine: { key: 'machine', label: '農機', emoji: '🚜', color: '#E65100', bg: '#FFF3E0' },
-    tool: { key: 'tool', label: '道具', emoji: '🔧', color: '#6A1B9A', bg: '#F3E5F5' },
-    material: { key: 'material', label: '資材', emoji: '📦', color: '#2E7D32', bg: '#E8F5E9' },
-    unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1' }
+    all: { key: 'all', label: 'すべて', emoji: '📡', color: '#0f766e', bg: '#CCFBF1', ink: '#0f766e', border: '#0d9488' },
+    vehicle: { key: 'vehicle', label: '車両', emoji: '🛻', color: '#1565C0', bg: '#E3F2FD', ink: '#0D47A1', border: '#1565C0' },
+    machine: { key: 'machine', label: '農機', emoji: '🚜', color: '#E65100', bg: '#FFF3E0', ink: '#BF360C', border: '#E65100' },
+    tool: { key: 'tool', label: '道具', emoji: '🔧', color: '#6A1B9A', bg: '#F3E5F5', ink: '#4A148C', border: '#6A1B9A' },
+    material: { key: 'material', label: '資材', emoji: '📦', color: '#2E7D32', bg: '#E8F5E9', ink: '#1B5E20', border: '#2E7D32' },
+    unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1', ink: '#1E293B', border: '#475569' }
   };
 
   var state_ = {
@@ -163,23 +163,57 @@
     return String(t.assetName || t.findDeviceName || t.findDeviceId || 'タグ').trim();
   }
 
-  function buildPinIcon_(assetType, stale) {
+  function buildPinIcon_(assetType, stale, selected) {
     var meta = getCategoryMeta_(assetType);
-    var opacity = stale ? '0.62' : '1';
-    var ring = stale ? '#94a3b8' : '#ffffff';
+    var dotColor = stale ? '#f59e0b' : '#22c55e';
+    var pinPath = 'M28 5C17 5 8 13.8 8 24.5c0 13.5 17.2 28.5 18.9 30a1.7 1.7 0 0 0 2.2 0C30.8 53 48 38 48 24.5 48 13.8 39 5 28 5z';
+    var selectedRing = selected
+      ? '<path d="' + pinPath + '" fill="none" stroke="#FFEB3B" stroke-width="9" stroke-linejoin="round"/>'
+      : '';
     var svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="52" viewBox="0 0 44 52">' +
-      '<g opacity="' + opacity + '">' +
-      '<path d="M22 2C11.5 2 3 10.5 3 21c0 12.8 16.3 26.8 17.9 28.1a1.7 1.7 0 0 0 2.2 0C24.7 47.8 41 33.8 41 21 41 10.5 32.5 2 22 2z" fill="' + meta.color + '" stroke="' + ring + '" stroke-width="2.5"/>' +
-      '<circle cx="22" cy="20" r="11.5" fill="' + meta.bg + '"/>' +
-      '<text x="22" y="24.5" text-anchor="middle" font-size="14">' + meta.emoji + '</text>' +
-      '</g></svg>';
+      '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="66" viewBox="0 0 56 66">' +
+      '<ellipse cx="28" cy="60" rx="11" ry="4" fill="rgba(15,23,42,0.42)"/>' +
+      selectedRing +
+      '<path d="' + pinPath + '" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6" stroke-linejoin="round"/>' +
+      '<path d="' + pinPath + '" fill="' + meta.color + '" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>' +
+      '<circle cx="28" cy="24" r="13.5" fill="#ffffff"/>' +
+      '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + meta.emoji + '</text>' +
+      '<circle cx="42" cy="11" r="5.5" fill="' + dotColor + '" stroke="#ffffff" stroke-width="2"/>' +
+      '</svg>';
     return {
       url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
-      scaledSize: new global.google.maps.Size(38, 45),
-      anchor: new global.google.maps.Point(19, 44),
-      labelOrigin: new global.google.maps.Point(19, 53)
+      scaledSize: new global.google.maps.Size(46, 54),
+      anchor: new global.google.maps.Point(23, 51),
+      labelOrigin: new global.google.maps.Point(23, 66)
     };
+  }
+
+  function buildMarkerLabel_(tracker, timeInfo, selected) {
+    var catKey = CATEGORY_META[tracker.assetType] ? tracker.assetType : 'unlinked';
+    var meta = getCategoryMeta_(catKey);
+    var labelText = getDisplayTitle_(tracker);
+    if (labelText.length > 16) labelText = labelText.slice(0, 15) + '…';
+    return {
+      text: labelText,
+      color: selected ? '#ffffff' : meta.ink,
+      fontSize: '12px',
+      fontWeight: 'bold',
+      className: 'fh-map-label fh-map-label-' + catKey +
+        (timeInfo && timeInfo.stale ? ' is-stale' : '') +
+        (selected ? ' is-selected' : '')
+    };
+  }
+
+  function syncMarkerSelection_() {
+    state_.markers.forEach(function (marker) {
+      var t = marker && marker._fhTracker;
+      if (!t) return;
+      var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+      var isSelected = state_.selectedId === t.id;
+      try { marker.setIcon(buildPinIcon_(t.assetType, timeInfo.stale, isSelected)); } catch (e) {}
+      try { marker.setLabel(buildMarkerLabel_(t, timeInfo, isSelected)); } catch (e) {}
+      try { marker.setZIndex(isSelected ? 9000 : 8500); } catch (e) {}
+    });
   }
 
   function clearMarkers_() {
@@ -430,11 +464,13 @@
     if (!tracker || !marker) return;
 
     state_.selectedId = id;
+    syncMarkerSelection_();
     if (!state_.infoWindow) {
       state_.infoWindow = new global.google.maps.InfoWindow();
       global.google.maps.event.addListener(state_.infoWindow, 'domready', bindInfoWindowDomEvents_);
       global.google.maps.event.addListener(state_.infoWindow, 'closeclick', function () {
         state_.selectedId = '';
+        syncMarkerSelection_();
         if (state_.accuracyCircle) {
           try { state_.accuracyCircle.setMap(null); } catch (e) {}
           state_.accuracyCircle = null;
@@ -460,21 +496,16 @@
       if (state_.filterType !== 'all' && t.assetType !== state_.filterType) return;
 
       var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
-      var labelText = getDisplayTitle_(t);
-      if (labelText.length > 14) labelText = labelText.slice(0, 13) + '…';
+      var isSelected = state_.selectedId === t.id;
 
       var marker = new global.google.maps.Marker({
         position: { lat: Number(t.lat), lng: Number(t.lng) },
         map: map,
-        icon: buildPinIcon_(t.assetType, timeInfo.stale),
-        label: {
-          text: labelText,
-          color: '#0f172a',
-          fontSize: '11px',
-          fontWeight: 'bold'
-        },
-        zIndex: 8500
+        icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected),
+        label: buildMarkerLabel_(t, timeInfo, isSelected),
+        zIndex: isSelected ? 9000 : 8500
       });
+      marker._fhTracker = t;
 
       marker.addListener('click', function () {
         openTrackerInfoWindow_(t.id);

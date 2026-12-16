@@ -7,8 +7,26 @@ interface OrgRow {
   slug: string;
   name: string;
   legacy_spreadsheet_id: string | null;
+  plan?: string | null;
+  max_storage_mb?: number | null;
   settings: Record<string, unknown> | null;
   is_active: boolean;
+}
+
+interface OrgInviteRow {
+  id: string;
+  org_id: string;
+  code: string;
+  role: DbRole;
+  default_location: string;
+  default_department: string;
+  label: string;
+  max_uses: number | null;
+  used_count: number;
+  expires_at: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
 }
 
 interface MemberRow {
@@ -81,42 +99,252 @@ function generateRandomSecret(prefix: string): string {
   return `${prefix}${hex}`;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const RESERVED_ORG_SLUGS = new Set([
+  "default",
+  "admin",
+  "api",
+  "app",
+  "new",
+  "signup",
+  "login",
+  "invite",
+  "system",
+  "public",
+  "root",
+]);
+
+function generateInviteCodeString(length = 8): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
+function generateAutoOrgSlug(): string {
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  let suffix = "";
+  for (let i = 0; i < 8; i++) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `farm-${suffix}`;
+}
+
 async function resolveOrg(
   supabaseAdmin: SupabaseClient,
   requestedOrgSlug?: string,
-): Promise<OrgRow> {
-  const slug = String(requestedOrgSlug || "default").trim() || "default";
+  opts: { allowDefaultFallback?: boolean } = {},
+): Promise<OrgRow | null> {
+  const raw = String(requestedOrgSlug || "").trim();
+  const allowFallback = opts.allowDefaultFallback === true;
 
-  const { data: exact } = await supabaseAdmin
-    .from("organizations")
-    .select("id, slug, name, legacy_spreadsheet_id, settings, is_active")
-    .eq("slug", slug)
-    .eq("is_active", true)
-    .maybeSingle();
-  if (exact) return exact as OrgRow;
+  if (raw) {
+    if (UUID_RE.test(raw)) {
+      const { data: byId } = await supabaseAdmin
+        .from("organizations")
+        .select(
+          "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+        )
+        .eq("id", raw)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (byId) return byId as OrgRow;
+    }
 
-  if (slug !== "default") {
-    const { data: defOrg } = await supabaseAdmin
+    const { data: exact } = await supabaseAdmin
       .from("organizations")
-      .select("id, slug, name, legacy_spreadsheet_id, settings, is_active")
-      .eq("slug", "default")
+      .select(
+        "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+      )
+      .eq("slug", raw)
       .eq("is_active", true)
       .maybeSingle();
-    if (defOrg) return defOrg as OrgRow;
+    if (exact) return exact as OrgRow;
+
+    const lower = raw.toLowerCase();
+    if (lower !== raw) {
+      const { data: lowerExact } = await supabaseAdmin
+        .from("organizations")
+        .select(
+          "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+        )
+        .eq("slug", lower)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (lowerExact) return lowerExact as OrgRow;
+    }
+
+    if (lower !== "default" || !allowFallback) {
+      return null;
+    }
+  } else if (!allowFallback) {
+    return null;
   }
+
+  const { data: defOrg } = await supabaseAdmin
+    .from("organizations")
+    .select(
+      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+    )
+    .eq("slug", "default")
+    .eq("is_active", true)
+    .maybeSingle();
+  if (defOrg) return defOrg as OrgRow;
 
   const { data: firstOrg } = await supabaseAdmin
     .from("organizations")
-    .select("id, slug, name, legacy_spreadsheet_id, settings, is_active")
+    .select(
+      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+    )
     .eq("is_active", true)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
 
-  if (!firstOrg) {
-    throw new Error("有効な組織が見つかりません");
+  return (firstOrg as OrgRow) || null;
+}
+
+async function seedNewOrganizationMasters(
+  supabaseAdmin: SupabaseClient,
+  orgId: string,
+  initialLocation: string,
+): Promise<void> {
+  const locName = String(initialLocation || "").trim() || "メイン農場";
+  const rows: Array<{
+    org_id: string;
+    master_type: string;
+    name: string;
+    sort_order: number;
+    data: Record<string, unknown>;
+    is_active: boolean;
+  }> = [
+    {
+      org_id: orgId,
+      master_type: "location",
+      name: locName,
+      sort_order: 0,
+      data: { prefecture: "", city: "", climate: "" },
+      is_active: true,
+    },
+  ];
+
+  const departments = ["運営", "生産", "出荷・管理"];
+  departments.forEach((name, idx) => {
+    rows.push({
+      org_id: orgId,
+      master_type: "department",
+      name,
+      sort_order: idx,
+      data: {},
+      is_active: true,
+    });
+  });
+
+  const workCategories = ["耕起・定植", "管理・防除", "収穫・出荷", "整備・事務"];
+  workCategories.forEach((name, idx) => {
+    rows.push({
+      org_id: orgId,
+      master_type: "work_category",
+      name,
+      sort_order: idx,
+      data: {},
+      is_active: true,
+    });
+  });
+
+  const works: Array<{ name: string; category: string; department: string }> = [
+    { name: "耕起・うね立て", category: "耕起・定植", department: "生産" },
+    { name: "播種・定植", category: "耕起・定植", department: "生産" },
+    { name: "かん水・追肥", category: "管理・防除", department: "生産" },
+    { name: "防除・消毒", category: "管理・防除", department: "生産" },
+    { name: "草刈り・除草", category: "管理・防除", department: "生産" },
+    { name: "収穫", category: "収穫・出荷", department: "生産" },
+    { name: "選果・出荷", category: "収穫・出荷", department: "出荷・管理" },
+    { name: "機械整備・片付け", category: "整備・事務", department: "運営" },
+  ];
+  works.forEach((w, idx) => {
+    rows.push({
+      org_id: orgId,
+      master_type: "work",
+      name: w.name,
+      sort_order: idx,
+      data: { category: w.category, department: w.department },
+      is_active: true,
+    });
+  });
+
+  const ideaCategories = ["改善提案", "作業メモ", "設備・機械"];
+  ideaCategories.forEach((name, idx) => {
+    rows.push({
+      org_id: orgId,
+      master_type: "idea_category",
+      name,
+      sort_order: idx,
+      data: {},
+      is_active: true,
+    });
+  });
+
+  const { error } = await supabaseAdmin.from("org_masters").insert(rows);
+  if (error) {
+    throw new Error(`初期マスタの投入に失敗しました: ${error.message}`);
   }
-  return firstOrg as OrgRow;
+}
+
+async function findValidInvite(
+  supabaseAdmin: SupabaseClient,
+  rawCode: string,
+): Promise<
+  | { success: true; invite: OrgInviteRow; org: OrgRow }
+  | { success: false; message: string }
+> {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!code) {
+    return { success: false, message: "招待コードを入力してください" };
+  }
+
+  const { data: inv, error } = await supabaseAdmin
+    .from("org_invites")
+    .select(
+      "id, org_id, code, role, default_location, default_department, label, max_uses, used_count, expires_at, is_active, created_by, created_at",
+    )
+    .eq("code", code)
+    .maybeSingle();
+
+  if (error || !inv) {
+    return { success: false, message: "招待コードが見つかりません" };
+  }
+  const invite = inv as OrgInviteRow;
+  if (!invite.is_active) {
+    return { success: false, message: "この招待コードは無効化されています" };
+  }
+  if (invite.expires_at && new Date(invite.expires_at).getTime() <= Date.now()) {
+    return { success: false, message: "この招待コードは有効期限が切れています" };
+  }
+  if (invite.max_uses != null && invite.used_count >= invite.max_uses) {
+    return { success: false, message: "この招待コードは使用回数の上限に達しています" };
+  }
+
+  const { data: orgRow } = await supabaseAdmin
+    .from("organizations")
+    .select(
+      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+    )
+    .eq("id", invite.org_id)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (!orgRow) {
+    return { success: false, message: "招待元の農園が見つからないか無効です" };
+  }
+
+  return { success: true, invite, org: orgRow as OrgRow };
 }
 
 async function getLocationNames(
@@ -376,8 +604,8 @@ async function createMemberRecord(
   return { success: true, member };
 }
 
-function getGoogleClientId(org: OrgRow): string {
-  const s = org.settings || {};
+function getGoogleClientId(org?: OrgRow | null): string {
+  const s = (org && org.settings) || {};
   return (
     Deno.env.get("GOOGLE_CLIENT_ID")?.trim() ||
     String(s.googleClientId || "").trim() ||
@@ -385,11 +613,11 @@ function getGoogleClientId(org: OrgRow): string {
   );
 }
 
-function getLineConfig(org: OrgRow): {
+function getLineConfig(org?: OrgRow | null): {
   channelId: string;
   channelSecret: string;
 } {
-  const s = org.settings || {};
+  const s = (org && org.settings) || {};
   return {
     channelId:
       Deno.env.get("LINE_CHANNEL_ID")?.trim() ||
@@ -521,6 +749,42 @@ async function verifyLineAuth(
   };
 }
 
+async function resolveBearerOrgAndMember(
+  req: Request,
+  supabaseAdmin: SupabaseClient,
+  supabaseAnon: SupabaseClient,
+): Promise<{ org: OrgRow; member: MemberRow } | null> {
+  const authHeader = req.headers.get("Authorization") || "";
+  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!token || token.split(".").length !== 3) return null;
+
+  const { data: userData, error } = await supabaseAnon.auth.getUser(token);
+  if (error || !userData?.user) return null;
+
+  const { data: member } = await supabaseAdmin
+    .from("org_members")
+    .select(
+      "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+    )
+    .eq("auth_user_id", userData.user.id)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (!member) return null;
+
+  const { data: orgRow } = await supabaseAdmin
+    .from("organizations")
+    .select(
+      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+    )
+    .eq("id", member.org_id)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (!orgRow) return null;
+  return { org: orgRow as OrgRow, member: member as MemberRow };
+}
+
 async function resolveCallerFromBearer(
   req: Request,
   supabaseAdmin: SupabaseClient,
@@ -551,19 +815,22 @@ async function verifyAdminCaller(
   req: Request,
   supabaseAdmin: SupabaseClient,
   supabaseAnon: SupabaseClient,
-  org: OrgRow,
+  org: OrgRow | null,
   params: Record<string, unknown>,
 ): Promise<
-  { success: true; admin: MemberRow } | { success: false; message: string }
+  { success: true; admin: MemberRow; org: OrgRow } | { success: false; message: string }
 > {
-  const bearerMember = await resolveCallerFromBearer(
+  const bearerCtx = await resolveBearerOrgAndMember(
     req,
     supabaseAdmin,
     supabaseAnon,
-    org.id,
   );
-  if (bearerMember && isAdminDbRole(bearerMember.role)) {
-    return { success: true, admin: bearerMember };
+  if (bearerCtx && isAdminDbRole(bearerCtx.member.role)) {
+    return { success: true, admin: bearerCtx.member, org: bearerCtx.org };
+  }
+
+  if (!org) {
+    return { success: false, message: "指定された農園が見つかりません" };
   }
 
   const adminId = String(params.adminUserId || params.userId || "").trim();
@@ -598,7 +865,7 @@ async function verifyAdminCaller(
   if (!isAdminDbRole(found.role)) {
     return { success: false, message: "管理者権限がありません" };
   }
-  return { success: true, admin: found as MemberRow };
+  return { success: true, admin: found as MemberRow, org };
 }
 
 function buildLoginResponse(
@@ -618,10 +885,76 @@ function buildLoginResponse(
     email: member.email || "",
     spreadsheetId: org.legacy_spreadsheet_id || org.id,
     orgId: org.id,
+    orgSlug: org.slug,
+    orgName: org.name,
     memberId: member.id,
     supabaseSession,
     ...extra,
   };
+}
+
+interface MemberWithOrg {
+  member: MemberRow;
+  org: OrgRow;
+}
+
+async function attachActiveOrgsToMembers(
+  supabaseAdmin: SupabaseClient,
+  members: MemberRow[],
+): Promise<MemberWithOrg[]> {
+  if (!members.length) return [];
+  const orgIds = Array.from(new Set(members.map((m) => m.org_id).filter(Boolean)));
+  if (!orgIds.length) return [];
+  const { data: orgRows } = await supabaseAdmin
+    .from("organizations")
+    .select(
+      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+    )
+    .in("id", orgIds)
+    .eq("is_active", true);
+  const orgMap = new Map<string, OrgRow>();
+  for (const r of (orgRows || []) as OrgRow[]) {
+    orgMap.set(r.id, r);
+  }
+  const out: MemberWithOrg[] = [];
+  for (const m of members) {
+    const o = orgMap.get(m.org_id);
+    if (o) out.push({ member: m, org: o });
+  }
+  return out;
+}
+
+function buildOrgChoiceList(matches: MemberWithOrg[]) {
+  return matches.map(({ member, org }) => ({
+    orgId: org.id,
+    orgSlug: org.slug,
+    orgName: org.name,
+    userId: member.login_id,
+    displayName: member.display_name,
+    role: toUiRole(member.role),
+    rawRole: normalizeDbRole(member.role),
+    roleLabel: toRoleLabel(member.role),
+  }));
+}
+
+async function consumeInviteOrRollbackMember(
+  supabaseAdmin: SupabaseClient,
+  inviteCode: string,
+  memberId: string,
+): Promise<{ success: true; invite: OrgInviteRow } | { success: false; message: string }> {
+  const { data: consumed, error } = await supabaseAdmin.rpc(
+    "consume_org_invite",
+    { p_code: inviteCode },
+  );
+  const row = Array.isArray(consumed) ? consumed[0] : consumed;
+  if (error || !row) {
+    await supabaseAdmin.from("org_members").delete().eq("id", memberId);
+    return {
+      success: false,
+      message: "招待コードの有効期限切れ、または使用回数の上限に達しました",
+    };
+  }
+  return { success: true, invite: row as OrgInviteRow };
 }
 
 Deno.serve(async (req: Request) => {
@@ -702,23 +1035,568 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const org = await resolveOrg(
-      supabaseAdmin,
-      typeof params.orgId === "string" ? params.orgId : undefined,
-    );
+    const requestedOrgSlug =
+      typeof params.orgId === "string" ? params.orgId.trim() : "";
 
     let data: Record<string, unknown>;
 
     switch (action) {
-      case "getSignupOptions": {
-        const locations = await getLocationNames(supabaseAdmin, org.id);
-        const lineCfg = getLineConfig(org);
+      case "createOrganization": {
+        const orgName = String(params.orgName || "").trim();
+        if (!orgName || orgName.length < 2 || orgName.length > 60) {
+          data = {
+            success: false,
+            message: "農園名は2〜60文字で入力してください",
+          };
+          break;
+        }
+
+        const requestedSlug = String(params.orgSlug || "")
+          .trim()
+          .toLowerCase();
+        let orgSlug = "";
+        if (requestedSlug) {
+          if (!/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(requestedSlug)) {
+            data = {
+              success: false,
+              message:
+                "農園コードは4〜32文字の半角英小文字・数字・ハイフン（先頭末尾は英数字）で入力してください",
+            };
+            break;
+          }
+          if (RESERVED_ORG_SLUGS.has(requestedSlug)) {
+            data = {
+              success: false,
+              message: `農園コード「${requestedSlug}」は予約語のため使用できません`,
+            };
+            break;
+          }
+          const { data: slugDup } = await supabaseAdmin
+            .from("organizations")
+            .select("id")
+            .eq("slug", requestedSlug)
+            .maybeSingle();
+          if (slugDup) {
+            data = {
+              success: false,
+              message: `農園コード「${requestedSlug}」は既に使用されています`,
+            };
+            break;
+          }
+          orgSlug = requestedSlug;
+        } else {
+          for (let i = 0; i < 8; i++) {
+            const candidate = generateAutoOrgSlug();
+            const { data: dup } = await supabaseAdmin
+              .from("organizations")
+              .select("id")
+              .eq("slug", candidate)
+              .maybeSingle();
+            if (!dup) {
+              orgSlug = candidate;
+              break;
+            }
+          }
+          if (!orgSlug) {
+            data = {
+              success: false,
+              message: "農園コードの自動生成に失敗しました。もう一度お試しください",
+            };
+            break;
+          }
+        }
+
+        let googleProfile: Awaited<ReturnType<typeof verifyGoogleToken>> | null =
+          null;
+        if (params.googleAccessToken || params.googleIdToken) {
+          try {
+            googleProfile = await verifyGoogleToken(
+              {
+                accessToken: params.googleAccessToken,
+                idToken: params.googleIdToken,
+              },
+              getGoogleClientId(null),
+            );
+          } catch (e) {
+            data = {
+              success: false,
+              message: e instanceof Error ? e.message : String(e),
+            };
+            break;
+          }
+        }
+
+        let lineProfile: Awaited<ReturnType<typeof verifyLineAuth>> | null =
+          null;
+        if (params.lineAccessToken) {
+          try {
+            lineProfile = await verifyLineAuth(
+              { lineAccessToken: params.lineAccessToken },
+              getLineConfig(null),
+            );
+          } catch (e) {
+            data = {
+              success: false,
+              message: e instanceof Error ? e.message : String(e),
+            };
+            break;
+          }
+        }
+
+        const userNameRaw = String(
+          params.userName ||
+            params.userId ||
+            googleProfile?.name ||
+            lineProfile?.name ||
+            "",
+        ).trim();
+        const userId = String(
+          params.userId || params.userName || userNameRaw || "",
+        ).trim();
+        let password = String(params.password || "");
+        if (!password && (googleProfile || lineProfile)) {
+          password = generateRandomSecret(lineProfile ? "l_" : "g_");
+        }
+        const initialLocation =
+          String(params.location || "").trim() || "メイン農場";
+        const email = String(googleProfile?.email || params.email || "").trim();
+
+        if (!userId || !password) {
+          data = {
+            success: false,
+            message: "オーナーのユーザー名とパスワードを入力してください",
+          };
+          break;
+        }
+        if (password.length < 4) {
+          data = {
+            success: false,
+            message: "パスワードは4文字以上で入力してください",
+          };
+          break;
+        }
+        if (!lineProfile && !email) {
+          data = {
+            success: false,
+            message: "メールアドレスを入力してください",
+          };
+          break;
+        }
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          data = {
+            success: false,
+            message: "メールアドレスの形式が正しくありません",
+          };
+          break;
+        }
+
+        const { data: newOrgRow, error: orgInsErr } = await supabaseAdmin
+          .from("organizations")
+          .insert({
+            slug: orgSlug,
+            name: orgName,
+            plan: "free",
+            max_storage_mb: 2048,
+            settings: {},
+            is_active: true,
+          })
+          .select(
+            "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+          )
+          .single();
+
+        if (orgInsErr || !newOrgRow) {
+          data = {
+            success: false,
+            message: `農園の作成に失敗しました: ${orgInsErr?.message || "db error"}`,
+          };
+          break;
+        }
+
+        const createdOrg = newOrgRow as OrgRow;
+        const created = await createMemberRecord(supabaseAdmin, createdOrg, {
+          loginId: userId,
+          password,
+          displayName: userNameRaw || userId,
+          role: "owner",
+          department: "運営",
+          location: initialLocation,
+          email,
+          googleUid: googleProfile?.sub || "",
+          lineUid: lineProfile?.lineUid || "",
+        });
+
+        if (!created.success) {
+          await supabaseAdmin
+            .from("organizations")
+            .delete()
+            .eq("id", createdOrg.id);
+          data = created;
+          break;
+        }
+
+        try {
+          await seedNewOrganizationMasters(
+            supabaseAdmin,
+            createdOrg.id,
+            initialLocation,
+          );
+        } catch (seedErr) {
+          await supabaseAdmin
+            .from("organizations")
+            .delete()
+            .eq("id", createdOrg.id);
+          data = {
+            success: false,
+            message:
+              seedErr instanceof Error ? seedErr.message : String(seedErr),
+          };
+          break;
+        }
+
+        const session = await mintSessionForMember(
+          supabaseAdmin,
+          supabaseAnon,
+          created.member,
+        );
+        await writeAuditLog(
+          supabaseAdmin,
+          createdOrg.id,
+          created.member.id,
+          created.member.display_name,
+          "農園開設",
+          createdOrg.slug,
+          `農園名: ${createdOrg.name} / 拠点: ${initialLocation}`,
+        );
+        data = buildLoginResponse(createdOrg, created.member, session, {
+          status: "org_created",
+          message: `新しい農園「${createdOrg.name}」を開設しました`,
+        });
+        break;
+      }
+
+      case "validateInvite": {
+        const invRes = await findValidInvite(
+          supabaseAdmin,
+          String(params.inviteCode || params.code || ""),
+        );
+        if (!invRes.success) {
+          data = invRes;
+          break;
+        }
+        const locations = await getLocationNames(supabaseAdmin, invRes.org.id);
         data = {
           success: true,
+          inviteCode: invRes.invite.code,
+          orgId: invRes.org.id,
+          orgSlug: invRes.org.slug,
+          orgName: invRes.org.name,
+          role: toUiRole(invRes.invite.role),
+          rawRole: invRes.invite.role,
+          roleLabel: toRoleLabel(invRes.invite.role),
+          defaultLocation: invRes.invite.default_location || "",
+          defaultDepartment: invRes.invite.default_department || "",
+          label: invRes.invite.label || "",
           locations,
-          googleClientId: getGoogleClientId(org),
+        };
+        break;
+      }
+
+      case "listOrgInvites": {
+        const fallbackOrg = requestedOrgSlug
+          ? await resolveOrg(supabaseAdmin, requestedOrgSlug, {
+              allowDefaultFallback: true,
+            })
+          : null;
+        const authRes = await verifyAdminCaller(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+          fallbackOrg,
+          params,
+        );
+        if (!authRes.success) {
+          data = authRes;
+          break;
+        }
+        const targetOrg = authRes.org;
+        const { data: inviteRows, error: invErr } = await supabaseAdmin
+          .from("org_invites")
+          .select(
+            "id, code, role, default_location, default_department, label, max_uses, used_count, expires_at, is_active, created_at",
+          )
+          .eq("org_id", targetOrg.id)
+          .order("created_at", { ascending: false })
+          .limit(50);
+
+        if (invErr) {
+          data = {
+            success: false,
+            message: `招待一覧の取得に失敗しました: ${invErr.message}`,
+          };
+          break;
+        }
+
+        const locations = await getLocationNames(supabaseAdmin, targetOrg.id);
+        const departments = await getDepartmentNames(
+          supabaseAdmin,
+          targetOrg.id,
+        );
+        data = {
+          success: true,
+          org: {
+            id: targetOrg.id,
+            slug: targetOrg.slug,
+            name: targetOrg.name,
+            plan: targetOrg.plan || "free",
+            maxStorageMb: targetOrg.max_storage_mb ?? 2048,
+          },
+          invites: (inviteRows || []).map((r) => ({
+            id: r.id,
+            code: r.code,
+            role: toUiRole(r.role),
+            rawRole: normalizeDbRole(r.role),
+            roleLabel: toRoleLabel(r.role),
+            defaultLocation: r.default_location || "",
+            defaultDepartment: r.default_department || "",
+            label: r.label || "",
+            maxUses: r.max_uses,
+            usedCount: r.used_count || 0,
+            expiresAt: r.expires_at,
+            isActive: !!r.is_active,
+            createdAt: r.created_at,
+          })),
+          locations,
+          departments,
+        };
+        break;
+      }
+
+      case "createOrgInvite": {
+        const fallbackOrg = requestedOrgSlug
+          ? await resolveOrg(supabaseAdmin, requestedOrgSlug, {
+              allowDefaultFallback: true,
+            })
+          : null;
+        const authRes = await verifyAdminCaller(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+          fallbackOrg,
+          params,
+        );
+        if (!authRes.success) {
+          data = authRes;
+          break;
+        }
+        const targetOrg = authRes.org;
+        const requestedDbRole = toDbRole(
+          String(params.rawRole || params.role || "worker"),
+        );
+        if (requestedDbRole === "developer") {
+          data = {
+            success: false,
+            message: "招待リンクで開発者権限は付与できません",
+          };
+          break;
+        }
+        if (roleRank(requestedDbRole) > roleRank(authRes.admin.role)) {
+          data = {
+            success: false,
+            message: "自分の権限より上位の役職は招待できません",
+          };
+          break;
+        }
+
+        const maxUsesRaw = params.maxUses;
+        let maxUses: number | null = null;
+        if (maxUsesRaw != null && String(maxUsesRaw).trim() !== "") {
+          const parsed = Number(maxUsesRaw);
+          if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 10000) {
+            data = {
+              success: false,
+              message: "使用回数上限は1以上の整数で指定してください",
+            };
+            break;
+          }
+          maxUses = parsed;
+        }
+
+        const expDaysRaw = params.expiresInDays;
+        let expiresAt: string | null = null;
+        if (expDaysRaw != null && String(expDaysRaw).trim() !== "") {
+          const days = Number(expDaysRaw);
+          if (!Number.isFinite(days) || days < 1 || days > 365) {
+            data = {
+              success: false,
+              message: "有効期限は1〜365日の範囲で指定してください",
+            };
+            break;
+          }
+          expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+        }
+
+        let inviteCode = "";
+        for (let i = 0; i < 8; i++) {
+          const cand = generateInviteCodeString(8);
+          const { data: dup } = await supabaseAdmin
+            .from("org_invites")
+            .select("id")
+            .eq("code", cand)
+            .maybeSingle();
+          if (!dup) {
+            inviteCode = cand;
+            break;
+          }
+        }
+        if (!inviteCode) {
+          data = {
+            success: false,
+            message: "招待コードの生成に失敗しました",
+          };
+          break;
+        }
+
+        const { data: insertedInv, error: insInvErr } = await supabaseAdmin
+          .from("org_invites")
+          .insert({
+            org_id: targetOrg.id,
+            code: inviteCode,
+            role: requestedDbRole,
+            default_location: String(params.defaultLocation || "").trim(),
+            default_department: String(params.defaultDepartment || "").trim(),
+            label: String(params.label || "").trim().slice(0, 60),
+            max_uses: maxUses,
+            expires_at: expiresAt,
+            is_active: true,
+            created_by: authRes.admin.id,
+          })
+          .select(
+            "id, code, role, default_location, default_department, label, max_uses, used_count, expires_at, is_active, created_at",
+          )
+          .single();
+
+        if (insInvErr || !insertedInv) {
+          data = {
+            success: false,
+            message: `招待リンクの作成に失敗しました: ${insInvErr?.message || "db error"}`,
+          };
+          break;
+        }
+
+        await writeAuditLog(
+          supabaseAdmin,
+          targetOrg.id,
+          authRes.admin.id,
+          authRes.admin.display_name,
+          "招待発行",
+          insertedInv.code,
+          `権限:${toRoleLabel(requestedDbRole)} / 拠点:${insertedInv.default_location || "未指定"}`,
+        );
+
+        data = {
+          success: true,
+          message: "招待コードを発行しました",
+          invite: {
+            id: insertedInv.id,
+            code: insertedInv.code,
+            role: toUiRole(insertedInv.role),
+            rawRole: normalizeDbRole(insertedInv.role),
+            roleLabel: toRoleLabel(insertedInv.role),
+            defaultLocation: insertedInv.default_location || "",
+            defaultDepartment: insertedInv.default_department || "",
+            label: insertedInv.label || "",
+            maxUses: insertedInv.max_uses,
+            usedCount: insertedInv.used_count || 0,
+            expiresAt: insertedInv.expires_at,
+            isActive: !!insertedInv.is_active,
+            createdAt: insertedInv.created_at,
+          },
+        };
+        break;
+      }
+
+      case "revokeOrgInvite": {
+        const fallbackOrg = requestedOrgSlug
+          ? await resolveOrg(supabaseAdmin, requestedOrgSlug, {
+              allowDefaultFallback: true,
+            })
+          : null;
+        const authRes = await verifyAdminCaller(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+          fallbackOrg,
+          params,
+        );
+        if (!authRes.success) {
+          data = authRes;
+          break;
+        }
+        const targetOrg = authRes.org;
+        const inviteId = String(params.inviteId || "").trim();
+        if (!inviteId) {
+          data = { success: false, message: "招待IDが指定されていません" };
+          break;
+        }
+        const { error: revErr } = await supabaseAdmin
+          .from("org_invites")
+          .update({ is_active: false })
+          .eq("id", inviteId)
+          .eq("org_id", targetOrg.id);
+        if (revErr) {
+          data = {
+            success: false,
+            message: `招待の無効化に失敗しました: ${revErr.message}`,
+          };
+          break;
+        }
+        await writeAuditLog(
+          supabaseAdmin,
+          targetOrg.id,
+          authRes.admin.id,
+          authRes.admin.display_name,
+          "招待無効化",
+          inviteId,
+          "招待コードを無効化しました",
+        );
+        data = { success: true, message: "招待コードを無効化しました" };
+        break;
+      }
+
+      case "getSignupOptions": {
+        const inviteCode = String(params.inviteCode || "").trim();
+        if (inviteCode) {
+          const invRes = await findValidInvite(supabaseAdmin, inviteCode);
+          if (!invRes.success) {
+            data = invRes;
+            break;
+          }
+          const locations = await getLocationNames(supabaseAdmin, invRes.org.id);
+          const lineCfg = getLineConfig(invRes.org);
+          data = {
+            success: true,
+            locations,
+            googleClientId: getGoogleClientId(invRes.org),
+            lineChannelId: lineCfg.channelId,
+            orgId: invRes.org.id,
+            orgSlug: invRes.org.slug,
+            orgName: invRes.org.name,
+            inviteCode: invRes.invite.code,
+            inviteRole: invRes.invite.role,
+            inviteRoleLabel: toRoleLabel(invRes.invite.role),
+            defaultLocation: invRes.invite.default_location || "",
+            defaultDepartment: invRes.invite.default_department || "",
+          };
+          break;
+        }
+
+        const lineCfg = getLineConfig(null);
+        data = {
+          success: true,
+          locations: [],
+          googleClientId: getGoogleClientId(null),
           lineChannelId: lineCfg.channelId,
-          orgId: org.id,
         };
         break;
       }
@@ -726,32 +1604,158 @@ Deno.serve(async (req: Request) => {
       case "login": {
         const userId = String(params.userId || "").trim();
         const password = String(params.password || "");
+        if (!userId || !password) {
+          data = {
+            success: false,
+            message: "IDまたはパスワードを入力してください",
+          };
+          break;
+        }
+
+        if (requestedOrgSlug) {
+          const org = await resolveOrg(supabaseAdmin, requestedOrgSlug, {
+            allowDefaultFallback: requestedOrgSlug.toLowerCase() === "default",
+          });
+          if (!org) {
+            data = {
+              success: false,
+              message: `農園コード「${requestedOrgSlug}」が見つかりません`,
+            };
+            break;
+          }
+          const { data: member } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", org.id)
+            .eq("login_id", userId)
+            .eq("is_active", true)
+            .maybeSingle();
+
+          if (!member) {
+            data = {
+              success: false,
+              message: "IDまたはパスワードが正しくありません",
+            };
+            break;
+          }
+          const ok = await verifyMemberPassword(
+            supabaseAdmin,
+            member.id,
+            password,
+          );
+          if (!ok) {
+            data = {
+              success: false,
+              message: "IDまたはパスワードが正しくありません",
+            };
+            break;
+          }
+          const session = await mintSessionForMember(
+            supabaseAdmin,
+            supabaseAnon,
+            member as MemberRow,
+          );
+          await writeAuditLog(
+            supabaseAdmin,
+            org.id,
+            member.id,
+            member.display_name,
+            "ログイン",
+            "システム",
+            "Supabase認証ログイン成功",
+          );
+          data = buildLoginResponse(org, member as MemberRow, session);
+          break;
+        }
+
+        // orgId未指定かつメールアドレス形式の場合：全有効農園から横断検索
+        if (userId.includes("@")) {
+          const { data: emailMembers } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .ilike("email", userId)
+            .eq("is_active", true);
+
+          const withOrgs = await attachActiveOrgsToMembers(
+            supabaseAdmin,
+            (emailMembers || []) as MemberRow[],
+          );
+          const verified: MemberWithOrg[] = [];
+          for (const item of withOrgs) {
+            if (
+              await verifyMemberPassword(
+                supabaseAdmin,
+                item.member.id,
+                password,
+              )
+            ) {
+              verified.push(item);
+            }
+          }
+          if (verified.length === 1) {
+            const hit = verified[0];
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              hit.member,
+            );
+            await writeAuditLog(
+              supabaseAdmin,
+              hit.org.id,
+              hit.member.id,
+              hit.member.display_name,
+              "ログイン",
+              "システム",
+              "メール横断認証ログイン成功",
+            );
+            data = buildLoginResponse(hit.org, hit.member, session);
+            break;
+          }
+          if (verified.length > 1) {
+            data = {
+              success: true,
+              status: "select_org",
+              message: "複数の農園に所属しています。ログインする農園を選択してください。",
+              orgs: buildOrgChoiceList(verified),
+            };
+            break;
+          }
+          data = {
+            success: false,
+            message: "メールアドレスまたはパスワードが正しくありません",
+          };
+          break;
+        }
+
+        // orgId未指定かつ非メールID：既存互換として default 組織で照合
+        const defOrg = await resolveOrg(supabaseAdmin, "default", {
+          allowDefaultFallback: true,
+        });
+        if (!defOrg) {
+          data = {
+            success: false,
+            message: "農園コードを入力してログインしてください",
+          };
+          break;
+        }
         const { data: member } = await supabaseAdmin
           .from("org_members")
           .select(
             "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
           )
-          .eq("org_id", org.id)
+          .eq("org_id", defOrg.id)
           .eq("login_id", userId)
           .eq("is_active", true)
           .maybeSingle();
 
-        if (!member) {
+        if (!member || !(await verifyMemberPassword(supabaseAdmin, member.id, password))) {
           data = {
             success: false,
-            message: "IDまたはパスワードが正しくありません",
-          };
-          break;
-        }
-        const ok = await verifyMemberPassword(
-          supabaseAdmin,
-          member.id,
-          password,
-        );
-        if (!ok) {
-          data = {
-            success: false,
-            message: "IDまたはパスワードが正しくありません",
+            message: "IDまたはパスワードが正しくありません（他農園の場合は農園コードも入力してください）",
           };
           break;
         }
@@ -762,18 +1766,36 @@ Deno.serve(async (req: Request) => {
         );
         await writeAuditLog(
           supabaseAdmin,
-          org.id,
+          defOrg.id,
           member.id,
           member.display_name,
           "ログイン",
           "システム",
           "Supabase認証ログイン成功",
         );
-        data = buildLoginResponse(org, member as MemberRow, session);
+        data = buildLoginResponse(defOrg, member as MemberRow, session);
         break;
       }
 
       case "signup": {
+        const inviteCode = String(params.inviteCode || "").trim();
+        if (!inviteCode) {
+          data = {
+            success: false,
+            message:
+              "招待コードが必要です。新しく農園を開設する場合は『新しい農園を開設』から登録してください。",
+          };
+          break;
+        }
+
+        const invRes = await findValidInvite(supabaseAdmin, inviteCode);
+        if (!invRes.success) {
+          data = invRes;
+          break;
+        }
+        const org = invRes.org;
+        const invite = invRes.invite;
+
         let googleProfile: Awaited<ReturnType<typeof verifyGoogleToken>> | null =
           null;
         if (params.googleAccessToken || params.googleIdToken) {
@@ -825,7 +1847,9 @@ Deno.serve(async (req: Request) => {
         if (!password && (googleProfile || lineProfile)) {
           password = generateRandomSecret(lineProfile ? "l_" : "g_");
         }
-        const location = String(params.location || "").trim();
+        const location = String(
+          params.location || invite.default_location || "",
+        ).trim();
         const email = String(googleProfile?.email || params.email || "").trim();
 
         if (!userId || !password) {
@@ -854,11 +1878,17 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
+        const memberRole: DbRole =
+          invite.role === "owner" || invite.role === "admin"
+            ? invite.role
+            : "worker";
+
         const created = await createMemberRecord(supabaseAdmin, org, {
           loginId: userId,
           password,
           displayName: userNameRaw || userId,
-          role: "worker",
+          role: memberRole,
+          department: invite.default_department || "",
           location,
           email,
           googleUid: googleProfile?.sub || "",
@@ -868,6 +1898,17 @@ Deno.serve(async (req: Request) => {
           data = created;
           break;
         }
+
+        const consumed = await consumeInviteOrRollbackMember(
+          supabaseAdmin,
+          invite.code,
+          created.member.id,
+        );
+        if (!consumed.success) {
+          data = consumed;
+          break;
+        }
+
         const session = await mintSessionForMember(
           supabaseAdmin,
           supabaseAnon,
@@ -880,18 +1921,45 @@ Deno.serve(async (req: Request) => {
           created.member.display_name,
           "サインアップ",
           "システム",
-          `登録: ${created.member.login_id} / 拠点:${location}`,
+          `招待登録(${invite.code}): ${created.member.login_id} / 拠点:${location}`,
         );
         data = buildLoginResponse(org, created.member, session, {
-          message: "アカウントを登録しました",
+          message: `${org.name} にアカウントを登録しました`,
         });
         break;
       }
 
       case "googleAuth": {
+        const googleLinkUserId = String(params.linkUserId || "").trim();
+        const googleLinkPassword = String(params.linkPassword || "");
+        const inviteCode = String(params.inviteCode || "").trim();
+        const explicitOrgSlug =
+          requestedOrgSlug &&
+          (requestedOrgSlug.toLowerCase() !== "default" ||
+            params.strictOrg === true)
+            ? requestedOrgSlug
+            : "";
+
+        let scopedOrg: OrgRow | null = null;
+        if (explicitOrgSlug) {
+          scopedOrg = await resolveOrg(supabaseAdmin, explicitOrgSlug, {
+            allowDefaultFallback: false,
+          });
+          if (!scopedOrg) {
+            data = {
+              success: false,
+              message: `農園コード「${explicitOrgSlug}」が見つかりません`,
+            };
+            break;
+          }
+        }
+
         let profile: Awaited<ReturnType<typeof verifyGoogleToken>>;
         try {
-          profile = await verifyGoogleToken(params, getGoogleClientId(org));
+          profile = await verifyGoogleToken(
+            params,
+            getGoogleClientId(scopedOrg),
+          );
         } catch (e) {
           data = {
             success: false,
@@ -900,27 +1968,38 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const { data: members } = await supabaseAdmin
-          .from("org_members")
-          .select(
-            "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
-          )
-          .eq("org_id", org.id)
-          .eq("is_active", true);
-
-        // ログイン済みアカウントへのGoogle連携（総合案内所の「Googleを連携する」ボタン）
-        const googleLinkUserId = String(params.linkUserId || "").trim();
-        const googleLinkPassword = String(params.linkPassword || "");
+        // ログイン済みアカウントへのGoogle連携
         if (googleLinkUserId) {
-          const bearerMember = await resolveCallerFromBearer(
+          const bearerCtx = await resolveBearerOrgAndMember(
             req,
             supabaseAdmin,
             supabaseAnon,
-            org.id,
           );
+          let linkOrg = bearerCtx?.org || scopedOrg;
+          if (!linkOrg) {
+            linkOrg = await resolveOrg(supabaseAdmin, requestedOrgSlug || "default", {
+              allowDefaultFallback: true,
+            });
+          }
+          if (!linkOrg) {
+            data = {
+              success: false,
+              message: "連携先の農園を確認できませんでした",
+            };
+            break;
+          }
+
+          const { data: members } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", linkOrg.id)
+            .eq("is_active", true);
+
           let targetMember: MemberRow | null =
-            bearerMember && bearerMember.login_id === googleLinkUserId
-              ? bearerMember
+            bearerCtx && bearerCtx.member.login_id === googleLinkUserId
+              ? bearerCtx.member
               : null;
 
           if (!targetMember && googleLinkPassword) {
@@ -987,135 +2066,314 @@ Deno.serve(async (req: Request) => {
           );
           await writeAuditLog(
             supabaseAdmin,
-            org.id,
+            linkOrg.id,
             linkedMember.id,
             linkedMember.display_name,
             "Google連携",
             "システム",
             `既存アカウントへGoogle連携 (${profile.email})`,
           );
-          data = buildLoginResponse(org, linkedMember, session, {
+          data = buildLoginResponse(linkOrg, linkedMember, session, {
             status: "linked",
             message: `Googleアカウント（${profile.email}）を連携しました`,
           });
           break;
         }
 
-        const matched = ((members || []) as MemberRow[]).find(
+        // 招待コード指定がある場合：招待先農園で既存チェックまたは新規登録
+        if (inviteCode) {
+          const invRes = await findValidInvite(supabaseAdmin, inviteCode);
+          if (!invRes.success) {
+            data = invRes;
+            break;
+          }
+          const invOrg = invRes.org;
+          const invite = invRes.invite;
+
+          const { data: orgMembers } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", invOrg.id)
+            .eq("is_active", true);
+
+          const memberList = (orgMembers || []) as MemberRow[];
+          const already = memberList.find(
+            (m) =>
+              (profile.sub && m.google_uid === profile.sub) ||
+              (profile.email &&
+                String(m.email || "").toLowerCase() === profile.email),
+          );
+          if (already) {
+            const patch: Record<string, string> = {};
+            if (!already.google_uid && profile.sub) patch.google_uid = profile.sub;
+            if (!already.email && profile.email) patch.email = profile.email;
+            if (Object.keys(patch).length > 0) {
+              await supabaseAdmin
+                .from("org_members")
+                .update(patch)
+                .eq("id", already.id);
+            }
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              already,
+            );
+            data = buildLoginResponse(invOrg, already, session, {
+              status: "logged_in",
+            });
+            break;
+          }
+
+          const location = String(
+            params.location || invite.default_location || "",
+          ).trim();
+          const locations = await getLocationNames(supabaseAdmin, invOrg.id);
+          if (location) {
+            const existingIds = new Set(memberList.map((m) => m.login_id));
+            const baseName = String(
+              params.userName ||
+                profile.name ||
+                profile.email.split("@")[0] ||
+                "user",
+            ).trim();
+            let candidateId = baseName;
+            if (existingIds.has(candidateId) && !params.userName) {
+              let seq = 2;
+              while (existingIds.has(`${baseName}${seq}`)) seq++;
+              candidateId = `${baseName}${seq}`;
+            }
+            const password =
+              String(params.password || "") || generateRandomSecret("g_");
+            const memberRole: DbRole =
+              invite.role === "owner" || invite.role === "admin"
+                ? invite.role
+                : "worker";
+            const created = await createMemberRecord(supabaseAdmin, invOrg, {
+              loginId: candidateId,
+              password,
+              displayName: baseName,
+              role: memberRole,
+              department: invite.default_department || "",
+              location,
+              email: profile.email,
+              googleUid: profile.sub,
+            });
+            if (!created.success) {
+              data = {
+                success: false,
+                status: "needs_invite_signup",
+                message: created.message,
+                googleProfile: {
+                  sub: profile.sub,
+                  email: profile.email,
+                  name: profile.name,
+                  picture: profile.picture,
+                },
+                locations,
+                orgSlug: invOrg.slug,
+                orgName: invOrg.name,
+                inviteCode: invite.code,
+              };
+              break;
+            }
+            const consumed = await consumeInviteOrRollbackMember(
+              supabaseAdmin,
+              invite.code,
+              created.member.id,
+            );
+            if (!consumed.success) {
+              data = consumed;
+              break;
+            }
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              created.member,
+            );
+            await writeAuditLog(
+              supabaseAdmin,
+              invOrg.id,
+              created.member.id,
+              created.member.display_name,
+              "サインアップ",
+              "システム",
+              `招待Google登録(${invite.code}): ${created.member.login_id}`,
+            );
+            data = buildLoginResponse(invOrg, created.member, session, {
+              status: "registered",
+              message: `${invOrg.name} にGoogleアカウントで参加登録しました`,
+            });
+            break;
+          }
+
+          data = {
+            success: true,
+            status: "needs_invite_signup",
+            message:
+              `Googleアカウントを確認しました。「${invOrg.name}」への参加のため拠点名を選択して登録を完了してください。`,
+            googleProfile: {
+              sub: profile.sub,
+              email: profile.email,
+              name: profile.name,
+              picture: profile.picture,
+            },
+            locations,
+            orgSlug: invOrg.slug,
+            orgName: invOrg.name,
+            inviteCode: invite.code,
+          };
+          break;
+        }
+
+        // 通常Googleログイン：scopedOrg指定があればその組織、なければ全有効農園を横断検索
+        let candidateRows: MemberRow[] = [];
+        if (scopedOrg) {
+          const { data: rows } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", scopedOrg.id)
+            .eq("is_active", true);
+          candidateRows = (rows || []) as MemberRow[];
+        } else {
+          const { data: rowsByUid } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("google_uid", profile.sub)
+            .eq("is_active", true);
+          const { data: rowsByEmail } = profile.email
+            ? await supabaseAdmin
+                .from("org_members")
+                .select(
+                  "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+                )
+                .ilike("email", profile.email)
+                .eq("is_active", true)
+            : { data: [] };
+          const seen = new Set<string>();
+          for (const r of [
+            ...((rowsByUid || []) as MemberRow[]),
+            ...((rowsByEmail || []) as MemberRow[]),
+          ]) {
+            if (!seen.has(r.id)) {
+              seen.add(r.id);
+              candidateRows.push(r);
+            }
+          }
+        }
+
+        const matchedMembers = candidateRows.filter(
           (m) =>
             (profile.sub && m.google_uid === profile.sub) ||
             (profile.email &&
               String(m.email || "").toLowerCase() === profile.email),
         );
+        const withOrgs = scopedOrg
+          ? matchedMembers.map((m) => ({ member: m, org: scopedOrg! }))
+          : await attachActiveOrgsToMembers(supabaseAdmin, matchedMembers);
 
-        if (matched) {
+        if (withOrgs.length === 1) {
+          const hit = withOrgs[0];
           const patch: Record<string, string> = {};
-          if (!matched.google_uid && profile.sub) {
+          if (!hit.member.google_uid && profile.sub) {
             patch.google_uid = profile.sub;
           }
-          if (!matched.email && profile.email) {
+          if (!hit.member.email && profile.email) {
             patch.email = profile.email;
           }
           if (Object.keys(patch).length > 0) {
             await supabaseAdmin
               .from("org_members")
               .update(patch)
-              .eq("id", matched.id);
+              .eq("id", hit.member.id);
           }
           const session = await mintSessionForMember(
             supabaseAdmin,
             supabaseAnon,
-            matched,
+            hit.member,
           );
           await writeAuditLog(
             supabaseAdmin,
-            org.id,
-            matched.id,
-            matched.display_name,
+            hit.org.id,
+            hit.member.id,
+            hit.member.display_name,
             "Googleログイン",
             "システム",
             `Google連携ログイン成功 (${profile.email})`,
           );
-          data = buildLoginResponse(org, matched, session, {
+          data = buildLoginResponse(hit.org, hit.member, session, {
             status: "logged_in",
           });
           break;
         }
 
-        const location = String(params.location || "").trim();
-        if (location) {
-          const existingIds = new Set(
-            ((members || []) as MemberRow[]).map((m) => m.login_id),
-          );
-          const baseName = String(
-            params.userName || profile.name || profile.email.split("@")[0] || "user",
-          ).trim();
-          let candidateId = baseName;
-          if (existingIds.has(candidateId) && !params.userName) {
-            let seq = 2;
-            while (existingIds.has(`${baseName}${seq}`)) seq++;
-            candidateId = `${baseName}${seq}`;
-          }
-          const password =
-            String(params.password || "") || generateRandomSecret("g_");
-          const created = await createMemberRecord(supabaseAdmin, org, {
-            loginId: candidateId,
-            password,
-            displayName: baseName,
-            role: "worker",
-            location,
-            email: profile.email,
-            googleUid: profile.sub,
-          });
-          if (!created.success) {
-            const locations = await getLocationNames(supabaseAdmin, org.id);
-            data = {
-              success: false,
-              status: "needs_signup",
-              message: created.message,
-              googleProfile: {
-                sub: profile.sub,
-                email: profile.email,
-                name: profile.name,
-                picture: profile.picture,
-              },
-              locations,
-            };
-            break;
-          }
-          const session = await mintSessionForMember(
-            supabaseAdmin,
-            supabaseAnon,
-            created.member,
-          );
-          data = buildLoginResponse(org, created.member, session, {
-            status: "registered",
-            message: "Googleアカウントで新規登録しました",
-          });
+        if (withOrgs.length > 1) {
+          data = {
+            success: true,
+            status: "select_org",
+            message:
+              "複数の農園に所属しています。ログインする農園を選択してください。",
+            orgs: buildOrgChoiceList(withOrgs),
+            googleProfile: {
+              sub: profile.sub,
+              email: profile.email,
+              name: profile.name,
+              picture: profile.picture,
+            },
+          };
           break;
         }
 
-        const locations = await getLocationNames(supabaseAdmin, org.id);
         data = {
           success: true,
           status: "needs_signup",
-          message:
-            "Googleアカウントを確認しました。拠点名を選択して登録を完了してください。",
+          message: scopedOrg
+            ? `「${scopedOrg.name}」にはこのGoogleアカウントが登録されていません。招待コードで参加するか、新しい農園を開設してください。`
+            : "登録済みのアカウントが見つかりません。「新しい農園を開設」または「招待コードで参加」から登録してください。",
           googleProfile: {
             sub: profile.sub,
             email: profile.email,
             name: profile.name,
             picture: profile.picture,
           },
-          locations,
+          locations: [],
         };
         break;
       }
 
       case "lineAuth": {
+        const linkUserId = String(params.linkUserId || "").trim();
+        const linkPassword = String(params.linkPassword || "");
+        const inviteCode = String(params.inviteCode || "").trim();
+        const explicitOrgSlug =
+          requestedOrgSlug &&
+          (requestedOrgSlug.toLowerCase() !== "default" ||
+            params.strictOrg === true)
+            ? requestedOrgSlug
+            : "";
+
+        let scopedOrg: OrgRow | null = null;
+        if (explicitOrgSlug) {
+          scopedOrg = await resolveOrg(supabaseAdmin, explicitOrgSlug, {
+            allowDefaultFallback: false,
+          });
+          if (!scopedOrg) {
+            data = {
+              success: false,
+              message: `農園コード「${explicitOrgSlug}」が見つかりません`,
+            };
+            break;
+          }
+        }
+
         let profile: Awaited<ReturnType<typeof verifyLineAuth>>;
         try {
-          profile = await verifyLineAuth(params, getLineConfig(org));
+          profile = await verifyLineAuth(params, getLineConfig(scopedOrg));
         } catch (e) {
           data = {
             success: false,
@@ -1124,161 +2382,285 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const linkUserId = String(params.linkUserId || "").trim();
-        const linkPassword = String(params.linkPassword || "");
         if (linkUserId) {
-          const bearerMember = await resolveCallerFromBearer(
+          const bearerCtx = await resolveBearerOrgAndMember(
             req,
             supabaseAdmin,
             supabaseAnon,
-            org.id,
           );
-          let targetMember: MemberRow | null =
-            bearerMember && bearerMember.login_id === linkUserId
-              ? bearerMember
-              : null;
-
-          if (!targetMember && linkPassword) {
-            const { data: m } = await supabaseAdmin
-              .from("org_members")
-              .select(
-                "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
-              )
-              .eq("org_id", org.id)
-              .eq("login_id", linkUserId)
-              .eq("is_active", true)
-              .maybeSingle();
-            if (m && (await verifyMemberPassword(supabaseAdmin, m.id, linkPassword))) {
-              targetMember = m as MemberRow;
-            }
-          }
-
-          if (targetMember) {
-            await supabaseAdmin
-              .from("org_members")
-              .update({ line_uid: profile.lineUid })
-              .eq("id", targetMember.id);
-            const session = await mintSessionForMember(
-              supabaseAdmin,
-              supabaseAnon,
-              targetMember,
-            );
-            await writeAuditLog(
-              supabaseAdmin,
-              org.id,
-              targetMember.id,
-              targetMember.display_name,
-              "LINE連携",
-              "システム",
-              `既存アカウントへLINE連携 (${profile.name})`,
-            );
-            data = buildLoginResponse(org, targetMember, session, {
-              status: "linked",
-              message: `LINEアカウント（${profile.name}）を連携しました`,
+          let linkOrg = bearerCtx?.org || scopedOrg;
+          if (!linkOrg) {
+            linkOrg = await resolveOrg(supabaseAdmin, requestedOrgSlug || "default", {
+              allowDefaultFallback: true,
             });
-            break;
+          }
+          if (linkOrg) {
+            let targetMember: MemberRow | null =
+              bearerCtx && bearerCtx.member.login_id === linkUserId
+                ? bearerCtx.member
+                : null;
+
+            if (!targetMember && linkPassword) {
+              const { data: m } = await supabaseAdmin
+                .from("org_members")
+                .select(
+                  "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+                )
+                .eq("org_id", linkOrg.id)
+                .eq("login_id", linkUserId)
+                .eq("is_active", true)
+                .maybeSingle();
+              if (
+                m &&
+                (await verifyMemberPassword(supabaseAdmin, m.id, linkPassword))
+              ) {
+                targetMember = m as MemberRow;
+              }
+            }
+
+            if (targetMember) {
+              await supabaseAdmin
+                .from("org_members")
+                .update({ line_uid: profile.lineUid })
+                .eq("id", targetMember.id);
+              const session = await mintSessionForMember(
+                supabaseAdmin,
+                supabaseAnon,
+                targetMember,
+              );
+              await writeAuditLog(
+                supabaseAdmin,
+                linkOrg.id,
+                targetMember.id,
+                targetMember.display_name,
+                "LINE連携",
+                "システム",
+                `既存アカウントへLINE連携 (${profile.name})`,
+              );
+              data = buildLoginResponse(linkOrg, targetMember, session, {
+                status: "linked",
+                message: `LINEアカウント（${profile.name}）を連携しました`,
+              });
+              break;
+            }
           }
         }
 
-        const { data: matched } = await supabaseAdmin
-          .from("org_members")
-          .select(
-            "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
-          )
-          .eq("org_id", org.id)
-          .eq("line_uid", profile.lineUid)
-          .eq("is_active", true)
-          .maybeSingle();
+        // 招待コード指定がある場合：招待先農園で既存チェックまたは新規登録
+        if (inviteCode) {
+          const invRes = await findValidInvite(supabaseAdmin, inviteCode);
+          if (!invRes.success) {
+            data = invRes;
+            break;
+          }
+          const invOrg = invRes.org;
+          const invite = invRes.invite;
 
-        if (matched) {
+          const { data: matched } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", invOrg.id)
+            .eq("line_uid", profile.lineUid)
+            .eq("is_active", true)
+            .maybeSingle();
+
+          if (matched) {
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              matched as MemberRow,
+            );
+            data = buildLoginResponse(invOrg, matched as MemberRow, session, {
+              status: "logged_in",
+            });
+            break;
+          }
+
+          const location = String(
+            params.location || invite.default_location || "",
+          ).trim();
+          const locations = await getLocationNames(supabaseAdmin, invOrg.id);
+          if (location) {
+            const { data: allM } = await supabaseAdmin
+              .from("org_members")
+              .select("login_id")
+              .eq("org_id", invOrg.id);
+            const existingIds = new Set(
+              (allM || []).map((r) => String(r.login_id || "")),
+            );
+            const baseName = String(
+              params.userName || profile.name || "user",
+            ).trim();
+            let candidateId = baseName;
+            if (existingIds.has(candidateId) && !params.userName) {
+              let seq = 2;
+              while (existingIds.has(`${baseName}${seq}`)) seq++;
+              candidateId = `${baseName}${seq}`;
+            }
+            const password =
+              String(params.password || "") || generateRandomSecret("l_");
+            const memberRole: DbRole =
+              invite.role === "owner" || invite.role === "admin"
+                ? invite.role
+                : "worker";
+            const created = await createMemberRecord(supabaseAdmin, invOrg, {
+              loginId: candidateId,
+              password,
+              displayName: baseName,
+              role: memberRole,
+              department: invite.default_department || "",
+              location,
+              email: String(params.email || "").trim(),
+              lineUid: profile.lineUid,
+            });
+            if (!created.success) {
+              data = {
+                success: false,
+                status: "needs_invite_signup",
+                message: created.message,
+                lineProfile: {
+                  lineUid: profile.lineUid,
+                  name: profile.name,
+                  picture: profile.picture,
+                },
+                lineAccessToken: profile.accessToken,
+                locations,
+                orgSlug: invOrg.slug,
+                orgName: invOrg.name,
+                inviteCode: invite.code,
+              };
+              break;
+            }
+            const consumed = await consumeInviteOrRollbackMember(
+              supabaseAdmin,
+              invite.code,
+              created.member.id,
+            );
+            if (!consumed.success) {
+              data = consumed;
+              break;
+            }
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              created.member,
+            );
+            await writeAuditLog(
+              supabaseAdmin,
+              invOrg.id,
+              created.member.id,
+              created.member.display_name,
+              "サインアップ",
+              "システム",
+              `招待LINE登録(${invite.code}): ${created.member.login_id}`,
+            );
+            data = buildLoginResponse(invOrg, created.member, session, {
+              status: "registered",
+              message: `${invOrg.name} にLINEアカウントで参加登録しました`,
+            });
+            break;
+          }
+
+          data = {
+            success: true,
+            status: "needs_invite_signup",
+            message:
+              `LINEアカウントを確認しました。「${invOrg.name}」への参加のため拠点名を選択して登録を完了してください。`,
+            lineProfile: {
+              lineUid: profile.lineUid,
+              name: profile.name,
+              picture: profile.picture,
+            },
+            lineAccessToken: profile.accessToken,
+            locations,
+            orgSlug: invOrg.slug,
+            orgName: invOrg.name,
+            inviteCode: invite.code,
+          };
+          break;
+        }
+
+        // 通常LINEログイン：scopedOrg指定があればその組織、なければ全有効農園を横断検索
+        let matchedRows: MemberRow[] = [];
+        if (scopedOrg) {
+          const { data: m } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("org_id", scopedOrg.id)
+            .eq("line_uid", profile.lineUid)
+            .eq("is_active", true);
+          matchedRows = (m || []) as MemberRow[];
+        } else {
+          const { data: m } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("line_uid", profile.lineUid)
+            .eq("is_active", true);
+          matchedRows = (m || []) as MemberRow[];
+        }
+
+        const withOrgs = scopedOrg
+          ? matchedRows.map((m) => ({ member: m, org: scopedOrg! }))
+          : await attachActiveOrgsToMembers(supabaseAdmin, matchedRows);
+
+        if (withOrgs.length === 1) {
+          const hit = withOrgs[0];
           const session = await mintSessionForMember(
             supabaseAdmin,
             supabaseAnon,
-            matched as MemberRow,
+            hit.member,
           );
           await writeAuditLog(
             supabaseAdmin,
-            org.id,
-            matched.id,
-            matched.display_name,
+            hit.org.id,
+            hit.member.id,
+            hit.member.display_name,
             "LINEログイン",
             "システム",
             `LINE連携ログイン成功 (${profile.name})`,
           );
-          data = buildLoginResponse(org, matched as MemberRow, session, {
+          data = buildLoginResponse(hit.org, hit.member, session, {
             status: "logged_in",
           });
           break;
         }
 
-        const location = String(params.location || "").trim();
-        if (location) {
-          const { data: allM } = await supabaseAdmin
-            .from("org_members")
-            .select("login_id")
-            .eq("org_id", org.id);
-          const existingIds = new Set(
-            (allM || []).map((r) => String(r.login_id || "")),
-          );
-          const baseName = String(
-            params.userName || profile.name || "user",
-          ).trim();
-          let candidateId = baseName;
-          if (existingIds.has(candidateId) && !params.userName) {
-            let seq = 2;
-            while (existingIds.has(`${baseName}${seq}`)) seq++;
-            candidateId = `${baseName}${seq}`;
-          }
-          const password =
-            String(params.password || "") || generateRandomSecret("l_");
-          const created = await createMemberRecord(supabaseAdmin, org, {
-            loginId: candidateId,
-            password,
-            displayName: baseName,
-            role: "worker",
-            location,
-            email: String(params.email || "").trim(),
-            lineUid: profile.lineUid,
-          });
-          if (!created.success) {
-            data = {
-              success: false,
-              status: "needs_signup",
-              message: created.message,
-              lineProfile: {
-                lineUid: profile.lineUid,
-                name: profile.name,
-                picture: profile.picture,
-              },
-              lineAccessToken: profile.accessToken,
-            };
-            break;
-          }
-          const session = await mintSessionForMember(
-            supabaseAdmin,
-            supabaseAnon,
-            created.member,
-          );
-          data = buildLoginResponse(org, created.member, session, {
-            status: "registered",
-            message: "LINEアカウントで新規登録しました",
-          });
+        if (withOrgs.length > 1) {
+          data = {
+            success: true,
+            status: "select_org",
+            message:
+              "複数の農園に所属しています。ログインする農園を選択してください。",
+            orgs: buildOrgChoiceList(withOrgs),
+            lineProfile: {
+              lineUid: profile.lineUid,
+              name: profile.name,
+              picture: profile.picture,
+            },
+            lineAccessToken: profile.accessToken,
+          };
           break;
         }
 
-        const locations = await getLocationNames(supabaseAdmin, org.id);
         data = {
           success: true,
           status: "needs_signup",
-          message:
-            "LINEアカウントを確認しました。拠点名を選択して登録を完了してください。",
+          message: scopedOrg
+            ? `「${scopedOrg.name}」にはこのLINEアカウントが登録されていません。招待コードで参加するか、新しい農園を開設してください。`
+            : "登録済みのアカウントが見つかりません。「新しい農園を開設」または「招待コードで参加」から登録してください。",
           lineProfile: {
             lineUid: profile.lineUid,
             name: profile.name,
             picture: profile.picture,
           },
           lineAccessToken: profile.accessToken,
-          locations,
+          locations: [],
         };
         break;
       }
@@ -1295,16 +2677,35 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const bearerMember = await resolveCallerFromBearer(
+        const bearerCtx = await resolveBearerOrgAndMember(
           req,
           supabaseAdmin,
           supabaseAnon,
-          org.id,
         );
+        let targetOrg: OrgRow | null = bearerCtx?.org || null;
+        if (!targetOrg) {
+          targetOrg = await resolveOrg(
+            supabaseAdmin,
+            requestedOrgSlug || "default",
+            { allowDefaultFallback: !requestedOrgSlug || requestedOrgSlug.toLowerCase() === "default" },
+          );
+        }
+        if (!targetOrg) {
+          data = { success: false, message: "指定された農園が見つかりません" };
+          break;
+        }
+
         let target: MemberRow | null = null;
-        if (bearerMember && (!userId || bearerMember.login_id === userId)) {
-          if (!currentPassword || (await verifyMemberPassword(supabaseAdmin, bearerMember.id, currentPassword))) {
-            target = bearerMember;
+        if (bearerCtx && (!userId || bearerCtx.member.login_id === userId)) {
+          if (
+            !currentPassword ||
+            (await verifyMemberPassword(
+              supabaseAdmin,
+              bearerCtx.member.id,
+              currentPassword,
+            ))
+          ) {
+            target = bearerCtx.member;
           }
         } else if (userId && currentPassword) {
           const { data: m } = await supabaseAdmin
@@ -1312,11 +2713,14 @@ Deno.serve(async (req: Request) => {
             .select(
               "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
             )
-            .eq("org_id", org.id)
+            .eq("org_id", targetOrg.id)
             .eq("login_id", userId)
             .eq("is_active", true)
             .maybeSingle();
-          if (m && (await verifyMemberPassword(supabaseAdmin, m.id, currentPassword))) {
+          if (
+            m &&
+            (await verifyMemberPassword(supabaseAdmin, m.id, currentPassword))
+          ) {
             target = m as MemberRow;
           }
         }
@@ -1332,12 +2736,12 @@ Deno.serve(async (req: Request) => {
         const newHash = await hashPassword(newPassword);
         await supabaseAdmin.from("org_member_credentials").upsert({
           member_id: target.id,
-          org_id: org.id,
+          org_id: targetOrg.id,
           password_hash: newHash,
         });
         await writeAuditLog(
           supabaseAdmin,
-          org.id,
+          targetOrg.id,
           target.id,
           target.display_name,
           "パスワード変更",
@@ -1357,16 +2761,35 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const bearerMember = await resolveCallerFromBearer(
+        const bearerCtx = await resolveBearerOrgAndMember(
           req,
           supabaseAdmin,
           supabaseAnon,
-          org.id,
         );
+        let targetOrg: OrgRow | null = bearerCtx?.org || null;
+        if (!targetOrg) {
+          targetOrg = await resolveOrg(
+            supabaseAdmin,
+            requestedOrgSlug || "default",
+            { allowDefaultFallback: !requestedOrgSlug || requestedOrgSlug.toLowerCase() === "default" },
+          );
+        }
+        if (!targetOrg) {
+          data = { success: false, message: "指定された農園が見つかりません" };
+          break;
+        }
+
         let target: MemberRow | null = null;
-        if (bearerMember && (!userId || bearerMember.login_id === userId)) {
-          if (!password || (await verifyMemberPassword(supabaseAdmin, bearerMember.id, password))) {
-            target = bearerMember;
+        if (bearerCtx && (!userId || bearerCtx.member.login_id === userId)) {
+          if (
+            !password ||
+            (await verifyMemberPassword(
+              supabaseAdmin,
+              bearerCtx.member.id,
+              password,
+            ))
+          ) {
+            target = bearerCtx.member;
           }
         } else if (userId && password) {
           const { data: m } = await supabaseAdmin
@@ -1374,7 +2797,7 @@ Deno.serve(async (req: Request) => {
             .select(
               "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
             )
-            .eq("org_id", org.id)
+            .eq("org_id", targetOrg.id)
             .eq("login_id", userId)
             .eq("is_active", true)
             .maybeSingle();
@@ -1394,7 +2817,7 @@ Deno.serve(async (req: Request) => {
         const { data: dup } = await supabaseAdmin
           .from("org_members")
           .select("id")
-          .eq("org_id", org.id)
+          .eq("org_id", targetOrg.id)
           .eq("login_id", newId)
           .maybeSingle();
         if (dup) {
@@ -1411,7 +2834,7 @@ Deno.serve(async (req: Request) => {
           .eq("id", target.id);
         await writeAuditLog(
           supabaseAdmin,
-          org.id,
+          targetOrg.id,
           target.id,
           target.display_name,
           "ID変更",
@@ -1423,21 +2846,27 @@ Deno.serve(async (req: Request) => {
       }
 
       case "listUsersForAdmin": {
+        const fallbackOrg = await resolveOrg(
+          supabaseAdmin,
+          requestedOrgSlug || "default",
+          { allowDefaultFallback: !requestedOrgSlug || requestedOrgSlug.toLowerCase() === "default" },
+        );
         const authRes = await verifyAdminCaller(
           req,
           supabaseAdmin,
           supabaseAnon,
-          org,
+          fallbackOrg,
           params,
         );
         if (!authRes.success) {
           data = authRes;
           break;
         }
+        const targetOrg = authRes.org;
         const { data: rows } = await supabaseAdmin
           .from("org_members")
           .select("login_id, display_name, role, department, location")
-          .eq("org_id", org.id)
+          .eq("org_id", targetOrg.id)
           .eq("is_active", true);
 
         const users = (rows || []).map((r) => {
@@ -1460,25 +2889,36 @@ Deno.serve(async (req: Request) => {
             "ja",
           );
         });
-        const departments = await getDepartmentNames(supabaseAdmin, org.id);
-        const locations = await getLocationNames(supabaseAdmin, org.id);
+        const departments = await getDepartmentNames(
+          supabaseAdmin,
+          targetOrg.id,
+        );
+        const locations = await getLocationNames(supabaseAdmin, targetOrg.id);
         data = { success: true, users, departments, locations };
         break;
       }
 
       case "adminAddUser": {
+        const fallbackOrg = await resolveOrg(
+          supabaseAdmin,
+          requestedOrgSlug || "default",
+          { allowDefaultFallback: !requestedOrgSlug || requestedOrgSlug.toLowerCase() === "default" },
+        );
         const authRes = await verifyAdminCaller(
           req,
           supabaseAdmin,
           supabaseAnon,
-          org,
+          fallbackOrg,
           params,
         );
         if (!authRes.success) {
           data = authRes;
           break;
         }
-        const requestedDbRole = toDbRole(String(params.rawRole || params.role || "worker"));
+        const targetOrg = authRes.org;
+        const requestedDbRole = toDbRole(
+          String(params.rawRole || params.role || "worker"),
+        );
         if (roleRank(requestedDbRole) > roleRank(authRes.admin.role)) {
           data = {
             success: false,
@@ -1486,7 +2926,7 @@ Deno.serve(async (req: Request) => {
           };
           break;
         }
-        const created = await createMemberRecord(supabaseAdmin, org, {
+        const created = await createMemberRecord(supabaseAdmin, targetOrg, {
           loginId: String(params.userId || "").trim(),
           password: String(params.password || ""),
           displayName: String(params.userName || params.userId || "").trim(),
@@ -1500,7 +2940,7 @@ Deno.serve(async (req: Request) => {
         }
         await writeAuditLog(
           supabaseAdmin,
-          org.id,
+          targetOrg.id,
           authRes.admin.id,
           authRes.admin.display_name,
           "ユーザー追加",
@@ -1514,23 +2954,32 @@ Deno.serve(async (req: Request) => {
           role: toUiRole(created.member.role),
           rawRole: normalizeDbRole(created.member.role),
           userId: created.member.login_id,
-          spreadsheetId: org.legacy_spreadsheet_id || org.id,
+          spreadsheetId: targetOrg.legacy_spreadsheet_id || targetOrg.id,
+          orgId: targetOrg.id,
+          orgSlug: targetOrg.slug,
+          orgName: targetOrg.name,
         };
         break;
       }
 
       case "updateUserRole": {
+        const fallbackOrg = await resolveOrg(
+          supabaseAdmin,
+          requestedOrgSlug || "default",
+          { allowDefaultFallback: !requestedOrgSlug || requestedOrgSlug.toLowerCase() === "default" },
+        );
         const authRes = await verifyAdminCaller(
           req,
           supabaseAdmin,
           supabaseAnon,
-          org,
+          fallbackOrg,
           params,
         );
         if (!authRes.success) {
           data = authRes;
           break;
         }
+        const targetOrg = authRes.org;
         const targetUserId = String(params.targetUserId || "").trim();
         const rawInput = String(params.rawRole || params.newRole || "").trim();
         const rawLow = rawInput.toLowerCase();
@@ -1555,7 +3004,7 @@ Deno.serve(async (req: Request) => {
         const { data: allMembers } = await supabaseAdmin
           .from("org_members")
           .select("id, login_id, display_name, role")
-          .eq("org_id", org.id)
+          .eq("org_id", targetOrg.id)
           .eq("is_active", true);
 
         const list = allMembers || [];
@@ -1608,7 +3057,7 @@ Deno.serve(async (req: Request) => {
           .eq("id", target.id);
         await writeAuditLog(
           supabaseAdmin,
-          org.id,
+          targetOrg.id,
           authRes.admin.id,
           authRes.admin.display_name,
           "権限変更",

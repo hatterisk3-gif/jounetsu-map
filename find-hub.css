@@ -63,12 +63,12 @@ html.in-app-gmap-open #findHubPickBanner {
 
 .fh-chip {
   flex: 0 0 auto;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(30, 41, 59, 0.9);
-  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: rgba(30, 41, 59, 0.92);
+  color: #f1f5f9;
   border-radius: 999px;
-  padding: 4px 9px;
-  font-size: 11px;
+  padding: 5px 10px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -79,9 +79,10 @@ html.in-app-gmap-open #findHubPickBanner {
 }
 
 .fh-chip.is-active {
-  background: #0f766e;
+  background: #0d9488;
   color: #ffffff;
-  border-color: #5eead4;
+  border-color: #99f6e4;
+  box-shadow: 0 0 0 1px rgba(153, 246, 228, 0.45);
 }
 
 .fh-bar-actions {
@@ -159,6 +160,43 @@ html.in-app-gmap-open #findHubPickBanner {
   cursor: pointer;
 }
 
+/* 地図上 Find Hub タグ名ラベル（航空写真・圃場ポリゴン上でもくっきり表示） */
+.fh-map-label {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border: 2px solid #0f766e !important;
+  border-radius: 999px !important;
+  padding: 3px 9px !important;
+  line-height: 1.25 !important;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.58), 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+.fh-map-label-vehicle { border-color: #1565C0 !important; color: #0D47A1 !important; }
+.fh-map-label-machine { border-color: #E65100 !important; color: #BF360C !important; }
+.fh-map-label-tool { border-color: #6A1B9A !important; color: #4A148C !important; }
+.fh-map-label-material { border-color: #2E7D32 !important; color: #1B5E20 !important; }
+.fh-map-label-unlinked { border-color: #475569 !important; color: #1E293B !important; }
+
+.fh-map-label.is-stale {
+  background: rgba(248, 250, 252, 0.95) !important;
+  border-style: dashed !important;
+}
+
+.fh-map-label.is-selected {
+  color: #ffffff !important;
+  border-color: #FFEB3B !important;
+  border-style: solid !important;
+  box-shadow: 0 0 0 2px rgba(255, 235, 59, 0.85), 0 3px 10px rgba(0, 0, 0, 0.72);
+}
+
+.fh-map-label.is-selected.fh-map-label-vehicle { background: #1565C0 !important; }
+.fh-map-label.is-selected.fh-map-label-machine { background: #E65100 !important; }
+.fh-map-label.is-selected.fh-map-label-tool { background: #6A1B9A !important; }
+.fh-map-label.is-selected.fh-map-label-material { background: #2E7D32 !important; }
+.fh-map-label.is-selected.fh-map-label-unlinked { background: #334155 !important; }
+
 /* Google Maps InfoWindow 内カード */
 .fh-iw-card {
   min-width: 230px;
@@ -194,18 +232,18 @@ html.in-app-gmap-open #findHubPickBanner {
 
 .fh-iw-badge {
   display: inline-block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   margin-bottom: 3px;
 }
 
-.fh-badge-vehicle { background: #E3F2FD; color: #1565C0; }
-.fh-badge-machine { background: #FFF3E0; color: #E65100; }
-.fh-badge-tool { background: #F3E5F5; color: #6A1B9A; }
-.fh-badge-material { background: #E8F5E9; color: #2E7D32; }
-.fh-badge-unlinked { background: #ECEFF1; color: #546E7A; }
+.fh-badge-vehicle { background: #E3F2FD; color: #1565C0; border: 1px solid #90CAF9; }
+.fh-badge-machine { background: #FFF3E0; color: #E65100; border: 1px solid #FFCC80; }
+.fh-badge-tool { background: #F3E5F5; color: #6A1B9A; border: 1px solid #CE93D8; }
+.fh-badge-material { background: #E8F5E9; color: #2E7D32; border: 1px solid #A5D6A7; }
+.fh-badge-unlinked { background: #ECEFF1; color: #546E7A; border: 1px solid #B0BEC5; }
 
 .fh-iw-name {
   font-size: 14px;
