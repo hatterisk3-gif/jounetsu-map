@@ -2207,6 +2207,7 @@ function renderInitData(data, opts) {
   window.pdlTools = pdlTools;
   pdlMaterials = data.pdl.materials || [];
   if (window.InventoryUI) window.InventoryUI.onInitData(pdlMaterials);
+  if (window.PassionMapNotifications) window.PassionMapNotifications.onInitData();
   pdlMachines = data.pdl.machines || [];
   window.pdlMachines = pdlMachines;
   pdlPesticides = data.pdl.pesticides || [];
@@ -66320,6 +66321,10 @@ window.pushActivityNoticeExtra_ = (entry) => {
     photoCount: Number(entry.photoCount) || 0,
     thumbUrl: rawThumb.indexOf('blob:') === 0 ? '' : rawThumb,
     workName: String(entry.workName || ''),
+    title: String(entry.title || ''),
+    locationLabel: String(entry.locationLabel || ''),
+    rainMm: entry.rainMm != null ? Number(entry.rainMm) : null,
+    probMax: entry.probMax != null ? Number(entry.probMax) : null,
     isEdit: !!entry.isEdit,
     isMarker: !!entry.isMarker
   };
@@ -66562,8 +66567,33 @@ window.pushBulkMachineLocationActivityNotice_ = (opts) => {
   window.pushMachineLocationActivityNotice_(opts || {});
 };
 
+window.pushWeatherAlertActivityNotice_ = (opts) => {
+  opts = opts || {};
+  const id = String(opts.id || ('weather_alert_' + (opts.workDate || window.getActivityNoticeTodayYmd_()))).trim();
+  const existing = window.loadActivityNoticeExtras_().find(x => x && String(x.id) === id);
+  const title = String(opts.title || '☔ 雨予報アラート').trim();
+  const preview = String(opts.preview || '').trim();
+  const savedAt = (existing && existing.title === title && existing.preview === preview && Number(existing.savedAt) > 0)
+    ? Number(existing.savedAt)
+    : (Number(opts.savedAt) || Date.now());
+  window.pushActivityNoticeExtra_({
+    id: id,
+    type: 'weather_alert',
+    savedAt: savedAt,
+    workDate: String(opts.workDate || '').slice(0, 10),
+    itemCount: 1,
+    title: title,
+    rainMm: opts.rainMm,
+    probMax: opts.probMax,
+    locationLabel: String(opts.locationLabel || ''),
+    preview: preview,
+    userName: '気象アラート'
+  });
+};
+
 window.ACTIVITY_NOTICE_CATEGORIES_ = [
   { key: 'all', label: 'すべて', icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#B39DDB' },
+  { key: 'weather', label: '天気・アラート', icon: '☔', color: '#0277BD', bg: '#E1F5FE', border: '#81D4FA' },
   { key: 'growth', label: '生育記録', icon: '🌱', color: '#1B5E20', bg: '#E8F5E9', border: '#A5D6A7' },
   { key: 'photo', label: '写真追加', icon: '📷', color: '#00695C', bg: '#E0F2F1', border: '#80CBC4' },
   { key: 'work', label: '作業記録', icon: '🚜', color: '#4527A0', bg: '#EDE7F6', border: '#D1C4E9' },
@@ -66572,6 +66602,7 @@ window.ACTIVITY_NOTICE_CATEGORIES_ = [
 
 window.getActivityNoticeCategoryKey_ = (entry) => {
   const t = String((entry && entry.type) || '').trim();
+  if (t === 'weather_alert') return 'weather';
   if (t === 'growth_record') return 'growth';
   if (t === 'photo_add') return 'photo';
   if (t === 'machine_location') return 'machine';
@@ -66857,7 +66888,24 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   let bodyText = '';
   let thumbHtml = '';
 
-  if (catKey === 'growth') {
+  if (catKey === 'weather') {
+    border = '#81D4FA';
+    bg = '#E1F5FE';
+    titleColor = '#01579B';
+    metaColor = '#0277BD';
+    titleHtml = `☔ ${esc(entry.title || '雨予報アラート')}`;
+    const wBadges = [];
+    if (entry.rainMm != null && isFinite(Number(entry.rainMm))) {
+      wBadges.push(`<span style="background:#fff; color:#01579B; border:1px solid #81D4FA; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">💧 ${esc(entry.rainMm)}mm</span>`);
+    }
+    if (entry.probMax != null && isFinite(Number(entry.probMax))) {
+      wBadges.push(`<span style="background:#fff; color:#0277BD; border:1px solid #81D4FA; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">降水確率 ${esc(entry.probMax)}%</span>`);
+    }
+    if (wBadges.length) {
+      badgesHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">${wBadges.join('')}</div>`;
+    }
+    bodyText = entry.preview ? String(entry.preview) : '';
+  } else if (catKey === 'growth') {
     border = '#A5D6A7';
     bg = '#F6FBF6';
     titleColor = '#1B5E20';
@@ -66927,6 +66975,9 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   } else if (safePolyId && (type === 'growth_record' || type === 'photo_add' || type === 'work_record' || type === 'machine_location')) {
     clickAttr = ` onclick="openActivityNoticeTarget_('${safeType}', '${safePolyId}', '')"`;
     cursor = 'pointer';
+  } else if (catKey === 'weather') {
+    clickAttr = ' onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openWeatherModal === \'function\') openWeatherModal();"';
+    cursor = 'pointer';
   } else if (catKey === 'work') {
     clickAttr = ' onclick="openBulkWorkMemoHistoryModal_()"';
     cursor = 'pointer';
@@ -66961,8 +67012,8 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   let activeCat = String(window._activityNoticeCategoryFilter || 'all');
   if (!categories.some(c => c.key === activeCat)) activeCat = 'all';
 
-  const counts = { all: allList.length, growth: 0, photo: 0, work: 0, machine: 0 };
-  const byCat = { growth: [], photo: [], work: [], machine: [] };
+  const counts = { all: allList.length, weather: 0, growth: 0, photo: 0, work: 0, machine: 0 };
+  const byCat = { weather: [], growth: [], photo: [], work: [], machine: [] };
   allList.forEach((entry) => {
     const k = window.getActivityNoticeCategoryKey_(entry);
     if (byCat[k]) {
@@ -66987,7 +67038,7 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   if (allList.length === 0) {
     listHtml = `<div style="padding:22px 12px; text-align:center; color:#888; font-size:13px; line-height:1.55;">まだお知らせはありません。<br>生育記録・写真の追加や作業の登録、機械の場所を更新するとここに表示されます。</div>`;
   } else if (activeCat === 'all') {
-    const sections = ['growth', 'photo', 'work', 'machine'].map((catKey) => {
+    const sections = ['weather', 'growth', 'photo', 'work', 'machine'].map((catKey) => {
       const items = byCat[catKey] || [];
       if (!items.length) return '';
       const cat = categories.find(c => c.key === catKey) || { key: catKey, label: catKey, icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#D1C4E9' };
@@ -67029,7 +67080,10 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
         <div>${listHtml}</div>
       </div>
       <div style="flex-shrink:0; padding:10px 16px max(12px, env(safe-area-inset-bottom, 0px)); border-top:1px solid #eee; background:#fff;">
-        <button type="button" onclick="openBulkWorkMemoHistoryModal_()" style="width:100%; background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer; margin-bottom:8px;">📜 一括入力履歴を開く</button>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button type="button" onclick="openBulkWorkMemoHistoryModal_()" style="flex:1; background:#fff; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:11px 8px; font-weight:bold; cursor:pointer; font-size:13px;">📜 一括入力履歴</button>
+          <button type="button" onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openNotificationSettingsModal === 'function') openNotificationSettingsModal();" style="flex:1; background:#E1F5FE; color:#0277BD; border:1px solid #81D4FA; border-radius:8px; padding:11px 8px; font-weight:bold; cursor:pointer; font-size:13px;">⚙️ 通知設定</button>
+        </div>
         <button type="button" onclick="closeBulkWorkMemoModal_({force:true})" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
       </div>
     </div>`);

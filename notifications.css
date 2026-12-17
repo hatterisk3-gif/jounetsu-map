@@ -1,0 +1,441 @@
+/* ==========================================================================
+   情熱MAP 通知・気象アラート UI (notifications.css)
+   ========================================================================== */
+
+.pm-weather-banner {
+  position: fixed;
+  top: max(112px, calc(env(safe-area-inset-top, 0px) + 104px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5200;
+  width: min(94vw, 560px);
+  background: linear-gradient(135deg, #e1f5fe 0%, #ffffff 100%);
+  border: 2px solid #0288d1;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(2, 119, 189, 0.22);
+  padding: 10px 12px;
+  box-sizing: border-box;
+  color: #0d3b66;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+}
+
+.pm-weather-banner-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pm-weather-banner-icon {
+  font-size: 22px;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+
+.pm-weather-banner-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pm-weather-banner-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #01579b;
+  line-height: 1.35;
+}
+
+.pm-weather-banner-detail {
+  font-size: 11px;
+  color: #263238;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.pm-weather-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pm-weather-banner-btn {
+  border: 1px solid #81d4fa;
+  background: #ffffff;
+  color: #0277bd;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.pm-weather-banner-btn.is-primary {
+  background: #0288d1;
+  border-color: #0288d1;
+  color: #ffffff;
+}
+
+.pm-weather-banner-close {
+  border: none;
+  background: rgba(1, 87, 155, 0.08);
+  color: #01579b;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* モーダル本体 */
+.pm-notify-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  background: rgba(15, 23, 42, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+}
+
+.pm-notify-dialog {
+  background: #f8fafc;
+  width: 100%;
+  max-width: 720px;
+  max-height: 92vh;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #1e293b;
+}
+
+.pm-notify-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.pm-notify-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.pm-notify-subtitle {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.pm-notify-close {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pm-notify-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pm-notify-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.pm-notify-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 13px 14px;
+}
+
+.pm-notify-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pm-notify-card-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.pm-notify-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pm-notify-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.pm-notify-badge.is-ok {
+  background: #e8f5e9;
+  border-color: #a5d6a7;
+  color: #1b5e20;
+}
+
+.pm-notify-badge.is-warn {
+  background: #fff8e1;
+  border-color: #ffe082;
+  color: #e65100;
+}
+
+.pm-notify-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.pm-notify-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  margin-bottom: 4px;
+}
+
+.pm-notify-input,
+.pm-notify-select,
+.pm-notify-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.pm-notify-input:disabled,
+.pm-notify-select:disabled,
+.pm-notify-textarea:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.pm-notify-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pm-notify-chip {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pm-notify-chip.is-active {
+  background: #0288d1;
+  border-color: #0288d1;
+  color: #ffffff;
+}
+
+.pm-notify-chip.is-future {
+  background: #f8fafc;
+  color: #94a3b8;
+  border-style: dashed;
+  cursor: default;
+}
+
+.pm-notify-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pm-notify-member-list {
+  max-height: 210px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.pm-notify-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pm-notify-member-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.pm-notify-mini-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 700;
+}
+
+.pm-notify-mini-tag.is-ok {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.pm-notify-mini-tag.is-miss {
+  background: #ffebee;
+  color: #c62828;
+}
+
+.pm-notify-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pm-notify-btn.is-primary {
+  background: #0288d1;
+  border-color: #0288d1;
+  color: #ffffff;
+}
+
+.pm-notify-btn.is-success {
+  background: #2e7d32;
+  border-color: #2e7d32;
+  color: #ffffff;
+}
+
+.pm-notify-btn.is-danger {
+  background: #ffffff;
+  border-color: #ef9a9a;
+  color: #c62828;
+}
+
+.pm-notify-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pm-notify-result-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+}
+
+.pm-notify-result-box.is-rain {
+  background: #e1f5fe;
+  border-color: #4fc3f7;
+  color: #01579b;
+}
+
+.pm-notify-result-box.is-clear {
+  background: #e8f5e9;
+  border-color: #a5d6a7;
+  color: #1b5e20;
+}
+
+.pm-notify-result-box.is-error {
+  background: #ffebee;
+  border-color: #ef9a9a;
+  color: #b71c1c;
+}
+
+.pm-notify-history-item {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.pm-notify-note {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+@media (max-width: 600px) {
+  .pm-notify-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+  .pm-notify-dialog {
+    max-height: 94vh;
+    border-radius: 14px 14px 0 0;
+  }
+  .pm-notify-field-grid {
+    grid-template-columns: 1fr;
+  }
+}

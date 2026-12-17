@@ -1,0 +1,50 @@
+name: Weather Alert Cron
+
+on:
+  schedule:
+    # 毎時 :05 (UTC/JST とも毎時05分) に実行し、各組織で設定されたチェック時刻に一致するルールを配信
+    - cron: '5 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_slot:
+        description: 'テスト用: 時刻スロットを強制指定 (例: 18:00)。空欄なら現在のJST時刻を使用'
+        required: false
+        default: ''
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Supabase notifications-dispatch Edge Function
+        env:
+          NOTIFICATION_CRON_SECRET: ${{ secrets.NOTIFICATION_CRON_SECRET }}
+          MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
+          FORCE_SLOT: ${{ inputs.force_slot }}
+        run: |
+          SECRET="${NOTIFICATION_CRON_SECRET:-$MARKET_SYNC_SECRET}"
+          if [ -z "$SECRET" ]; then
+            echo "::notice::NOTIFICATION_CRON_SECRET / MARKET_SYNC_SECRET が未設定のためスキップしました。"
+            exit 0
+          fi
+
+          payload='{"action":"cronDispatch","params":{}}'
+          if [ -n "$FORCE_SLOT" ]; then
+            payload="{\"action\":\"cronDispatch\",\"params\":{\"forceSlot\":\"${FORCE_SLOT}\"}}"
+          fi
+
+          response_file=$(mktemp)
+          http_code=$(curl -sS -w '%{http_code}' -o "$response_file" \
+            -X POST "https://datskgzskdtfweqtcxcc.supabase.co/functions/v1/notifications-dispatch" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${SECRET}" \
+            -d "$payload")
+
+          cat "$response_file"
+          echo ""
+
+          if [ "$http_code" -ne 200 ]; then
+            echo "::error::notifications-dispatch failed with HTTP $http_code"
+            exit 1
+          fi
+
+          node -e "const fs = require('fs'); const res = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); if (res.status !== 'success') { console.error(res); process.exit(1); }" "$response_file"

@@ -1,0 +1,1355 @@
+/**
+ * notifications-dispatch: 気象アラート等の通知設定・判定・配信 (Supabase Edge Function)
+ *
+ * actions (JWT認証):
+ *   status / getConfig  … 通知設定、メンバー、圃場重心、チャネル状態、自分のPush登録状態、配信履歴を取得
+ *   saveConfig          … 通知設定を org_settings (notification_settings) へ保存（管理者のみ）
+ *   registerPush        … ログイン中メンバーの Web Push 購読情報を保存
+ *   unregisterPush      … ログイン中メンバーの Web Push 購読情報を無効化
+ *   checkNow            … 指定設定で明日の予報を判定（params.dispatch=true かつ管理者なら手動配信）
+ *   sendTest            … 実行者本人へ選択チャネルのテスト通知を送信
+ *
+ * action (x-cron-secret 認証):
+ *   cronDispatch        … 毎時実行用。現在JST時刻・曜日に一致する有効ルールを全組織で判定し配信
+ */
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
+import { oneLine, resolveMailProvider, sendMail } from "../_shared/mailer.ts";
+import { resolveVapidConfig, sendWebPush } from "../_shared/webpush.ts";
+
+const SETTINGS_KEY = "notification_settings";
+const DEFAULT_SENDER_NAME = "情熱MAP 通知";
+const APP_URL_FALLBACK = "/worker.html?openNotice=weather";
+const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+interface Membership {
+  id: string;
+  org_id: string;
+  role: string;
+  display_name: string | null;
+  email: string | null;
+  department: string | null;
+  location: string | null;
+}
+
+interface NotificationRule {
+  key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  condition: {
+    minRainMm: number;
+    minProbPct: number;
+    dayOffset: number;
+  };
+  schedule: {
+    times: string[];
+    daysOfWeek: number[];
+  };
+  channels: {
+    inApp: boolean;
+    email: boolean;
+    webPush: boolean;
+    line: boolean;
+    webhook: boolean;
+  };
+  recipients: {
+    mode: "all" | "admins" | "selected";
+    memberIds: string[];
+    extraEmails: string[];
+  };
+}
+
+interface NotificationSettings {
+  location: {
+    mode: "auto_fields" | "field" | "custom";
+    fieldId: string;
+    label: string;
+    lat: number | null;
+    lng: number | null;
+  };
+  emailSenderName: string;
+  rules: NotificationRule[];
+  futureChannels: {
+    lineEnabled: boolean;
+    webhookUrl: string;
+  };
+}
+
+interface RainForecastResult {
+  targetDate: string;
+  dateLabel: string;
+  rainMm: number;
+  probMax: number;
+  tMax: number | null;
+  tMin: number | null;
+  weatherCode: number | null;
+  peakHour: string;
+  peakMmPerH: number;
+  rainWindowText: string;
+}
+
+function requireEnv(name: string): string {
+  const v = Deno.env.get(name)?.trim() || "";
+  if (!v) throw new Error(`Missing required environment variable: ${name}`);
+  return v;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function isAdminRole(role: string): boolean {
+  return role === "developer" || role === "owner" || role === "admin";
+}
+
+function isEmail(s: unknown): boolean {
+  return EMAIL_RE.test(String(s ?? "").trim());
+}
+
+function round1(n: number): number {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+function round4(n: number): number {
+  return Math.round((Number(n) || 0) * 10000) / 10000;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, n));
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function getJstNowParts(nowMs = Date.now()) {
+  const d = new Date(nowMs + 9 * 3600 * 1000);
+  const yyyy = d.getUTCFullYear();
+  const mm = d.getUTCMonth() + 1;
+  const dd = d.getUTCDate();
+  const hh = d.getUTCHours();
+  return {
+    ymd: `${yyyy}-${pad2(mm)}-${pad2(dd)}`,
+    hourSlot: `${pad2(hh)}:00`,
+    dayOfWeek: d.getUTCDay(),
+  };
+}
+
+function addDaysYmd(baseYmd: string, deltaDays: number): string {
+  const [y, m, d] = baseYmd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function formatShortDateJa(ymd: string): string {
+  const parts = String(ymd || "").split("-");
+  if (parts.length !== 3) return ymd;
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  const dt = new Date(Date.UTC(Number(parts[0]), m - 1, d, 12, 0, 0));
+  const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
+  return `${m}/${d} (${weekdays[dt.getUTCDay()] || ""})`;
+}
+
+function buildDefaultRainRule(): NotificationRule {
+  return {
+    key: "rain_tomorrow",
+    name: "明日の雨予報アラート",
+    description: "明日の予想降水量が基準値以上の場合に通知します",
+    enabled: true,
+    condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
+    schedule: { times: ["18:00"], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+    channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+    recipients: { mode: "all", memberIds: [], extraEmails: [] },
+  };
+}
+
+function normalizeTimeSlot(raw: unknown): string | null {
+  const m = String(raw || "").trim().match(/^(\d{1,2}):00$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (!Number.isInteger(h) || h < 0 || h > 23) return null;
+  return `${pad2(h)}:00`;
+}
+
+function normalizeRule(raw: unknown, fallback: NotificationRule): NotificationRule {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const condRaw = r.condition && typeof r.condition === "object" ? (r.condition as Record<string, unknown>) : {};
+  const schedRaw = r.schedule && typeof r.schedule === "object" ? (r.schedule as Record<string, unknown>) : {};
+  const chanRaw = r.channels && typeof r.channels === "object" ? (r.channels as Record<string, unknown>) : {};
+  const rcptRaw = r.recipients && typeof r.recipients === "object" ? (r.recipients as Record<string, unknown>) : {};
+
+  const minRainNum = Number(condRaw.minRainMm);
+  const minProbNum = Number(condRaw.minProbPct);
+  const dayOffNum = Number(condRaw.dayOffset);
+
+  const rawTimes = Array.isArray(schedRaw.times) ? schedRaw.times : fallback.schedule.times;
+  const times = Array.from(
+    new Set(rawTimes.map(normalizeTimeSlot).filter((x): x is string => Boolean(x))),
+  ).sort();
+
+  const rawDows = Array.isArray(schedRaw.daysOfWeek) ? schedRaw.daysOfWeek : fallback.schedule.daysOfWeek;
+  const daysOfWeek = Array.from(
+    new Set(
+      rawDows
+        .map((x) => Number(x))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+    ),
+  ).sort((a, b) => a - b);
+
+  const modeRaw = String(rcptRaw.mode || fallback.recipients.mode).trim();
+  const mode: "all" | "admins" | "selected" =
+    modeRaw === "admins" || modeRaw === "selected" ? modeRaw : "all";
+
+  const memberIds = Array.isArray(rcptRaw.memberIds)
+    ? Array.from(new Set(rcptRaw.memberIds.map((x) => String(x || "").trim()).filter(Boolean)))
+    : [];
+
+  const extraEmails = Array.isArray(rcptRaw.extraEmails)
+    ? Array.from(
+      new Set(
+        rcptRaw.extraEmails
+          .map((x) => String(x || "").trim())
+          .filter((x) => isEmail(x)),
+      ),
+    )
+    : [];
+
+  return {
+    key: oneLine(r.key, 64) || fallback.key,
+    name: oneLine(r.name, 80) || fallback.name,
+    description: oneLine(r.description, 200) || fallback.description,
+    enabled: typeof r.enabled === "boolean" ? r.enabled : fallback.enabled,
+    condition: {
+      minRainMm: Number.isFinite(minRainNum) ? round1(clamp(minRainNum, 0, 500)) : fallback.condition.minRainMm,
+      minProbPct: Number.isFinite(minProbNum) ? Math.round(clamp(minProbNum, 0, 100)) : fallback.condition.minProbPct,
+      dayOffset: Number.isFinite(dayOffNum) ? Math.round(clamp(dayOffNum, 0, 7)) : fallback.condition.dayOffset,
+    },
+    schedule: {
+      times: times.length ? times : ["18:00"],
+      daysOfWeek: daysOfWeek.length ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6],
+    },
+    channels: {
+      inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : fallback.channels.inApp,
+      email: typeof chanRaw.email === "boolean" ? chanRaw.email : fallback.channels.email,
+      webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : fallback.channels.webPush,
+      line: typeof chanRaw.line === "boolean" ? chanRaw.line : false,
+      webhook: typeof chanRaw.webhook === "boolean" ? chanRaw.webhook : false,
+    },
+    recipients: { mode, memberIds, extraEmails },
+  };
+}
+
+function normalizeNotificationSettings(raw: unknown): NotificationSettings {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const locRaw = obj.location && typeof obj.location === "object" ? (obj.location as Record<string, unknown>) : {};
+  const futRaw = obj.futureChannels && typeof obj.futureChannels === "object"
+    ? (obj.futureChannels as Record<string, unknown>)
+    : {};
+
+  const locModeRaw = String(locRaw.mode || "auto_fields").trim();
+  const locMode: "auto_fields" | "field" | "custom" =
+    locModeRaw === "field" || locModeRaw === "custom" ? locModeRaw : "auto_fields";
+
+  const latNum = locRaw.lat === "" || locRaw.lat == null ? null : Number(locRaw.lat);
+  const lngNum = locRaw.lng === "" || locRaw.lng == null ? null : Number(locRaw.lng);
+
+  const defaultRain = buildDefaultRainRule();
+  const rawRules = Array.isArray(obj.rules) ? obj.rules : [];
+  const rainRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "rain_tomorrow");
+  const normalizedRain = normalizeRule(rainRaw, defaultRain);
+
+  const extraRules = rawRules
+    .filter((x) => x && typeof x === "object" && (x as Record<string, unknown>).key && (x as Record<string, unknown>).key !== "rain_tomorrow")
+    .slice(0, 10)
+    .map((x) => normalizeRule(x, defaultRain));
+
+  return {
+    location: {
+      mode: locMode,
+      fieldId: oneLine(locRaw.fieldId, 80),
+      label: oneLine(locRaw.label, 80),
+      lat: latNum != null && Number.isFinite(latNum) && latNum >= -90 && latNum <= 90 ? round4(latNum) : null,
+      lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
+    },
+    emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
+    rules: [normalizedRain, ...extraRules],
+    futureChannels: {
+      lineEnabled: Boolean(futRaw.lineEnabled),
+      webhookUrl: oneLine(futRaw.webhookUrl, 300),
+    },
+  };
+}
+
+function parsePoint(pt: unknown): { lat: number; lng: number } | null {
+  if (!pt) return null;
+  if (Array.isArray(pt) && pt.length >= 2) {
+    const lat = Number(pt[0]);
+    const lng = Number(pt[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  } else if (typeof pt === "object") {
+    const o = pt as Record<string, unknown>;
+    const lat = Number(o.lat ?? o.latitude);
+    const lng = Number(o.lng ?? o.lon ?? o.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  }
+  return null;
+}
+
+function computePolygonCentroid(coords: unknown): { lat: number; lng: number } | null {
+  if (!Array.isArray(coords) || coords.length === 0) return null;
+  let sumLat = 0;
+  let sumLng = 0;
+  let count = 0;
+  for (const item of coords) {
+    const p = parsePoint(item);
+    if (!p) continue;
+    sumLat += p.lat;
+    sumLng += p.lng;
+    count++;
+  }
+  if (!count) return null;
+  return { lat: round4(sumLat / count), lng: round4(sumLng / count) };
+}
+
+interface FieldRow {
+  id: string;
+  legacy_id: string | null;
+  name: string;
+  location_name: string;
+  entity_type: string;
+  coords: unknown;
+}
+
+async function loadFieldOptions(admin: SupabaseClient, orgId: string) {
+  const { data, error } = await admin
+    .from("fields")
+    .select("id, legacy_id, name, location_name, entity_type, coords")
+    .eq("org_id", orgId)
+    .eq("entity_type", "field")
+    .order("name", { ascending: true })
+    .limit(500);
+  if (error) throw new Error(error.message);
+
+  const items: Array<{ id: string; legacyId: string; name: string; locationName: string; lat: number; lng: number }> = [];
+  for (const row of (data || []) as FieldRow[]) {
+    const c = computePolygonCentroid(row.coords);
+    if (!c) continue;
+    items.push({
+      id: row.id,
+      legacyId: row.legacy_id || "",
+      name: row.name || "名称未設定",
+      locationName: row.location_name || "",
+      lat: c.lat,
+      lng: c.lng,
+    });
+  }
+  return items;
+}
+
+function resolveLocationFromFields(
+  locCfg: NotificationSettings["location"],
+  fieldOptions: Array<{ id: string; legacyId: string; name: string; locationName: string; lat: number; lng: number }>,
+): { lat: number; lng: number; label: string } | null {
+  if (locCfg.mode === "custom" && locCfg.lat != null && locCfg.lng != null) {
+    return {
+      lat: locCfg.lat,
+      lng: locCfg.lng,
+      label: locCfg.label || `指定地点 (${locCfg.lat}, ${locCfg.lng})`,
+    };
+  }
+  if (locCfg.mode === "field" && locCfg.fieldId) {
+    const hit = fieldOptions.find((f) => f.id === locCfg.fieldId || f.legacyId === locCfg.fieldId);
+    if (hit) {
+      return { lat: hit.lat, lng: hit.lng, label: hit.name };
+    }
+  }
+  if (fieldOptions.length > 0) {
+    let sumLat = 0;
+    let sumLng = 0;
+    for (const f of fieldOptions) {
+      sumLat += f.lat;
+      sumLng += f.lng;
+    }
+    return {
+      lat: round4(sumLat / fieldOptions.length),
+      lng: round4(sumLng / fieldOptions.length),
+      label: `登録圃場の中心（${fieldOptions.length}筆）`,
+    };
+  }
+  if (locCfg.lat != null && locCfg.lng != null) {
+    return {
+      lat: locCfg.lat,
+      lng: locCfg.lng,
+      label: locCfg.label || `指定地点 (${locCfg.lat}, ${locCfg.lng})`,
+    };
+  }
+  return null;
+}
+
+async function fetchRainForecast(lat: number, lng: number, dayOffset = 1): Promise<RainForecastResult> {
+  const daysNeeded = Math.max(3, dayOffset + 1);
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
+    `&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max` +
+    `&hourly=precipitation,precipitation_probability&forecast_days=${daysNeeded}&timezone=Asia%2FTokyo`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`天気予報APIエラー (Open-Meteo HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as Record<string, unknown>;
+  const daily = (data.daily && typeof data.daily === "object" ? data.daily : {}) as Record<string, unknown[]>;
+  const hourly = (data.hourly && typeof data.hourly === "object" ? data.hourly : {}) as Record<string, unknown[]>;
+
+  const jstToday = getJstNowParts().ymd;
+  const targetDate = addDaysYmd(jstToday, dayOffset);
+
+  const times = Array.isArray(daily.time) ? daily.time.map(String) : [];
+  let idx = times.indexOf(targetDate);
+  if (idx < 0 && times.length > dayOffset) idx = dayOffset;
+  if (idx < 0) throw new Error(`対象日 (${targetDate}) の天気予報データが取得できませんでした`);
+
+  const rainMm = round1(Number((daily.precipitation_sum || [])[idx] ?? 0) || 0);
+  const probMax = Math.round(Number((daily.precipitation_probability_max || [])[idx] ?? 0) || 0);
+  const tMaxRaw = Number((daily.temperature_2m_max || [])[idx]);
+  const tMinRaw = Number((daily.temperature_2m_min || [])[idx]);
+  const codeRaw = Number((daily.weathercode || [])[idx]);
+
+  const hourlyTimes = Array.isArray(hourly.time) ? hourly.time.map(String) : [];
+  const hourlyPrecip = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
+  let peakHour = "";
+  let peakMmPerH = 0;
+  const rainyHours: number[] = [];
+
+  for (let i = 0; i < hourlyTimes.length; i++) {
+    const t = hourlyTimes[i];
+    if (!t.startsWith(targetDate + "T")) continue;
+    const h = Number(t.slice(11, 13));
+    const p = Number(hourlyPrecip[i] ?? 0) || 0;
+    if (p > peakMmPerH) {
+      peakMmPerH = round1(p);
+      peakHour = `${pad2(h)}時`;
+    }
+    if (p >= 0.5) rainyHours.push(h);
+  }
+
+  let rainWindowText = "";
+  if (rainyHours.length > 0) {
+    const firstH = rainyHours[0];
+    const lastH = rainyHours[rainyHours.length - 1];
+    rainWindowText = firstH === lastH ? `${pad2(firstH)}時頃` : `${pad2(firstH)}時〜${pad2(lastH)}時頃`;
+  }
+
+  return {
+    targetDate,
+    dateLabel: formatShortDateJa(targetDate),
+    rainMm,
+    probMax,
+    tMax: Number.isFinite(tMaxRaw) ? round1(tMaxRaw) : null,
+    tMin: Number.isFinite(tMinRaw) ? round1(tMinRaw) : null,
+    weatherCode: Number.isFinite(codeRaw) ? codeRaw : null,
+    peakHour,
+    peakMmPerH,
+    rainWindowText,
+  };
+}
+
+interface MemberRow {
+  id: string;
+  display_name: string;
+  role: string;
+  email: string | null;
+  department: string | null;
+  location: string | null;
+}
+
+function resolveTargetMembers(members: MemberRow[], rule: NotificationRule): MemberRow[] {
+  const mode = rule.recipients.mode;
+  if (mode === "admins") {
+    return members.filter((m) => isAdminRole(m.role));
+  }
+  if (mode === "selected") {
+    const idSet = new Set(rule.recipients.memberIds);
+    return members.filter((m) => idSet.has(m.id));
+  }
+  return members;
+}
+
+function composeRainAlertContent(
+  orgName: string,
+  locLabel: string,
+  rule: NotificationRule,
+  forecast: RainForecastResult,
+) {
+  const dayWord = rule.condition.dayOffset === 1 ? "明日" : (rule.condition.dayOffset === 0 ? "今日" : `${rule.condition.dayOffset}日後`);
+  const title = `☔ ${dayWord}(${forecast.dateLabel}) 雨予報 ${forecast.rainMm}mm`;
+  const parts: string[] = [
+    `${dayWord} ${forecast.dateLabel} は合計 ${forecast.rainMm}mm の雨が予想されています（通知基準: ${rule.condition.minRainMm}mm以上）。`,
+    `・最大降水確率: ${forecast.probMax}%`,
+  ];
+  if (forecast.rainWindowText) {
+    parts.push(`・雨の時間帯: ${forecast.rainWindowText}${forecast.peakHour ? `（ピーク ${forecast.peakHour}頃 ${forecast.peakMmPerH}mm/h）` : ""}`);
+  }
+  if (forecast.tMax != null && forecast.tMin != null) {
+    parts.push(`・予想気温: 最高 ${forecast.tMax}℃ / 最低 ${forecast.tMin}℃`);
+  }
+  parts.push(`・判定地点: ${locLabel}`);
+
+  const pushBody = `合計 ${forecast.rainMm}mm / 確率 ${forecast.probMax}%` +
+    (forecast.peakHour ? `（${forecast.peakHour}頃 ピーク ${forecast.peakMmPerH}mm/h）` : "") +
+    `｜${locLabel}`;
+
+  const emailSubject = `【情熱MAP】${orgName ? `${orgName} ` : ""}${title}`;
+  const emailText = [
+    `${orgName || "情熱MAP"} 気象アラート通知`,
+    "",
+    ...parts,
+    "",
+    "作業予定や防除・排水対策の確認にお役立てください。",
+    "※送信条件・通知先・時刻は情熱MAPの「🔔 通知設定」から変更できます。",
+  ].join("\n");
+
+  return {
+    title,
+    inAppBody: parts.join("\n"),
+    pushBody,
+    emailSubject,
+    emailText,
+  };
+}
+
+async function resolveCaller(req: Request) {
+  const supabaseUrl = requireEnv("SUPABASE_URL");
+  const anonKey = requireEnv("SUPABASE_ANON_KEY");
+  const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY");
+
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) throw new HttpError(401, "認証トークンが必要です");
+
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
+  if (userErr || !userData?.user) throw new HttpError(401, "認証セッションが無効です");
+
+  const admin = createClient(supabaseUrl, serviceKey);
+  const { data: memberships, error: memErr } = await admin
+    .from("org_members")
+    .select("id, org_id, role, display_name, email, department, location")
+    .eq("auth_user_id", userData.user.id)
+    .eq("is_active", true);
+  if (memErr) throw new HttpError(500, "組織メンバー情報の取得に失敗しました");
+  if (!memberships || memberships.length === 0) throw new HttpError(403, "有効な所属組織が見つかりません");
+
+  return { admin, authUserId: userData.user.id, memberships: memberships as Membership[] };
+}
+
+function pickMembership(memberships: Membership[], requestedOrgId: string): Membership | null {
+  if (requestedOrgId) return memberships.find((m) => m.org_id === requestedOrgId) || null;
+  return memberships[0] || null;
+}
+
+async function loadOrgAndSettings(admin: SupabaseClient, orgId: string) {
+  const [orgRes, setRes] = await Promise.all([
+    admin.from("organizations").select("id, name, slug").eq("id", orgId).limit(1),
+    admin.from("org_settings").select("value").eq("org_id", orgId).eq("setting_key", SETTINGS_KEY).limit(1),
+  ]);
+  if (orgRes.error) throw new Error(orgRes.error.message);
+  if (setRes.error) throw new Error(setRes.error.message);
+  const org = orgRes.data?.[0] as { id: string; name: string; slug: string } | undefined;
+  const raw = setRes.data?.[0]?.value;
+  return {
+    org: org || { id: orgId, name: "", slug: "" },
+    hasSavedSettings: Boolean(raw),
+    settings: normalizeNotificationSettings(raw),
+  };
+}
+
+async function loadActiveMembers(admin: SupabaseClient, orgId: string): Promise<MemberRow[]> {
+  const { data, error } = await admin
+    .from("org_members")
+    .select("id, display_name, role, email, department, location")
+    .eq("org_id", orgId)
+    .eq("is_active", true)
+    .order("display_name", { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data || []) as MemberRow[];
+}
+
+async function wasAlreadyDelivered(
+  admin: SupabaseClient,
+  orgId: string,
+  ruleKey: string,
+  targetDate: string,
+  slotKey: string,
+  channel: string,
+  recipientTarget: string,
+): Promise<boolean> {
+  if (!slotKey || slotKey.startsWith("manual_")) return false;
+  const { data, error } = await admin
+    .from("notification_deliveries")
+    .select("id")
+    .eq("org_id", orgId)
+    .eq("rule_key", ruleKey)
+    .eq("target_date", targetDate)
+    .eq("slot_key", slotKey)
+    .eq("channel", channel)
+    .eq("recipient_target", recipientTarget)
+    .eq("status", "sent")
+    .limit(1);
+  if (error) return false;
+  return Boolean(data && data.length > 0);
+}
+
+async function recordDelivery(
+  admin: SupabaseClient,
+  row: {
+    org_id: string;
+    rule_key: string;
+    target_date: string;
+    slot_key: string;
+    channel: "in_app" | "email" | "web_push" | "line" | "webhook";
+    recipient_member_id?: string | null;
+    recipient_target: string;
+    title: string;
+    body: string;
+    payload?: Record<string, unknown>;
+    status: "sent" | "failed" | "skipped";
+    error_message?: string;
+  },
+) {
+  const { error } = await admin.from("notification_deliveries").insert({
+    org_id: row.org_id,
+    rule_key: row.rule_key,
+    target_date: row.target_date,
+    slot_key: row.slot_key,
+    channel: row.channel,
+    recipient_member_id: row.recipient_member_id || null,
+    recipient_target: row.recipient_target,
+    title: row.title,
+    body: row.body,
+    payload: row.payload || {},
+    status: row.status,
+    error_message: (row.error_message || "").slice(0, 300),
+  });
+  if (error) {
+    // 競合時（同一スロット既送）は無視してよい
+    if (!String(error.message || "").includes("duplicate")) {
+      console.warn("[notification_deliveries insert]", error.message);
+    }
+  }
+}
+
+async function dispatchRuleForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: NotificationRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  const fieldOptions = await loadFieldOptions(admin, org.id);
+  const loc = resolveLocationFromFields(settings.location, fieldOptions);
+  if (!loc) {
+    throw new HttpError(400, "判定地点（登録圃場の座標または緯度・経度）が設定されていません");
+  }
+
+  const forecast = await fetchRainForecast(loc.lat, loc.lng, rule.condition.dayOffset);
+  const matched =
+    forecast.rainMm >= rule.condition.minRainMm &&
+    forecast.probMax >= rule.condition.minProbPct;
+
+  const summary = {
+    ruleKey: rule.key,
+    location: loc,
+    forecast,
+    matched,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+
+  if (!dispatch) return summary;
+  if (!matched && !forceIgnoreThreshold) {
+    summary.skippedReason = "below_threshold";
+    return summary;
+  }
+
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const content = composeRainAlertContent(org.name, loc.label, rule, forecast);
+  const commonPayload = {
+    locationLabel: loc.label,
+    lat: loc.lat,
+    lng: loc.lng,
+    rainMm: forecast.rainMm,
+    probMax: forecast.probMax,
+    peakHour: forecast.peakHour,
+    peakMmPerH: forecast.peakMmPerH,
+    rainWindowText: forecast.rainWindowText,
+    minRainMm: rule.condition.minRainMm,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  summary.dispatched = true;
+
+  // 1. アプリ内通知
+  if (rule.channels.inApp) {
+    const dup = await wasAlreadyDelivered(
+      admin,
+      org.id,
+      rule.key,
+      forecast.targetDate,
+      slotKey,
+      "in_app",
+      "org",
+    );
+    if (!dup) {
+      await recordDelivery(admin, {
+        org_id: org.id,
+        rule_key: rule.key,
+        target_date: forecast.targetDate,
+        slot_key: slotKey,
+        channel: "in_app",
+        recipient_target: "org",
+        title: content.title,
+        body: content.inAppBody,
+        payload: commonPayload,
+        status: "sent",
+      });
+      summary.inAppSent = 1;
+    }
+  }
+
+  // 2. メール通知
+  if (rule.channels.email) {
+    const mailProvider = resolveMailProvider();
+    const emailTargets = new Map<string, string | null>();
+    for (const m of targetMembers) {
+      const em = String(m.email || "").trim();
+      if (isEmail(em)) {
+        const key = em.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, m.id);
+      }
+    }
+    for (const extra of rule.recipients.extraEmails) {
+      if (isEmail(extra)) {
+        const key = extra.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, null);
+      }
+    }
+
+    if (mailProvider && emailTargets.size > 0) {
+      for (const [emailLower, memberId] of emailTargets.entries()) {
+        const dup = await wasAlreadyDelivered(
+          admin,
+          org.id,
+          rule.key,
+          forecast.targetDate,
+          slotKey,
+          "email",
+          emailLower,
+        );
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: content.emailSubject,
+            text: content.emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: forecast.targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          summary.emailSent++;
+        } catch (err) {
+          summary.emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: forecast.targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Web Push 通知
+  if (rule.channels.webPush) {
+    const vapid = resolveVapidConfig();
+    const targetMemberIds = targetMembers.map((m) => m.id);
+    if (vapid && targetMemberIds.length > 0) {
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetMemberIds);
+      if (subErr) throw new Error(subErr.message);
+
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const dup = await wasAlreadyDelivered(
+          admin,
+          org.id,
+          rule.key,
+          forecast.targetDate,
+          slotKey,
+          "web_push",
+          sub.id,
+        );
+        if (dup) continue;
+
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: content.title,
+          body: content.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: `rain-alert-${forecast.targetDate}`,
+          url: APP_URL_FALLBACK,
+          data: {
+            ruleKey: rule.key,
+            targetDate: forecast.targetDate,
+            rainMm: forecast.rainMm,
+          },
+        });
+
+        if (pushRes.ok) {
+          summary.pushSent++;
+          await admin
+            .from("push_subscriptions")
+            .update({ last_used_at: new Date().toISOString() })
+            .eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: forecast.targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          summary.pushFailed++;
+          if (pushRes.expired) {
+            await admin
+              .from("push_subscriptions")
+              .update({ is_active: false })
+              .eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: forecast.targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return summary;
+}
+
+async function handleGetConfig(admin: SupabaseClient, membership: Membership, authUserId: string) {
+  const [{ org, settings, hasSavedSettings }, members, fieldOptions, subsRes, mySubsRes, deliveriesRes] =
+    await Promise.all([
+      loadOrgAndSettings(admin, membership.org_id),
+      loadActiveMembers(admin, membership.org_id),
+      loadFieldOptions(admin, membership.org_id),
+      admin
+        .from("push_subscriptions")
+        .select("id, member_id")
+        .eq("org_id", membership.org_id)
+        .eq("is_active", true),
+      admin
+        .from("push_subscriptions")
+        .select("id, endpoint, device_label, updated_at")
+        .eq("org_id", membership.org_id)
+        .eq("auth_user_id", authUserId)
+        .eq("is_active", true),
+      admin
+        .from("notification_deliveries")
+        .select("id, rule_key, target_date, slot_key, channel, recipient_target, title, body, payload, status, error_message, created_at")
+        .eq("org_id", membership.org_id)
+        .order("created_at", { ascending: false })
+        .limit(20),
+    ]);
+
+  const pushCountsByMember: Record<string, number> = {};
+  for (const row of (subsRes.data || []) as Array<{ member_id: string }>) {
+    pushCountsByMember[row.member_id] = (pushCountsByMember[row.member_id] || 0) + 1;
+  }
+
+  const mailProvider = resolveMailProvider();
+  const vapid = resolveVapidConfig();
+  const resolvedLocation = resolveLocationFromFields(settings.location, fieldOptions);
+
+  return {
+    edgeDeployed: true,
+    org,
+    isAdmin: isAdminRole(membership.role),
+    currentMember: {
+      id: membership.id,
+      displayName: membership.display_name || "",
+      role: membership.role,
+      email: membership.email || "",
+    },
+    hasSavedSettings,
+    settings,
+    resolvedLocation,
+    fields: fieldOptions,
+    members: members.map((m) => ({
+      id: m.id,
+      displayName: m.display_name,
+      role: m.role,
+      email: m.email || "",
+      department: m.department || "",
+      location: m.location || "",
+      pushDeviceCount: pushCountsByMember[m.id] || 0,
+    })),
+    myPushSubscriptions: mySubsRes.data || [],
+    channelsStatus: {
+      inAppConfigured: true,
+      emailConfigured: Boolean(mailProvider),
+      emailProvider: mailProvider ? mailProvider.kind : null,
+      pushConfigured: Boolean(vapid),
+      vapidPublicKey: vapid ? vapid.publicKey : "",
+    },
+    deliveries: deliveriesRes.data || [],
+  };
+}
+
+async function handleSaveConfig(admin: SupabaseClient, membership: Membership, params: Record<string, unknown>) {
+  if (!isAdminRole(membership.role)) {
+    throw new HttpError(403, "通知設定の変更は管理者のみ実行できます");
+  }
+  const normalized = normalizeNotificationSettings(params.settings ?? params);
+  const { error } = await admin.from("org_settings").upsert(
+    {
+      org_id: membership.org_id,
+      setting_key: SETTINGS_KEY,
+      value: normalized,
+      updated_by: oneLine(params.userName, 60) || oneLine(membership.display_name, 60),
+    },
+    { onConflict: "org_id,setting_key" },
+  );
+  if (error) throw new Error(error.message);
+
+  try {
+    const rainRule = normalized.rules[0];
+    await admin.from("audit_logs").insert({
+      org_id: membership.org_id,
+      actor_member_id: membership.id,
+      actor_name: oneLine(params.userName, 60) || oneLine(membership.display_name, 60) || "管理者",
+      action: "通知設定更新",
+      target: rainRule ? rainRule.name : "通知設定",
+      detail: rainRule
+        ? `${rainRule.enabled ? "有効" : "無効"} / ${rainRule.condition.minRainMm}mm以上 / 時刻:${rainRule.schedule.times.join(",")}`
+        : "更新",
+    });
+  } catch {
+    // 監査ログ失敗は無視
+  }
+
+  return { settings: normalized };
+}
+
+async function handleRegisterPush(
+  admin: SupabaseClient,
+  membership: Membership,
+  authUserId: string,
+  params: Record<string, unknown>,
+) {
+  const sub = (params.subscription && typeof params.subscription === "object"
+    ? params.subscription
+    : params) as Record<string, unknown>;
+  const keys = (sub.keys && typeof sub.keys === "object" ? sub.keys : {}) as Record<string, unknown>;
+
+  const endpoint = String(sub.endpoint || "").trim();
+  const p256dh = String(keys.p256dh || sub.p256dh || "").trim();
+  const authSecret = String(keys.auth || sub.auth_secret || sub.authSecret || "").trim();
+  if (!endpoint || !endpoint.startsWith("https://") || !p256dh || !authSecret) {
+    throw new HttpError(400, "Push購読データ (endpoint / p256dh / auth) が不正です");
+  }
+
+  const deviceLabel = oneLine(params.deviceLabel, 80) || "ブラウザ";
+  const userAgent = oneLine(params.userAgent, 250);
+
+  const { data, error } = await admin
+    .from("push_subscriptions")
+    .upsert(
+      {
+        org_id: membership.org_id,
+        member_id: membership.id,
+        auth_user_id: authUserId,
+        endpoint,
+        p256dh,
+        auth_secret: authSecret,
+        device_label: deviceLabel,
+        user_agent: userAgent,
+        is_active: true,
+        last_used_at: new Date().toISOString(),
+      },
+      { onConflict: "org_id,endpoint" },
+    )
+    .select("id, endpoint, device_label, updated_at")
+    .limit(1);
+  if (error) throw new Error(error.message);
+
+  return { subscription: data?.[0] || null };
+}
+
+async function handleUnregisterPush(
+  admin: SupabaseClient,
+  membership: Membership,
+  authUserId: string,
+  params: Record<string, unknown>,
+) {
+  const endpoint = String(params.endpoint || "").trim();
+  let query = admin
+    .from("push_subscriptions")
+    .update({ is_active: false })
+    .eq("org_id", membership.org_id)
+    .eq("auth_user_id", authUserId);
+  if (endpoint) {
+    query = query.eq("endpoint", endpoint);
+  }
+  const { error } = await query;
+  if (error) throw new Error(error.message);
+  return { unregistered: true };
+}
+
+async function handleCheckNow(
+  admin: SupabaseClient,
+  membership: Membership,
+  params: Record<string, unknown>,
+) {
+  const dispatch = params.dispatch === true;
+  if (dispatch && !isAdminRole(membership.role)) {
+    throw new HttpError(403, "一斉配信は管理者のみ実行できます");
+  }
+  const loaded = await loadOrgAndSettings(admin, membership.org_id);
+  const settings = params.settings ? normalizeNotificationSettings(params.settings) : loaded.settings;
+  const ruleKey = oneLine(params.ruleKey, 64) || "rain_tomorrow";
+  const rule = settings.rules.find((r) => r.key === ruleKey) || settings.rules[0];
+  if (!rule) throw new HttpError(400, "対象の通知ルールが見つかりません");
+
+  const slotKey = dispatch ? `manual_${crypto.randomUUID()}` : "";
+  return await dispatchRuleForOrg({
+    admin,
+    org: loaded.org,
+    settings,
+    rule,
+    slotKey,
+    dispatch,
+    forceIgnoreThreshold: params.force === true,
+  });
+}
+
+async function handleSendTest(
+  admin: SupabaseClient,
+  membership: Membership,
+  authUserId: string,
+  params: Record<string, unknown>,
+) {
+  const { org, settings } = await loadOrgAndSettings(admin, membership.org_id);
+  const channelReq = String(params.channel || "all").trim();
+  const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
+  const wantEmail = channelReq === "all" || channelReq === "email";
+  const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
+
+  const fieldOptions = await loadFieldOptions(admin, membership.org_id);
+  const loc = resolveLocationFromFields(settings.location, fieldOptions);
+  let forecastSummary = "サンプル: 明日 12.5mm の雨予報";
+  let targetDate = addDaysYmd(getJstNowParts().ymd, 1);
+  if (loc) {
+    try {
+      const f = await fetchRainForecast(loc.lat, loc.lng, 1);
+      targetDate = f.targetDate;
+      forecastSummary = `明日の予報: ${f.rainMm}mm（降水確率 ${f.probMax}%） / ${loc.label}`;
+    } catch {
+      // Open-Meteo 取得失敗時はサンプル文言のままテスト継続
+    }
+  }
+
+  const slotKey = `manual_${crypto.randomUUID()}`;
+  const title = "【テスト】情熱MAP 雨予報アラート";
+  const results: Record<string, unknown> = { forecastSummary };
+
+  if (wantInApp) {
+    await recordDelivery(admin, {
+      org_id: membership.org_id,
+      rule_key: "rain_tomorrow",
+      target_date: targetDate,
+      slot_key: slotKey,
+      channel: "in_app",
+      recipient_member_id: membership.id,
+      recipient_target: `member:${membership.id}`,
+      title,
+      body: `これは通知のテストです（${forecastSummary}）。`,
+      payload: { isTest: true },
+      status: "sent",
+    });
+    results.inApp = { ok: true };
+  }
+
+  if (wantEmail) {
+    const provider = resolveMailProvider();
+    const toEmail = String(params.email || membership.email || "").trim();
+    if (!provider) {
+      results.email = { ok: false, reason: "not_configured", message: "メール送信Secrets (SMTP_USER/SMTP_PASS または RESEND_API_KEY) が未設定です" };
+    } else if (!isEmail(toEmail)) {
+      results.email = { ok: false, reason: "no_email", message: "メンバー名簿にあなたのメールアドレスが登録されていません" };
+    } else {
+      try {
+        await sendMail(provider, {
+          fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+          to: [toEmail],
+          subject: `${title}${org.name ? `（${org.name}）` : ""}`,
+          text: [
+            "これは情熱MAPからのテスト通知メールです。",
+            forecastSummary,
+            "",
+            "本通知はあなた宛てにのみ送信されています。",
+          ].join("\n"),
+        });
+        results.email = { ok: true, to: toEmail, provider: provider.kind };
+      } catch (err) {
+        results.email = { ok: false, reason: "send_failed", message: errorMessage(err) };
+      }
+    }
+  }
+
+  if (wantPush) {
+    const vapid = resolveVapidConfig();
+    if (!vapid) {
+      results.webPush = { ok: false, reason: "not_configured", message: "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY が未設定です" };
+    } else {
+      const { data: subs, error } = await admin
+        .from("push_subscriptions")
+        .select("id, endpoint, p256dh, auth_secret")
+        .eq("org_id", membership.org_id)
+        .eq("auth_user_id", authUserId)
+        .eq("is_active", true);
+      if (error) throw new Error(error.message);
+      const list = (subs || []) as Array<{ id: string; endpoint: string; p256dh: string; auth_secret: string }>;
+      if (list.length === 0) {
+        results.webPush = { ok: false, reason: "no_subscription", message: "この端末でWeb Push通知がONになっていません" };
+      } else {
+        let sentCount = 0;
+        const errors: string[] = [];
+        for (const sub of list) {
+          const r = await sendWebPush(vapid, sub, {
+            title,
+            body: forecastSummary,
+            icon: "/icon.png",
+            badge: "/icon.png",
+            tag: `test-${Date.now()}`,
+            url: APP_URL_FALLBACK,
+            data: { isTest: true },
+          });
+          if (r.ok) {
+            sentCount++;
+          } else {
+            errors.push(r.error || `HTTP ${r.status}`);
+            if (r.expired) {
+              await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+            }
+          }
+        }
+        results.webPush = { ok: sentCount > 0, sentCount, total: list.length, errors };
+      }
+    }
+  }
+
+  return results;
+}
+
+async function handleCronDispatch(admin: SupabaseClient, params: Record<string, unknown>) {
+  const jst = getJstNowParts();
+  const slotOverride = normalizeTimeSlot(params.forceSlot);
+  const currentSlot = slotOverride || jst.hourSlot;
+  const currentDow = jst.dayOfWeek;
+
+  const { data: settingRows, error } = await admin
+    .from("org_settings")
+    .select("org_id, value")
+    .eq("setting_key", SETTINGS_KEY);
+  if (error) throw new Error(error.message);
+
+  const orgIds = Array.from(new Set((settingRows || []).map((r) => String(r.org_id))));
+  const orgMap = new Map<string, { id: string; name: string; is_active: boolean }>();
+  if (orgIds.length > 0) {
+    const { data: orgs, error: orgErr } = await admin
+      .from("organizations")
+      .select("id, name, is_active")
+      .in("id", orgIds);
+    if (orgErr) throw new Error(orgErr.message);
+    for (const o of (orgs || []) as Array<{ id: string; name: string; is_active: boolean }>) {
+      orgMap.set(o.id, o);
+    }
+  }
+
+  const processed: Array<Record<string, unknown>> = [];
+  for (const row of settingRows || []) {
+    const org = orgMap.get(String(row.org_id));
+    if (!org || !org.is_active) continue;
+    const settings = normalizeNotificationSettings(row.value);
+
+    for (const rule of settings.rules) {
+      if (!rule.enabled) continue;
+      if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
+      if (!rule.schedule.times.includes(currentSlot)) continue;
+
+      try {
+        const res = await dispatchRuleForOrg({
+          admin,
+          org,
+          settings,
+          rule,
+          slotKey: currentSlot,
+          dispatch: true,
+        });
+        processed.push({ orgId: org.id, orgName: org.name, ...res });
+      } catch (err) {
+        processed.push({
+          orgId: org.id,
+          orgName: org.name,
+          ruleKey: rule.key,
+          error: errorMessage(err),
+        });
+      }
+    }
+  }
+
+  return {
+    jstDate: jst.ymd,
+    slot: currentSlot,
+    dayOfWeek: currentDow,
+    evaluatedOrgs: settingRows?.length || 0,
+    processed,
+  };
+}
+
+Deno.serve(async (req: Request) => {
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse(req, { status: "error", message: "Method not allowed" }, 405);
+  }
+
+  try {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") throw new HttpError(400, "不正なJSONリクエストです");
+    const action = String((body as Record<string, unknown>).action || "").trim();
+    const rawParams = (body as Record<string, unknown>).params;
+    const params: Record<string, unknown> =
+      rawParams && typeof rawParams === "object" ? (rawParams as Record<string, unknown>) : {};
+
+    const expectedCron =
+      Deno.env.get("NOTIFICATION_CRON_SECRET")?.trim() ||
+      Deno.env.get("MARKET_SYNC_SECRET")?.trim() ||
+      "";
+    const reqCron = req.headers.get("x-cron-secret")?.trim() || "";
+    if (expectedCron && reqCron && reqCron === expectedCron) {
+      if (action !== "cronDispatch") {
+        throw new HttpError(400, `cronモードで未対応のactionです: ${action}`);
+      }
+      const admin = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
+      const data = await handleCronDispatch(admin, params);
+      return jsonResponse(req, { status: "success", data });
+    }
+
+    const caller = await resolveCaller(req);
+    const membership = pickMembership(
+      caller.memberships,
+      typeof params.orgId === "string" ? params.orgId.trim() : "",
+    );
+    if (!membership) throw new HttpError(403, "指定された組織へのアクセス権がありません");
+
+    let data: unknown;
+    switch (action) {
+      case "status":
+      case "getConfig":
+        data = await handleGetConfig(caller.admin, membership, caller.authUserId);
+        break;
+      case "saveConfig":
+        data = await handleSaveConfig(caller.admin, membership, params);
+        break;
+      case "registerPush":
+        data = await handleRegisterPush(caller.admin, membership, caller.authUserId, params);
+        break;
+      case "unregisterPush":
+        data = await handleUnregisterPush(caller.admin, membership, caller.authUserId, params);
+        break;
+      case "checkNow":
+        data = await handleCheckNow(caller.admin, membership, params);
+        break;
+      case "sendTest":
+        data = await handleSendTest(caller.admin, membership, caller.authUserId, params);
+        break;
+      default:
+        throw new HttpError(400, `未対応のactionです: ${action}`);
+    }
+    return jsonResponse(req, { status: "success", data });
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status >= 500) console.error("[notifications-dispatch error]", err);
+    return jsonResponse(req, { status: "error", message: errorMessage(err) }, status);
+  }
+});

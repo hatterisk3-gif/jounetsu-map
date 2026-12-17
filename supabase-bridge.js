@@ -1133,6 +1133,48 @@
       };
     });
 
+    var MARKET_DEFAULT_NAMES_ = {
+      tokyo: '大田',
+      tokyo_toyosu: '豊洲',
+      osaka: '本場',
+      osaka_tobu: '東部',
+      hokkaido: '札幌',
+      miyagi: '仙台',
+      kanagawa: '横浜',
+      ishikawa: '金沢',
+      aichi: '名古屋',
+      kyoto: '京都',
+      hyogo: '神戸',
+      hiroshima: '広島',
+      kagawa: '高松',
+      fukuoka: '福岡',
+      fukuoka_kitakyushu: '北九州',
+      okinawa: '沖縄'
+    };
+
+    function resolveMarketRegionAndName_(params) {
+      params = params || {};
+      var region = String(params.region || 'tokyo').trim().toLowerCase() || 'tokyo';
+      var defaultMarket = MARKET_DEFAULT_NAMES_[region] || '大田';
+      if (region === 'osaka' && String(params.ichiba || 1) === '2') defaultMarket = '東部';
+      var market = String(params.market || defaultMarket).trim() || defaultMarket;
+      return { region: region, market: market };
+    }
+
+    function mapMarketRowToItem_(r, isTokyoLayout) {
+      return {
+        name: String(r.item_name || ''),
+        qtyKg: r.quantity_kg == null ? null : Number(r.quantity_kg),
+        origin: String(r.origin || ''),
+        unitSize: r.unit_qty == null ? null : Number(r.unit_qty),
+        unit: String(r.unit || 'kg'),
+        high: r.price_high == null ? null : Number(r.price_high),
+        mid: r.price_mid == null ? null : Number(r.price_mid),
+        low: r.price_low == null ? null : Number(r.price_low),
+        trend: isTokyoLayout ? '' : String(r.trend || '')
+      };
+    }
+
     async function fetchMarketFromSupabaseOrFallback_(action, params) {
       params = params || {};
       var isOsaka = action === 'getOsakaMarketDaily';
@@ -1143,12 +1185,13 @@
         });
       }
       var region = isOsaka ? 'osaka' : 'tokyo';
-      var market = isOsaka ? (String(params.ichiba || 1) === '2' ? '東部' : '本場') : '大田';
-      var wantDate = String(params.date || '').trim().replace(/\//g, '-');
+      var market = isOsaka ? (String(params.ichiba || 1) === '2' ? '東部' : '本場') : (String(params.market || '大田').trim() || '大田');
+      if (region === 'tokyo' && market === '豊洲') region = 'tokyo_toyosu';
+      var wantDate = String(params.date || '').trim().replace(/\//g, '-').slice(0, 10);
 
       if (!wantDate) {
         var latestRows = await restFetch(
-          'rest/v1/market_prices?select=price_date&market_region=eq.' + region +
+          'rest/v1/market_prices?select=price_date&market_region=eq.' + encodeURIComponent(region) +
           '&market_name=eq.' + encodeURIComponent(market) +
           '&order=price_date.desc&limit=1'
         );
@@ -1166,7 +1209,7 @@
 
       var rows = await restFetch(
         'rest/v1/market_prices?select=price_date,market_name,item_name,quantity_kg,origin,unit_qty,unit,price_high,price_mid,price_low,trend,source_url,imported_at' +
-        '&market_region=eq.' + region +
+        '&market_region=eq.' + encodeURIComponent(region) +
         '&market_name=eq.' + encodeURIComponent(market) +
         '&price_date=eq.' + encodeURIComponent(wantDate) +
         '&order=id.asc'
@@ -1180,25 +1223,16 @@
 
       var head = rows[0] || {};
       var sourceUrl = String(head.source_url || '');
+      var isTokyoLayout = region === 'tokyo' || region === 'tokyo_toyosu';
       var isTokyoFallback = isOsaka && sourceUrl.indexOf('fallback:tokyo:') === 0;
-      var tokyoComment = !isOsaka ? String(head.trend || '') : '';
-      var items = rows.map(function (r) {
-        return {
-          name: String(r.item_name || ''),
-          qtyKg: r.quantity_kg == null ? null : Number(r.quantity_kg),
-          origin: String(r.origin || ''),
-          unitSize: r.unit_qty == null ? null : Number(r.unit_qty),
-          unit: String(r.unit || 'kg'),
-          high: r.price_high == null ? null : Number(r.price_high),
-          mid: r.price_mid == null ? null : Number(r.price_mid),
-          low: r.price_low == null ? null : Number(r.price_low),
-          trend: !isOsaka ? '' : String(r.trend || '')
-        };
-      });
+      var isMaffSource = sourceUrl.indexOf('maff:') === 0 || sourceUrl.indexOf('seisen.maff.go.jp') >= 0;
+      var tokyoComment = isTokyoLayout ? String(head.trend || '') : '';
+      var items = rows.map(function (r) { return mapMarketRowToItem_(r, isTokyoLayout); });
 
       var out = {
         success: true,
-        source: isTokyoFallback ? 'tokyo-fallback' : 'supabase',
+        source: isTokyoFallback ? 'tokyo-fallback' : (isMaffSource ? 'maff-seisen' : 'supabase'),
+        region: region,
         date: wantDate,
         market: market,
         comment: tokyoComment,
@@ -1210,6 +1244,81 @@
       if (isTokyoFallback) {
         out.fallbackSource = 'tokyo';
         out.warning = '大阪市公式サイトが停止中のため、東京・大田市場の最新日報（' + wantDate + '）をもとに更新表示しています。';
+      } else if (isOsaka && isMaffSource) {
+        out.warning = '大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」のデータ（' + wantDate + '）を表示しています。';
+      }
+      return out;
+    }
+
+    async function fetchRegionalMarketDaily_(params, forceRefresh) {
+      params = params || {};
+      var resolved = resolveMarketRegionAndName_(params);
+      var region = resolved.region;
+      var market = resolved.market;
+      if (forceRefresh || params.refresh) {
+        return await callEdgeFunction_('market-sync', {
+          action: 'importRegionalMarketDaily',
+          params: Object.assign({}, params, { region: region, market: market, refresh: true })
+        });
+      }
+
+      var wantDate = String(params.date || '').trim().replace(/\//g, '-').slice(0, 10);
+      if (!wantDate) {
+        var latestRows = await restFetch(
+          'rest/v1/market_prices?select=price_date&market_region=eq.' + encodeURIComponent(region) +
+          '&market_name=eq.' + encodeURIComponent(market) +
+          '&order=price_date.desc&limit=1'
+        );
+        if (Array.isArray(latestRows) && latestRows.length) {
+          wantDate = String(latestRows[0].price_date || '');
+        }
+      }
+
+      if (!wantDate) {
+        return await callEdgeFunction_('market-sync', {
+          action: 'getRegionalMarketDaily',
+          params: Object.assign({}, params, { region: region, market: market })
+        });
+      }
+
+      var rows = await restFetch(
+        'rest/v1/market_prices?select=price_date,market_name,item_name,quantity_kg,origin,unit_qty,unit,price_high,price_mid,price_low,trend,source_url,imported_at' +
+        '&market_region=eq.' + encodeURIComponent(region) +
+        '&market_name=eq.' + encodeURIComponent(market) +
+        '&price_date=eq.' + encodeURIComponent(wantDate) +
+        '&order=id.asc'
+      );
+      if (!Array.isArray(rows) || !rows.length) {
+        return await callEdgeFunction_('market-sync', {
+          action: 'getRegionalMarketDaily',
+          params: Object.assign({}, params, { region: region, market: market })
+        });
+      }
+
+      var head = rows[0] || {};
+      var sourceUrl = String(head.source_url || '');
+      var isTokyoLayout = region === 'tokyo' || region === 'tokyo_toyosu';
+      var isTokyoFallback = (region === 'osaka' || region === 'osaka_tobu') && sourceUrl.indexOf('fallback:tokyo:') === 0;
+      var isMaffSource = sourceUrl.indexOf('maff:') === 0 || sourceUrl.indexOf('seisen.maff.go.jp') >= 0;
+      var items = rows.map(function (r) { return mapMarketRowToItem_(r, isTokyoLayout); });
+
+      var out = {
+        success: true,
+        source: isTokyoFallback ? 'tokyo-fallback' : (isMaffSource ? 'maff-seisen' : 'supabase'),
+        region: region,
+        date: wantDate,
+        market: market,
+        comment: isTokyoLayout ? String(head.trend || '') : '',
+        items: items,
+        importedAt: String(head.imported_at || ''),
+        sourceUrl: sourceUrl,
+        count: items.length
+      };
+      if (isTokyoFallback) {
+        out.fallbackSource = 'tokyo';
+        out.warning = '大阪市公式サイトが停止中のため、東京・大田市場の最新日報（' + wantDate + '）をもとに更新表示しています。';
+      } else if ((region === 'osaka' || region === 'osaka_tobu') && isMaffSource) {
+        out.warning = '大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」のデータ（' + wantDate + '）を表示しています。';
       }
       return out;
     }
@@ -1220,21 +1329,171 @@
     registerAction('getTokyoMarketDaily', function (params) {
       return fetchMarketFromSupabaseOrFallback_('getTokyoMarketDaily', params);
     });
+    registerAction('getRegionalMarketDaily', function (params) {
+      return fetchRegionalMarketDaily_(params, false);
+    });
+    registerAction('importRegionalMarketDaily', function (params) {
+      return fetchRegionalMarketDaily_(params, true);
+    });
+
+    registerAction('getMarketDisplaySettings', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restFetch(
+        'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=eq.market_display_settings&select=value,updated_at,updated_by&limit=1'
+      );
+      var raw = (Array.isArray(rows) && rows.length && rows[0].value && typeof rows[0].value === 'object')
+        ? rows[0].value
+        : null;
+      if (!raw || !Array.isArray(raw.enabledMarkets) || !raw.enabledMarkets.length) {
+        return {
+          success: true,
+          enabledMarkets: ['tokyo', 'osaka'],
+          defaultMarket: 'tokyo',
+          isDefault: true
+        };
+      }
+      var list = raw.enabledMarkets
+        .map(function (s) { return String(s || '').trim(); })
+        .filter(function (s, idx, arr) { return s && arr.indexOf(s) === idx; });
+      if (!list.length) list = ['tokyo', 'osaka'];
+      var def = String(raw.defaultMarket || list[0]).trim();
+      if (list.indexOf(def) < 0) def = list[0];
+      return {
+        success: true,
+        enabledMarkets: list,
+        defaultMarket: def,
+        isDefault: false,
+        updatedAt: String((rows[0] && rows[0].updated_at) || raw.updatedAt || ''),
+        updatedBy: String((rows[0] && rows[0].updated_by) || raw.updatedBy || '')
+      };
+    });
+
+    registerAction('saveMarketDisplaySettings', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var sess = getSession() || {};
+      var actorName = String(params.userName || sess.displayName || sess.userName || sess.loginId || '').trim();
+      var list = Array.isArray(params.enabledMarkets)
+        ? params.enabledMarkets
+            .map(function (s) { return String(s || '').trim(); })
+            .filter(function (s, idx, arr) { return /^[a-z0-9_]{2,40}$/.test(s) && arr.indexOf(s) === idx; })
+        : [];
+      if (!list.length) {
+        throw new Error('表示する青果市場を1つ以上選択してください');
+      }
+      if (list.length > 50) list = list.slice(0, 50);
+      var def = String(params.defaultMarket || list[0]).trim();
+      if (list.indexOf(def) < 0) def = list[0];
+
+      var nowIso = new Date().toISOString();
+      var value = {
+        enabledMarkets: list,
+        defaultMarket: def,
+        updatedAt: nowIso,
+        updatedBy: actorName
+      };
+      await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          setting_key: 'market_display_settings',
+          value: value,
+          updated_by: actorName
+        })
+      });
+      return {
+        success: true,
+        enabledMarkets: list,
+        defaultMarket: def,
+        updatedAt: nowIso,
+        updatedBy: actorName
+      };
+    });
+
+    registerAction('getMarketYearOverview', async function (params) {
+      params = params || {};
+      var resolved = resolveMarketRegionAndName_(params);
+      var region = resolved.region;
+      var market = resolved.market;
+      var nowJst = new Date(Date.now() + 9 * 3600 * 1000);
+      var curYear = nowJst.getUTCFullYear();
+      var curMonth = nowJst.getUTCMonth() + 1;
+      var year = Math.max(2017, Math.min(curYear, Number(params.year) || (curYear - 1)));
+      var itemName = String(params.itemName || '').trim();
+      var startDate = year + '-01-01';
+      var endDate = year + '-12-31';
+
+      var qs = 'rest/v1/market_prices?select=price_date,market_name,item_name,quantity_kg,origin,unit_qty,unit,price_high,price_mid,price_low,trend,source_url' +
+        '&market_region=eq.' + encodeURIComponent(region) +
+        '&market_name=eq.' + encodeURIComponent(market) +
+        '&price_date=gte.' + encodeURIComponent(startDate) +
+        '&price_date=lte.' + encodeURIComponent(endDate);
+      if (itemName) {
+        qs += '&item_name=eq.' + encodeURIComponent(itemName);
+      }
+      qs += '&order=price_date.asc,id.asc&limit=4000';
+
+      var rows = await restFetch(qs).catch(function () { return []; });
+      var list = Array.isArray(rows) ? rows : [];
+      var monthMap = {};
+      list.forEach(function (r) {
+        var ym = String((r && r.price_date) || '').slice(0, 7);
+        if (ym) monthMap[ym] = true;
+      });
+      var monthsCovered = Object.keys(monthMap).length;
+      var expectedMin = year < curYear ? 6 : Math.max(1, curMonth - 1);
+
+      if (params.backfill !== false && monthsCovered < expectedMin) {
+        return await callEdgeFunction_('market-sync', {
+          action: 'getMarketYearOverview',
+          params: Object.assign({}, params, { region: region, market: market, year: year })
+        });
+      }
+
+      return {
+        success: true,
+        year: year,
+        region: region,
+        market: market,
+        monthsCovered: monthsCovered,
+        backfilledMonths: 0,
+        rows: list.map(function (r) {
+          return {
+            date: String(r.price_date || ''),
+            market: String(r.market_name || ''),
+            name: String(r.item_name || ''),
+            qtyKg: r.quantity_kg == null ? null : Number(r.quantity_kg),
+            origin: String(r.origin || ''),
+            unitSize: r.unit_qty == null ? null : Number(r.unit_qty),
+            unit: String(r.unit || 'kg'),
+            high: r.price_high == null ? null : Number(r.price_high),
+            mid: r.price_mid == null ? null : Number(r.price_mid),
+            low: r.price_low == null ? null : Number(r.price_low),
+            trend: (region === 'tokyo' || region === 'tokyo_toyosu') ? '' : String(r.trend || ''),
+            sourceUrl: String(r.source_url || '')
+          };
+        })
+      };
+    });
 
     registerAction('getMarketPriceHistory', async function (params) {
       params = params || {};
-      var region = String(params.region || '').trim().toLowerCase() === 'osaka' ? 'osaka' : 'tokyo';
-      var defaultMarket = region === 'osaka' ? (String(params.ichiba || 1) === '2' ? '東部' : '本場') : '大田';
-      var market = String(params.market || defaultMarket).trim() || defaultMarket;
+      var resolved = resolveMarketRegionAndName_(params);
+      var region = resolved.region;
+      var market = resolved.market;
       var itemName = String(params.itemName || '').trim();
       var itemNames = Array.isArray(params.itemNames)
         ? params.itemNames.map(function (s) { return String(s || '').trim(); }).filter(Boolean)
         : [];
+      var startDate = String(params.startDate || '').trim().replace(/\//g, '-').slice(0, 10);
+      var endDate = String(params.endDate || '').trim().replace(/\//g, '-').slice(0, 10);
 
       var rawDays = params.days;
       var useAllDays = rawDays === 0 || rawDays === '0' || rawDays === 'all';
       var days = useAllDays ? 0 : Math.max(1, Math.min(Number(rawDays) || 90, 3650));
-      var limit = Math.max(1, Math.min(Number(params.limit) || 1000, 2000));
+      var limit = Math.max(1, Math.min(Number(params.limit) || 1500, 3000));
 
       var qs = 'rest/v1/market_prices?select=price_date,market_name,item_name,quantity_kg,origin,unit_qty,unit,price_high,price_mid,price_low,trend,source_url' +
         '&market_region=eq.' + encodeURIComponent(region) +
@@ -1249,7 +1508,11 @@
         qs += '&item_name=in.(' + inVals + ')';
       }
 
-      if (!useAllDays && days > 0) {
+      if (startDate || endDate) {
+        if (startDate) qs += '&price_date=gte.' + encodeURIComponent(startDate);
+        if (endDate) qs += '&price_date=lte.' + encodeURIComponent(endDate);
+        qs += '&order=price_date.asc,id.asc&limit=' + limit;
+      } else if (!useAllDays && days > 0) {
         var nowJst = new Date(Date.now() + 9 * 3600 * 1000);
         var sinceUtc = new Date(Date.UTC(nowJst.getUTCFullYear(), nowJst.getUTCMonth(), nowJst.getUTCDate() - days));
         var sy = sinceUtc.getUTCFullYear();
@@ -1801,6 +2064,11 @@
       'getPesticideApplicationTable',
       'getOsakaMarketDaily',
       'getTokyoMarketDaily',
+      'getRegionalMarketDaily',
+      'importRegionalMarketDaily',
+      'getMarketDisplaySettings',
+      'saveMarketDisplaySettings',
+      'getMarketYearOverview',
       'getMarketPriceHistory',
       'getFertilizerMarketTrends',
       'importFertilizerMarketTrends'
@@ -11482,8 +11750,9 @@
 
     registerAction('getMarketForecastContext', async function (params) {
       params = params || {};
-      var region = String(params.region || '').trim().toLowerCase() === 'osaka' ? 'osaka' : 'tokyo';
-      var market = region === 'osaka' ? (String(params.ichiba || 1) === '2' ? '東部' : '本場') : '大田';
+      var resolved = resolveMarketRegionAndName_(params);
+      var region = resolved.region;
+      var market = resolved.market;
       var todayStr = jstYmd_(new Date());
       var since45 = shiftYmdUtc4_(todayStr, -45);
       var since400 = shiftYmdUtc4_(todayStr, -400);
@@ -18804,6 +19073,293 @@
   }
 
   registerInventoryHandlers_();
+
+  // ========================================================================
+  // 通知設定・気象アラート配信（notifications.js / Edge Function: notifications-dispatch）
+  // ========================================================================
+  function registerNotificationHandlers_() {
+    var NOTIF_SETTINGS_KEY_ = 'notification_settings';
+
+    function notifDefaultSettings_() {
+      return {
+        location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
+        emailSenderName: '情熱MAP 通知',
+        rules: [
+          {
+            key: 'rain_tomorrow',
+            name: '明日の雨予報アラート',
+            description: '明日の予想降水量が基準値以上の場合に通知します',
+            enabled: true,
+            condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
+            schedule: { times: ['18:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+            channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+            recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+          }
+        ],
+        futureChannels: { lineEnabled: false, webhookUrl: '' }
+      };
+    }
+
+    function notifComputeCentroid_(coords) {
+      if (!Array.isArray(coords) || !coords.length) return null;
+      var sLat = 0, sLng = 0, cnt = 0;
+      coords.forEach(function (pt) {
+        if (!pt) return;
+        var lat = Array.isArray(pt) ? Number(pt[0]) : Number(pt.lat != null ? pt.lat : pt.latitude);
+        var lng = Array.isArray(pt) ? Number(pt[1]) : Number(pt.lng != null ? pt.lng : (pt.lon != null ? pt.lon : pt.longitude));
+        if (isFinite(lat) && isFinite(lng)) {
+          sLat += lat;
+          sLng += lng;
+          cnt++;
+        }
+      });
+      if (!cnt) return null;
+      return {
+        lat: Math.round((sLat / cnt) * 10000) / 10000,
+        lng: Math.round((sLng / cnt) * 10000) / 10000
+      };
+    }
+
+    function notifNormalizeSettings_(raw) {
+      var def = notifDefaultSettings_();
+      if (!raw || typeof raw !== 'object') return def;
+      var obj = raw;
+      var loc = (obj.location && typeof obj.location === 'object') ? obj.location : {};
+      var rules = Array.isArray(obj.rules) && obj.rules.length ? obj.rules : def.rules;
+      var baseRule = rules[0] || def.rules[0];
+      var cond = (baseRule.condition && typeof baseRule.condition === 'object') ? baseRule.condition : {};
+      var sched = (baseRule.schedule && typeof baseRule.schedule === 'object') ? baseRule.schedule : {};
+      var chan = (baseRule.channels && typeof baseRule.channels === 'object') ? baseRule.channels : {};
+      var rcpt = (baseRule.recipients && typeof baseRule.recipients === 'object') ? baseRule.recipients : {};
+      var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
+
+      return {
+        location: {
+          mode: (loc.mode === 'field' || loc.mode === 'custom') ? loc.mode : 'auto_fields',
+          fieldId: String(loc.fieldId || ''),
+          label: String(loc.label || ''),
+          lat: (loc.lat != null && loc.lat !== '' && isFinite(Number(loc.lat))) ? Number(loc.lat) : null,
+          lng: (loc.lng != null && loc.lng !== '' && isFinite(Number(loc.lng))) ? Number(loc.lng) : null
+        },
+        emailSenderName: String(obj.emailSenderName || def.emailSenderName),
+        rules: [
+          {
+            key: String(baseRule.key || 'rain_tomorrow'),
+            name: String(baseRule.name || def.rules[0].name),
+            description: String(baseRule.description || def.rules[0].description),
+            enabled: typeof baseRule.enabled === 'boolean' ? baseRule.enabled : true,
+            condition: {
+              minRainMm: isFinite(Number(cond.minRainMm)) ? Number(cond.minRainMm) : 5,
+              minProbPct: isFinite(Number(cond.minProbPct)) ? Number(cond.minProbPct) : 0,
+              dayOffset: isFinite(Number(cond.dayOffset)) ? Number(cond.dayOffset) : 1
+            },
+            schedule: {
+              times: (Array.isArray(sched.times) && sched.times.length) ? sched.times.slice() : ['18:00'],
+              daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : [0, 1, 2, 3, 4, 5, 6]
+            },
+            channels: {
+              inApp: typeof chan.inApp === 'boolean' ? chan.inApp : true,
+              email: typeof chan.email === 'boolean' ? chan.email : true,
+              webPush: typeof chan.webPush === 'boolean' ? chan.webPush : true,
+              line: !!chan.line,
+              webhook: !!chan.webhook
+            },
+            recipients: {
+              mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
+              memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.slice() : [],
+              extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.slice() : []
+            }
+          }
+        ],
+        futureChannels: {
+          lineEnabled: !!fut.lineEnabled,
+          webhookUrl: String(fut.webhookUrl || '')
+        }
+      };
+    }
+
+    registerAction('notifications_getConfig', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      try {
+        return await callEdgeFunction_('notifications-dispatch', {
+          action: 'getConfig',
+          params: { orgId: orgId }
+        });
+      } catch (edgeErr) {
+        var encOrg = encodeURIComponent(orgId);
+        var authUid = String(getCurrentAuthUserId_() || '').trim();
+        var sess = getSession() || {};
+        var fetched = await Promise.all([
+          restFetch('rest/v1/organizations?id=eq.' + encOrg + '&select=id,name,slug&limit=1').catch(function () { return []; }),
+          restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(NOTIF_SETTINGS_KEY_) + '&limit=1').catch(function () { return []; }),
+          restFetch('rest/v1/org_members?org_id=eq.' + encOrg + '&is_active=eq.true&select=id,auth_user_id,login_id,display_name,role,email,department,location&order=display_name.asc').catch(function () { return []; }),
+          restFetch('rest/v1/fields?org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,coords&order=name.asc&limit=500').catch(function () { return []; }),
+          restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20').catch(function () { return []; })
+        ]);
+        var org = (Array.isArray(fetched[0]) && fetched[0][0]) ? fetched[0][0] : { id: orgId, name: '', slug: '' };
+        var rawVal = (Array.isArray(fetched[1]) && fetched[1][0]) ? fetched[1][0].value : null;
+        var settings = notifNormalizeSettings_(rawVal);
+        var rawMembers = Array.isArray(fetched[2]) ? fetched[2] : [];
+        var rawFields = Array.isArray(fetched[3]) ? fetched[3] : [];
+        var deliveries = Array.isArray(fetched[4]) ? fetched[4] : [];
+
+        var currentRow = null;
+        rawMembers.forEach(function (m) {
+          if (currentRow) return;
+          if (authUid && m.auth_user_id === authUid) currentRow = m;
+          else if (sess.memberId && m.id === sess.memberId) currentRow = m;
+          else if (sess.loginId && m.login_id === sess.loginId) currentRow = m;
+        });
+
+        var fieldOptions = [];
+        rawFields.forEach(function (f) {
+          var c = notifComputeCentroid_(f.coords);
+          if (!c) return;
+          fieldOptions.push({
+            id: f.id,
+            legacyId: f.legacy_id || '',
+            name: f.name || '名称未設定',
+            locationName: f.location_name || '',
+            lat: c.lat,
+            lng: c.lng
+          });
+        });
+
+        var resolvedLoc = null;
+        if (settings.location.mode === 'custom' && settings.location.lat != null && settings.location.lng != null) {
+          resolvedLoc = { lat: settings.location.lat, lng: settings.location.lng, label: settings.location.label || '指定地点' };
+        } else if (settings.location.mode === 'field' && settings.location.fieldId) {
+          var fHit = fieldOptions.filter(function (f) { return f.id === settings.location.fieldId || f.legacyId === settings.location.fieldId; })[0];
+          if (fHit) resolvedLoc = { lat: fHit.lat, lng: fHit.lng, label: fHit.name };
+        }
+        if (!resolvedLoc && fieldOptions.length) {
+          var sumLat = 0, sumLng = 0;
+          fieldOptions.forEach(function (f) { sumLat += f.lat; sumLng += f.lng; });
+          resolvedLoc = {
+            lat: Math.round((sumLat / fieldOptions.length) * 10000) / 10000,
+            lng: Math.round((sumLng / fieldOptions.length) * 10000) / 10000,
+            label: '登録圃場の中心（' + fieldOptions.length + '筆）'
+          };
+        }
+
+        var roleStr = currentRow ? String(currentRow.role || '') : '';
+        var isAdm = roleStr === 'developer' || roleStr === 'owner' || roleStr === 'admin' ||
+          (typeof localStorage !== 'undefined' && localStorage.getItem('passionMapUserRole') === '管理者');
+
+        return {
+          edgeDeployed: false,
+          edgeError: String((edgeErr && edgeErr.message) || edgeErr || ''),
+          org: org,
+          isAdmin: isAdm,
+          currentMember: currentRow ? {
+            id: currentRow.id,
+            displayName: currentRow.display_name || '',
+            role: currentRow.role,
+            email: currentRow.email || ''
+          } : null,
+          hasSavedSettings: Boolean(rawVal),
+          settings: settings,
+          resolvedLocation: resolvedLoc,
+          fields: fieldOptions,
+          members: rawMembers.map(function (m) {
+            return {
+              id: m.id,
+              displayName: m.display_name || '',
+              role: m.role || 'worker',
+              email: m.email || '',
+              department: m.department || '',
+              location: m.location || '',
+              pushDeviceCount: 0
+            };
+          }),
+          myPushSubscriptions: [],
+          channelsStatus: {
+            inAppConfigured: true,
+            emailConfigured: false,
+            emailProvider: null,
+            pushConfigured: false,
+            vapidPublicKey: ''
+          },
+          deliveries: deliveries
+        };
+      }
+    });
+
+    registerAction('notifications_saveConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var normalized = notifNormalizeSettings_(params.settings || params);
+      try {
+        return await callEdgeFunction_('notifications-dispatch', {
+          action: 'saveConfig',
+          params: { orgId: orgId, settings: normalized, userName: String(params.userName || '') }
+        });
+      } catch (edgeErr) {
+        var msg = String((edgeErr && edgeErr.message) || edgeErr || '');
+        if (msg.indexOf('管理者のみ') >= 0) throw edgeErr;
+        await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({
+            org_id: orgId,
+            setting_key: NOTIF_SETTINGS_KEY_,
+            value: normalized,
+            updated_by: String(params.userName || '')
+          })
+        });
+        return { settings: normalized, fallbackSaved: true };
+      }
+    });
+
+    registerAction('notifications_registerPush', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'registerPush',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
+    registerAction('notifications_unregisterPush', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'unregisterPush',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
+    registerAction('notifications_checkNow', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'checkNow',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
+    registerAction('notifications_sendTest', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'sendTest',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
+    registerAction('notifications_getDeliveries', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      try {
+        var rows = await restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20');
+        return Array.isArray(rows) ? rows : [];
+      } catch (e) {
+        return [];
+      }
+    });
+  }
+
+  registerNotificationHandlers_();
 
   // ========================================================================
   // 投資候補（予定画面の下メニュー: investment-candidates.js）

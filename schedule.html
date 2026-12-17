@@ -15,7 +15,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000562"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000600">
+  <link rel="stylesheet" href="schedule.css?v=1788600000605">
   <link rel="stylesheet" href="cad.css?v=1788600000593">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -61,8 +61,9 @@
   </div>
 
   <div class="control-panel">
-    <div class="sched-top-brand" aria-hidden="true">📅 <b>予定</b></div>
-    <div class="control-panel-buttons">
+    <div class="control-panel-main">
+      <div class="sched-top-brand" aria-hidden="true">📅 <b>予定</b></div>
+      <div class="control-panel-buttons">
       <div class="sched-account-wrap">
         <button type="button" id="accountMenuBtn" class="sched-top-btn sched-top-btn-account" data-account-name-btn
           onclick="toggleAccountMenu(event)">
@@ -105,7 +106,18 @@
         <option value="trip">アニメ(Trip)</option>
       </select>
       <input type="date" id="trackingDate" class="desktop-only" aria-hidden="true">
+      </div>
     </div>
+    <button type="button" id="scheduleMapWeatherHud" class="schedule-map-weather-hud" onclick="openWeatherModal()"
+      title="地図で表示中の地点の天気（気温・湿度・風速・降水量）※タップで詳細予報" aria-live="polite">
+      <span class="smw-item smw-item--temp"><span class="smw-icon" aria-hidden="true">🌡️</span><span class="smw-label">気温</span><span class="smw-val" id="smwTemp">--℃</span></span>
+      <span class="smw-sep" aria-hidden="true"></span>
+      <span class="smw-item smw-item--hum"><span class="smw-icon" aria-hidden="true">💧</span><span class="smw-label">湿度</span><span class="smw-val" id="smwHum">--%</span></span>
+      <span class="smw-sep" aria-hidden="true"></span>
+      <span class="smw-item smw-item--wind"><span class="smw-icon" aria-hidden="true">💨</span><span class="smw-label">風</span><span class="smw-val" id="smwWind">--m/s</span></span>
+      <span class="smw-sep" aria-hidden="true"></span>
+      <span class="smw-item smw-item--rain"><span class="smw-icon" aria-hidden="true">☔</span><span class="smw-label">雨</span><span class="smw-val" id="smwRain">--mm</span></span>
+    </button>
   </div>
 
   <div id="fieldCultivationModeBanner"
@@ -742,7 +754,7 @@
       </div>
 
       <p style="margin: 0 0 12px 0; font-size: 13px; color: #555; line-height: 1.5;">
-        東京（大田）・大阪（本場）の野菜市況と、国内肥料・国際原料の月次価格動向を表示します。
+        各都道府県の青果市場市況（最新・昨年データ）と、国内肥料・国際原料の月次価格動向を表示します。
       </p>
 
       <!-- 品目別テーブルは market.js が挿入 -->
@@ -1401,7 +1413,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000602';
+    const cacheBust = '1788600000605';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）

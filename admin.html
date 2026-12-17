@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
   <link rel="stylesheet" href="cad.css?v=1788600000593">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
+  <link rel="stylesheet" href="notifications.css?v=1788600000605">
   <script src="swipe-back.js?v=1788600000549" defer></script>
   <script src="i18n.js?v=1788600000593" defer></script>
 </head>
@@ -871,6 +872,9 @@
       <button type="button" id="btnInventory" onclick="window.openInventoryManager && openInventoryManager()" title="在庫管理（農薬・肥料・資材）"
         style="background:#E8F5E9; color:#1B5E20; border:1px solid #43A047; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; white-space:nowrap;">📦
         在庫管理<span class="invm-chip-badge" data-inventory-badge style="display:none;">0</span></button>
+      <button type="button" id="btnNotifySettings" onclick="window.openNotificationSettingsModal && openNotificationSettingsModal()" title="通知・雨予報アラート設定"
+        style="background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; white-space:nowrap;">🔔
+        通知設定</button>
       <button type="button" id="btnReleaseNotes" onclick="openReleaseNotesModal_()" title="更新情報"
         style="position:relative; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer;">🆕
         更新情報<span data-release-notes-badge
@@ -884,6 +888,9 @@
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">👤
             マイページ</button>
+          <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
+            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
+            通知設定</button>
           <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
             style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📅
             マネジメント</button>
@@ -1045,19 +1052,20 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000602" defer></script>
+  <script src="api-client.js?v=1788600000605" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000602" defer></script>
+  <script src="supabase-bridge.js?v=1788600000605" defer></script>
   <script src="location-pin.js?v=1788600000540" defer></script>
   <script src="map-filter.js?v=1788600000503" defer></script>
   <script src="map-print-guide.js?v=1788600000593" defer></script>
   <script src="machine-taxonomy.js?v=1788600000593" defer></script>
-  <script src="admin.js?v=1788600000602" defer></script>
+  <script src="admin.js?v=1788600000605" defer></script>
   <script src="inventory.js?v=1788600000586" defer></script>
+  <script src="notifications.js?v=1788600000605" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000602" defer></script>
+  <script src="release-notes.js?v=1788600000605" defer></script>
   <script src="tracking.js?v=1788600000586" defer></script>
   <script src="cad.js?v=1788600000600" defer></script>
   <script src="cad-planting.js?v=1788600000589" defer></script>

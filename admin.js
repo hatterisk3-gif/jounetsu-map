@@ -2597,6 +2597,7 @@ function renderInitData(data, opts) {
         pdlTools = data.pdl.tools || [];
         pdlMaterials = data.pdl.materials || [];
         if (window.InventoryUI) window.InventoryUI.onInitData(pdlMaterials);
+        if (window.PassionMapNotifications) window.PassionMapNotifications.onInitData();
         pdlPesticides = keepIfLight_(data.pdl.pesticides, pdlPesticides);
         pdlFertilizers = keepIfLight_(data.pdl.fertilizers, pdlFertilizers);
         pdlCropChemPlans = keepIfLight_(data.pdl.cropChemPlans, pdlCropChemPlans);
@@ -16574,7 +16575,7 @@ window.executeSplitPolygon = () => {
 };
 
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js?v=admin', { scope: '/admin' });
+    navigator.serviceWorker.register('/sw.js?v=admin-push1', { scope: '/admin' });
 }
 
 // ====== マイページ ======

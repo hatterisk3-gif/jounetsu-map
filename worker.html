@@ -30,6 +30,7 @@
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
+  <link rel="stylesheet" href="notifications.css?v=1788600000605">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <style>
     @keyframes workerBootSpin {
@@ -762,6 +763,9 @@
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">👤
             マイページ</button>
+          <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
+            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
+            通知設定</button>
           <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
             style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📅
             マネジメント</button>
@@ -932,20 +936,21 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry,places&language=en"></script>
   <script src="map-loading.js?v=1788600000562"></script>
   <script src="machine-taxonomy.js?v=1788600000593"></script>
-  <script src="weather-agri.js?v=1788600000586"></script>
-  <script src="api-client.js?v=1788600000602"></script>
+  <script src="weather-agri.js?v=1788600000605"></script>
+  <script src="api-client.js?v=1788600000605"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000602"></script>
+  <script src="supabase-bridge.js?v=1788600000605"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000540"></script>
   <script src="map-filter.js?v=1788600000503"></script>
   <script src="map-print-guide.js?v=1788600000593"></script>
-  <script src="worker.js?v=1788600000602"></script>
+  <script src="worker.js?v=1788600000605"></script>
   <script src="rain-radar.js?v=1788600000571"></script>
   <script src="inventory.js?v=1788600000586"></script>
+  <script src="notifications.js?v=1788600000605"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000593"></script>
-  <script src="release-notes.js?v=1788600000602"></script>
+  <script src="release-notes.js?v=1788600000605"></script>
   <script src="tracking.js?v=1788600000586"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -955,7 +960,7 @@
           if (scope.indexOf('/worker.html') !== -1) return reg.unregister();
         }));
       }).catch(function () { }).then(function () {
-        return navigator.serviceWorker.register('/sw.js?v=worker3-share5', { scope: '/worker' });
+        return navigator.serviceWorker.register('/sw.js?v=worker3-share5-push1', { scope: '/worker' });
       }).catch(function () { });
     }
     // 起動オーバーレイが残ってログインできないときの保険

@@ -17,12 +17,23 @@ body {
   border-bottom: 1px solid #2e2e2e;
   z-index: 20;
   display: flex;
+  flex-direction: column;
   justify-content: flex-start;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 4px;
   color: white;
   min-height: 48px;
   box-sizing: border-box;
+  overflow: visible;
+}
+
+.control-panel-main {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
   overflow: visible;
 }
 
@@ -81,6 +92,107 @@ body {
   color: #e65100;
   border: none;
   padding: 2px 8px;
+}
+
+/* 地図表示地点の常時表示気象HUD（気温・湿度・風速・降水量） */
+button.schedule-map-weather-hud {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 26px;
+  margin: 0 auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+button.schedule-map-weather-hud:hover,
+button.schedule-map-weather-hud:active {
+  background: rgba(30, 41, 59, 0.96);
+}
+
+.schedule-map-weather-hud.is-loading .smw-val {
+  opacity: 0.65;
+}
+
+.schedule-map-weather-hud .smw-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.schedule-map-weather-hud .smw-icon {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.schedule-map-weather-hud .smw-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.schedule-map-weather-hud .smw-val {
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.schedule-map-weather-hud .smw-wind-dir {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.88);
+  margin-left: 2px;
+}
+
+.schedule-map-weather-hud .smw-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.schedule-map-weather-hud .smw-item--temp.is-hot .smw-val {
+  color: #fca5a5;
+}
+
+.schedule-map-weather-hud .smw-item--temp.is-cold .smw-val {
+  color: #93c5fd;
+}
+
+.schedule-map-weather-hud .smw-item--hum .smw-val {
+  color: #e0f2fe;
+}
+
+.schedule-map-weather-hud .smw-item--wind.is-warn .smw-val {
+  color: #fde047;
+}
+
+.schedule-map-weather-hud .smw-item--wind.is-alert .smw-val {
+  color: #fca5a5;
+}
+
+.schedule-map-weather-hud .smw-item--rain.is-wet .smw-val {
+  color: #7dd3fc;
+}
+
+html.in-app-gmap-open .schedule-map-weather-hud,
+html.mp-studio-open .schedule-map-weather-hud {
+  display: none !important;
 }
 
 .sched-top-btn-att {
@@ -996,14 +1108,34 @@ th {
 /* スマホで見切れず1行スリムに収める（超狭幅時は折り返し） */
 @media screen and (max-width: 768px) {
   .control-panel {
+    flex-direction: column;
     flex-wrap: nowrap;
-    gap: 0;
-    padding: 5px 0;
+    align-items: stretch;
+    gap: 3px;
+    padding: 4px 0 5px;
     padding-top: calc(5px + env(safe-area-inset-top, 0px));
-    min-height: 44px;
+    min-height: 0;
     overflow: visible;
     position: relative;
     z-index: 50;
+  }
+
+  .control-panel-main {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  button.schedule-map-weather-hud {
+    padding: 3px 10px;
+    gap: 6px;
+    font-size: 11px;
+    min-height: 24px;
+    max-width: calc(100% - 16px);
   }
 
   .sched-top-brand {
@@ -1360,6 +1492,24 @@ th {
   .progress-summary-table,
   #outsourceWorkTable {
     min-width: 640px;
+  }
+}
+
+@media screen and (max-width: 520px) {
+  .schedule-map-weather-hud .smw-label {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 360px) {
+  button.schedule-map-weather-hud {
+    padding: 3px 7px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+
+  .schedule-map-weather-hud .smw-wind-dir {
+    display: none;
   }
 }
 

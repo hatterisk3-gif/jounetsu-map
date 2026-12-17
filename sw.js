@@ -218,3 +218,73 @@ self.addEventListener('fetch', function (event) {
     }
   })());
 });
+
+self.addEventListener('push', function (event) {
+  let payload = {
+    title: '情熱MAP お知らせ',
+    body: '新しい通知があります',
+    icon: '/icon.png',
+    badge: '/icon.png',
+    tag: 'passionmap-notice',
+    url: '/worker.html?openNotice=weather',
+    data: {}
+  };
+  if (event && event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = Object.assign(payload, parsed);
+      }
+    } catch (e) {
+      try {
+        const text = event.data.text();
+        if (text) payload.body = String(text);
+      } catch (e2) {}
+    }
+  }
+  const options = {
+    body: String(payload.body || ''),
+    icon: String(payload.icon || '/icon.png'),
+    badge: String(payload.badge || '/icon.png'),
+    tag: String(payload.tag || 'passionmap-notice'),
+    renotify: true,
+    data: Object.assign({ url: String(payload.url || '/worker.html?openNotice=weather') }, payload.data || {})
+  };
+  event.waitUntil(
+    self.registration.showNotification(String(payload.title || '情熱MAP お知らせ'), options)
+  );
+});
+
+self.addEventListener('notificationclick', function (event) {
+  if (event.notification) event.notification.close();
+  const rawUrl = (event.notification && event.notification.data && event.notification.data.url)
+    ? String(event.notification.data.url)
+    : '/worker.html?openNotice=weather';
+
+  event.waitUntil((async function () {
+    let targetUrl;
+    try {
+      targetUrl = new URL(rawUrl, self.location.origin).href;
+    } catch (e) {
+      targetUrl = self.location.origin + '/worker.html?openNotice=weather';
+    }
+    const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (let i = 0; i < windowClients.length; i++) {
+      const client = windowClients[i];
+      if (!client || !client.url) continue;
+      try {
+        const cUrl = new URL(client.url);
+        if (cUrl.origin === self.location.origin) {
+          if (typeof client.focus === 'function') await client.focus();
+          if (typeof client.navigate === 'function' && cUrl.href !== targetUrl) {
+            await client.navigate(targetUrl).catch(function () {});
+          }
+          return;
+        }
+      } catch (e) {}
+    }
+    if (clients.openWindow) {
+      return clients.openWindow(targetUrl);
+    }
+  })());
+});

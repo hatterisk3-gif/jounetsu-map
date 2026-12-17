@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.google-photos-proxy]
 verify_jwt = false
+
+[functions.notifications-dispatch]
+verify_jwt = false
