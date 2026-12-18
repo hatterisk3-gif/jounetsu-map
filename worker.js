@@ -5871,6 +5871,7 @@ function clearFieldPhotoPendingFiles_() {
 // 🔍 同じ圃場への重複写真自動除外エンジン（指紋算出・照合・通知）
 // ──────────────────────────────────────────────────────────────
 const FIELD_PHOTO_FP_CACHE_TTL_MS_ = 30 * 1000;
+const FIELD_PHOTO_SENT_TTL_MS_ = 3 * 60 * 1000;
 const FIELD_PHOTO_URL_FP_LS_KEY_ = 'passionMap_photoUrlVisualFp_v1';
 const FIELD_PHOTO_SENT_FP_LS_KEY_ = 'passionMap_fieldPhotoSentFp_v1';
 window._fieldPhotoFpCache = window._fieldPhotoFpCache || {};
@@ -6287,7 +6288,14 @@ function collectLocalPolygonPhotoFingerprints_(polyId, opts) {
 
   const sentStore = loadFieldPhotoSentStore_();
   const localSent = Array.isArray(sentStore[pid]) ? sentStore[pid] : [];
-  localSent.forEach(fp => {
+  const nowTs = Date.now();
+  const freshSent = localSent.filter(fp => fp && Number(fp.ts) > 0 && (nowTs - Number(fp.ts)) <= FIELD_PHOTO_SENT_TTL_MS_);
+  if (freshSent.length !== localSent.length) {
+    if (freshSent.length) sentStore[pid] = freshSent;
+    else delete sentStore[pid];
+    saveFieldPhotoSentStore_(sentStore);
+  }
+  freshSent.forEach(fp => {
     const clean = cloneCleanPhotoFp_(fp);
     if (!clean) return;
     if (editRecId && clean.url && keptSet && !keptSet.has(clean.url)) return;
@@ -13264,10 +13272,6 @@ window.submitFieldPhotoRecord = async (id) => {
     photoFingerprints: existingFps.concat(cleanNewFps)
   });
 
-  if (cleanNewFps.length && typeof window.recordSentPhotoFingerprints_ === 'function') {
-    window.recordSentPhotoFingerprints_([polyId], cleanNewFps, []);
-  }
-
   // 楽観的UI更新：押した瞬間に一覧へ切り替えてユーザーを待たせない
   pendingItems.forEach(it => { it.keepPreviewUrl = true; });
   const tempUrls = pendingItems.map(it => it.previewUrl).filter(Boolean);
@@ -13394,6 +13398,9 @@ window.submitFieldPhotoRecord = async (id) => {
         } else if (existingItem) {
           delete existingItem._isSaving;
         }
+        if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+          window.invalidateFieldPhotoFingerprints_([polyId]);
+        }
         if (typeof window.refreshPolygonPhotos === 'function') {
           try { await window.refreshPolygonPhotos(polyId); } catch (e) { }
         }
@@ -13423,6 +13430,9 @@ window.submitFieldPhotoRecord = async (id) => {
         delete existingItem._isSaving;
       } else if (loadedPolygons[polyId] && Array.isArray(loadedPolygons[polyId].photos)) {
         loadedPolygons[polyId].photos = loadedPolygons[polyId].photos.filter(x => x.id !== tempId);
+      }
+      if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
+        window.invalidateFieldPhotoFingerprints_([polyId]);
       }
       tempUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (err) { } });
       const isAnalysisOpen = !!document.getElementById('field_photo_analysis_root');
