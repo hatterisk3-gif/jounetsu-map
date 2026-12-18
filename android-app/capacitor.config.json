@@ -1,0 +1,19 @@
+{
+  "appId": "com.jounetsumap.worker",
+  "appName": "情熱MAP",
+  "webDir": "www",
+  "server": {
+    "url": "https://jounetsu-map.pages.dev/",
+    "cleartext": false,
+    "allowNavigation": [
+      "jounetsu-map.pages.dev",
+      "*.supabase.co",
+      "*.r2.dev",
+      "accounts.google.com",
+      "script.google.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
