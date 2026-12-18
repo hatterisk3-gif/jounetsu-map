@@ -276,7 +276,7 @@
   "カテゴリ": "Kategori",
   "開始日": "Tanggal Mulai",
   "期限（任意）": "Batas Waktu (Opsional)",
-  "農業CAD（吸水ピン設定）": "CAD Pertanian (Pin Pengambilan Air)",
+  "畝CAD（吸水ピン設定）": "CAD Bedengan (Pin Pengambilan Air)",
 
   "出勤": "Masuk Kerja",
   "退勤": "Pulang Kerja",
@@ -342,8 +342,8 @@
   "置き場所を選択してください": "Pilih Lokasi Penyimpanan",
   "地図上をタップしてピンを立ててください。": "Ketuk peta untuk menempatkan pin.",
 
-  "農業CAD": "CAD Pertanian",
-  "農業CADの登録": "Daftar CAD Pertanian",
+  "畝CAD": "CAD Bedengan",
+  "畝CADの登録": "Daftar CAD Bedengan",
   "簡易CAD（給水口）": "CAD Sederhana (Pintu Air)",
   "給水口": "Pintu Air Masuk",
   "排水口/水落口": "Saluran Pembuangan",
@@ -525,7 +525,7 @@
   "試験区分": "Kategori Uji",
   "資材名": "Nama Bahan",
   "対象圃場": "Lahan Uji",
-  "対象畝（農業CAD連動）": "Bedengan Target (Sinkron CAD)",
+  "対象畝（畝CAD連動）": "Bedengan Target (Sinkron CAD)",
   "試験内容・経過・観察メモ": "Detail / Perkembangan / Catatan Pengamatan",
   "評価スコア": "Skor Penilaian",
   "試験開始日": "Tanggal Mulai Uji",

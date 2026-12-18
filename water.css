@@ -22,7 +22,7 @@ input[type="text"], input[type="password"], input[type="date"], input[type="numb
 
 .polygon-label { text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; font-weight: bold; font-size: 12px; }
 
-/* 簡易版農業CAD（給水口） */
+/* 簡易版畝CAD（給水口） */
 #waterCadOverlay {
   display: none;
   position: fixed;

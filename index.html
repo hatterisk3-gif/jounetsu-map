@@ -26,6 +26,7 @@
         .btn-schedule { background-color: #2196F3; }
         .btn-admin { background-color: #d32f2f; }
         .btn-mgmt { background-color: #1e293b; border: 1px solid #d97706; color: #fde68a; }
+        .btn-drone { background-color: #E65100; }
         .btn-signup { background-color: #2e7d32; }
         .btn-muted { background-color: #555; }
         .portal-role-pill {
@@ -377,7 +378,7 @@
         .draft-resume-discard:active { opacity: 0.75; }
     </style>
   <script src="swipe-back.js?v=1788600000549" defer></script>
-  <script src="i18n.js?v=1788600000593" defer></script>
+  <script src="i18n.js?v=1788600000608" defer></script>
 </head>
 <body>
     <div class="container">
@@ -419,6 +420,7 @@
             <a href="admin.html" id="btnAdminMap" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
             <a href="schedule.html" id="btnScheduleMap" class="btn btn-schedule">📅 予定 MAP を開く</a>
             <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード</a>
+            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンバトル</a>
         </div>
 
         <button type="button" class="btn btn-other-toggle" id="btnOtherLinksToggle" onclick="toggleOtherLinks()" aria-expanded="false" aria-controls="otherLinksPanel">
@@ -551,9 +553,9 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000605"></script>
+    <script src="api-client.js?v=1788600000608"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000605"></script>
+    <script src="supabase-bridge.js?v=1788600000608"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -1765,12 +1767,14 @@
         const btnAdmin = document.getElementById('btnAdminMap');
         const btnSchedule = document.getElementById('btnScheduleMap');
         const btnMgmt = document.getElementById('btnManagementPortal');
+        const btnDroneMain = document.getElementById('btnDroneMain');
         const btnOtherToggle = document.getElementById('btnOtherLinksToggle');
         const otherPanel = document.getElementById('otherLinksPanel');
 
         const showGuest = (effectiveRole === 'guest');
         const showAdmin = (effectiveRole === 'admin');
         const showOwnerOrDev = (effectiveRole === 'owner' || effectiveRole === 'developer');
+        const showDeveloper = (effectiveRole === 'developer');
 
         if (guestBox) guestBox.style.display = showGuest ? 'block' : 'none';
         if (mainLinks) mainLinks.style.display = showGuest ? 'none' : 'block';
@@ -1779,6 +1783,7 @@
         if (btnAdmin) btnAdmin.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnSchedule) btnSchedule.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnMgmt) btnMgmt.style.display = showOwnerOrDev ? 'block' : 'none';
+        if (btnDroneMain) btnDroneMain.style.display = showDeveloper ? 'block' : 'none';
 
         const showOtherGroup = (showAdmin || showOwnerOrDev);
         if (btnOtherToggle) btnOtherToggle.style.display = showOtherGroup ? 'block' : 'none';

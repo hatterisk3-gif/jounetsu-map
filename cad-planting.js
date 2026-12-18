@@ -1,5 +1,5 @@
 /**
- * 農業CAD：栽植間隔イメージ生成・2D/3D苗配置・株数/資材試算・DB保存連携
+ * 畝CAD：栽植間隔イメージ生成・2D/3D苗配置・株数/資材試算・DB保存連携
  * cad.js 読込後にロードされるグローバルモジュール
  */
 (function () {
@@ -2748,7 +2748,7 @@
     window.openCadPlantingModal = function openCadPlantingModal(opts) {
         const o = opts || {};
         if (!window.cadTargetId && !(window.cadUnePolygons && window.cadUnePolygons.length) && !(window.cadCustomShapes && window.cadCustomShapes.length)) {
-            alert('先に農業CADで圃場を開いてください。');
+            alert('先に畝CADで圃場を開いてください。');
             return;
         }
         const modal = ensureCadPlantingModal_();

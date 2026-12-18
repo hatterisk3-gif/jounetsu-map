@@ -43,6 +43,9 @@
     importOsakaMarketDaily: 90000,
     getTokyoMarketDaily: 90000,
     importTokyoMarketDaily: 90000,
+    getRegionalMarketDaily: 90000,
+    importRegionalMarketDaily: 90000,
+    getMarketYearOverview: 90000,
     searchPesticideCatalog: 90000,
     getPesticideApplicationTable: 60000,
     searchFertilizerCatalog: 90000,
@@ -79,7 +82,10 @@
     getOsakaMarketDaily: true,
     importOsakaMarketDaily: true,
     getTokyoMarketDaily: true,
-    importTokyoMarketDaily: true
+    importTokyoMarketDaily: true,
+    getRegionalMarketDaily: true,
+    importRegionalMarketDaily: true,
+    getMarketYearOverview: true
   };
   var WRITE_PRIORITY_ACTIONS = {
     savePolygon: true,

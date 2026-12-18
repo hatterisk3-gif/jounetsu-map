@@ -10,7 +10,8 @@
   font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
 }
 
-html.mp-studio-open #mapPrintGuideFabRoot {
+html.mp-studio-open #mapPrintGuideFabRoot,
+html.mp-studio-open .schedule-side-fabs {
   display: none !important;
 }
 

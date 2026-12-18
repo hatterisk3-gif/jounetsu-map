@@ -5656,7 +5656,7 @@
   };
 
   async function loadMarketContext_(region, force) {
-    const reg = String(region || 'tokyo').toLowerCase() === 'osaka' ? 'osaka' : 'tokyo';
+    const reg = String(region || 'tokyo').trim().toLowerCase() || 'tokyo';
     const cached = _agriGrowthCareState.marketCtxByRegion[reg];
     if (!force && cached && (Date.now() - cached.at) < 10 * 60 * 1000) {
       return cached.data;
@@ -5685,7 +5685,7 @@
   }
 
   function ensureMarketCtxForAgriPanel_(region) {
-    const reg = String(region || 'tokyo').toLowerCase() === 'osaka' ? 'osaka' : 'tokyo';
+    const reg = String(region || 'tokyo').trim().toLowerCase() || 'tokyo';
     const cached = _agriGrowthCareState.marketCtxByRegion[reg];
     if (!cached || (Date.now() - cached.at) >= 10 * 60 * 1000) {
       loadMarketContext_(reg, false);

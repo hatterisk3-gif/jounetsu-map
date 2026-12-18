@@ -276,7 +276,7 @@
   "カテゴリ": "Category",
   "開始日": "Start Date",
   "期限（任意）": "Due Date (Optional)",
-  "農業CAD（吸水ピン設定）": "Agri CAD (Water Intake Pins)",
+  "畝CAD（吸水ピン設定）": "Ridge CAD (Water Intake Pins)",
 
   "出勤": "Clock In",
   "退勤": "Clock Out",
@@ -342,8 +342,8 @@
   "置き場所を選択してください": "Select Storage Location",
   "地図上をタップしてピンを立ててください。": "Tap on the map to place a pin.",
 
-  "農業CAD": "Agri CAD",
-  "農業CADの登録": "Register Agri CAD",
+  "畝CAD": "Ridge CAD",
+  "畝CADの登録": "Register Ridge CAD",
   "簡易CAD（給水口）": "Simple CAD (Water Intakes)",
   "給水口": "Water Intake",
   "排水口/水落口": "Drain / Outlet",
@@ -526,7 +526,7 @@
   "試験区分": "Trial Category",
   "資材名": "Material Name",
   "対象圃場": "Target Field",
-  "対象畝（農業CAD連動）": "Target Bed (Agri CAD Sync)",
+  "対象畝（畝CAD連動）": "Target Bed (Ridge CAD Sync)",
   "試験内容・経過・観察メモ": "Trial Details / Progress / Notes",
   "評価スコア": "Rating Score",
   "試験開始日": "Trial Start Date",

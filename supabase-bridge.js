@@ -15686,6 +15686,59 @@
       };
     });
 
+    registerAction('updateOrganizationName', async function (params) {
+      var p = params || {};
+      var nextName = String(p.name || p.orgName || '').trim();
+      if (nextName.length < 2 || nextName.length > 60) {
+        return { success: false, message: '農園名（会社名）は2〜60文字で入力してください' };
+      }
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restFetch(
+        'rest/v1/organizations?id=eq.' + encodeURIComponent(orgId) + '&select=id,slug,name',
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+          body: JSON.stringify({ name: nextName })
+        }
+      );
+      if (!Array.isArray(rows) || !rows.length) {
+        return { success: false, message: '農園名を変更する権限がありません（管理者以上が必要です）' };
+      }
+      var updated = rows[0];
+      var resolvedName = String(updated.name || nextName).trim();
+      var resolvedSlug = String(updated.slug || '').trim();
+      var resolvedId = String(updated.id || orgId).trim();
+
+      try {
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+          global.PassionMapOrg.setCurrentOrg(resolvedSlug, resolvedId, resolvedName, true);
+        } else if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('passionMapOrgName', resolvedName);
+        }
+        var curSess = getSession();
+        if (curSess) {
+          curSess.orgName = resolvedName;
+          memorySession_ = curSess;
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(curSess));
+          }
+        }
+      } catch (eSync) {}
+
+      try {
+        var actorName = resolveCurrentActorName_(p) || '管理者';
+        await writeLogP5_(resolvedId, actorName, '農園名変更', resolvedSlug || resolvedId, resolvedName);
+      } catch (eLog) {}
+
+      return {
+        success: true,
+        message: '農園名（会社名）を変更しました',
+        orgId: resolvedId,
+        orgSlug: resolvedSlug,
+        orgName: resolvedName
+      };
+    });
+
     registerAction('listMembersForMaster', async function () {
       var orgId = await resolveCurrentOrgId_();
       var encOrg = encodeURIComponent(orgId);
@@ -24548,7 +24601,782 @@
     });
   }
 
+  // ========================================================================
+  // スプレッドシート対話型インポート（丸ごと保存・差分取込・履歴取消）
+  // ========================================================================
+  function registerSheetImportHandlers_() {
+    var SI_WORKBOOK_TYPE_ = 'sheet_import_workbook';
+    var SI_BATCH_TYPE_ = 'sheet_import_batch';
+
+    function siNormYmd_(v) {
+      var s = String(v == null ? '' : v).trim().replace(/\//g, '-').slice(0, 10);
+      var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return '';
+      var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+      var dt = new Date(Date.UTC(y, mo - 1, d));
+      if (dt.getUTCFullYear() !== y || (dt.getUTCMonth() + 1) !== mo || dt.getUTCDate() !== d) return '';
+      return s;
+    }
+
+    function siNowSlash_() {
+      var p = formatJstNowParts_();
+      return p.dateSlash + ' ' + p.timeHm;
+    }
+
+    function siInList_(values) {
+      return '(' + (values || []).map(function (v) {
+        return encodeURIComponent('"' + String(v || '').replace(/["\\]/g, '') + '"');
+      }).join(',') + ')';
+    }
+
+    function siChunkArray_(arr, size) {
+      var out = [];
+      var list = Array.isArray(arr) ? arr : [];
+      for (var i = 0; i < list.length; i += size) {
+        out.push(list.slice(i, i + size));
+      }
+      return out;
+    }
+
+    async function siFindMasterByLegacy_(orgId, masterType, legacyId) {
+      var rows = await restFetch(
+        'rest/v1/org_masters?org_id=eq.' + encodeURIComponent(orgId) +
+        '&master_type=eq.' + encodeURIComponent(masterType) +
+        '&legacy_id=eq.' + encodeURIComponent(legacyId) +
+        '&select=id,name,data,updated_at,created_at&limit=1'
+      );
+      return (Array.isArray(rows) && rows.length) ? rows[0] : null;
+    }
+
+    async function siUpsertMasterByLegacy_(orgId, masterType, legacyId, name, dataObj, updatedBy) {
+      var existing = await siFindMasterByLegacy_(orgId, masterType, legacyId);
+      if (existing) {
+        await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(existing.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            name: String(name || existing.name || legacyId),
+            data: dataObj || {},
+            is_active: true,
+            updated_by: String(updatedBy || '')
+          })
+        });
+        return existing.id;
+      }
+      await restFetch('rest/v1/org_masters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          master_type: masterType,
+          legacy_id: legacyId,
+          name: String(name || legacyId),
+          sort_order: 0,
+          data: dataObj || {},
+          is_active: true,
+          updated_by: String(updatedBy || '')
+        })
+      });
+      return legacyId;
+    }
+
+    function siWorkbookSummaryFromRow_(row) {
+      var d = (row && row.data && typeof row.data === 'object') ? row.data : {};
+      var importedMap = (d.importedRowKeys && typeof d.importedRowKeys === 'object') ? d.importedRowKeys : {};
+      return {
+        workbookId: String(d.workbookId || row.legacy_id || ''),
+        name: String(d.name || row.name || d.sheetName || ''),
+        sourceType: String(d.sourceType || ''),
+        sourceUrl: String(d.sourceUrl || ''),
+        spreadsheetId: String(d.spreadsheetId || ''),
+        fileName: String(d.fileName || ''),
+        sheetName: String(d.sheetName || ''),
+        sourceKey: String(d.sourceKey || ''),
+        targetType: String(d.targetType || ''),
+        headerRowIndex: Number(d.headerRowIndex) || 0,
+        defaultYear: String(d.defaultYear || ''),
+        defaultCrop: String(d.defaultCrop || ''),
+        headers: Array.isArray(d.headers) ? d.headers : [],
+        columnMapping: (d.columnMapping && typeof d.columnMapping === 'object') ? d.columnMapping : {},
+        rowCount: Number(d.rowCount) || (Array.isArray(d.rows) ? d.rows.length : 0),
+        importedCount: Object.keys(importedMap).length,
+        lastImportedAt: String(d.lastImportedAt || ''),
+        lastImportedBy: String(d.lastImportedBy || ''),
+        updatedAt: String(row.updated_at || '')
+      };
+    }
+
+    function siBuildFieldFingerprint_(fieldName, workDate, workName, cropName) {
+      return [
+        String(fieldName || '').trim().toLowerCase(),
+        String(workDate || '').trim(),
+        String(workName || '').trim().toLowerCase(),
+        String(cropName || '').trim().toLowerCase()
+      ].join('|');
+    }
+
+    function siBuildSowingFingerprint_(sowingDate, tag, varietyName, branchNo) {
+      return [
+        String(sowingDate || '').trim(),
+        String(tag || '').trim().toLowerCase(),
+        String(varietyName || '').trim().toLowerCase(),
+        String(branchNo || '').trim().toLowerCase()
+      ].join('|');
+    }
+
+    registerAction('sheetImport_fetchGoogleSheet', async function (params) {
+      params = params || {};
+      var spreadsheetUrl = String(params.spreadsheetUrl || params.url || '').trim();
+      if (!spreadsheetUrl) throw new Error('Google スプレッドシートの URL を入力してください');
+      return await callEdgeFunction_('sheet-proxy', { spreadsheetUrl: spreadsheetUrl });
+    });
+
+    registerAction('sheetImport_getFields', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(
+        'fields',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&entity_type=eq.field&select=id,legacy_id,name,location_name&order=name.asc'
+      );
+      return {
+        success: true,
+        fields: rows.map(function (f) {
+          return {
+            id: f.id,
+            legacyId: f.legacy_id || f.id,
+            name: f.name || '',
+            locationName: f.location_name || ''
+          };
+        })
+      };
+    });
+
+    registerAction('sheetImport_listWorkbooks', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(
+        'org_masters',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&master_type=eq.' + encodeURIComponent(SI_WORKBOOK_TYPE_) +
+        '&is_active=eq.true&order=updated_at.desc'
+      );
+      return {
+        success: true,
+        workbooks: rows.map(siWorkbookSummaryFromRow_)
+      };
+    });
+
+    registerAction('sheetImport_getWorkbook', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var workbookId = String(params.workbookId || '').trim();
+      var sourceKey = String(params.sourceKey || '').trim();
+      if (workbookId) {
+        var hit = await siFindMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId);
+        return {
+          success: true,
+          workbook: hit ? Object.assign({}, hit.data || {}, { workbookId: hit.legacy_id || (hit.data && hit.data.workbookId) || workbookId, updatedAt: hit.updated_at || '' }) : null
+        };
+      }
+      if (sourceKey) {
+        var all = await restSelectAll_(
+          'org_masters',
+          'org_id=eq.' + encodeURIComponent(orgId) +
+          '&master_type=eq.' + encodeURIComponent(SI_WORKBOOK_TYPE_) +
+          '&is_active=eq.true&order=updated_at.desc'
+        );
+        for (var i = 0; i < all.length; i++) {
+          var r = all[i];
+          if (r && r.data && String(r.data.sourceKey || '') === sourceKey) {
+            return {
+              success: true,
+              workbook: Object.assign({}, r.data, { workbookId: r.legacy_id || r.data.workbookId || '', updatedAt: r.updated_at || '' })
+            };
+          }
+        }
+      }
+      return { success: true, workbook: null };
+    });
+
+    registerAction('sheetImport_saveWorkbook', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var wb = (params.workbook && typeof params.workbook === 'object') ? params.workbook : params;
+      var workbookId = String(wb.workbookId || '').trim() || ('siwb_' + genUuid_().slice(0, 12));
+      var userName = String(params.userName || wb.lastImportedBy || '').trim() || 'ユーザー';
+      var existing = await siFindMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId);
+      var prevData = (existing && existing.data && typeof existing.data === 'object') ? existing.data : {};
+      var mergedImportedKeys = Object.assign(
+        {},
+        prevData.importedRowKeys || {},
+        (wb.importedRowKeys && typeof wb.importedRowKeys === 'object') ? wb.importedRowKeys : {}
+      );
+      var payload = {
+        workbookId: workbookId,
+        name: String(wb.name || wb.sheetName || prevData.name || '無題のシート'),
+        sourceType: String(wb.sourceType || prevData.sourceType || ''),
+        sourceUrl: String(wb.sourceUrl || prevData.sourceUrl || ''),
+        spreadsheetId: String(wb.spreadsheetId || prevData.spreadsheetId || ''),
+        fileName: String(wb.fileName || prevData.fileName || ''),
+        sheetName: String(wb.sheetName || prevData.sheetName || ''),
+        sourceKey: String(wb.sourceKey || prevData.sourceKey || ''),
+        targetType: String(wb.targetType || prevData.targetType || ''),
+        headerRowIndex: Number(wb.headerRowIndex != null ? wb.headerRowIndex : prevData.headerRowIndex) || 0,
+        defaultYear: String(wb.defaultYear != null ? wb.defaultYear : (prevData.defaultYear || '')),
+        defaultCrop: String(wb.defaultCrop != null ? wb.defaultCrop : (prevData.defaultCrop || '')),
+        headers: Array.isArray(wb.headers) ? wb.headers : (prevData.headers || []),
+        columnMapping: (wb.columnMapping && typeof wb.columnMapping === 'object') ? wb.columnMapping : (prevData.columnMapping || {}),
+        rows: Array.isArray(wb.rows) ? wb.rows : (prevData.rows || []),
+        importedRowKeys: mergedImportedKeys,
+        rowCount: Array.isArray(wb.rows) ? wb.rows.length : (Number(wb.rowCount) || (Array.isArray(prevData.rows) ? prevData.rows.length : 0)),
+        lastImportedAt: String(wb.lastImportedAt || prevData.lastImportedAt || siNowSlash_()),
+        lastImportedBy: String(wb.lastImportedBy || userName)
+      };
+      await siUpsertMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId, payload.name, payload, userName);
+      return { success: true, workbookId: workbookId, rowCount: payload.rowCount };
+    });
+
+    registerAction('sheetImport_deleteWorkbook', async function (params) {
+      params = params || {};
+      var workbookId = String(params.workbookId || '').trim();
+      if (!workbookId) throw new Error('workbookId が指定されていません');
+      var orgId = await resolveCurrentOrgId_();
+      var existing = await siFindMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId);
+      if (existing) {
+        await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(existing.id), { method: 'DELETE' });
+      }
+      return { success: true, workbookId: workbookId };
+    });
+
+    registerAction('sheetImport_listBatches', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restFetch(
+        'rest/v1/org_masters?org_id=eq.' + encodeURIComponent(orgId) +
+        '&master_type=eq.' + encodeURIComponent(SI_BATCH_TYPE_) +
+        '&order=created_at.desc&limit=100'
+      );
+      var batches = (Array.isArray(rows) ? rows : []).map(function (r) {
+        var d = (r && r.data && typeof r.data === 'object') ? r.data : {};
+        return Object.assign({}, d, {
+          batchId: String(d.batchId || r.legacy_id || r.id || ''),
+          name: String(r.name || d.sheetName || ''),
+          createdAt: String(r.created_at || '')
+        });
+      });
+      return { success: true, batches: batches };
+    });
+
+    registerAction('sheetImport_execute', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var userName = String(params.userName || '').trim() || 'ユーザー';
+      var batchId = String(params.batchId || '').trim() || ('sib_' + genUuid_().slice(0, 12));
+      var targetType = String(params.targetType || '').trim();
+      var duplicateMode = String(params.duplicateMode || 'diff_add').trim();
+      if (duplicateMode !== 'overwrite' && duplicateMode !== 'force_add') duplicateMode = 'diff_add';
+      var wbSummary = (params.workbookSummary && typeof params.workbookSummary === 'object') ? params.workbookSummary : {};
+      var workbookId = String(wbSummary.workbookId || '').trim() || ('siwb_' + genUuid_().slice(0, 12));
+      var sheetName = String(wbSummary.sheetName || wbSummary.name || '').trim() || 'スプレッドシート';
+      var records = Array.isArray(params.records) ? params.records : [];
+      var nowIso = new Date().toISOString();
+      var nowSlash = siNowSlash_();
+
+      var fieldRecords = [];
+      var sowingRecords = [];
+      records.forEach(function (rec, idx) {
+        if (!rec || !rec.rowData) return;
+        var baseLeg = String(rec.legacyId || ('imp_' + batchId + '_' + idx)).trim();
+        var finalLeg = duplicateMode === 'force_add' ? (baseLeg + '::f_' + batchId + '_' + idx) : baseLeg;
+        var wrapped = Object.assign({}, rec, { legacyId: finalLeg, _origIdx: idx });
+        if (rec.targetTable === 'sowing_records') {
+          sowingRecords.push(wrapped);
+        } else {
+          fieldRecords.push(wrapped);
+        }
+      });
+
+      // 1. 既存 legacy_id と既存指紋を取得
+      var existingFieldByLegacy = {};
+      var existingFieldFingerprints = {};
+      if (fieldRecords.length) {
+        var fLegIds = fieldRecords.map(function (r) { return r.legacyId; });
+        var fChunks = siChunkArray_(fLegIds, 50);
+        for (var fc = 0; fc < fChunks.length; fc++) {
+          var fFound = await restSelectAll_(
+            'field_records',
+            'org_id=eq.' + encOrg + '&record_type=eq.work&legacy_id=in.' + siInList_(fChunks[fc]) +
+            '&select=id,legacy_id,payload'
+          );
+          fFound.forEach(function (row) {
+            if (row && row.legacy_id) existingFieldByLegacy[row.legacy_id] = row;
+          });
+        }
+        if (duplicateMode !== 'force_add') {
+          var minFDate = '', maxFDate = '';
+          fieldRecords.forEach(function (r) {
+            var ymd = siNormYmd_(r.rowData.work_date);
+            if (!ymd) return;
+            if (!minFDate || ymd < minFDate) minFDate = ymd;
+            if (!maxFDate || ymd > maxFDate) maxFDate = ymd;
+          });
+          if (minFDate && maxFDate) {
+            var existingFWindow = await restSelectAll_(
+              'field_records',
+              'org_id=eq.' + encOrg + '&record_type=eq.work' +
+              '&work_date=gte.' + encodeURIComponent(minFDate) +
+              '&work_date=lte.' + encodeURIComponent(maxFDate) +
+              '&select=id,legacy_id,field_name,work_date,work_name,crop_name'
+            );
+            existingFWindow.forEach(function (row) {
+              var fp = siBuildFieldFingerprint_(row.field_name, row.work_date, row.work_name, row.crop_name);
+              existingFieldFingerprints[fp] = row;
+            });
+          }
+        }
+      }
+
+      var existingSowingByLegacy = {};
+      var existingSowingFingerprints = {};
+      if (sowingRecords.length) {
+        var sLegIds = sowingRecords.map(function (r) { return r.legacyId; });
+        var sChunks = siChunkArray_(sLegIds, 50);
+        for (var sc = 0; sc < sChunks.length; sc++) {
+          var sFound = await restSelectAll_(
+            'sowing_records',
+            'org_id=eq.' + encOrg + '&legacy_id=in.' + siInList_(sChunks[sc]) +
+            '&select=id,legacy_id,payload'
+          );
+          sFound.forEach(function (row) {
+            if (row && row.legacy_id) existingSowingByLegacy[row.legacy_id] = row;
+          });
+        }
+        if (duplicateMode !== 'force_add') {
+          var minSDate = '', maxSDate = '';
+          sowingRecords.forEach(function (r) {
+            var ymd = siNormYmd_(r.rowData.sowing_date);
+            if (!ymd) return;
+            if (!minSDate || ymd < minSDate) minSDate = ymd;
+            if (!maxSDate || ymd > maxSDate) maxSDate = ymd;
+          });
+          if (minSDate && maxSDate) {
+            var existingSWindow = await restSelectAll_(
+              'sowing_records',
+              'org_id=eq.' + encOrg +
+              '&sowing_date=gte.' + encodeURIComponent(minSDate) +
+              '&sowing_date=lte.' + encodeURIComponent(maxSDate) +
+              '&select=id,legacy_id,sowing_date,tag,crop_name,variety_name,payload'
+            );
+            existingSWindow.forEach(function (row) {
+              var br = (row.payload && row.payload.branchNo) ? String(row.payload.branchNo) : '';
+              var fp = siBuildSowingFingerprint_(row.sowing_date, row.tag, row.variety_name, br);
+              existingSowingFingerprints[fp] = row;
+            });
+          }
+        }
+      }
+
+      // 2. Insert / Update / Skip の振り分け
+      var fieldInserts = [];
+      var fieldUpdates = [];
+      var sowingInserts = [];
+      var sowingUpdates = [];
+      var insertedFieldLegacyIds = [];
+      var insertedSowingLegacyIds = [];
+      var skippedCount = 0;
+      var updatedCount = 0;
+      var sampleItems = [];
+      var importedRowsMap = {};
+
+      function recordTouchedRow_(rec, actionLabel) {
+        var rk = String(rec.rowKey || '');
+        if (rk) {
+          if (!importedRowsMap[rk]) {
+            importedRowsMap[rk] = {
+              rowHash: String(rec.rowHash || ''),
+              batchId: batchId,
+              recordLegacyIds: []
+            };
+          }
+          if (rec.legacyId && importedRowsMap[rk].recordLegacyIds.indexOf(rec.legacyId) < 0) {
+            importedRowsMap[rk].recordLegacyIds.push(rec.legacyId);
+          }
+        }
+        if (sampleItems.length < 30) {
+          sampleItems.push({
+            action: actionLabel,
+            targetTable: rec.targetTable,
+            summary: String(rec.summary || ''),
+            date: String(rec.rowData.work_date || rec.rowData.sowing_date || ''),
+            fieldOrSection: String(rec.rowData.field_name || rec.rowData.section_name || ''),
+            workOrVariety: String(rec.rowData.work_name || rec.rowData.variety_name || '')
+          });
+        }
+      }
+
+      fieldRecords.forEach(function (rec) {
+        var rd = rec.rowData;
+        var ymd = siNormYmd_(rd.work_date);
+        var fp = siBuildFieldFingerprint_(rd.field_name, ymd, rd.work_name, rd.crop_name);
+        var byLeg = existingFieldByLegacy[rec.legacyId];
+        var byFp = !byLeg ? existingFieldFingerprints[fp] : null;
+        var importMeta = {
+          batchId: batchId,
+          workbookId: workbookId,
+          sheetName: sheetName,
+          rowIndex: Number(rec.rowIndex) || 0,
+          rowKey: String(rec.rowKey || '')
+        };
+        var basePayload = Object.assign({}, (rd.payload && typeof rd.payload === 'object') ? rd.payload : {}, {
+          origRecordId: rec.legacyId,
+          dateStr: ymd ? ymd.replace(/-/g, '/') : nowSlash.slice(0, 10),
+          timeStr: '00:00',
+          importMeta: importMeta
+        });
+        var dbRow = {
+          org_id: orgId,
+          field_id: rd.field_id || null,
+          field_legacy_id: rd.field_legacy_id || null,
+          field_name: String(rd.field_name || ''),
+          record_type: 'work',
+          legacy_id: rec.legacyId,
+          work_date: ymd || null,
+          recorded_at: nowIso,
+          author_name: userName,
+          work_name: String(rd.work_name || ''),
+          crop_name: String(rd.crop_name || ''),
+          start_time: rd.start_time || null,
+          end_time: rd.end_time || null,
+          worker_count: Number(rd.worker_count) || 1,
+          progress: String(rd.progress || '完了'),
+          photos: Array.isArray(rd.photos) ? rd.photos : [],
+          payload: basePayload
+        };
+
+        if (duplicateMode === 'force_add') {
+          fieldInserts.push(dbRow);
+          insertedFieldLegacyIds.push(rec.legacyId);
+          recordTouchedRow_(rec, 'insert');
+        } else if (byLeg) {
+          if (duplicateMode === 'overwrite') {
+            fieldUpdates.push({ id: byLeg.id, patch: dbRow });
+            updatedCount++;
+            recordTouchedRow_(rec, 'update');
+          } else {
+            skippedCount++;
+          }
+        } else if (byFp) {
+          if (duplicateMode === 'overwrite') {
+            fieldUpdates.push({
+              id: byFp.id,
+              patch: Object.assign({}, dbRow, { legacy_id: byFp.legacy_id || rec.legacyId })
+            });
+            updatedCount++;
+            recordTouchedRow_(rec, 'update');
+          } else {
+            skippedCount++;
+          }
+        } else {
+          fieldInserts.push(dbRow);
+          insertedFieldLegacyIds.push(rec.legacyId);
+          existingFieldFingerprints[fp] = { legacy_id: rec.legacyId };
+          recordTouchedRow_(rec, 'insert');
+        }
+      });
+
+      sowingRecords.forEach(function (rec) {
+        var rd = rec.rowData;
+        var ymd = siNormYmd_(rd.sowing_date);
+        var branchNo = (rd.payload && rd.payload.branchNo) ? String(rd.payload.branchNo) : '';
+        var fp = siBuildSowingFingerprint_(ymd, rd.tag, rd.variety_name, branchNo);
+        var byLeg = existingSowingByLegacy[rec.legacyId];
+        var byFp = !byLeg ? existingSowingFingerprints[fp] : null;
+        var importMeta = {
+          batchId: batchId,
+          workbookId: workbookId,
+          sheetName: sheetName,
+          rowIndex: Number(rec.rowIndex) || 0,
+          rowKey: String(rec.rowKey || '')
+        };
+        var basePayload = Object.assign({}, (rd.payload && typeof rd.payload === 'object') ? rd.payload : {}, {
+          recordedAtStr: nowSlash,
+          sowingDateStr: ymd || '',
+          importMeta: importMeta
+        });
+        var trayNum = (rd.tray_count === '' || rd.tray_count == null || isNaN(Number(rd.tray_count))) ? 0 : Number(rd.tray_count);
+        var holeNum = (rd.hole_count === '' || rd.hole_count == null || isNaN(Number(rd.hole_count))) ? null : Number(rd.hole_count);
+        var dbRow = {
+          org_id: orgId,
+          legacy_id: rec.legacyId,
+          recorded_at: nowIso,
+          recorder_name: userName,
+          tag: String(rd.tag || ''),
+          crop_name: String(rd.crop_name || ''),
+          variety_name: String(rd.variety_name || ''),
+          section_name: String(rd.section_name || ''),
+          direction: String(rd.direction || ''),
+          sowing_date: ymd || null,
+          tray_count: trayNum,
+          hole_count: holeNum,
+          plan_id: String(rd.plan_id || ''),
+          note: String(rd.note || ''),
+          payload: basePayload
+        };
+
+        if (duplicateMode === 'force_add') {
+          sowingInserts.push(dbRow);
+          insertedSowingLegacyIds.push(rec.legacyId);
+          recordTouchedRow_(rec, 'insert');
+        } else if (byLeg) {
+          if (duplicateMode === 'overwrite') {
+            sowingUpdates.push({ id: byLeg.id, patch: dbRow });
+            updatedCount++;
+            recordTouchedRow_(rec, 'update');
+          } else {
+            skippedCount++;
+          }
+        } else if (byFp) {
+          if (duplicateMode === 'overwrite') {
+            sowingUpdates.push({
+              id: byFp.id,
+              patch: Object.assign({}, dbRow, { legacy_id: byFp.legacy_id || rec.legacyId })
+            });
+            updatedCount++;
+            recordTouchedRow_(rec, 'update');
+          } else {
+            skippedCount++;
+          }
+        } else {
+          sowingInserts.push(dbRow);
+          insertedSowingLegacyIds.push(rec.legacyId);
+          existingSowingFingerprints[fp] = { legacy_id: rec.legacyId };
+          recordTouchedRow_(rec, 'insert');
+        }
+      });
+
+      // 3. DB 書込実行（100件チャンク INSERT + PATCH）
+      var fInsChunks = siChunkArray_(fieldInserts, 100);
+      for (var fi = 0; fi < fInsChunks.length; fi++) {
+        await restFetch('rest/v1/field_records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(fInsChunks[fi])
+        });
+      }
+      for (var fu = 0; fu < fieldUpdates.length; fu++) {
+        await restFetch('rest/v1/field_records?id=eq.' + encodeURIComponent(fieldUpdates[fu].id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(fieldUpdates[fu].patch)
+        });
+      }
+
+      var sInsChunks = siChunkArray_(sowingInserts, 100);
+      for (var si = 0; si < sInsChunks.length; si++) {
+        await restFetch('rest/v1/sowing_records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(sInsChunks[si])
+        });
+      }
+      for (var su = 0; su < sowingUpdates.length; su++) {
+        await restFetch('rest/v1/sowing_records?id=eq.' + encodeURIComponent(sowingUpdates[su].id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(sowingUpdates[su].patch)
+        });
+      }
+
+      var insertedCount = fieldInserts.length + sowingInserts.length;
+
+      // 4. 取込バッチ履歴を保存
+      var batchData = {
+        batchId: batchId,
+        workbookId: workbookId,
+        sheetName: sheetName,
+        sourceType: String(wbSummary.sourceType || ''),
+        fileName: String(wbSummary.fileName || ''),
+        targetType: targetType,
+        duplicateMode: duplicateMode,
+        insertedCount: insertedCount,
+        updatedCount: updatedCount,
+        skippedCount: skippedCount,
+        insertedFieldLegacyIds: insertedFieldLegacyIds,
+        insertedSowingLegacyIds: insertedSowingLegacyIds,
+        sampleItems: sampleItems,
+        status: 'active',
+        executedBy: userName,
+        executedAt: nowSlash
+      };
+      await siUpsertMasterByLegacy_(orgId, SI_BATCH_TYPE_, batchId, sheetName, batchData, userName);
+
+      // 5. 丸ごとシートスナップショットを保存
+      if (params.saveWorkbookSnapshot && params.workbookPayload && typeof params.workbookPayload === 'object') {
+        var wbIn = params.workbookPayload;
+        var existingWb = await siFindMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId);
+        var prevWbData = (existingWb && existingWb.data && typeof existingWb.data === 'object') ? existingWb.data : {};
+        var nextImported = Object.assign(
+          {},
+          prevWbData.importedRowKeys || {},
+          (wbIn.importedRowKeys && typeof wbIn.importedRowKeys === 'object') ? wbIn.importedRowKeys : {}
+        );
+        Object.keys(importedRowsMap).forEach(function (rk) {
+          var prevEntry = nextImported[rk];
+          var nextRecIds = importedRowsMap[rk].recordLegacyIds.slice();
+          if (prevEntry && Array.isArray(prevEntry.recordLegacyIds)) {
+            prevEntry.recordLegacyIds.forEach(function (idVal) {
+              if (nextRecIds.indexOf(idVal) < 0) nextRecIds.push(idVal);
+            });
+          }
+          nextImported[rk] = {
+            rowHash: importedRowsMap[rk].rowHash || (prevEntry && prevEntry.rowHash) || '',
+            batchId: batchId,
+            recordLegacyIds: nextRecIds
+          };
+        });
+        var wbData = {
+          workbookId: workbookId,
+          name: String(wbIn.name || sheetName),
+          sourceType: String(wbIn.sourceType || wbSummary.sourceType || ''),
+          sourceUrl: String(wbIn.sourceUrl || wbSummary.sourceUrl || ''),
+          spreadsheetId: String(wbIn.spreadsheetId || wbSummary.spreadsheetId || ''),
+          fileName: String(wbIn.fileName || wbSummary.fileName || ''),
+          sheetName: String(wbIn.sheetName || sheetName),
+          sourceKey: String(wbIn.sourceKey || wbSummary.sourceKey || ''),
+          targetType: targetType,
+          headerRowIndex: Number(wbIn.headerRowIndex) || 0,
+          defaultYear: String(wbIn.defaultYear || ''),
+          defaultCrop: String(wbIn.defaultCrop || ''),
+          headers: Array.isArray(wbIn.headers) ? wbIn.headers : [],
+          columnMapping: (wbIn.columnMapping && typeof wbIn.columnMapping === 'object') ? wbIn.columnMapping : {},
+          rows: Array.isArray(wbIn.rows) ? wbIn.rows : [],
+          importedRowKeys: nextImported,
+          rowCount: Array.isArray(wbIn.rows) ? wbIn.rows.length : 0,
+          lastImportedAt: nowSlash,
+          lastImportedBy: userName
+        };
+        await siUpsertMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId, wbData.name, wbData, userName);
+      }
+
+      logPassionMapActivity_(
+        'シートインポート',
+        sheetName,
+        '追加:' + insertedCount + ' / 更新:' + updatedCount + ' / スキップ:' + skippedCount,
+        { category: 'cultivation', actor: userName, batchId: batchId, workbookId: workbookId, targetType: targetType }
+      );
+
+      return {
+        success: true,
+        batchId: batchId,
+        workbookId: workbookId,
+        insertedCount: insertedCount,
+        updatedCount: updatedCount,
+        skippedCount: skippedCount
+      };
+    });
+
+    registerAction('sheetImport_rollbackBatch', async function (params) {
+      params = params || {};
+      var batchId = String(params.batchId || '').trim();
+      var userName = String(params.userName || '').trim() || 'ユーザー';
+      if (!batchId) throw new Error('batchId が指定されていません');
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var batchRow = await siFindMasterByLegacy_(orgId, SI_BATCH_TYPE_, batchId);
+      if (!batchRow) throw new Error('対象の取込履歴が見つかりません');
+      var bData = (batchRow.data && typeof batchRow.data === 'object') ? batchRow.data : {};
+      if (bData.status === 'rolled_back') {
+        throw new Error('この取込はすでに取り消し済みです');
+      }
+
+      var fieldLegIds = Array.isArray(bData.insertedFieldLegacyIds) ? bData.insertedFieldLegacyIds.filter(Boolean) : [];
+      var sowingLegIds = Array.isArray(bData.insertedSowingLegacyIds) ? bData.insertedSowingLegacyIds.filter(Boolean) : [];
+      var deletedFieldCount = 0;
+      var deletedSowingCount = 0;
+
+      var fChunks = siChunkArray_(fieldLegIds, 50);
+      for (var i = 0; i < fChunks.length; i++) {
+        await restFetch(
+          'rest/v1/field_records?org_id=eq.' + encOrg +
+          '&record_type=eq.work&legacy_id=in.' + siInList_(fChunks[i]),
+          { method: 'DELETE' }
+        );
+        deletedFieldCount += fChunks[i].length;
+      }
+
+      var sChunks = siChunkArray_(sowingLegIds, 50);
+      for (var j = 0; j < sChunks.length; j++) {
+        await restFetch(
+          'rest/v1/sowing_records?org_id=eq.' + encOrg +
+          '&legacy_id=in.' + siInList_(sChunks[j]),
+          { method: 'DELETE' }
+        );
+        deletedSowingCount += sChunks[j].length;
+      }
+
+      var nowSlash = siNowSlash_();
+      var nextBatchData = Object.assign({}, bData, {
+        status: 'rolled_back',
+        rolledBackAt: nowSlash,
+        rolledBackBy: userName
+      });
+      await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(batchRow.id), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ data: nextBatchData, updated_by: userName })
+      });
+
+      // 紐づく保存済みシートの importedRowKeys からこのバッチ分を除去（再差分取込可能にする）
+      var workbookId = String(bData.workbookId || '').trim();
+      if (workbookId) {
+        var wbRow = await siFindMasterByLegacy_(orgId, SI_WORKBOOK_TYPE_, workbookId);
+        if (wbRow && wbRow.data && wbRow.data.importedRowKeys && typeof wbRow.data.importedRowKeys === 'object') {
+          var nextKeys = Object.assign({}, wbRow.data.importedRowKeys);
+          var removedSet = {};
+          fieldLegIds.concat(sowingLegIds).forEach(function (idVal) { removedSet[idVal] = true; });
+          Object.keys(nextKeys).forEach(function (rk) {
+            var entry = nextKeys[rk];
+            if (!entry) return;
+            var remainingIds = Array.isArray(entry.recordLegacyIds)
+              ? entry.recordLegacyIds.filter(function (idVal) { return !removedSet[idVal]; })
+              : [];
+            if (entry.batchId === batchId && remainingIds.length === 0) {
+              delete nextKeys[rk];
+            } else if (remainingIds.length !== (Array.isArray(entry.recordLegacyIds) ? entry.recordLegacyIds.length : 0)) {
+              if (remainingIds.length === 0) {
+                delete nextKeys[rk];
+              } else {
+                nextKeys[rk] = Object.assign({}, entry, { recordLegacyIds: remainingIds });
+              }
+            }
+          });
+          var nextWbData = Object.assign({}, wbRow.data, { importedRowKeys: nextKeys });
+          await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(wbRow.id), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ data: nextWbData, updated_by: userName })
+          });
+        }
+      }
+
+      logPassionMapActivity_(
+        'シート取込取消',
+        String(bData.sheetName || batchId),
+        '作業記録削除:' + deletedFieldCount + ' / 育苗記録削除:' + deletedSowingCount,
+        { category: 'cultivation', actor: userName, batchId: batchId }
+      );
+
+      return {
+        success: true,
+        batchId: batchId,
+        deletedFieldCount: deletedFieldCount,
+        deletedSowingCount: deletedSowingCount
+      };
+    });
+  }
+
   registerFindHubHandlers_();
+  registerSheetImportHandlers_();
 
   if (config_.enableAllActions) {
     Object.keys(registeredHandlers_).forEach(function (k) {

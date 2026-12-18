@@ -1,6 +1,17 @@
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
 import { handleFertilizerMarketTrends } from "./fertilizer-trends.ts";
+import {
+  fetchSeisenLatestForCity,
+  fetchSeisenNearDateFromZip,
+  handleMarketYearOverview,
+  handleRegionalMarketDaily,
+  NEAR_DATE_OFFSETS,
+  readMarketPricesNearDate,
+  REGIONAL_MARKET_CONFIGS,
+  shiftYmd,
+  writeMarketPricesGeneric,
+} from "./regional-markets.ts";
 
 const OSAKA_MARKET_CSV_BASE = "https://www.shijou.city.osaka.jp/data/webroot/nippou/syurui/";
 const TOKYO_NIPPO_BASE = "https://www.shijou-nippo.metro.tokyo.lg.jp/SN/";
@@ -797,7 +808,7 @@ async function findLatestTokyoMarketCsv(maxLookback = 21, stopAtDate = "") {
 // ==========================================
 async function readMarketPrices(
   supabaseAdmin: SupabaseClient,
-  region: "tokyo" | "osaka",
+  region: string,
   market: string,
   dateStr = "",
 ) {
@@ -831,10 +842,11 @@ async function readMarketPrices(
 
   const head = rows[0];
   const sourceUrl = String(head.source_url || "");
-  const fallbackSource = region === "osaka" && sourceUrl.startsWith("fallback:tokyo:")
+  const isTokyoLayout = region === "tokyo" || region === "tokyo_toyosu";
+  const fallbackSource = (region === "osaka" || region === "osaka_tobu") && sourceUrl.startsWith("fallback:tokyo:")
     ? "tokyo"
     : "";
-  const comment = region === "tokyo" ? String(head.trend || "") : "";
+  const comment = isTokyoLayout ? String(head.trend || "") : "";
 
   const items: MarketItem[] = rows.map((r) => ({
     name: String(r.item_name || ""),
@@ -845,7 +857,7 @@ async function readMarketPrices(
     high: r.price_high == null ? null : Number(r.price_high),
     mid: r.price_mid == null ? null : Number(r.price_mid),
     low: r.price_low == null ? null : Number(r.price_low),
-    trend: region === "tokyo" ? "" : String(r.trend || ""),
+    trend: isTokyoLayout ? "" : String(r.trend || ""),
   }));
 
   return {
@@ -862,7 +874,7 @@ async function readMarketPrices(
 
 async function writeMarketPrices(
   supabaseAdmin: SupabaseClient,
-  region: "tokyo" | "osaka",
+  region: string,
   market: string,
   parsed: ParsedMarket,
   sourceUrl: string,
@@ -895,7 +907,7 @@ async function writeMarketPrices(
       price_high: it.high,
       price_mid: it.mid,
       price_low: it.low,
-      trend: region === "tokyo" ? String(parsed.comment || "") : String(it.trend || ""),
+      trend: (region === "tokyo" || region === "tokyo_toyosu") ? String(parsed.comment || "") : String(it.trend || ""),
       source_url: sourceUrl || "",
       imported_at: importedAtIso,
     });
@@ -989,18 +1001,23 @@ async function handleTokyoMarketDaily(
   supabaseAdmin: SupabaseClient,
   params: Record<string, unknown>,
 ) {
-  const market = "大田";
+  const market = String(params.market || "大田").trim() || "大田";
+  const csvId = market === "豊洲" ? "Sei_K1" : TOKYO_OTA_CSV_ID;
+  const region = market === "豊洲" ? "tokyo_toyosu" : "tokyo";
   const refresh = !!params.refresh;
   const wantDate = formatMarketDateStr(params.date || "");
+  const nearDate = !!params.nearDate;
   const today = getTodayJstYmd();
 
   if (!refresh && wantDate) {
-    const cached = await readMarketPrices(supabaseAdmin, "tokyo", market, wantDate);
+    const cached = await readMarketPrices(supabaseAdmin, region as "tokyo", market, wantDate);
     if (cached && cached.items.length) {
       return {
         success: true,
         source: "supabase",
         date: cached.date,
+        requestedDate: wantDate,
+        shiftedFromHoliday: false,
         market: cached.market,
         comment: cached.comment,
         items: cached.items,
@@ -1011,7 +1028,7 @@ async function handleTokyoMarketDaily(
     }
   }
 
-  const cachedLatest = !wantDate ? await readMarketPrices(supabaseAdmin, "tokyo", market, "") : null;
+  const cachedLatest = !wantDate ? await readMarketPrices(supabaseAdmin, region as "tokyo", market, "") : null;
   if (!refresh && !wantDate && cachedLatest && cachedLatest.items.length) {
     if (cachedLatest.date >= today) {
       return {
@@ -1027,7 +1044,7 @@ async function handleTokyoMarketDaily(
         count: cachedLatest.items.length,
       };
     }
-    if (isWithinCooldown(`tokyo:${market}`, cachedLatest.importedAtRaw)) {
+    if (isWithinCooldown(`${region}:${market}`, cachedLatest.importedAtRaw)) {
       return {
         success: true,
         source: "supabase",
@@ -1044,59 +1061,110 @@ async function handleTokyoMarketDaily(
     }
   }
 
-  lastCheckMs.set(`tokyo:${market}`, Date.now());
+  lastCheckMs.set(`${region}:${market}`, Date.now());
 
   let hit: { parts: ReturnType<typeof ymdPartsShiftedFromToday>; fetched: MarketFetchResult } | null = null;
   if (wantDate && /^\d{4}-\d{2}-\d{2}$/.test(wantDate)) {
-    const p = wantDate.split("-");
-    const ymd = p[0] + p[1] + p[2];
-    const ym = p[0] + p[1];
-    const fetched = await fetchTokyoMarketCsvText(ymd, ym, TOKYO_OTA_CSV_ID);
-    if (fetched.ok) {
-      hit = {
-        parts: { y: Number(p[0]), m: Number(p[1]), d: Number(p[2]), dow: 0, ymd, ym, label: wantDate },
-        fetched,
-      };
+    const offsets = nearDate ? NEAR_DATE_OFFSETS : [0];
+    for (const off of offsets) {
+      const candDate = shiftYmd(wantDate, off);
+      if (!candDate) continue;
+      const p = candDate.split("-");
+      const ymd = p[0] + p[1] + p[2];
+      const ym = p[0] + p[1];
+      const fetched = await fetchTokyoMarketCsvText(ymd, ym, csvId);
+      if (fetched.ok) {
+        hit = {
+          parts: { y: Number(p[0]), m: Number(p[1]), d: Number(p[2]), dow: 0, ymd, ym, label: candDate },
+          fetched,
+        };
+        break;
+      }
+    }
+    if (!hit && nearDate) {
+      const maffHit = await fetchSeisenNearDateFromZip(
+        supabaseAdmin,
+        { ...REGIONAL_MARKET_CONFIGS.tokyo, region, marketName: market },
+        wantDate,
+        true,
+        false,
+      ).catch(() => null);
+      if (maffHit && maffHit.parsed.items.length) {
+        return {
+          success: true,
+          source: "maff-seisen",
+          date: maffHit.parsed.date,
+          requestedDate: wantDate,
+          shiftedFromHoliday: maffHit.parsed.date !== wantDate,
+          market,
+          comment: maffHit.parsed.comment || "",
+          items: maffHit.parsed.items,
+          importedAt: formatDateTimeDisplay(maffHit.importedAt),
+          sourceUrl: maffHit.sourceUrl,
+          count: maffHit.parsed.items.length,
+        };
+      }
+    }
+  }
+  if (!hit && !wantDate) {
+    const stopAt = !refresh && cachedLatest ? cachedLatest.date : "";
+    // 豊洲も同じURL構造で最新探索
+    if (csvId === TOKYO_OTA_CSV_ID) {
+      hit = await findLatestTokyoMarketCsv(21, stopAt);
+    } else {
+      for (let i = 0; i < 14; i++) {
+        const parts = ymdPartsShiftedFromToday(-i);
+        if (stopAt && parts.label <= stopAt) break;
+        const fetched = await fetchTokyoMarketCsvText(parts.ymd, parts.ym, csvId);
+        if (fetched.ok) {
+          hit = { parts, fetched };
+          break;
+        }
+      }
     }
   }
   if (!hit) {
-    const stopAt = !refresh && cachedLatest ? cachedLatest.date : "";
-    hit = await findLatestTokyoMarketCsv(21, stopAt);
-  }
-  if (!hit) {
     const fallback = wantDate
-      ? await readMarketPrices(supabaseAdmin, "tokyo", market, wantDate)
-      : (cachedLatest || await readMarketPrices(supabaseAdmin, "tokyo", market, ""));
+      ? (nearDate
+        ? await readMarketPricesNearDate(supabaseAdmin, region, market, wantDate, 7)
+        : await readMarketPrices(supabaseAdmin, region as "tokyo", market, wantDate))
+      : (cachedLatest || await readMarketPrices(supabaseAdmin, region as "tokyo", market, ""));
     if (fallback && fallback.items.length) {
       return {
         success: true,
         source: "sheet-fallback",
         date: fallback.date,
+        requestedDate: wantDate || undefined,
+        shiftedFromHoliday: !!(wantDate && fallback.date !== wantDate),
         market: fallback.market,
         comment: fallback.comment,
         items: fallback.items,
-        importedAt: fallback.importedAt,
+        importedAt: "importedAt" in fallback ? fallback.importedAt : formatDateTimeDisplay(fallback.importedAtRaw),
         sourceUrl: fallback.sourceUrl,
         count: fallback.items.length,
-        warning: `最新日の日報が未公開または休場のため、保存済み最新データ（${fallback.date}）を表示しています。`,
+        warning: wantDate
+          ? `指定日（${wantDate}）の日報が見つからないため、保存済みデータ（${fallback.date}）を表示しています。`
+          : `最新日の日報が未公開または休場のため、保存済み最新データ（${fallback.date}）を表示しています。`,
       };
     }
-    throw new Error("東京都中央卸売市場（大田）の日報CSVを取得できませんでした（休場または未公開の可能性があります）");
+    throw new Error(`東京都中央卸売市場（${market}）の日報CSVを取得できませんでした（休場または未公開の可能性があります）`);
   }
 
   const parsed = parseTokyoOtaCsv(hit.fetched.text);
   if (!parsed.date) parsed.date = hit.parts.label;
-  if (!parsed.market) parsed.market = market;
-  const written = await writeMarketPrices(supabaseAdmin, "tokyo", market, parsed, hit.fetched.url);
+  parsed.market = market;
+  const written = await writeMarketPricesGeneric(supabaseAdmin, region, market, parsed, hit.fetched.url);
 
   return {
     success: true,
     source: "csv",
     date: parsed.date,
+    requestedDate: wantDate || undefined,
+    shiftedFromHoliday: !!(wantDate && parsed.date !== wantDate),
     market: parsed.market,
     comment: parsed.comment || "",
     items: parsed.items,
-    importedAt: written.importedAt,
+    importedAt: formatDateTimeDisplay(written.importedAt),
     sourceUrl: hit.fetched.url,
     count: parsed.items.length,
   };
@@ -1201,18 +1269,25 @@ async function handleOsakaMarketDaily(
 ) {
   const ichiba = String(params.ichiba || 1) === "2" ? 2 : 1;
   const market = ichiba === 2 ? "東部" : "本場";
+  const region = ichiba === 2 && String(params.region || "") === "osaka_tobu" ? "osaka_tobu" : "osaka";
   const refresh = !!params.refresh;
   const wantDate = formatMarketDateStr(params.date || "");
+  const nearDate = !!params.nearDate;
   const today = getTodayJstYmd();
 
   if (!refresh && wantDate) {
-    const cached = await readMarketPrices(supabaseAdmin, "osaka", market, wantDate);
+    const cached = await readMarketPrices(supabaseAdmin, region as "osaka", market, wantDate);
     if (cached && cached.items.length) {
+      const isMaffSrc = cached.sourceUrl.startsWith("maff:") || cached.sourceUrl.includes("seisen.maff.go.jp");
       return {
         success: true,
-        source: cached.fallbackSource === "tokyo" ? "tokyo-fallback" : "supabase",
+        source: cached.fallbackSource === "tokyo"
+          ? "tokyo-fallback"
+          : (isMaffSrc ? "maff-seisen" : "supabase"),
         fallbackSource: cached.fallbackSource || undefined,
         date: cached.date,
+        requestedDate: wantDate,
+        shiftedFromHoliday: false,
         market: cached.market,
         items: cached.items,
         importedAt: cached.importedAt,
@@ -1220,17 +1295,20 @@ async function handleOsakaMarketDaily(
         count: cached.items.length,
         ...(cached.fallbackSource === "tokyo"
           ? { warning: `大阪市公式サイトが停止中のため、東京・大田市場の最新日報（${cached.date}）をもとに更新表示しています。` }
-          : {}),
+          : (isMaffSrc
+            ? { warning: `大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」のデータを表示しています。` }
+            : {})),
       };
     }
   }
 
-  const cachedLatest = !wantDate ? await readMarketPrices(supabaseAdmin, "osaka", market, "") : null;
+  const cachedLatest = !wantDate ? await readMarketPrices(supabaseAdmin, region as "osaka", market, "") : null;
   if (!refresh && !wantDate && cachedLatest && cachedLatest.items.length) {
+    const latestIsMaff = cachedLatest.sourceUrl.startsWith("maff:") || cachedLatest.sourceUrl.includes("seisen.maff.go.jp");
     if (cachedLatest.date >= today && cachedLatest.fallbackSource !== "tokyo") {
       return {
         success: true,
-        source: "supabase",
+        source: latestIsMaff ? "maff-seisen" : "supabase",
         today,
         date: cachedLatest.date,
         market: cachedLatest.market,
@@ -1240,15 +1318,19 @@ async function handleOsakaMarketDaily(
         count: cachedLatest.items.length,
       };
     }
-    if (isWithinCooldown(`osaka:${ichiba}`, cachedLatest.importedAtRaw)) {
+    if (isWithinCooldown(`${region}:${ichiba}`, cachedLatest.importedAtRaw)) {
       const warn = cachedLatest.fallbackSource === "tokyo"
         ? `大阪市公式サイトが停止中のため、東京・大田市場の最新日報（${cachedLatest.date}）をもとに更新表示しています。`
-        : (cachedLatest.date < today
-          ? `最新日の日報を確認済みのため、保存済み最新データ（${cachedLatest.date}）を表示しています。`
-          : "");
+        : (latestIsMaff
+          ? `大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」のデータを表示しています。`
+          : (cachedLatest.date < today
+            ? `最新日の日報を確認済みのため、保存済み最新データ（${cachedLatest.date}）を表示しています。`
+            : ""));
       return {
         success: true,
-        source: cachedLatest.fallbackSource === "tokyo" ? "tokyo-fallback" : "supabase",
+        source: cachedLatest.fallbackSource === "tokyo"
+          ? "tokyo-fallback"
+          : (latestIsMaff ? "maff-seisen" : "supabase"),
         fallbackSource: cachedLatest.fallbackSource || undefined,
         today,
         date: cachedLatest.date,
@@ -1262,29 +1344,87 @@ async function handleOsakaMarketDaily(
     }
   }
 
-  lastCheckMs.set(`osaka:${ichiba}`, Date.now());
+  lastCheckMs.set(`${region}:${ichiba}`, Date.now());
 
   let hit: { parts: ReturnType<typeof ymdPartsShiftedFromToday>; fetched: MarketFetchResult } | null = null;
   if (wantDate && /^\d{4}-\d{2}-\d{2}$/.test(wantDate)) {
-    const p = wantDate.split("-");
-    const ymd = p[0] + p[1] + p[2];
-    const ym = p[0] + p[1];
-    const fetched = await fetchOsakaMarketCsvText(ymd, ym, ichiba, 1);
-    if (fetched.ok) {
-      hit = {
-        parts: { y: Number(p[0]), m: Number(p[1]), d: Number(p[2]), dow: 0, ymd, ym, label: wantDate },
-        fetched,
-      };
+    const offsets = nearDate ? NEAR_DATE_OFFSETS : [0];
+    for (const off of offsets) {
+      const cand = shiftYmd(wantDate, off);
+      if (!cand) continue;
+      const p = cand.split("-");
+      const ymd = p[0] + p[1] + p[2];
+      const ym = p[0] + p[1];
+      const fetched = await fetchOsakaMarketCsvText(ymd, ym, ichiba, 1);
+      if (fetched.siteDown) break;
+      if (fetched.ok) {
+        hit = {
+          parts: { y: Number(p[0]), m: Number(p[1]), d: Number(p[2]), dow: 0, ymd, ym, label: cand },
+          fetched,
+        };
+        break;
+      }
     }
   }
-  if (!hit) {
+  if (!hit && !wantDate) {
     const stopAt = !refresh && cachedLatest && cachedLatest.fallbackSource !== "tokyo"
       ? cachedLatest.date
       : "";
     hit = await findLatestOsakaMarketCsv(ichiba, 1, 21, stopAt);
   }
   if (!hit) {
-    if (!wantDate) {
+    // 大阪市サイト停止時またはアーカイブ不在時は、まず農水省「大阪市」実データを取得
+    const maffCfg = { ...REGIONAL_MARKET_CONFIGS.osaka, region, marketName: market };
+    if (wantDate) {
+      const maffZip = await fetchSeisenNearDateFromZip(
+        supabaseAdmin,
+        maffCfg,
+        wantDate,
+        nearDate,
+        false,
+      ).catch(() => null);
+      if (maffZip && maffZip.parsed.items.length) {
+        return {
+          success: true,
+          source: "maff-seisen",
+          date: maffZip.parsed.date,
+          requestedDate: wantDate,
+          shiftedFromHoliday: maffZip.parsed.date !== wantDate,
+          market,
+          comment: maffZip.parsed.comment || "",
+          items: maffZip.parsed.items,
+          importedAt: formatDateTimeDisplay(maffZip.importedAt),
+          sourceUrl: maffZip.sourceUrl,
+          count: maffZip.parsed.items.length,
+          warning: `大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」のデータ（${maffZip.parsed.date}）を表示しています。`,
+        };
+      }
+    } else {
+      const maffLive = await fetchSeisenLatestForCity("大阪市", market).catch(() => null);
+      if (maffLive && maffLive.parsed.items.length) {
+        const writtenMaff = await writeMarketPricesGeneric(
+          supabaseAdmin,
+          region,
+          market,
+          maffLive.parsed,
+          maffLive.sourceUrl,
+        );
+        return {
+          success: true,
+          source: "maff-seisen",
+          date: maffLive.parsed.date,
+          market,
+          comment: maffLive.parsed.comment || "",
+          items: maffLive.parsed.items,
+          importedAt: formatDateTimeDisplay(writtenMaff.importedAt),
+          sourceUrl: maffLive.sourceUrl,
+          count: maffLive.parsed.items.length,
+          warning: `大阪市公式サイトが停止中のため、農林水産省「青果物卸売市場調査（大阪市）」の最新データ（${maffLive.parsed.date}）を表示しています。`,
+        };
+      }
+    }
+
+    if (!wantDate && region === "osaka") {
       const synced = await syncOsakaFromTokyo(
         supabaseAdmin,
         ichiba,
@@ -1294,8 +1434,10 @@ async function handleOsakaMarketDaily(
       if (synced) return synced;
     }
     const fallback = wantDate
-      ? await readMarketPrices(supabaseAdmin, "osaka", market, wantDate)
-      : (cachedLatest || await readMarketPrices(supabaseAdmin, "osaka", market, ""));
+      ? (nearDate
+        ? await readMarketPricesNearDate(supabaseAdmin, region, market, wantDate, 7)
+        : await readMarketPrices(supabaseAdmin, region as "osaka", market, wantDate))
+      : (cachedLatest || await readMarketPrices(supabaseAdmin, region as "osaka", market, ""));
     if (fallback && fallback.items.length) {
       const warn = fallback.fallbackSource === "tokyo"
         ? `大阪市公式サイトが停止中のため、東京・大田市場の最新日報（${fallback.date}）をもとに更新表示しています。`
@@ -1305,9 +1447,11 @@ async function handleOsakaMarketDaily(
         source: fallback.fallbackSource === "tokyo" ? "tokyo-fallback" : "sheet-fallback",
         fallbackSource: fallback.fallbackSource || undefined,
         date: fallback.date,
+        requestedDate: wantDate || undefined,
+        shiftedFromHoliday: !!(wantDate && fallback.date !== wantDate),
         market: fallback.market,
         items: fallback.items,
-        importedAt: fallback.importedAt,
+        importedAt: "importedAt" in fallback ? fallback.importedAt : formatDateTimeDisplay(fallback.importedAtRaw),
         sourceUrl: fallback.sourceUrl,
         count: fallback.items.length,
         warning: warn,
@@ -1319,16 +1463,18 @@ async function handleOsakaMarketDaily(
   const parsed = parseOsakaSyuruiCsv(hit.fetched.text);
   if (!parsed.date) parsed.date = hit.parts.label;
   if (!parsed.market) parsed.market = market;
-  const written = await writeMarketPrices(supabaseAdmin, "osaka", market, parsed, hit.fetched.url);
+  const written = await writeMarketPricesGeneric(supabaseAdmin, region, market, parsed, hit.fetched.url);
 
   return {
     success: true,
     source: "csv",
     date: parsed.date,
+    requestedDate: wantDate || undefined,
+    shiftedFromHoliday: !!(wantDate && parsed.date !== wantDate),
     market: parsed.market,
     totalQtyKg: parsed.totalQtyKg ?? null,
     items: parsed.items,
-    importedAt: written.importedAt,
+    importedAt: formatDateTimeDisplay(written.importedAt),
     sourceUrl: hit.fetched.url,
     count: parsed.items.length,
   };
@@ -1419,6 +1565,45 @@ Deno.serve(async (req: Request) => {
         break;
       case "importOsakaMarketDaily":
         data = await handleOsakaMarketDaily(supabaseAdmin, { ...params, refresh: true });
+        break;
+      case "getRegionalMarketDaily": {
+        const reg = String(params.region || "").trim().toLowerCase();
+        if (reg === "tokyo" || reg === "tokyo_toyosu") {
+          data = await handleTokyoMarketDaily(supabaseAdmin, {
+            ...params,
+            market: params.market || (reg === "tokyo_toyosu" ? "豊洲" : "大田"),
+          });
+        } else if (reg === "osaka" || reg === "osaka_tobu") {
+          data = await handleOsakaMarketDaily(supabaseAdmin, {
+            ...params,
+            ichiba: reg === "osaka_tobu" ? 2 : (params.ichiba || 1),
+          });
+        } else {
+          data = await handleRegionalMarketDaily(supabaseAdmin, params);
+        }
+        break;
+      }
+      case "importRegionalMarketDaily": {
+        const reg = String(params.region || "").trim().toLowerCase();
+        if (reg === "tokyo" || reg === "tokyo_toyosu") {
+          data = await handleTokyoMarketDaily(supabaseAdmin, {
+            ...params,
+            market: params.market || (reg === "tokyo_toyosu" ? "豊洲" : "大田"),
+            refresh: true,
+          });
+        } else if (reg === "osaka" || reg === "osaka_tobu") {
+          data = await handleOsakaMarketDaily(supabaseAdmin, {
+            ...params,
+            ichiba: reg === "osaka_tobu" ? 2 : (params.ichiba || 1),
+            refresh: true,
+          });
+        } else {
+          data = await handleRegionalMarketDaily(supabaseAdmin, { ...params, refresh: true });
+        }
+        break;
+      }
+      case "getMarketYearOverview":
+        data = await handleMarketYearOverview(supabaseAdmin, params);
         break;
       case "getFertilizerMarketTrends":
         data = await handleFertilizerMarketTrends(supabaseAdmin, params);

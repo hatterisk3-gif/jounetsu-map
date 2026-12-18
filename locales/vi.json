@@ -276,7 +276,7 @@
   "カテゴリ": "Danh mục",
   "開始日": "Ngày bắt đầu",
   "期限（任意）": "Hạn chót (Tùy chọn)",
-  "農業CAD（吸水ピン設定）": "CAD Nông nghiệp (Đặt ghim cấp nước)",
+  "畝CAD（吸水ピン設定）": "CAD Luống (Đặt ghim cấp nước)",
 
   "出勤": "Vào ca",
   "退勤": "Tan ca",
@@ -342,8 +342,8 @@
   "置き場所を選択してください": "Chọn nơi để",
   "地図上をタップしてピンを立ててください。": "Chạm vào bản đồ để cắm ghim.",
 
-  "農業CAD": "CAD Nông nghiệp",
-  "農業CADの登録": "Đăng ký CAD Nông nghiệp",
+  "畝CAD": "CAD Luống",
+  "畝CADの登録": "Đăng ký CAD Luống",
   "簡易CAD（給水口）": "CAD Đơn giản (Cửa cấp nước)",
   "給水口": "Cửa cấp nước",
   "排水口/水落口": "Cửa thoát nước",
@@ -525,7 +525,7 @@
   "試験区分": "Loại thử nghiệm",
   "資材名": "Tên vật tư",
   "対象圃場": "Ruộng thử nghiệm",
-  "対象畝（農業CAD連動）": "Luống thử nghiệm (Liên kết CAD)",
+  "対象畝（畝CAD連動）": "Luống thử nghiệm (Liên kết CAD)",
   "試験内容・経過・観察メモ": "Nội dung / Tiến trình / Ghi chú quan sát",
   "評価スコア": "Điểm đánh giá",
   "試験開始日": "Ngày bắt đầu thử nghiệm",

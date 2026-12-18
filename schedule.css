@@ -207,12 +207,6 @@ html.mp-studio-open .schedule-map-weather-hud {
   border: 1px solid #ce93d8;
 }
 
-.sched-top-btn-notes {
-  color: #00695c;
-  background: #e0f2f1;
-  border: 1px solid #26a69a;
-}
-
 .sched-top-btn.btn-reload {
   width: 36px;
   min-width: 36px;
@@ -302,6 +296,29 @@ html.mp-studio-open .schedule-map-weather-hud {
   background: #f3e5f5;
   color: #6a1b9a;
   border: 1px solid #ce93d8;
+}
+
+.sched-account-item-notes {
+  background: #e0f2f1;
+  color: #00695c;
+  border: 1px solid #26a69a;
+}
+
+.sched-account-badge {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: #d32f2f;
+  color: #fff;
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-weight: bold;
+  box-sizing: border-box;
+  text-align: center;
 }
 
 .sched-account-item-admin {
@@ -3690,6 +3707,11 @@ select.snr-input {
   align-items: center;
 }
 
+/* 右サイドに印刷ボタンがあるので、Worker同型の右上FABは非表示（二重表示防止） */
+#mapPrintGuideFabRoot {
+  display: none !important;
+}
+
 .schedule-side-fab {
   width: 50px;
   height: 50px;
@@ -3705,6 +3727,16 @@ select.snr-input {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.schedule-side-fab-print {
+  color: #1565C0;
+}
+
+.schedule-side-fab-print svg {
+  width: 24px;
+  height: 24px;
+  display: block;
 }
 
 .schedule-side-fab-moisture {
@@ -3770,6 +3802,18 @@ select.snr-input {
   letter-spacing: 0.02em;
 }
 
+.schedule-side-fab-location {
+  color: #4285F4;
+  font-size: 24px;
+  transition: all 0.2s ease;
+}
+
+.schedule-side-fab-location.is-locating {
+  font-size: 20px;
+  opacity: 0.78;
+  cursor: wait;
+}
+
 @media screen and (max-height: 620px) {
   .schedule-side-fabs {
     gap: 6px;
@@ -3781,11 +3825,25 @@ select.snr-input {
     font-size: 20px;
   }
 
+  .schedule-side-fab-location {
+    font-size: 20px;
+  }
+
+  .schedule-side-fab-location.is-locating {
+    font-size: 17px;
+  }
+
   .schedule-side-fab-moisture,
   .schedule-side-fab-fert,
-  .schedule-side-fab-pest {
+  .schedule-side-fab-pest,
+  .schedule-side-fab-print {
     width: 48px;
     height: 48px;
+  }
+
+  .schedule-side-fab-print svg {
+    width: 22px;
+    height: 22px;
   }
 
   .schedule-side-fab-moisture-icon,

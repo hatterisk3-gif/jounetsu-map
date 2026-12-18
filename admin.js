@@ -7971,7 +7971,7 @@ function buildWorkRecordUiFlagsHtml_(prefix, flags) {
             ${row('show_field', f.showField !== false, '🗺️ 圃場選択を出す', 'マップから圃場を選べます')}
             ${row('show_machine', !!f.showMachine, '🚜 農機マスタを出す', '使用した機械を選べます')}
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
-            ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを農業CADで登録できます')}
+            ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを畝CADで登録できます')}
             ${row('show_field_maintenance', !!f.showFieldMaintenance, '🏗️ 圃場整備UIを出す', '露地・ハウスごとの整備内容マスタから選んで記録できます')}
             ${row('show_pre_inspection', !!f.showPreInspection, '🌅 始動前点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の始動前点検の確認・記録ができます')}
             ${row('show_periodic_inspection', !!f.showPeriodicInspection, '🗓️ 定期点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の定期点検の確認・記録ができます')}
@@ -15526,7 +15526,7 @@ window.openM = (id) => {
     h += `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="width:100%; margin-bottom:8px; background:#1565C0; color:#fff; border:none; border-radius:4px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">🖨️ 道案内マップを拡大・印刷</button>`;
     if (!p.isMarker) {
         h += `<div style="display:flex;gap:4px;margin-bottom:4px;width:100%;"><button onclick="openAttr('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">情報変更</button><button onclick="actionEditShape('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">範囲変更</button></div>`;
-        h += `<div style="display:flex;gap:4px;width:100%;"><button onclick="openCadRegistry('${id}')" style="flex:1;background:#FF9800;color:white;padding:8px 0;font-size:11px;border-radius:4px;border:none;white-space:nowrap;cursor:pointer;">🚜 農地CADを開く</button><button onclick="actionDelete('${id}')" style="flex:1;background:#ffebee;color:red;padding:8px 0;font-size:11px;border-radius:4px;border:1px solid #f44336;white-space:nowrap;cursor:pointer;">削除</button></div></div>`;
+        h += `<div style="display:flex;gap:4px;width:100%;"><button onclick="openCadRegistry('${id}')" style="flex:1;background:#FF9800;color:white;padding:8px 0;font-size:11px;border-radius:4px;border:none;white-space:nowrap;cursor:pointer;">🚜 畝CADを開く</button><button onclick="actionDelete('${id}')" style="flex:1;background:#ffebee;color:red;padding:8px 0;font-size:11px;border-radius:4px;border:1px solid #f44336;white-space:nowrap;cursor:pointer;">削除</button></div></div>`;
     } else if (locPin) {
         h += `<div style="display:flex;gap:4px;margin-bottom:4px;width:100%;"><button onclick="openAttr('${id}')" style="flex:1;background:#FFF8E1;padding:8px 0;font-size:11px;border-radius:4px;color:#E65100;border:1px solid #FFB74D;white-space:nowrap;cursor:pointer;font-weight:bold;">拠点名を変更</button></div>`;
         h += `<div style="display:flex;gap:4px;width:100%;"><button onclick="actionEditShape('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">位置を移動</button><button onclick="actionDelete('${id}')" style="flex:1;background:#ffebee;color:red;padding:8px 0;font-size:11px;border-radius:4px;border:1px solid #f44336;white-space:nowrap;cursor:pointer;">削除</button></div></div>`;
@@ -16622,8 +16622,13 @@ window.openMyPage = function () {
         html += `
         <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待リンク管理</h4>
         <div id="orgInviteInfoBox" style="background:#f1f8e9; border:1px solid #c5e1a5; border-radius:8px; padding:10px; margin-bottom:10px; font-size:13px;">
-            <div><strong>農園名:</strong> <span id="orgInviteOrgName">${escTxt(orgNameDisp || orgSlugDisp)}</span></div>
-            <div style="margin-top:4px;"><strong>農園コード:</strong> <code id="orgInviteOrgSlug" style="background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #ddd;">${escTxt(orgSlugDisp)}</code>
+            <div><strong>農園名（会社名）:</strong> <span id="orgInviteOrgName">${escTxt(orgNameDisp || orgSlugDisp)}</span></div>
+            <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
+                <input type="text" id="orgNameEditInput" maxlength="60" value="${escTxt(orgNameDisp)}" placeholder="新しい農園名・会社名（2〜60文字）" style="flex:1; min-width:0; padding:6px 8px; border:1px solid #aed581; border-radius:4px; font-size:13px; background:#fff; box-sizing:border-box;">
+                <button type="button" id="saveOrgNameBtn" onclick="saveOrgNameFromMyPage()" style="padding:6px 10px; background:#2e7d32; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">変更を保存</button>
+            </div>
+            <div id="orgNameEditMsg" style="margin-top:4px; font-size:12px; font-weight:bold;"></div>
+            <div style="margin-top:6px;"><strong>農園コード:</strong> <code id="orgInviteOrgSlug" style="background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #ddd;">${escTxt(orgSlugDisp)}</code>
                 <button type="button" onclick="copyOrgLoginUrl()" style="margin-left:6px; padding:3px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔗 専用URLをコピー</button>
             </div>
         </div>
@@ -16738,8 +16743,10 @@ window.loadOrgInvitesPanel = async function () {
         }
         if (res.org) {
             const nameEl = document.getElementById('orgInviteOrgName');
+            const nameInp = document.getElementById('orgNameEditInput');
             const slugEl = document.getElementById('orgInviteOrgSlug');
             if (nameEl && res.org.name) nameEl.textContent = res.org.name;
+            if (nameInp && res.org.name) nameInp.value = res.org.name;
             if (slugEl && res.org.slug) slugEl.textContent = res.org.slug;
             if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
                 window.PassionMapOrg.setCurrentOrg(res.org.slug, res.org.id, res.org.name, true);
@@ -16786,6 +16793,46 @@ window.loadOrgInvitesPanel = async function () {
         }).join('');
     } catch (e) {
         listBox.innerHTML = `<div style="text-align:center; color:#c62828; font-size:12px; padding:10px;">${String(e.message || e)}</div>`;
+    }
+};
+
+window.saveOrgNameFromMyPage = async function () {
+    const inp = document.getElementById('orgNameEditInput');
+    const btn = document.getElementById('saveOrgNameBtn');
+    const msgEl = document.getElementById('orgNameEditMsg');
+    const setMsg = (txt, ok) => {
+        if (!msgEl) return;
+        msgEl.textContent = txt || '';
+        msgEl.style.color = ok ? '#2e7d32' : '#c62828';
+    };
+    const nextName = String(inp ? inp.value : '').trim();
+    if (nextName.length < 2 || nextName.length > 60) {
+        setMsg('農園名（会社名）は2〜60文字で入力してください', false);
+        return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+    setMsg('', true);
+    try {
+        const res = await callGAS('updateOrganizationName', {
+            name: nextName,
+            userName: localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || ''
+        });
+        if (!res || res.success === false) {
+            setMsg((res && res.message) || '農園名の変更に失敗しました', false);
+            return;
+        }
+        const savedName = String(res.orgName || nextName).trim();
+        const nameEl = document.getElementById('orgInviteOrgName');
+        if (nameEl) nameEl.textContent = savedName;
+        if (inp) inp.value = savedName;
+        if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+            window.PassionMapOrg.setCurrentOrg(res.orgSlug || '', res.orgId || '', savedName, true);
+        }
+        setMsg(`✅ 農園名を「${savedName}」に変更しました`, true);
+    } catch (e) {
+        setMsg(String(e && e.message ? e.message : e), false);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '変更を保存'; }
     }
 };
 

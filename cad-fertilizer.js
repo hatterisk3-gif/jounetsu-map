@@ -1,5 +1,5 @@
 /**
- * 農業CAD：1m²あたりの施肥量 → 1畝ごとの施肥量・合計試算・2Dマップ表示・PNG出力・DB保存連携
+ * 畝CAD：1m²あたりの施肥量 → 1畝ごとの施肥量・合計試算・2Dマップ表示・PNG出力・DB保存連携
  * cad.js / cad-planting.js 読込後にロードされるグローバルモジュール
  */
 (function () {
@@ -1782,7 +1782,7 @@
 
     window.openCadFertilizerModal = function openCadFertilizerModal() {
         if (!window.cadTargetId && !(window.cadUnePolygons && window.cadUnePolygons.length) && !(window.cadCustomShapes && window.cadCustomShapes.length)) {
-            alert('先に農業CADで圃場を開いてください。');
+            alert('先に畝CADで圃場を開いてください。');
             return;
         }
         const modal = ensureCadFertilizerModal_();

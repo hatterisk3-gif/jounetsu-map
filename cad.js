@@ -1,5 +1,5 @@
-// 🚜 農業CAD専用JavaScript（admin.htmlから切り出し）
-// 🚜 新・農業CADシステム（地形設計特化版）
+// 🚜 畝CAD専用JavaScript（admin.htmlから切り出し）
+// 🚜 新・畝CADシステム（地形設計特化版）
 window.cadMap = null;
 window.cadTargetId = null;
 window.cadTargetPolygon = null;
@@ -3049,7 +3049,9 @@ window.cadShowCloseConfirmModal_ = () => {
     discardBtn.textContent = hasUnsaved ? '保存せずに閉じる' : '閉じる';
     discardBtn.onclick = () => {
         closeModal();
-        window.closeCADMode({ force: true, saved: true, savedFieldId: p.id });
+        // cadTargetId を使う（ここには p が無い。未定義参照だと確認だけ消えてCADが残る）
+        const fieldId = window.cadTargetId || '';
+        window.closeCADMode({ force: true, saved: false, savedFieldId: fieldId });
     };
     btnWrap.appendChild(discardBtn);
 
@@ -7791,13 +7793,72 @@ window.cadCreateMakuraFromEdges = (ring, tPoly, edgeIndexes, widthM, opts) => {
     return window.cadSeparateMakuraFromRidges_(features);
 };
 
-/** 枕畝に当たる畝の端を、長手に直角の四角で切って短くする（枕の形を優先） */
+/** 選んでいない端面の辺から、端面の余白ぶん離すための禁止帯を作る */
+window.cadMakuraEndClearZone_ = (ring, selectedEdges) => {
+    const endEl = document.getElementById('cadMarginEnd');
+    const endM = endEl && endEl.value !== '' ? parseFloat(endEl.value) / 100 : 0;
+    if (!(endM > 0.05) || !ring || typeof turf === 'undefined') return null;
+    const axis = (typeof window.cadGetRidgeAxisBearing === 'function') ? window.cadGetRidgeAxisBearing() : 0;
+    const align = (a, b) => {
+        const diff = window.cadBearingDiff(a, b);
+        return Math.min(diff, Math.abs(180 - diff));
+    };
+    const selSet = new Set(selectedEdges || []);
+    const selInfos = (selectedEdges || []).map((ei) => window.cadRingEdgeInfo(ring, ei)).filter(Boolean);
+    const n = window.cadRingVertexCount(ring);
+    let zone = null;
+    for (let i = 0; i < n; i++) {
+        if (selSet.has(i)) continue;
+        const info = window.cadRingEdgeInfo(ring, i);
+        if (!info || info.len < 0.3) continue;
+        if (align(info.bearing, axis) <= 12) continue;
+        if (selInfos.some((sel) => align(info.bearing, sel.bearing) <= 30)) continue;
+        let buf = null;
+        try { buf = turf.buffer(turf.lineString([info.a, info.b]), endM, { units: 'meters' }); } catch (e) { buf = null; }
+        if (!buf) continue;
+        if (!zone) { zone = buf; continue; }
+        try {
+            const u = turf.union(zone, buf);
+            if (u) zone = u;
+        } catch (e) { }
+    }
+    return zone;
+};
+
+/** 端面の余白ゾーンと重なる部分を枕畝から切り取る */
+window.cadClipMakuraByEndZone_ = (features, zone) => {
+    if (!zone) return features || [];
+    const out = [];
+    (features || []).forEach((feature) => {
+        let diff = feature;
+        try { diff = turf.difference(feature, zone); } catch (e) { diff = feature; }
+        if (!diff) return;
+        let flat;
+        try { flat = turf.flatten(diff); } catch (e) { flat = { features: [diff] }; }
+        (flat.features || []).forEach((f) => {
+            const one = window.cadCoalesceToPolygon(f);
+            if (one && window.cadFeatureArea(one) >= 0.4) out.push(one);
+        });
+    });
+    return out;
+};
+
+/** 枕畝に当たる畝の端を、長手に直角の四角で切って短くする（半分以上隠れる畝は消去） */
 window.cadShortenRidgesClearOfMakura_ = (makuraFeatures) => {
     const gap = (window.CAD_MAKURA_RIDGE_GAP_M > 0) ? window.CAD_MAKURA_RIDGE_GAP_M : 0.35;
     let zone = null;
+    let rawUnion = null;
     (makuraFeatures || []).forEach((f) => {
         const one = window.cadCoalesceToPolygon(f);
         if (!one) return;
+        if (!rawUnion) {
+            rawUnion = one;
+        } else {
+            try {
+                const uRaw = turf.union(rawUnion, one);
+                if (uRaw) rawUnion = window.cadCoalesceToPolygon(uRaw) || uRaw;
+            } catch (e) { }
+        }
         let grown = one;
         try { grown = turf.buffer(one, gap, { units: 'meters' }) || one; } catch (e) { }
         if (!zone) { zone = grown; return; }
@@ -7806,7 +7867,7 @@ window.cadShortenRidgesClearOfMakura_ = (makuraFeatures) => {
             if (u) zone = window.cadCoalesceToPolygon(u) || zone;
         } catch (e) { }
     });
-    if (!zone) return 0;
+    if (!zone) return { shortened: 0, removed: 0 };
     const hits = (a, b) => {
         try {
             if (typeof turf.booleanIntersects === 'function') return turf.booleanIntersects(a, b);
@@ -7841,9 +7902,10 @@ window.cadShortenRidgesClearOfMakura_ = (makuraFeatures) => {
         };
         let lo = Math.min(s0, s1);
         let hi = Math.max(s0, s1);
+        const origLen = Math.abs(hi - lo);
         const highHit = sampleHit(hi);
         const lowHit = sampleHit(lo);
-        if (!highHit && !lowHit) return null;
+        if (!highHit && !lowHit) return { noHit: true };
         if (highHit) {
             let L = lo;
             let H = hi;
@@ -7864,23 +7926,49 @@ window.cadShortenRidgesClearOfMakura_ = (makuraFeatures) => {
             }
             lo = H;
         }
-        if (Math.abs(hi - lo) < 0.4) return null;
+        const keptLen = hi - lo;
+        if (keptLen < 0.4) return { poly: null, keptLen: Math.max(0, keptLen), origLen };
         const a = window.cadDestinationMeters_(origin, lo, bearing);
         const b = window.cadDestinationMeters_(origin, hi, bearing);
         const p1 = window.cadDestinationMeters_(a, half, bearing + 90);
         const p2 = window.cadDestinationMeters_(a, half, bearing - 90);
         const p3 = window.cadDestinationMeters_(b, half, bearing - 90);
         const p4 = window.cadDestinationMeters_(b, half, bearing + 90);
-        try { return turf.polygon([[p1, p2, p3, p4, p1]]); } catch (e) { return null; }
+        let poly = null;
+        try { poly = turf.polygon([[p1, p2, p3, p4, p1]]); } catch (e) { poly = null; }
+        return { poly, keptLen, origLen };
     };
     let shortened = 0;
+    const toRemove = [];
     window.cadListMainRidgeEntries().forEach((r) => {
         if (!r.poly || !hits(r.poly, zone)) return;
-        const next = squareCutClearOfZone_(r.gPoly);
-        if (!next || window.cadFeatureArea(next) < 0.2) return;
-        if (window.cadApplyFeatureToGooglePoly(r.gPoly, next)) shortened++;
+        const ridgeArea = window.cadFeatureArea(r.poly);
+        let overlap = 0;
+        if (rawUnion && ridgeArea > 0) {
+            try {
+                const inter = turf.intersect(r.poly, rawUnion);
+                if (inter) overlap = window.cadFeatureArea(inter);
+            } catch (e) { overlap = 0; }
+        }
+        if (ridgeArea > 0 && overlap >= ridgeArea * 0.5) {
+            toRemove.push(r.gPoly);
+            return;
+        }
+        const res = squareCutClearOfZone_(r.gPoly);
+        if (!res || res.noHit) return;
+        if (!res.poly || res.keptLen < res.origLen * 0.5 || window.cadFeatureArea(res.poly) < 0.2) {
+            toRemove.push(r.gPoly);
+            return;
+        }
+        if (window.cadApplyFeatureToGooglePoly(r.gPoly, res.poly)) shortened++;
     });
-    return shortened;
+    if (toRemove.length) {
+        toRemove.forEach((g) => {
+            try { g.setMap(null); } catch (e) { }
+        });
+        window.cadUnePolygons = (window.cadUnePolygons || []).filter((p) => toRemove.indexOf(p) === -1);
+    }
+    return { shortened, removed: toRemove.length };
 };
 
 /** 枕畝が畝に重なる部分を削り、隙間を残す */
@@ -8488,8 +8576,15 @@ window.cadGenerateMakuraFromSelectedEdges = () => {
             features = [];
         }
     }
+    const endZone = window.cadMakuraEndClearZone_(ring, selected);
+    if (endZone && features.length) {
+        features = window.cadClipMakuraByEndZone_(features, endZone);
+    }
+    let removed = 0;
     if (features.length) {
-        shortened = window.cadShortenRidgesClearOfMakura_(features) || 0;
+        const res = window.cadShortenRidgesClearOfMakura_(features) || {};
+        shortened = res.shortened || 0;
+        removed = res.removed || 0;
     }
     const added = window.cadPlaceMakuraFeatures(features);
 
@@ -8508,8 +8603,11 @@ window.cadGenerateMakuraFromSelectedEdges = () => {
 
     const msg = document.getElementById('cadPinModeMsg');
     if (msg) {
-        msg.innerText = shortened
-            ? `枕畝を ${added} 本つくり、当たる畝を ${shortened} 本短くしました`
+        const parts = [];
+        if (shortened) parts.push(`当たる畝を ${shortened} 本短く`);
+        if (removed) parts.push(`半分以上隠れる畝を ${removed} 本消去`);
+        msg.innerText = parts.length
+            ? `枕畝を ${added} 本つくり、${parts.join('・')}しました`
             : `枕畝を ${added} 本つくりました`;
         msg.style.color = '#ea580c';
     }
@@ -9010,6 +9108,20 @@ window.cadExecuteAddMakura = (latLng) => {
     if (!finalPoly) {
         alert("圃場の外にタップされたか、枕畝を生成できません。\n外殻の辺の近くをタップしてください。");
         return;
+    }
+
+    if (edgeInfo && edgeInfo.edgeIndexes && edgeInfo.edgeIndexes.length) {
+        const endZone = window.cadMakuraEndClearZone_(coords, edgeInfo.edgeIndexes);
+        if (endZone) {
+            try {
+                finalPoly = turf.difference(finalPoly, endZone) || finalPoly;
+            } catch (e) { }
+            if (continuousStrip) {
+                try {
+                    continuousStrip = turf.difference(continuousStrip, endZone) || continuousStrip;
+                } catch (e) { }
+            }
+        }
     }
 
     let avoidPolys = window.cadUnePolygons.map(poly => {

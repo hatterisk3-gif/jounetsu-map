@@ -11757,7 +11757,7 @@ function openCultivationPlanModal(options) {
     if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
 }
 
-/** 圃場（または畝）を起点に栽培計画を開く（農業CAD設定の畝連動対応） */
+/** 圃場（または畝）を起点に栽培計画を開く（畝CAD設定の畝連動対応） */
 window.openCultivationPlanFromField = function (p, attachOpts) {
     if (!p || p.isMarker) {
         if (typeof customAlert === 'function') customAlert('圃場を選択してください。');
@@ -11772,7 +11772,7 @@ window.openCultivationPlanFromField = function (p, attachOpts) {
         return;
     }
 
-    // 農業CADの畝設定（uneSimData / getCadRidgeShapes）が存在するかチェック
+    // 畝CADの畝設定（uneSimData / getCadRidgeShapes）が存在するかチェック
     let ridges = [];
     if (typeof getCadRidgeShapes === 'function') {
         ridges = getCadRidgeShapes(p);
@@ -11815,7 +11815,7 @@ window.openCultivationPlanFromField = function (p, attachOpts) {
     }
 };
 
-/** 農業CAD畝が存在する圃場で、計画を作成する対象畝を選択するモーダル */
+/** 畝CAD畝が存在する圃場で、計画を作成する対象畝を選択するモーダル */
 function showRidgeSelectionModalForCultivation(p, ridges) {
     const existing = document.getElementById('ridgeCultModal');
     if (existing) existing.remove();
@@ -11852,7 +11852,7 @@ function showRidgeSelectionModalForCultivation(p, ridges) {
           <h3 style="margin:0; font-size:16px; color:#1B5E20; font-weight:bold; display:flex; align-items:center; gap:6px;">🌱 栽培計画の対象を選択</h3>
           <button type="button" id="closeRidgeCultModal" style="background:none; border:none; font-size:20px; color:#888; cursor:pointer; font-weight:bold; padding:0; line-height:1;">×</button>
         </div>
-        <div style="font-size:12px; color:#555; margin-bottom:12px;">【${escapeCpHtmlAttr(p.name)}】には農業CADの畝設定が登録されています。計画を作成する対象を選択してください。</div>
+        <div style="font-size:12px; color:#555; margin-bottom:12px;">【${escapeCpHtmlAttr(p.name)}】には畝CADの畝設定が登録されています。計画を作成する対象を選択してください。</div>
         
         <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:8px; padding-right:2px; margin-bottom:12px;">
           <button type="button" id="btnSelectAllField" style="background:linear-gradient(135deg, #4CAF50, #2E7D32); color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer; text-align:center; box-shadow:0 3px 6px rgba(46,125,50,0.25);">

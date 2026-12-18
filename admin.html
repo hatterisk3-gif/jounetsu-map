@@ -15,15 +15,16 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000507">
+  <link rel="stylesheet" href="admin.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
-  <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
-  <link rel="stylesheet" href="cad.css?v=1788600000593">
+  <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
+  <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
   <link rel="stylesheet" href="notifications.css?v=1788600000605">
+  <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <script src="swipe-back.js?v=1788600000549" defer></script>
-  <script src="i18n.js?v=1788600000593" defer></script>
+  <script src="i18n.js?v=1788600000608" defer></script>
 </head>
 
 <body>
@@ -86,6 +87,7 @@
         <button type="button" onclick="pickAdminRegPlus_('machineReg')">🚜 機械を登録</button>
         <button type="button" onclick="pickAdminRegPlus_('vehicleReg')">🛻 車両を登録</button>
         <button type="button" onclick="pickAdminRegPlus_('toolReg')">🔧 道具を登録</button>
+        <button type="button" onclick="closeAdminRegPlusMenu_(); window.openSheetImporterModal && openSheetImporterModal()">📊 シートから取込</button>
         <button type="button" onclick="pickAdminRegPlus_('batchDelete')" style="color:#c62828;">🗑️ 一括削除</button>
       </div>
       <button type="button" class="admin-reg-plus-cancel" onclick="closeAdminRegPlusMenu_()">閉じる</button>
@@ -145,7 +147,7 @@
 
   <div id="cadOverlay">
     <div id="cadHeader">
-      <div style="font-weight:bold; font-size:16px;">🚜 農業CAD <span id="cadTargetName"
+      <div style="font-weight:bold; font-size:16px;">🚜 畝CAD <span id="cadTargetName"
           style="font-size:12px; color:#aaa; margin-left:10px;"></span></div>
       <div style="display:flex; gap:8px; align-items:center;">
         <button type="button" onclick="openCadPlantingModal()"
@@ -872,13 +874,9 @@
       <button type="button" id="btnInventory" onclick="window.openInventoryManager && openInventoryManager()" title="在庫管理（農薬・肥料・資材）"
         style="background:#E8F5E9; color:#1B5E20; border:1px solid #43A047; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; white-space:nowrap;">📦
         在庫管理<span class="invm-chip-badge" data-inventory-badge style="display:none;">0</span></button>
-      <button type="button" id="btnNotifySettings" onclick="window.openNotificationSettingsModal && openNotificationSettingsModal()" title="通知・雨予報アラート設定"
-        style="background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; white-space:nowrap;">🔔
-        通知設定</button>
-      <button type="button" id="btnReleaseNotes" onclick="openReleaseNotesModal_()" title="更新情報"
-        style="position:relative; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer;">🆕
-        更新情報<span data-release-notes-badge
-          style="display:none; position:absolute; top:-6px; right:-6px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
+      <button type="button" id="btnSheetImporter" onclick="window.openSheetImporterModal && openSheetImporterModal()" title="スプレッドシート取込（栽培管理・育苗管理・定植記録）"
+        style="background:#E8EAF6; color:#283593; border:1px solid #5C6BC0; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; white-space:nowrap;">📊
+        シート取込</button>
       <div style="position:relative; display:inline-block;">
         <button type="button" onclick="toggleAccountMenu(event)"
           style="background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">👤
@@ -891,6 +889,10 @@
           <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
             style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
             通知設定</button>
+          <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
+            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🆕
+            更新情報<span data-release-notes-badge
+              style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
           <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
             style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📅
             マネジメント</button>
@@ -1052,24 +1054,25 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000605" defer></script>
+  <script src="api-client.js?v=1788600000608" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000605" defer></script>
+  <script src="supabase-bridge.js?v=1788600000608" defer></script>
   <script src="location-pin.js?v=1788600000540" defer></script>
   <script src="map-filter.js?v=1788600000503" defer></script>
   <script src="map-print-guide.js?v=1788600000593" defer></script>
   <script src="machine-taxonomy.js?v=1788600000593" defer></script>
-  <script src="admin.js?v=1788600000605" defer></script>
+  <script src="admin.js?v=1788600000608" defer></script>
   <script src="inventory.js?v=1788600000586" defer></script>
+  <script src="sheet-importer.js?v=1788600000608" defer></script>
   <script src="notifications.js?v=1788600000605" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000605" defer></script>
+  <script src="release-notes.js?v=1788600000608" defer></script>
   <script src="tracking.js?v=1788600000586" defer></script>
-  <script src="cad.js?v=1788600000600" defer></script>
-  <script src="cad-planting.js?v=1788600000589" defer></script>
-  <script src="cad-fertilizer.js?v=1788600000593" defer></script>
+  <script src="cad.js?v=1788600000608" defer></script>
+  <script src="cad-planting.js?v=1788600000608" defer></script>
+  <script src="cad-fertilizer.js?v=1788600000608" defer></script>
   <script type="importmap">
   {
     "imports": {
@@ -1078,7 +1081,7 @@
     }
   }
   </script>
-  <script type="module" src="cad3d.js?v=1788600000538"></script>
+  <script type="module" src="cad3d.js?v=1788600000608"></script>
   <script>
     // モジュール読込前の保険
     if (typeof window.openCad3DPreview !== 'function') {
@@ -1092,7 +1095,7 @@
     style="display:none; position:fixed; inset:0; z-index:1000000; background:rgba(0,0,0,0.45); align-items:center; justify-content:center;">
     <div
       style="background:#fff; color:#333; width:92%; max-width:420px; max-height:80vh; border-radius:12px; padding:14px; display:flex; flex-direction:column; box-shadow:0 8px 28px rgba(0,0,0,0.28);">
-      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;">🚜 農業CADの登録 <span id="cadRegistryFieldName"
+      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;">🚜 畝CADの登録 <span id="cadRegistryFieldName"
           style="font-size:13px; color:#666;"></span></div>
       <div id="cadRegistryList" style="overflow:auto; flex:1; min-height:80px;"></div>
       <div style="display:flex; gap:6px; margin-top:10px;">

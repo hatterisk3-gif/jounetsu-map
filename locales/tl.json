@@ -276,7 +276,7 @@
   "カテゴリ": "Kategorya",
   "開始日": "Petsa ng Simula",
   "期限（任意）": "Takdang Petsa (Opsyonal)",
-  "農業CAD（吸水ピン設定）": "Agri CAD (Mga Pin ng Tubig)",
+  "畝CAD（吸水ピン設定）": "Ridge CAD (Mga Pin ng Tubig)",
 
   "出勤": "Time In",
   "退勤": "Time Out",
@@ -342,8 +342,8 @@
   "置き場所を選択してください": "Piliin ang Lugar ng Pag-iimbak",
   "地図上をタップしてピンを立ててください。": "I-tap ang mapa para maglagay ng pin.",
 
-  "農業CAD": "Agri CAD",
-  "農業CADの登録": "Irehistro ang Agri CAD",
+  "畝CAD": "Ridge CAD",
+  "畝CADの登録": "Irehistro ang Ridge CAD",
   "簡易CAD（給水口）": "Simpleng CAD (Lagusan ng Tubig)",
   "給水口": "Lagusan ng Tubig",
   "排水口/水落口": "Labasan ng Tubig",
@@ -525,7 +525,7 @@
   "試験区分": "Kategorya ng Pagsubok",
   "資材名": "Pangalan ng Materyales",
   "対象圃場": "Target na Bukid",
-  "対象畝（農業CAD連動）": "Target na Pila (Agri CAD Sync)",
+  "対象畝（畝CAD連動）": "Target na Pila (Ridge CAD Sync)",
   "試験内容・経過・観察メモ": "Detalye ng Pagsubok / Progreso / Mga Tala",
   "評価スコア": "Marka ng Pagsusuri",
   "試験開始日": "Petsa ng Simula ng Pagsubok",

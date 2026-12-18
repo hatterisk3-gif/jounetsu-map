@@ -262,7 +262,7 @@ window.showWaterPinsOnMap = function(polyId) {
     openWaterCadSimple(polyId, { editMode: false });
 };
 
-// ---- 簡易版農業CAD（給水口） ----
+// ---- 簡易版畝CAD（給水口） ----
 let waterCadMap = null;
 let waterCadPolygon = null;
 let waterCadMarkers = [];

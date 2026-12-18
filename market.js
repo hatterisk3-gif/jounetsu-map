@@ -1,34 +1,73 @@
 /**
  * 市況情報モジュール
- * 東京都（大田）・大阪市中央卸売市場の日報をインポートし、品目別の数量・単価を表示。
+ * 全国47都道府県の青果市場市況（独自日報＋農水省14都市＋近隣参照）、
+ * 農園共通の表示設定、去年の市場データ閲覧・前年比較に対応。
  */
 (function () {
   'use strict';
 
+  const MARKET_CATALOG = [
+    // 北海道・東北
+    { key: 'hokkaido', prefCode: '01', prefName: '北海道', block: '北海道・東北', tabLabel: '北海道・札幌', title: '札幌市中央卸売市場（青果）', defaultMarket: '札幌', sourceType: 'maff14', dataRegion: 'hokkaido', color: '#0277BD', border: '#81D4FA', bg: '#E1F5FE', officialUrl: 'https://www.sapporo-market.gr.jp/' },
+    { key: 'aomori', prefCode: '02', prefName: '青森', block: '北海道・東北', tabLabel: '青森(仙台参照)', title: '青森県（参照：仙台市中央卸売市場）', defaultMarket: '仙台', sourceType: 'proxy', dataRegion: 'miyagi', proxyNote: '青森県内の日別公開CSVが未提供のため、東北拠点の仙台市場データを参照表示しています。', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.city.aomori.aomori.jp/shijo/' },
+    { key: 'iwate', prefCode: '03', prefName: '岩手', block: '北海道・東北', tabLabel: '岩手(仙台参照)', title: '岩手県（参照：仙台市中央卸売市場）', defaultMarket: '仙台', sourceType: 'proxy', dataRegion: 'miyagi', proxyNote: '岩手県内の日別公開CSVが未提供のため、東北拠点の仙台市場データを参照表示しています。', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.city.morioka.iwate.jp/jigyousha/shijo/' },
+    { key: 'miyagi', prefCode: '04', prefName: '宮城', block: '北海道・東北', tabLabel: '宮城・仙台', title: '仙台市中央卸売市場（青果）', defaultMarket: '仙台', sourceType: 'maff14', dataRegion: 'miyagi', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.city.sendai.jp/shijogyomu/kurashi/shizen/nogyo/chuooshuorishijo/torihiki.html' },
+    { key: 'akita', prefCode: '05', prefName: '秋田', block: '北海道・東北', tabLabel: '秋田(仙台参照)', title: '秋田県（参照：仙台市中央卸売市場）', defaultMarket: '仙台', sourceType: 'proxy', dataRegion: 'miyagi', proxyNote: '秋田県内の日別公開CSVが未提供のため、東北拠点の仙台市場データを参照表示しています。', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.city.akita.lg.jp/jigyosha/shijo/' },
+    { key: 'yamagata', prefCode: '06', prefName: '山形', block: '北海道・東北', tabLabel: '山形(仙台参照)', title: '山形県（参照：仙台市中央卸売市場）', defaultMarket: '仙台', sourceType: 'proxy', dataRegion: 'miyagi', proxyNote: '山形県内の日別公開CSVが未提供のため、東北拠点の仙台市場データを参照表示しています。', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.yamagata-maruka.co.jp/' },
+    { key: 'fukushima', prefCode: '07', prefName: '福島', block: '北海道・東北', tabLabel: '福島(仙台参照)', title: '福島県（参照：仙台市中央卸売市場）', defaultMarket: '仙台', sourceType: 'proxy', dataRegion: 'miyagi', proxyNote: '福島県内の日別公開CSVが未提供のため、東北拠点の仙台市場データを参照表示しています。', color: '#00838F', border: '#80DEEA', bg: '#E0F7FA', officialUrl: 'https://www.city.fukushima.fukushima.jp/shijo-gyomu/' },
+    // 関東
+    { key: 'ibaraki', prefCode: '08', prefName: '茨城', block: '関東', tabLabel: '茨城(大田参照)', title: '茨城県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '茨城県内の日別公開CSVが未提供のため、主要取引先の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.pref.ibaraki.jp/nourin/ryutsu/shijo/' },
+    { key: 'tochigi', prefCode: '09', prefName: '栃木', block: '関東', tabLabel: '栃木(大田参照)', title: '栃木県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '栃木県内の日別公開CSVが未提供のため、主要取引先の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.city.utsunomiya.lg.jp/shisetsu/sangyo/shijo/' },
+    { key: 'gunma', prefCode: '10', prefName: '群馬', block: '関東', tabLabel: '群馬(大田参照)', title: '群馬県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '群馬県内の日別公開CSVが未提供のため、主要取引先の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.pref.gunma.jp/page/5794.html' },
+    { key: 'saitama', prefCode: '11', prefName: '埼玉', block: '関東', tabLabel: '埼玉(大田参照)', title: '埼玉県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '埼玉県内の日別公開CSVが未提供のため、首都圏拠点の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.pref.saitama.lg.jp/a0902/oroshiuri/' },
+    { key: 'chiba', prefCode: '12', prefName: '千葉', block: '関東', tabLabel: '千葉(大田参照)', title: '千葉県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '千葉県内の日別公開CSVが未提供のため、首都圏拠点の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.city.chiba.jp/keizainosei/keizai/shijo/' },
+    { key: 'tokyo', prefCode: '13', prefName: '東京（大田）', block: '関東', tabLabel: '東京・大田', title: '東京都中央卸売市場（大田）野菜', defaultMarket: '大田', sourceType: 'direct', dataRegion: 'tokyo', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', sourceNote: '単価は取引単位あたり（例: 10kg）。出典: 東京都中央卸売市場日報（青果・大田）', officialUrl: 'https://www.shijou-nippo.metro.tokyo.lg.jp/' },
+    { key: 'tokyo_toyosu', prefCode: '13', prefName: '東京（豊洲）', block: '関東', tabLabel: '東京・豊洲', title: '東京都中央卸売市場（豊洲）野菜', defaultMarket: '豊洲', sourceType: 'direct', dataRegion: 'tokyo_toyosu', color: '#EF6C00', border: '#FFE0B2', bg: '#FFF3E0', sourceNote: '単価は取引単位あたり（例: 10kg）。出典: 東京都中央卸売市場日報（青果・豊洲）', officialUrl: 'https://www.shijou-nippo.metro.tokyo.lg.jp/' },
+    { key: 'kanagawa', prefCode: '14', prefName: '神奈川', block: '関東', tabLabel: '神奈川・横浜', title: '横浜市中央卸売市場（青果）', defaultMarket: '横浜', sourceType: 'maff14', dataRegion: 'kanagawa', color: '#1976D2', border: '#90CAF9', bg: '#E3F2FD', officialUrl: 'https://www.city.yokohama.lg.jp/business/bunyabetsu/kankyo-nogyo-suisan/ichiba/' },
+    // 中部・北陸
+    { key: 'niigata', prefCode: '15', prefName: '新潟', block: '中部・北陸', tabLabel: '新潟(金沢参照)', title: '新潟県（参照：金沢市中央卸売市場）', defaultMarket: '金沢', sourceType: 'proxy', dataRegion: 'ishikawa', proxyNote: '新潟県内の日別公開CSVが未提供のため、北陸拠点の金沢市場データを参照表示しています。', color: '#00796B', border: '#80CBC4', bg: '#E0F2F1', officialUrl: 'https://www.city.niigata.lg.jp/business/shoko/ichiba/' },
+    { key: 'toyama', prefCode: '16', prefName: '富山', block: '中部・北陸', tabLabel: '富山(金沢参照)', title: '富山県（参照：金沢市中央卸売市場）', defaultMarket: '金沢', sourceType: 'proxy', dataRegion: 'ishikawa', proxyNote: '富山県内の日別公開CSVが未提供のため、北陸拠点の金沢市場データを参照表示しています。', color: '#00796B', border: '#80CBC4', bg: '#E0F2F1', officialUrl: 'https://www.city.toyama.lg.jp/jigyosha/sangyo/shijo/' },
+    { key: 'ishikawa', prefCode: '17', prefName: '石川', block: '中部・北陸', tabLabel: '石川・金沢', title: '金沢市中央卸売市場（青果）', defaultMarket: '金沢', sourceType: 'maff14', dataRegion: 'ishikawa', color: '#00796B', border: '#80CBC4', bg: '#E0F2F1', officialUrl: 'https://www4.city.kanazawa.lg.jp/soshikikarasagasu/chuoichiba/' },
+    { key: 'fukui', prefCode: '18', prefName: '福井', block: '中部・北陸', tabLabel: '福井(京都参照)', title: '福井県（参照：京都市中央卸売市場）', defaultMarket: '京都', sourceType: 'proxy', dataRegion: 'kyoto', proxyNote: '福井県内の日別公開CSVが未提供のため、近隣の京都市中央卸売市場データを参照表示しています。', color: '#5E35B1', border: '#B39DDB', bg: '#EDE7F6', officialUrl: 'https://www.city.fukui.lg.jp/sigoto/nourin/ichiba/' },
+    { key: 'yamanashi', prefCode: '19', prefName: '山梨', block: '中部・北陸', tabLabel: '山梨(大田参照)', title: '山梨県（参照：東京都中央卸売市場 大田）', defaultMarket: '大田', sourceType: 'proxy', dataRegion: 'tokyo', proxyNote: '山梨県内の日別公開CSVが未提供のため、主要取引先の東京・大田市場データを参照表示しています。', color: '#E65100', border: '#FFCC80', bg: '#FFF8E1', officialUrl: 'https://www.city.kofu.yamanashi.jp/chuoichiba/' },
+    { key: 'nagano', prefCode: '20', prefName: '長野', block: '中部・北陸', tabLabel: '長野(名古屋参照)', title: '長野県（参照：名古屋市中央卸売市場）', defaultMarket: '名古屋', sourceType: 'proxy', dataRegion: 'aichi', proxyNote: '長野県内の日別公開CSVが未提供のため、中部拠点の名古屋市場データを参照表示しています。', color: '#C62828', border: '#EF9A9A', bg: '#FFEBEE', officialUrl: 'https://www.city.nagano.nagano.jp/n802000/contents/p001889.html' },
+    { key: 'gifu', prefCode: '21', prefName: '岐阜', block: '中部・北陸', tabLabel: '岐阜(名古屋参照)', title: '岐阜県（参照：名古屋市中央卸売市場）', defaultMarket: '名古屋', sourceType: 'proxy', dataRegion: 'aichi', proxyNote: '岐阜県内の日別公開CSVが未提供のため、中部拠点の名古屋市場データを参照表示しています。', color: '#C62828', border: '#EF9A9A', bg: '#FFEBEE', officialUrl: 'https://www.city.gifu.lg.jp/business/sangyo/1005593/' },
+    { key: 'shizuoka', prefCode: '22', prefName: '静岡', block: '中部・北陸', tabLabel: '静岡(横浜参照)', title: '静岡県（参照：横浜市中央卸売市場）', defaultMarket: '横浜', sourceType: 'proxy', dataRegion: 'kanagawa', proxyNote: '静岡県内の日別公開CSVが未提供のため、近隣の横浜市場データを参照表示しています。', color: '#1976D2', border: '#90CAF9', bg: '#E3F2FD', officialUrl: 'https://www.city.shizuoka.lg.jp/s2049/s001383.html' },
+    { key: 'aichi', prefCode: '23', prefName: '愛知', block: '中部・北陸', tabLabel: '愛知・名古屋', title: '名古屋市中央卸売市場（青果）', defaultMarket: '名古屋', sourceType: 'maff14', dataRegion: 'aichi', color: '#C62828', border: '#EF9A9A', bg: '#FFEBEE', officialUrl: 'https://www.city.nagoya.jp/jigyosha/category/37-13-0-0-0-0-0-0-0-0.html' },
+    // 近畿
+    { key: 'mie', prefCode: '24', prefName: '三重', block: '近畿', tabLabel: '三重(名古屋参照)', title: '三重県（参照：名古屋市中央卸売市場）', defaultMarket: '名古屋', sourceType: 'proxy', dataRegion: 'aichi', proxyNote: '三重県内の日別公開CSVが未提供のため、近隣の名古屋市場データを参照表示しています。', color: '#C62828', border: '#EF9A9A', bg: '#FFEBEE', officialUrl: 'https://www.pref.mie.lg.jp/RYUTSU/' },
+    { key: 'shiga', prefCode: '25', prefName: '滋賀', block: '近畿', tabLabel: '滋賀(京都参照)', title: '滋賀県（参照：京都市中央卸売市場）', defaultMarket: '京都', sourceType: 'proxy', dataRegion: 'kyoto', proxyNote: '滋賀県内の日別公開CSVが未提供のため、近隣の京都市場データを参照表示しています。', color: '#5E35B1', border: '#B39DDB', bg: '#EDE7F6', officialUrl: 'https://www.pref.shiga.lg.jp/ippan/shigotosangyou/nougyou/ryuutsuu/' },
+    { key: 'kyoto', prefCode: '26', prefName: '京都', block: '近畿', tabLabel: '京都', title: '京都市中央卸売市場（青果）', defaultMarket: '京都', sourceType: 'maff14', dataRegion: 'kyoto', color: '#5E35B1', border: '#B39DDB', bg: '#EDE7F6', officialUrl: 'https://www.city.kyoto.lg.jp/sankan/soshiki/8-2-0-0-0_6.html' },
+    { key: 'osaka', prefCode: '27', prefName: '大阪（本場）', block: '近畿', tabLabel: '大阪・本場', title: '大阪市中央卸売市場（本場）野菜', defaultMarket: '本場', sourceType: 'direct', dataRegion: 'osaka', color: '#1565C0', border: '#BBDEFB', bg: '#F5F9FC', sourceNote: '単価は取引単位あたり（例: 10kg）または農水省1kgあたり。出典: 大阪市中央卸売市場 / 農水省青果物卸売市場調査', officialUrl: 'https://www.city.osaka.lg.jp/shisei/category/1685-7-3-0-0.html' },
+    { key: 'osaka_tobu', prefCode: '27', prefName: '大阪（東部）', block: '近畿', tabLabel: '大阪・東部', title: '大阪市中央卸売市場（東部）野菜', defaultMarket: '東部', sourceType: 'direct', dataRegion: 'osaka_tobu', color: '#0277BD', border: '#B3E5FC', bg: '#E1F5FE', sourceNote: '出典: 大阪市中央卸売市場（東部）/ 農水省青果物卸売市場調査', officialUrl: 'https://www.city.osaka.lg.jp/shisei/category/1685-7-3-0-0.html' },
+    { key: 'hyogo', prefCode: '28', prefName: '兵庫', block: '近畿', tabLabel: '兵庫・神戸', title: '神戸市中央卸売市場（青果）', defaultMarket: '神戸', sourceType: 'maff14', dataRegion: 'hyogo', color: '#283593', border: '#9FA8DA', bg: '#E8EAF6', officialUrl: 'https://www.city.kobe.lg.jp/a28246/business/sangyoshinko/shijo/' },
+    { key: 'nara', prefCode: '29', prefName: '奈良', block: '近畿', tabLabel: '奈良(大阪参照)', title: '奈良県（参照：大阪市中央卸売市場 本場）', defaultMarket: '本場', sourceType: 'proxy', dataRegion: 'osaka', proxyNote: '奈良県内の日別公開CSVが未提供のため、近隣の大阪・本場市場データを参照表示しています。', color: '#1565C0', border: '#BBDEFB', bg: '#F5F9FC', officialUrl: 'https://www.pref.nara.jp/1661.htm' },
+    { key: 'wakayama', prefCode: '30', prefName: '和歌山', block: '近畿', tabLabel: '和歌山(大阪参照)', title: '和歌山県（参照：大阪市中央卸売市場 本場）', defaultMarket: '本場', sourceType: 'proxy', dataRegion: 'osaka', proxyNote: '和歌山県内の日別公開CSVが未提供のため、近隣の大阪・本場市場データを参照表示しています。', color: '#1565C0', border: '#BBDEFB', bg: '#F5F9FC', officialUrl: 'https://www.city.wakayama.wakayama.jp/jigyosha/ichiba/' },
+    // 中国・四国
+    { key: 'tottori', prefCode: '31', prefName: '鳥取', block: '中国・四国', tabLabel: '鳥取(神戸参照)', title: '鳥取県（参照：神戸市中央卸売市場）', defaultMarket: '神戸', sourceType: 'proxy', dataRegion: 'hyogo', proxyNote: '鳥取県内の日別公開CSVが未提供のため、近隣の神戸市場データを参照表示しています。', color: '#283593', border: '#9FA8DA', bg: '#E8EAF6', officialUrl: 'https://www.pref.tottori.lg.jp/shijou/' },
+    { key: 'shimane', prefCode: '32', prefName: '島根', block: '中国・四国', tabLabel: '島根(広島参照)', title: '島根県（参照：広島市中央卸売市場）', defaultMarket: '広島', sourceType: 'proxy', dataRegion: 'hiroshima', proxyNote: '島根県内の日別公開CSVが未提供のため、中国地方拠点の広島市場データを参照表示しています。', color: '#AD1457', border: '#F48FB1', bg: '#FCE4EC', officialUrl: 'https://www.pref.shimane.lg.jp/industry/norin/nogyo/ryutsu/' },
+    { key: 'okayama', prefCode: '33', prefName: '岡山', block: '中国・四国', tabLabel: '岡山(神戸参照)', title: '岡山県（参照：神戸市中央卸売市場）', defaultMarket: '神戸', sourceType: 'proxy', dataRegion: 'hyogo', proxyNote: '岡山県内の日別公開CSVが未提供のため、近隣の神戸市場データを参照表示しています。', color: '#283593', border: '#9FA8DA', bg: '#E8EAF6', officialUrl: 'https://www.city.okayama.jp/jigyosha/category/5-5-0-0-0-0-0-0-0-0.html' },
+    { key: 'hiroshima', prefCode: '34', prefName: '広島', block: '中国・四国', tabLabel: '広島', title: '広島市中央卸売市場（青果）', defaultMarket: '広島', sourceType: 'maff14', dataRegion: 'hiroshima', color: '#AD1457', border: '#F48FB1', bg: '#FCE4EC', officialUrl: 'https://www.city.hiroshima.lg.jp/site/chuo-ichiba/' },
+    { key: 'yamaguchi', prefCode: '35', prefName: '山口', block: '中国・四国', tabLabel: '山口(北九州参照)', title: '山口県（参照：北九州市中央卸売市場）', defaultMarket: '北九州', sourceType: 'proxy', dataRegion: 'fukuoka_kitakyushu', proxyNote: '山口県内の日別公開CSVが未提供のため、近隣の北九州市場データを参照表示しています。', color: '#BF360C', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.pref.yamaguchi.lg.jp/soshiki/99/' },
+    { key: 'tokushima', prefCode: '36', prefName: '徳島', block: '中国・四国', tabLabel: '徳島(高松参照)', title: '徳島県（参照：高松市中央卸売市場）', defaultMarket: '高松', sourceType: 'proxy', dataRegion: 'kagawa', proxyNote: '徳島県内の日別公開CSVが未提供のため、四国拠点の高松市場データを参照表示しています。', color: '#2E7D32', border: '#A5D6A7', bg: '#E8F5E9', officialUrl: 'https://www.city.tokushima.tokushima.jp/shisetsu/sangyo_shisetsu/shijo/' },
+    { key: 'kagawa', prefCode: '37', prefName: '香川', block: '中国・四国', tabLabel: '香川・高松', title: '高松市中央卸売市場（青果）', defaultMarket: '高松', sourceType: 'maff14', dataRegion: 'kagawa', color: '#2E7D32', border: '#A5D6A7', bg: '#E8F5E9', officialUrl: 'https://www.city.takamatsu.kagawa.jp/kurashi/kurashi/shijo/' },
+    { key: 'ehime', prefCode: '38', prefName: '愛媛', block: '中国・四国', tabLabel: '愛媛(高松参照)', title: '愛媛県（参照：高松市中央卸売市場）', defaultMarket: '高松', sourceType: 'proxy', dataRegion: 'kagawa', proxyNote: '愛媛県内の日別公開CSVが未提供のため、四国拠点の高松市場データを参照表示しています。', color: '#2E7D32', border: '#A5D6A7', bg: '#E8F5E9', officialUrl: 'https://www.city.matsuyama.ehime.jp/shisei/keizai/chuoichiba/' },
+    { key: 'kochi', prefCode: '39', prefName: '高知', block: '中国・四国', tabLabel: '高知(高松参照)', title: '高知県（参照：高松市中央卸売市場）', defaultMarket: '高松', sourceType: 'proxy', dataRegion: 'kagawa', proxyNote: '高知県内の日別公開CSVが未提供のため、四国拠点の高松市場データを参照表示しています。', color: '#2E7D32', border: '#A5D6A7', bg: '#E8F5E9', officialUrl: 'https://www.city.kochi.kochi.jp/soshiki/37/' },
+    // 九州・沖縄
+    { key: 'fukuoka', prefCode: '40', prefName: '福岡（福岡）', block: '九州・沖縄', tabLabel: '福岡', title: '福岡市中央卸売市場（青果）', defaultMarket: '福岡', sourceType: 'maff14', dataRegion: 'fukuoka', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.fukuoka.lg.jp/nosui/seikashijyo/' },
+    { key: 'fukuoka_kitakyushu', prefCode: '40', prefName: '福岡（北九州）', block: '九州・沖縄', tabLabel: '北九州', title: '北九州市中央卸売市場（青果）', defaultMarket: '北九州', sourceType: 'maff14', dataRegion: 'fukuoka_kitakyushu', color: '#BF360C', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.kitakyushu.lg.jp/san-kei/file_0010.html' },
+    { key: 'saga', prefCode: '41', prefName: '佐賀', block: '九州・沖縄', tabLabel: '佐賀(福岡参照)', title: '佐賀県（参照：福岡市中央卸売市場）', defaultMarket: '福岡', sourceType: 'proxy', dataRegion: 'fukuoka', proxyNote: '佐賀県内の日別公開CSVが未提供のため、九州拠点の福岡市場データを参照表示しています。', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.pref.saga.lg.jp/kiji00315214/' },
+    { key: 'nagasaki', prefCode: '42', prefName: '長崎', block: '九州・沖縄', tabLabel: '長崎(福岡参照)', title: '長崎県（参照：福岡市中央卸売市場）', defaultMarket: '福岡', sourceType: 'proxy', dataRegion: 'fukuoka', proxyNote: '長崎県内の日別公開CSVが未提供のため、九州拠点の福岡市場データを参照表示しています。', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.nagasaki.lg.jp/jigyo/360000/366000/' },
+    { key: 'kumamoto', prefCode: '43', prefName: '熊本', block: '九州・沖縄', tabLabel: '熊本(福岡参照)', title: '熊本県（参照：福岡市中央卸売市場）', defaultMarket: '福岡', sourceType: 'proxy', dataRegion: 'fukuoka', proxyNote: '熊本県内の日別公開CSVが未提供のため、九州拠点の福岡市場データを参照表示しています。', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.kumamoto-seika.co.jp/' },
+    { key: 'oita', prefCode: '44', prefName: '大分', block: '九州・沖縄', tabLabel: '大分(北九州参照)', title: '大分県（参照：北九州市中央卸売市場）', defaultMarket: '北九州', sourceType: 'proxy', dataRegion: 'fukuoka_kitakyushu', proxyNote: '大分県内の日別公開CSVが未提供のため、近隣の北九州市場データを参照表示しています。', color: '#BF360C', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.oita.oita.jp/o158/shigotosangyo/noringyo/ichiba/' },
+    { key: 'miyazaki', prefCode: '45', prefName: '宮崎', block: '九州・沖縄', tabLabel: '宮崎(福岡参照)', title: '宮崎県（参照：福岡市中央卸売市場）', defaultMarket: '福岡', sourceType: 'proxy', dataRegion: 'fukuoka', proxyNote: '宮崎県内の日別公開CSVが未提供のため、九州拠点の福岡市場データを参照表示しています。', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.miyazaki.miyazaki.jp/business/commerce/market/' },
+    { key: 'kagoshima', prefCode: '46', prefName: '鹿児島', block: '九州・沖縄', tabLabel: '鹿児島(福岡参照)', title: '鹿児島県（参照：福岡市中央卸売市場）', defaultMarket: '福岡', sourceType: 'proxy', dataRegion: 'fukuoka', proxyNote: '鹿児島県内の日別公開CSVが未提供のため、九州拠点の福岡市場データを参照表示しています。', color: '#D84315', border: '#FFAB91', bg: '#FBE9E7', officialUrl: 'https://www.city.kagoshima.lg.jp/keizai/shijo/' },
+    { key: 'okinawa', prefCode: '47', prefName: '沖縄', block: '九州・沖縄', tabLabel: '沖縄', title: '沖縄県中央卸売市場（青果）', defaultMarket: '沖縄', sourceType: 'maff14', dataRegion: 'okinawa', color: '#00897B', border: '#80CBC4', bg: '#E0F2F1', officialUrl: 'https://www.pref.okinawa.jp/shigoto/nogyo/1009911/' }
+  ];
+
+  const MARKET_BLOCKS = ['北海道・東北', '関東', '中部・北陸', '近畿', '中国・四国', '九州・沖縄'];
+
   const MARKETS = {
-    tokyo: {
-      key: 'tokyo',
-      title: '東京都中央卸売市場（大田）野菜',
-      color: '#e65100',
-      border: '#ffcc80',
-      bg: '#fff8e1',
-      getAction: 'getTokyoMarketDaily',
-      importAction: 'importTokyoMarketDaily',
-      defaultMarket: '大田',
-      sourceNote: '単価は取引単位あたり（例: 10kg）。出典: 東京都中央卸売市場日報（青果・大田）'
-    },
-    osaka: {
-      key: 'osaka',
-      title: '大阪市中央卸売市場（本場）野菜',
-      color: '#1565C0',
-      border: '#bbdefb',
-      bg: '#f5f9fc',
-      getAction: 'getOsakaMarketDaily',
-      importAction: 'importOsakaMarketDaily',
-      defaultMarket: '本場',
-      sourceNote: '単価は取引単位あたり（例: 10kg）。出典: 大阪市中央卸売市場 種類別取扱高日報CSV',
-      getParams: { ichiba: 1 }
-    },
     fertilizer: {
       key: 'fertilizer',
       title: '肥料価格・国際原料動向（月次）',
@@ -46,21 +85,67 @@
       color: '#00695C',
       border: '#80CBC4',
       bg: '#E0F2F1',
-      defaultMarket: '大田・本場',
+      defaultMarket: '全国主要市場',
       sourceNote: '出典: 中央卸売市場日報実績 × 季節変動指数 × Open-Meteo GDD生育予測・主産地気象モデル'
     }
   };
 
-  let _active = 'tokyo';
-  const _cache = { tokyo: null, osaka: null, fertilizer: null, recommend: null };
-  const _loading = { tokyo: false, osaka: false, fertilizer: false, recommend: false };
-  const _loadingRefresh = { tokyo: false, osaka: false, fertilizer: false, recommend: false };
-  const _fetchedAt = { tokyo: 0, osaka: 0, fertilizer: 0, recommend: 0 };
-  const _autoRefreshed = { tokyo: false, osaka: false, fertilizer: false, recommend: false };
+  MARKET_CATALOG.forEach(function (item) {
+    MARKETS[item.key] = Object.assign({
+      sourceNote: item.sourceType === 'maff14'
+        ? '単価は1kgあたり税込平均（円/kg）。出典: 農林水産省「青果物卸売市場調査（日別調査）」'
+        : (item.sourceType === 'proxy'
+          ? '単価は参照市場の取引単位または1kgあたり。出典: 中央卸売市場日報 / 農水省「青果物卸売市場調査」'
+          : '単価は取引単位あたり（例: 10kg）。')
+    }, item);
+  });
+
+  const DISPLAY_PREF_KEY = 'passionMapMarketDisplaySettings';
+  const DEFAULT_DISPLAY_SETTINGS = { enabledMarkets: ['tokyo', 'osaka'], defaultMarket: 'tokyo' };
+
+  function loadDisplaySettingsLocal_() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DISPLAY_PREF_KEY) || '{}');
+      if (raw && Array.isArray(raw.enabledMarkets) && raw.enabledMarkets.length) {
+        const list = raw.enabledMarkets.filter(function (k) { return !!MARKETS[k] && k !== 'fertilizer' && k !== 'recommend'; });
+        if (list.length) {
+          const def = list.indexOf(raw.defaultMarket) >= 0 ? raw.defaultMarket : list[0];
+          return { enabledMarkets: list, defaultMarket: def };
+        }
+      }
+    } catch (e) {}
+    return { enabledMarkets: DEFAULT_DISPLAY_SETTINGS.enabledMarkets.slice(), defaultMarket: DEFAULT_DISPLAY_SETTINGS.defaultMarket };
+  }
+
+  function saveDisplaySettingsLocal_(settings) {
+    try {
+      localStorage.setItem(DISPLAY_PREF_KEY, JSON.stringify({
+        enabledMarkets: settings.enabledMarkets,
+        defaultMarket: settings.defaultMarket
+      }));
+    } catch (e) {}
+  }
+
+  let _displaySettings = loadDisplaySettingsLocal_();
+  let _settingsOpen = false;
+  let _settingsSaving = false;
+  let _settingsSearch = '';
+  let _settingsDraft = null;
+  let _settingsLoadedFromServer = false;
+  let _userPickedTabInOpen = false;
+
+  let _active = _displaySettings.defaultMarket || 'tokyo';
+  let _selectedDate = ''; // '' = 最新, 'YYYY-MM-DD' = 過去日
+  let _compareYoY = false; // ⚖️ 昨年比較
+  const _cache = {};
+  const _loading = {};
+  const _loadingRefresh = {};
+  const _fetchedAt = {};
+  const _autoRefreshed = {};
   const AUTO_CACHE_TTL_MS = 15 * 60 * 1000;
   const FERT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-  const _forecastCtxCache = { tokyo: null, osaka: null };
-  const _forecastCtxLoading = { tokyo: false, osaka: false };
+  const _forecastCtxCache = {};
+  const _forecastCtxLoading = {};
   const _recState = { region: 'tokyo', sowingDate: '', cover: '露地', areaA: 10, includeOut: false };
   /** 肥料タブ状態 */
   let _fertSubTab = 'domestic'; // 'domestic' | 'intl'
@@ -71,31 +156,70 @@
   let _fertSortMode = 'default'; // 'default' | 'yoy_desc' | 'yoy_asc'
   let _fertHoverIdx = -1;
   /** 選択中の品目名（空 = すべて） */
-  const _selectedItems = { tokyo: new Set(), osaka: new Set() };
+  const _selectedItems = {};
   const CHIP_PREF_KEY = 'passionMapMarketItemChips';
   /** 表示モード・グラフ状態 */
   let _viewMode = 'table'; // 'table' | 'chart'
-  let _chartTab = 'compare'; // 'compare' | 'history'
+  let _chartTab = 'compare'; // 'compare' | 'history' | 'forecast'
   let _compareMetric = 'price'; // 'price' | 'qty'
   let _perKgMode = false;
-  const _historyItem = { tokyo: '', osaka: '' };
-  let _historyDays = 90; // 30 | 90 | 0(全期間)
+  const _historyItem = {};
+  let _historyPeriodKey = '90d'; // '30d' | '90d' | '1y' | 'lastYear' | 'all'
+  let _historyDays = 90;
+  let _historyOverlayYoY = false;
   const _historyCache = {};
+  const _yearOverviewCache = {};
   const HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
   let _historyLoadingKey = '';
   let _historyError = '';
   let _historySelectedIdx = -1;
   /** よく見る品目を先頭に出す */
   const PRIORITY_ITEMS = [
-    'キャベツ', 'だいこん', 'にんじん', 'はくさい', 'レタス', 'ねぎ',
-    'きゅうり', 'トマト', 'なす', 'ピーマン', 'ほうれん草', 'ほうれんそう',
-    'こまつな', 'ブロッコリー', 'かぼちゃ', 'じゃがいも', 'たまねぎ', 'ばれいしょ'
+    'キャベツ', 'きゃべつ', 'だいこん', 'にんじん', 'はくさい', 'レタス', 'れたす', 'ねぎ',
+    'きゅうり', 'トマト', 'とまと', 'なす', 'ピーマン', 'ぴーまん', 'ほうれん草', 'ほうれんそう',
+    'こまつな', 'ブロッコリー', 'ぶろっこりー', 'かぼちゃ', 'じゃがいも', 'たまねぎ', 'ばれいしょ'
   ];
+
+  function resolveDataRegion_(key) {
+    const conf = MARKETS[key];
+    return (conf && conf.dataRegion) || key || 'tokyo';
+  }
+
+  function dailyCacheKey_(dataRegion, dateStr) {
+    return String(dataRegion || '') + '@' + (dateStr || 'latest');
+  }
+
+  function getDailyData_(key, dateStr) {
+    if (key === 'fertilizer' || key === 'recommend') return _cache[key] || null;
+    const reg = resolveDataRegion_(key);
+    const dk = dailyCacheKey_(reg, dateStr != null ? dateStr : _selectedDate);
+    return _cache[dk] || null;
+  }
+
+  function isDailyLoading_(key, dateStr) {
+    if (key === 'fertilizer' || key === 'recommend') return !!_loading[key];
+    const reg = resolveDataRegion_(key);
+    const dk = dailyCacheKey_(reg, dateStr != null ? dateStr : _selectedDate);
+    return !!_loading[dk];
+  }
+
+  function isDailyRefreshing_(key, dateStr) {
+    if (key === 'fertilizer' || key === 'recommend') return !!_loadingRefresh[key];
+    const reg = resolveDataRegion_(key);
+    const dk = dailyCacheKey_(reg, dateStr != null ? dateStr : _selectedDate);
+    return !!_loadingRefresh[dk];
+  }
+
+  function getSelectedSet_(key) {
+    const reg = resolveDataRegion_(key);
+    if (!_selectedItems[reg]) _selectedItems[reg] = new Set();
+    return _selectedItems[reg];
+  }
 
   function loadChipPrefs_() {
     try {
       const raw = JSON.parse(localStorage.getItem(CHIP_PREF_KEY) || '{}');
-      ['tokyo', 'osaka'].forEach(function (k) {
+      Object.keys(raw || {}).forEach(function (k) {
         const list = Array.isArray(raw[k]) ? raw[k] : [];
         _selectedItems[k] = new Set(list.map(function (s) { return String(s || '').trim(); }).filter(Boolean));
       });
@@ -104,14 +228,63 @@
 
   function saveChipPrefs_() {
     try {
-      localStorage.setItem(CHIP_PREF_KEY, JSON.stringify({
-        tokyo: Array.from(_selectedItems.tokyo),
-        osaka: Array.from(_selectedItems.osaka)
-      }));
+      const out = {};
+      Object.keys(_selectedItems).forEach(function (k) {
+        if (_selectedItems[k] && _selectedItems[k].size) {
+          out[k] = Array.from(_selectedItems[k]);
+        }
+      });
+      localStorage.setItem(CHIP_PREF_KEY, JSON.stringify(out));
     } catch (e) {}
   }
 
   loadChipPrefs_();
+
+  const ITEM_MATCH_ALIASES = {
+    '大根': 'だいこん', '葉だいこん': 'はだいこん', '蕪': 'かぶ', '人参': 'にんじん',
+    '牛蒡': 'ごぼう', '筍': 'たけのこ', '蓮根': 'れんこん', '白菜': 'はくさい',
+    '小松菜': 'こまつな', 'ほうれん草': 'ほうれんそう', '春菊': 'しゅんぎく', '菊菜': 'しゅんぎく',
+    '水菜': 'みずな', '京菜': 'きょうな', '青梗菜': 'ちんげんさい', 'キャベツ': 'きゃべつ',
+    '甘藍': 'きゃべつ', '芽キャベツ': 'めきゃべつ', 'レタス': 'れたす', '結球レタス': 'れたす',
+    'サニーレタス': 'さにーれたす', 'リーフレタス': 'りーふれたす', 'サラダ菜': 'さらだな',
+    '長ねぎ': 'ねぎ', '白ねぎ': 'ねぎ', '青ねぎ': 'ねぎ', '葉ねぎ': 'ねぎ', '九条ねぎ': 'ねぎ',
+    '胡瓜': 'きゅうり', '南瓜': 'かぼちゃ', '茄子': 'なす', 'トマト': 'とまと', 'ミニトマト': 'みにとまと',
+    'ピーマン': 'ぴーまん', 'ズッキーニ': 'ずっきーに', '冬瓜': 'とうがん', 'ゴーヤー': 'にがうり',
+    'いんげん': 'さやいんげん', 'えんどう': 'さやえんどう', '枝豆': 'えだまめ',
+    'とうもろこし': 'すいーとこーん', 'スイートコーン': 'すいーとこーん',
+    'さつまいも': 'かんしょ', '甘藷': 'かんしょ', 'じゃがいも': 'ばれいしょ', '馬鈴薯': 'ばれいしょ',
+    '里芋': 'さといも', '山芋': 'やまのいも', '長いも': 'ながいも', '玉ねぎ': 'たまねぎ', '玉葱': 'たまねぎ',
+    '生姜': 'しょうが', '生椎茸': 'なましいたけ', 'しいたけ': 'なましいたけ', '生しいたけ': 'なましいたけ',
+    '三つ葉': 'みつば', '茗荷': 'みょうが', '蕗': 'ふき', '青しそ': 'おおば', '大葉': 'おおば'
+  };
+
+  function normalizeItemMatchKey_(rawName) {
+    const s = String(rawName || '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[［\[][^］\]]*[］\]]/g, '')
+      .replace(/[\s　]+/g, '')
+      .trim();
+    if (!s) return '';
+    if (ITEM_MATCH_ALIASES[s]) return ITEM_MATCH_ALIASES[s];
+    const hira = s.replace(/[\u30a1-\u30f6]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0x60);
+    });
+    if (ITEM_MATCH_ALIASES[hira]) return ITEM_MATCH_ALIASES[hira];
+    return hira.toLowerCase();
+  }
+
+  function shiftYearsYmd_(ymd, deltaYears) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    const y = Number(m[1]) + (Number(deltaYears) || 0);
+    const mo = Number(m[2]);
+    let d = Number(m[3]);
+    if (mo === 2 && d === 29) {
+      const isLeap = (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0);
+      if (!isLeap) d = 28;
+    }
+    return y + '-' + pad2_(mo) + '-' + pad2_(d);
+  }
 
   function esc_(s) {
     return String(s == null ? '' : s)
@@ -274,16 +447,8 @@
     root = document.createElement('div');
     root.id = 'marketDataRoot';
     root.innerHTML = [
-      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px 0;">',
-      '  <button type="button" id="marketTabTokyo" data-market="tokyo"',
-      '    style="flex:1;min-width:95px;border:none;border-radius:6px;padding:8px 6px;font-size:12.5px;font-weight:bold;cursor:pointer;">東京・大田</button>',
-      '  <button type="button" id="marketTabOsaka" data-market="osaka"',
-      '    style="flex:1;min-width:95px;border:none;border-radius:6px;padding:8px 6px;font-size:12.5px;font-weight:bold;cursor:pointer;">大阪・本場</button>',
-      '  <button type="button" id="marketTabFertilizer" data-market="fertilizer"',
-      '    style="flex:1;min-width:95px;border:none;border-radius:6px;padding:8px 6px;font-size:12.5px;font-weight:bold;cursor:pointer;">🌿 肥料価格</button>',
-      '  <button type="button" id="marketTabRecommend" data-market="recommend"',
-      '    style="flex:1;min-width:110px;border:none;border-radius:6px;padding:8px 6px;font-size:12.5px;font-weight:bold;cursor:pointer;">🌾 売れる野菜逆算</button>',
-      '</div>',
+      '<div id="marketTabBar" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px 0;align-items:stretch;"></div>',
+      '<div id="marketSettingsPanel" style="display:none;margin:0 0 12px 0;padding:12px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;"></div>',
       '<div id="marketActivePanel"',
       '  style="margin:0 0 12px 0;padding:12px;border-radius:8px;border:1px solid #ddd;">',
       '  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">',
@@ -294,8 +459,19 @@
       '    <button type="button" id="marketActiveRefresh"',
       '      style="color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:bold;cursor:pointer;">更新</button>',
       '  </div>',
+      '  <div id="marketProxyBanner" style="display:none;margin-bottom:8px;padding:7px 10px;border-radius:6px;background:rgba(255,255,255,0.88);border:1px solid #cfd8dc;font-size:11px;color:#37474F;line-height:1.45;"></div>',
       '  <div id="marketActiveStatus" style="font-size:12px;color:#546E7A;margin-bottom:6px;"></div>',
       '  <div id="marketVegSection">',
+      '    <div id="marketDateBar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.78);border:1px solid #cfd8dc;">',
+      '      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">',
+      '        <span style="font-size:11px;font-weight:800;color:#455A64;">日付:</span>',
+      '        <button type="button" id="marketDateBtnLatest" style="border:1px solid #cfd8dc;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;">最新</button>',
+      '        <button type="button" id="marketDateBtnYoY" style="border:1px solid #cfd8dc;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;">📅 去年同日</button>',
+      '        <input type="date" id="marketDatePicker" min="2017-01-01" style="border:1px solid #cfd8dc;border-radius:6px;padding:2px 6px;font-size:11.5px;color:#37474F;background:#fff;" />',
+      '      </div>',
+      '      <button type="button" id="marketCompareYoYBtn" aria-pressed="false" style="border:1px solid #cfd8dc;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:800;cursor:pointer;background:#fff;color:#455A64;">⚖️ 昨年比較</button>',
+      '    </div>',
+      '    <div id="marketPastDateBanner" style="display:none;margin-bottom:8px;padding:6px 10px;border-radius:6px;background:#F3E5F5;border:1px solid #CE93D8;font-size:11px;color:#4A148C;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"></div>',
       '    <div id="marketActiveComment" style="font-size:11px;color:#546E7A;margin-bottom:8px;line-height:1.4;display:none;"></div>',
       '    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">',
       '      <div style="font-size:11px;font-weight:800;color:#607D8B;">品目チップ</div>',
@@ -325,12 +501,13 @@
       '    <div id="marketTableWrap" style="max-height:min(48vh,400px);overflow:auto;border:1px solid #e0e0e0;border-radius:6px;background:#fff;">',
       '      <table style="width:100%;border-collapse:collapse;font-size:12px;">',
       '        <thead style="position:sticky;top:0;background:#eceff1;z-index:1;">',
-      '          <tr>',
+      '          <tr id="marketActiveTheadRow">',
       '            <th style="text-align:left;padding:8px 6px;border-bottom:1px solid #cfd8dc;">品目</th>',
       '            <th style="text-align:right;padding:8px 6px;border-bottom:1px solid #cfd8dc;">数量</th>',
       '            <th style="text-align:right;padding:8px 6px;border-bottom:1px solid #cfd8dc;">高値</th>',
       '            <th style="text-align:right;padding:8px 6px;border-bottom:1px solid #cfd8dc;">中値</th>',
       '            <th style="text-align:right;padding:8px 6px;border-bottom:1px solid #cfd8dc;">安値</th>',
+      '            <th id="marketYoYTh" style="display:none;text-align:right;padding:8px 6px;border-bottom:1px solid #cfd8dc;color:#6A1B9A;">昨年比</th>',
       '            <th style="text-align:center;padding:8px 6px;border-bottom:1px solid #cfd8dc;">市況</th>',
       '          </tr>',
       '        </thead>',
@@ -347,7 +524,7 @@
 
     card.appendChild(root);
 
-    try { card.style.maxWidth = '820px'; } catch (e) {}
+    try { card.style.maxWidth = '860px'; } catch (e) {}
 
     const filter = document.getElementById('marketActiveFilter');
     if (filter && !filter.dataset.bound) {
@@ -360,7 +537,8 @@
     if (clearBtn && !clearBtn.dataset.bound) {
       clearBtn.dataset.bound = '1';
       clearBtn.onclick = function () {
-        _selectedItems[_active] = new Set();
+        const reg = resolveDataRegion_(_active);
+        _selectedItems[reg] = new Set();
         saveChipPrefs_();
         renderItemChips_();
         renderActiveView_();
@@ -371,13 +549,41 @@
       refreshBtn.dataset.bound = '1';
       refreshBtn.onclick = function () { loadMarket_(_active, true); };
     }
-    ['marketTabTokyo', 'marketTabOsaka', 'marketTabFertilizer', 'marketTabRecommend'].forEach(function (id) {
-      const btn = document.getElementById(id);
-      if (btn && !btn.dataset.bound) {
-        btn.dataset.bound = '1';
-        btn.onclick = function () { setActiveMarket_(btn.getAttribute('data-market')); };
-      }
-    });
+    const dateBtnLatest = document.getElementById('marketDateBtnLatest');
+    if (dateBtnLatest && !dateBtnLatest.dataset.bound) {
+      dateBtnLatest.dataset.bound = '1';
+      dateBtnLatest.onclick = function () {
+        setSelectedDate_('');
+      };
+    }
+    const dateBtnYoY = document.getElementById('marketDateBtnYoY');
+    if (dateBtnYoY && !dateBtnYoY.dataset.bound) {
+      dateBtnYoY.dataset.bound = '1';
+      dateBtnYoY.onclick = function () {
+        const curData = getDailyData_(_active, '');
+        const base = (curData && fmtDateLabel_(curData.date) !== '—') ? fmtDateLabel_(curData.date) : todayYmd_();
+        const target = shiftYearsYmd_(base, -1);
+        if (target) setSelectedDate_(target);
+      };
+    }
+    const datePicker = document.getElementById('marketDatePicker');
+    if (datePicker && !datePicker.dataset.bound) {
+      datePicker.dataset.bound = '1';
+      datePicker.max = todayYmd_();
+      datePicker.onchange = function () {
+        const val = String(datePicker.value || '').trim();
+        setSelectedDate_(val);
+      };
+    }
+    const cmpYoYBtn = document.getElementById('marketCompareYoYBtn');
+    if (cmpYoYBtn && !cmpYoYBtn.dataset.bound) {
+      cmpYoYBtn.dataset.bound = '1';
+      cmpYoYBtn.onclick = function () {
+        _compareYoY = !_compareYoY;
+        applyActiveChrome_();
+        renderActiveView_();
+      };
+    }
     ['marketViewBtnTable', 'marketViewBtnChart'].forEach(function (id) {
       const btn = document.getElementById(id);
       if (btn && !btn.dataset.bound) {
@@ -393,8 +599,307 @@
       }
     });
 
+    renderTabBar_();
     applyActiveChrome_();
     return root;
+  }
+
+  function setSelectedDate_(ymd) {
+    const clean = String(ymd || '').trim().slice(0, 10);
+    _selectedDate = clean;
+    applyActiveChrome_();
+    if (_active === 'fertilizer' || _active === 'recommend') return;
+    loadMarket_(_active, false);
+  }
+
+  function renderTabBar_() {
+    const bar = document.getElementById('marketTabBar');
+    if (!bar) return;
+    const enabled = (_displaySettings && Array.isArray(_displaySettings.enabledMarkets) && _displaySettings.enabledMarkets.length)
+      ? _displaySettings.enabledMarkets
+      : DEFAULT_DISPLAY_SETTINGS.enabledMarkets;
+
+    const marketBtns = enabled.map(function (key) {
+      const conf = MARKETS[key];
+      if (!conf) return '';
+      const on = !_settingsOpen && _active === key;
+      const busy = isDailyLoading_(key, _selectedDate);
+      return '<button type="button" class="market-dyn-tab" data-market="' + esc_(key) + '"'
+        + ' style="flex:1 1 auto;min-width:86px;border:' + (on ? 'none' : ('1px solid ' + conf.border)) + ';'
+        + 'background:' + (on ? conf.color : '#fff') + ';color:' + (on ? '#fff' : '#37474F') + ';'
+        + 'border-radius:6px;padding:7px 8px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;">'
+        + esc_(conf.tabLabel) + (busy ? '（読込中…）' : '') + '</button>';
+    }).join('');
+
+    const fertOn = !_settingsOpen && _active === 'fertilizer';
+    const recOn = !_settingsOpen && _active === 'recommend';
+    const fertBtn = '<button type="button" class="market-dyn-tab" data-market="fertilizer"'
+      + ' style="flex:1 1 auto;min-width:92px;border:' + (fertOn ? 'none' : '1px solid #A5D6A7') + ';'
+      + 'background:' + (fertOn ? MARKETS.fertilizer.color : '#fff') + ';color:' + (fertOn ? '#fff' : '#2E7D32') + ';'
+      + 'border-radius:6px;padding:7px 8px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;">'
+      + '🌿 肥料価格' + (_loading.fertilizer ? '（読込中…）' : '') + '</button>';
+    const recBtn = '<button type="button" class="market-dyn-tab" data-market="recommend"'
+      + ' style="flex:1 1 auto;min-width:108px;border:' + (recOn ? 'none' : '1px solid #80CBC4') + ';'
+      + 'background:' + (recOn ? MARKETS.recommend.color : '#fff') + ';color:' + (recOn ? '#fff' : '#00695C') + ';'
+      + 'border-radius:6px;padding:7px 8px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;">'
+      + '🌾 売れる野菜逆算' + (_loading.recommend ? '（計算中…）' : '') + '</button>';
+    const gearBtn = '<button type="button" id="marketTabSettingsBtn"'
+      + ' style="flex:0 0 auto;border:' + (_settingsOpen ? 'none' : '1px solid #cbd5e1') + ';'
+      + 'background:' + (_settingsOpen ? '#334155' : '#f8fafc') + ';color:' + (_settingsOpen ? '#fff' : '#334155') + ';'
+      + 'border-radius:6px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;" title="表示する青果市場の設定（農園共通）">⚙️ 表示設定</button>';
+
+    bar.innerHTML = marketBtns + fertBtn + recBtn + gearBtn;
+
+    bar.querySelectorAll('.market-dyn-tab').forEach(function (btn) {
+      btn.onclick = function () {
+        _userPickedTabInOpen = true;
+        _settingsOpen = false;
+        setActiveMarket_(btn.getAttribute('data-market'));
+      };
+    });
+    const setBtn = document.getElementById('marketTabSettingsBtn');
+    if (setBtn) {
+      setBtn.onclick = function () {
+        if (_settingsOpen) {
+          closeSettingsPanel_();
+        } else {
+          openSettingsPanel_();
+        }
+      };
+    }
+  }
+
+  function openSettingsPanel_() {
+    _settingsOpen = true;
+    _settingsDraft = {
+      enabledMarkets: _displaySettings.enabledMarkets.slice(),
+      defaultMarket: _displaySettings.defaultMarket
+    };
+    _settingsSearch = '';
+    renderTabBar_();
+    applyActiveChrome_();
+    renderSettingsPanel_();
+  }
+
+  function closeSettingsPanel_() {
+    _settingsOpen = false;
+    _settingsDraft = null;
+    renderTabBar_();
+    applyActiveChrome_();
+  }
+
+  function renderSettingsPanel_() {
+    const wrap = document.getElementById('marketSettingsPanel');
+    if (!wrap) return;
+    if (!_settingsOpen) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'block';
+    const draft = _settingsDraft || {
+      enabledMarkets: _displaySettings.enabledMarkets.slice(),
+      defaultMarket: _displaySettings.defaultMarket
+    };
+    const enabledSet = new Set(draft.enabledMarkets || []);
+    const q = String(_settingsSearch || '').trim().toLowerCase();
+
+    const badgeFor = function (item) {
+      if (item.sourceType === 'direct') {
+        return '<span style="font-size:9.5px;padding:1px 5px;border-radius:999px;background:#FFF3E0;color:#E65100;border:1px solid #FFCC80;font-weight:700;">独自日報</span>';
+      }
+      if (item.sourceType === 'maff14') {
+        return '<span style="font-size:9.5px;padding:1px 5px;border-radius:999px;background:#E3F2FD;color:#1565C0;border:1px solid #90CAF9;font-weight:700;">農水省14都市</span>';
+      }
+      const refName = (MARKETS[item.dataRegion] && MARKETS[item.dataRegion].defaultMarket) || '';
+      return '<span style="font-size:9.5px;padding:1px 5px;border-radius:999px;background:#ECEFF1;color:#546E7A;border:1px solid #CFD8DC;font-weight:700;">近隣参照:' + esc_(refName) + '</span>';
+    };
+
+    const blocksHtml = MARKET_BLOCKS.map(function (blockName) {
+      const items = MARKET_CATALOG.filter(function (it) {
+        if (it.block !== blockName) return false;
+        if (!q) return true;
+        return it.prefName.toLowerCase().indexOf(q) >= 0
+          || it.tabLabel.toLowerCase().indexOf(q) >= 0
+          || it.title.toLowerCase().indexOf(q) >= 0
+          || it.block.toLowerCase().indexOf(q) >= 0;
+      });
+      if (!items.length) return '';
+      const rowsHtml = items.map(function (it) {
+        const checked = enabledSet.has(it.key);
+        const isDef = draft.defaultMarket === it.key;
+        return [
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;background:' + (checked ? '#fff' : '#f1f5f9') + ';border:1px solid ' + (checked ? it.border : '#e2e8f0') + ';">',
+          '  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;min-width:0;">',
+          '    <input type="checkbox" class="market-set-chk" data-mkey="' + esc_(it.key) + '"' + (checked ? ' checked' : '') + ' style="accent-color:' + it.color + ';cursor:pointer;" />',
+          '    <span style="font-size:12px;font-weight:700;color:#1e293b;white-space:nowrap;">' + esc_(it.prefName) + '</span>',
+          badgeFor(it),
+          '  </label>',
+          '  <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;color:' + (isDef ? it.color : '#64748b') + ';font-weight:' + (isDef ? '800' : '600') + ';cursor:' + (checked ? 'pointer' : 'not-allowed') + ';opacity:' + (checked ? '1' : '0.45') + ';white-space:nowrap;">',
+          '    <input type="radio" name="marketDefaultRadio" class="market-set-def" value="' + esc_(it.key) + '"' + (isDef ? ' checked' : '') + (checked ? '' : ' disabled') + ' /> 初期',
+          '  </label>',
+          '</div>'
+        ].join('');
+      }).join('');
+      return [
+        '<div style="margin-bottom:10px;">',
+        '  <div style="font-size:11.5px;font-weight:800;color:#334155;margin-bottom:5px;padding-left:2px;">📍 ' + esc_(blockName) + '</div>',
+        '  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;">' + rowsHtml + '</div>',
+        '</div>'
+      ].join('');
+    }).join('');
+
+    wrap.innerHTML = [
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">',
+      '  <div>',
+      '    <div style="font-size:14px;font-weight:800;color:#1e293b;">⚙️ 表示する青果市場の設定（農園共通）</div>',
+      '    <div style="font-size:11px;color:#64748b;margin-top:2px;">選択した市場がスタッフ全員のタブに表示されます（選択中: ' + enabledSet.size + '件）。</div>',
+      '  </div>',
+      '  <button type="button" id="marketSetCloseBtn" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:6px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;">閉じる</button>',
+      '</div>',
+      '<input type="search" id="marketSettingsSearch" value="' + esc_(_settingsSearch) + '" placeholder="🔍 都道府県名・市場名で検索（例: 愛知、福岡、北海道）"',
+      '  style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;margin-bottom:8px;background:#fff;" />',
+      '<div style="font-size:10.5px;color:#475569;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:6px 9px;margin-bottom:8px;line-height:1.45;">',
+      '  💡 <b>独自日報</b>（東京・大阪）と<b>農水省14都市</b>（札幌・仙台・横浜・金沢・名古屋・京都・神戸・広島・高松・福岡・北九州・沖縄）は日別市況＋昨年データを直接表示します。その他35県は商圏の近い主要市場を参照表示します。',
+      '</div>',
+      '<div style="max-height:42vh;overflow:auto;padding-right:2px;">' + (blocksHtml || '<div style="padding:16px;text-align:center;color:#94a3b8;font-size:12px;">一致する県・市場がありません</div>') + '</div>',
+      '<div id="marketSettingsMsg" style="font-size:11.5px;color:#c62828;margin-top:6px;"></div>',
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;">',
+      '  <button type="button" id="marketSetResetBtn" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:6px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer;">初期値に戻す（東京・大阪）</button>',
+      '  <div style="display:flex;gap:8px;">',
+      '    <button type="button" id="marketSetCancelBtn" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">キャンセル</button>',
+      '    <button type="button" id="marketSetSaveBtn"' + (_settingsSaving ? ' disabled' : '') + ' style="border:none;background:#1565C0;color:#fff;border-radius:6px;padding:6px 14px;font-size:12px;font-weight:800;cursor:pointer;">' + (_settingsSaving ? '保存中...' : '農園共通で保存') + '</button>',
+      '  </div>',
+      '</div>'
+    ].join('');
+
+    const searchEl = wrap.querySelector('#marketSettingsSearch');
+    if (searchEl) {
+      searchEl.oninput = function () {
+        _settingsSearch = searchEl.value;
+        const pos = searchEl.selectionStart;
+        renderSettingsPanel_();
+        const nextEl = document.getElementById('marketSettingsSearch');
+        if (nextEl) {
+          nextEl.focus();
+          try { nextEl.setSelectionRange(pos, pos); } catch (e) {}
+        }
+      };
+    }
+    wrap.querySelectorAll('.market-set-chk').forEach(function (chk) {
+      chk.onchange = function () {
+        const key = chk.getAttribute('data-mkey');
+        const list = (draft.enabledMarkets || []).slice();
+        if (chk.checked) {
+          if (list.indexOf(key) < 0) list.push(key);
+        } else {
+          const idx = list.indexOf(key);
+          if (idx >= 0) list.splice(idx, 1);
+        }
+        // カタログ順に整列
+        const orderMap = {};
+        MARKET_CATALOG.forEach(function (it, i) { orderMap[it.key] = i; });
+        list.sort(function (a, b) { return (orderMap[a] || 999) - (orderMap[b] || 999); });
+        draft.enabledMarkets = list;
+        if (list.length && list.indexOf(draft.defaultMarket) < 0) {
+          draft.defaultMarket = list[0];
+        }
+        _settingsDraft = draft;
+        renderSettingsPanel_();
+      };
+    });
+    wrap.querySelectorAll('.market-set-def').forEach(function (rad) {
+      rad.onchange = function () {
+        if (rad.checked) {
+          draft.defaultMarket = rad.value;
+          _settingsDraft = draft;
+          renderSettingsPanel_();
+        }
+      };
+    });
+    const closeBtn = wrap.querySelector('#marketSetCloseBtn');
+    const cancelBtn = wrap.querySelector('#marketSetCancelBtn');
+    if (closeBtn) closeBtn.onclick = closeSettingsPanel_;
+    if (cancelBtn) cancelBtn.onclick = closeSettingsPanel_;
+    const resetBtn = wrap.querySelector('#marketSetResetBtn');
+    if (resetBtn) {
+      resetBtn.onclick = function () {
+        _settingsDraft = {
+          enabledMarkets: DEFAULT_DISPLAY_SETTINGS.enabledMarkets.slice(),
+          defaultMarket: DEFAULT_DISPLAY_SETTINGS.defaultMarket
+        };
+        renderSettingsPanel_();
+      };
+    }
+    const saveBtn = wrap.querySelector('#marketSetSaveBtn');
+    if (saveBtn) {
+      saveBtn.onclick = function () { saveDisplaySettingsFromPanel_(); };
+    }
+  }
+
+  async function saveDisplaySettingsFromPanel_() {
+    const draft = _settingsDraft;
+    const msgEl = document.getElementById('marketSettingsMsg');
+    if (!draft || !Array.isArray(draft.enabledMarkets) || !draft.enabledMarkets.length) {
+      if (msgEl) msgEl.textContent = '表示する青果市場を1つ以上選択してください。';
+      return;
+    }
+    _settingsSaving = true;
+    renderSettingsPanel_();
+    try {
+      const res = await callMarketGas_('saveMarketDisplaySettings', {
+        enabledMarkets: draft.enabledMarkets,
+        defaultMarket: draft.defaultMarket
+      });
+      _displaySettings = {
+        enabledMarkets: (res && Array.isArray(res.enabledMarkets) && res.enabledMarkets.length) ? res.enabledMarkets : draft.enabledMarkets.slice(),
+        defaultMarket: (res && res.defaultMarket) || draft.defaultMarket
+      };
+      saveDisplaySettingsLocal_(_displaySettings);
+      _settingsSaving = false;
+      _settingsOpen = false;
+      _settingsDraft = null;
+      if (_active !== 'fertilizer' && _active !== 'recommend' && _displaySettings.enabledMarkets.indexOf(_active) < 0) {
+        _active = _displaySettings.defaultMarket || _displaySettings.enabledMarkets[0] || 'tokyo';
+      }
+      renderTabBar_();
+      applyActiveChrome_();
+      loadMarket_(_active, false);
+    } catch (err) {
+      _settingsSaving = false;
+      renderSettingsPanel_();
+      const errEl = document.getElementById('marketSettingsMsg');
+      if (errEl) {
+        errEl.textContent = '保存に失敗しました: ' + String((err && err.message) || err || '');
+      }
+    }
+  }
+
+  async function syncDisplaySettingsFromServer_() {
+    try {
+      const res = await callMarketGas_('getMarketDisplaySettings', {});
+      if (res && Array.isArray(res.enabledMarkets) && res.enabledMarkets.length) {
+        const list = res.enabledMarkets.filter(function (k) { return !!MARKETS[k] && k !== 'fertilizer' && k !== 'recommend'; });
+        if (list.length) {
+          const def = list.indexOf(res.defaultMarket) >= 0 ? res.defaultMarket : list[0];
+          const prevStr = JSON.stringify(_displaySettings);
+          _displaySettings = { enabledMarkets: list, defaultMarket: def };
+          saveDisplaySettingsLocal_(_displaySettings);
+          if (!_settingsLoadedFromServer && !_userPickedTabInOpen && !_settingsOpen) {
+            if (_active !== 'fertilizer' && _active !== 'recommend' && list.indexOf(_active) < 0) {
+              _active = def;
+            }
+          }
+          _settingsLoadedFromServer = true;
+          if (JSON.stringify(_displaySettings) !== prevStr) {
+            renderTabBar_();
+            applyActiveChrome_();
+            if (!_settingsOpen) loadMarket_(_active, false);
+          }
+        }
+      }
+    } catch (e) {
+      // ignore if offline or unauthenticated
+    }
   }
 
   function uniqueItemNames_(items) {
@@ -423,19 +928,20 @@
   }
 
   function toggleItemChip_(name) {
-    const set = _selectedItems[_active];
+    const set = getSelectedSet_(_active);
     const key = String(name || '').trim();
     if (!key) return;
     if (set.has(key)) set.delete(key);
     else set.add(key);
     saveChipPrefs_();
+    const reg = resolveDataRegion_(_active);
     if (_viewMode === 'chart' && _chartTab === 'history') {
       if (set.has(key)) {
-        _historyItem[_active] = key;
+        _historyItem[reg] = key;
       } else if (set.size > 0) {
-        _historyItem[_active] = Array.from(set)[0];
+        _historyItem[reg] = Array.from(set)[0];
       } else {
-        _historyItem[_active] = key;
+        _historyItem[reg] = key;
       }
       _historySelectedIdx = -1;
     }
@@ -452,8 +958,11 @@
     if (key === 'recommend') {
       return '市況実績・原価・主産地気象データから逆算モデルを計算中...';
     }
-    return _loadingRefresh[key]
-      ? '最新の日報CSVを取り込み中...（数秒〜十数秒かかります）'
+    if (_selectedDate) {
+      return _selectedDate + ' 周辺の過去市況データを取得中...';
+    }
+    return isDailyRefreshing_(key, _selectedDate)
+      ? '最新の日報データを取り込み中...（数秒〜十数秒かかります）'
       : '市況データを読み込み中... しばらくお待ちください';
   }
 
@@ -461,12 +970,13 @@
     const wrap = document.getElementById('marketItemChips');
     if (!wrap) return;
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     const names = uniqueItemNames_(data && data.items);
-    const selected = _selectedItems[_active] || new Set();
+    const selected = getSelectedSet_(_active);
+    const isLoad = isDailyLoading_(_active, _selectedDate);
 
     if (!names.length) {
-      if (_loading[_active]) {
+      if (isLoad) {
         const color = (conf && conf.color) || '#e65100';
         const border = (conf && conf.border) || '#ffcc80';
         const placeholders = [58, 66, 52, 74, 60].map(function (w) {
@@ -513,6 +1023,9 @@
     Object.keys(_historyCache).forEach(function (k) {
       if (k.indexOf(prefix) === 0) delete _historyCache[k];
     });
+    Object.keys(_yearOverviewCache).forEach(function (k) {
+      if (k.indexOf(prefix) === 0) delete _yearOverviewCache[k];
+    });
   }
 
   function setViewMode_(mode) {
@@ -530,7 +1043,7 @@
   function openItemHistory_(itemName) {
     const name = String(itemName || '').trim();
     if (!name) return;
-    _historyItem[_active] = name;
+    _historyItem[resolveDataRegion_(_active)] = name;
     _historySelectedIdx = -1;
     _viewMode = 'chart';
     _chartTab = 'history';
@@ -541,7 +1054,7 @@
   function openItemForecast_(itemName) {
     const name = String(itemName || '').trim();
     if (!name) return;
-    _historyItem[_active] = name;
+    _historyItem[resolveDataRegion_(_active)] = name;
     _historySelectedIdx = -1;
     _viewMode = 'chart';
     _chartTab = 'forecast';
@@ -557,7 +1070,12 @@
     const refresh = document.getElementById('marketActiveRefresh');
     const note = document.getElementById('marketActiveNote');
     const filter = document.getElementById('marketActiveFilter');
+    const proxyBanner = document.getElementById('marketProxyBanner');
+    const settingsPanel = document.getElementById('marketSettingsPanel');
+
+    if (settingsPanel) settingsPanel.style.display = _settingsOpen ? 'block' : 'none';
     if (panel) {
+      panel.style.display = _settingsOpen ? 'none' : 'block';
       panel.style.background = conf.bg;
       panel.style.borderColor = conf.border;
     }
@@ -565,10 +1083,13 @@
       title.textContent = conf.title;
       title.style.color = conf.color;
     }
+
+    const isLoad = isDailyLoading_(_active, _selectedDate);
+    const isRef = isDailyRefreshing_(_active, _selectedDate);
     if (refresh) {
       refresh.style.background = conf.color;
-      if (_loading[_active]) {
-        const label = _loadingRefresh[_active] ? '取込中...' : '読込中...';
+      if (isLoad) {
+        const label = isRef ? '取込中...' : '読込中...';
         refresh.disabled = true;
         refresh.style.opacity = '0.75';
         refresh.style.cursor = 'wait';
@@ -585,41 +1106,24 @@
         refresh.textContent = '更新';
       }
     }
-    if (note) note.textContent = conf.sourceNote;
+    if (note) note.textContent = conf.sourceNote || '';
     if (filter) filter.style.borderColor = conf.border;
 
-    const tabTokyo = document.getElementById('marketTabTokyo');
-    const tabOsaka = document.getElementById('marketTabOsaka');
-    const tabFert = document.getElementById('marketTabFertilizer');
-    const tabRec = document.getElementById('marketTabRecommend');
-    if (tabTokyo) {
-      const on = _active === 'tokyo';
-      tabTokyo.style.background = on ? MARKETS.tokyo.color : '#fff';
-      tabTokyo.style.color = on ? '#fff' : '#795548';
-      tabTokyo.style.border = on ? 'none' : '1px solid #ffcc80';
-      tabTokyo.textContent = '東京・大田' + (_loading.tokyo ? '（読込中…）' : '');
+    if (proxyBanner) {
+      if (conf.sourceType === 'proxy' && conf.proxyNote) {
+        proxyBanner.style.display = 'block';
+        proxyBanner.style.borderColor = conf.border;
+        proxyBanner.innerHTML = '<span>ℹ️ ' + esc_(conf.proxyNote) + '</span>'
+          + (conf.officialUrl
+            ? ' <a href="' + esc_(conf.officialUrl) + '" target="_blank" rel="noopener noreferrer" style="color:' + conf.color + ';font-weight:700;text-decoration:underline;margin-left:4px;">' + esc_(conf.prefName) + '公式市場情報↗</a>'
+            : '');
+      } else {
+        proxyBanner.style.display = 'none';
+        proxyBanner.innerHTML = '';
+      }
     }
-    if (tabOsaka) {
-      const on = _active === 'osaka';
-      tabOsaka.style.background = on ? MARKETS.osaka.color : '#fff';
-      tabOsaka.style.color = on ? '#fff' : '#37474F';
-      tabOsaka.style.border = on ? 'none' : '1px solid #bbdefb';
-      tabOsaka.textContent = '大阪・本場' + (_loading.osaka ? '（読込中…）' : '');
-    }
-    if (tabFert) {
-      const on = _active === 'fertilizer';
-      tabFert.style.background = on ? MARKETS.fertilizer.color : '#fff';
-      tabFert.style.color = on ? '#fff' : '#2E7D32';
-      tabFert.style.border = on ? 'none' : '1px solid #A5D6A7';
-      tabFert.textContent = '🌿 肥料価格' + (_loading.fertilizer ? '（読込中…）' : '');
-    }
-    if (tabRec) {
-      const on = _active === 'recommend';
-      tabRec.style.background = on ? MARKETS.recommend.color : '#fff';
-      tabRec.style.color = on ? '#fff' : '#00695C';
-      tabRec.style.border = on ? 'none' : '1px solid #80CBC4';
-      tabRec.textContent = '🌾 売れる野菜逆算' + (_loading.recommend ? '（計算中…）' : '');
-    }
+
+    renderTabBar_();
 
     const vegSec = document.getElementById('marketVegSection');
     const fertPanel = document.getElementById('marketFertilizerPanel');
@@ -627,6 +1131,43 @@
     if (vegSec) vegSec.style.display = (_active === 'fertilizer' || _active === 'recommend') ? 'none' : 'block';
     if (fertPanel) fertPanel.style.display = _active === 'fertilizer' ? 'block' : 'none';
     if (recPanel) recPanel.style.display = _active === 'recommend' ? 'block' : 'none';
+
+    const dateBtnLatest = document.getElementById('marketDateBtnLatest');
+    const dateBtnYoY = document.getElementById('marketDateBtnYoY');
+    const datePicker = document.getElementById('marketDatePicker');
+    const cmpYoYBtn = document.getElementById('marketCompareYoYBtn');
+    const yoyTh = document.getElementById('marketYoYTh');
+
+    if (dateBtnLatest) {
+      const on = !_selectedDate;
+      dateBtnLatest.style.background = on ? conf.color : '#fff';
+      dateBtnLatest.style.color = on ? '#fff' : '#455A64';
+      dateBtnLatest.style.borderColor = on ? conf.color : '#cfd8dc';
+    }
+    if (dateBtnYoY) {
+      const curLatest = getDailyData_(_active, '');
+      const base = (curLatest && fmtDateLabel_(curLatest.date) !== '—') ? fmtDateLabel_(curLatest.date) : todayYmd_();
+      const yoyD = shiftYearsYmd_(base, -1);
+      const on = !!_selectedDate && _selectedDate === yoyD;
+      dateBtnYoY.style.background = on ? '#7B1FA2' : '#fff';
+      dateBtnYoY.style.color = on ? '#fff' : '#6A1B9A';
+      dateBtnYoY.style.borderColor = on ? '#7B1FA2' : '#CE93D8';
+    }
+    if (datePicker) {
+      datePicker.max = todayYmd_();
+      if (datePicker.value !== (_selectedDate || '')) {
+        datePicker.value = _selectedDate || '';
+      }
+    }
+    if (cmpYoYBtn) {
+      cmpYoYBtn.setAttribute('aria-pressed', _compareYoY ? 'true' : 'false');
+      cmpYoYBtn.style.background = _compareYoY ? '#7B1FA2' : '#fff';
+      cmpYoYBtn.style.color = _compareYoY ? '#fff' : '#455A64';
+      cmpYoYBtn.style.borderColor = _compareYoY ? '#7B1FA2' : '#cfd8dc';
+    }
+    if (yoyTh) {
+      yoyTh.style.display = _compareYoY ? 'table-cell' : 'none';
+    }
 
     const viewSwitch = document.getElementById('marketViewSwitch');
     const btnTable = document.getElementById('marketViewBtnTable');
@@ -679,13 +1220,20 @@
     _active = key;
     _historySelectedIdx = -1;
     applyActiveChrome_();
-    if (_loading[key]) {
+    if (isDailyLoading_(key, _selectedDate)) {
       renderActiveLoadingView_();
       return;
     }
-    const ttl = key === 'fertilizer' ? FERT_CACHE_TTL_MS : AUTO_CACHE_TTL_MS;
-    if (_fetchedAt[key] && (Date.now() - _fetchedAt[key] > ttl)) {
-      _autoRefreshed[key] = false;
+    if (key === 'fertilizer' || key === 'recommend') {
+      const ttl = key === 'fertilizer' ? FERT_CACHE_TTL_MS : AUTO_CACHE_TTL_MS;
+      if (_fetchedAt[key] && (Date.now() - _fetchedAt[key] > ttl)) {
+        _autoRefreshed[key] = false;
+      }
+    } else {
+      const dk = dailyCacheKey_(resolveDataRegion_(key), _selectedDate);
+      if (_fetchedAt[dk] && (Date.now() - _fetchedAt[dk] > AUTO_CACHE_TTL_MS)) {
+        _autoRefreshed[dk] = false;
+      }
     }
     loadMarket_(key, false);
   }
@@ -716,7 +1264,7 @@
   }
 
   function getFilteredItems_(data) {
-    const selected = _selectedItems[_active] || new Set();
+    const selected = getSelectedSet_(_active);
     const q = String((document.getElementById('marketActiveFilter') || {}).value || '')
       .trim().toLowerCase();
     let items = (data && Array.isArray(data.items)) ? data.items.slice() : [];
@@ -734,12 +1282,36 @@
     return { items: items, hasFilter: !!(selected.size || q), query: q };
   }
 
+  function renderPastDateBanner_(data) {
+    const banner = document.getElementById('marketPastDateBanner');
+    if (!banner) return;
+    if (!_selectedDate || _active === 'fertilizer' || _active === 'recommend') {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+      return;
+    }
+    const actualDate = data && data.date ? fmtDateLabel_(data.date) : _selectedDate;
+    const shifted = data && data.shiftedFromHoliday && actualDate !== _selectedDate;
+    const note = shifted
+      ? '（指定日 ' + esc_(_selectedDate) + ' は休場のため直近営業日を表示）'
+      : '';
+    banner.style.display = 'flex';
+    banner.innerHTML = '<span>🕰️ <b>過去データ表示中</b>: ' + esc_(actualDate) + ' ' + note + '</span>'
+      + '<button type="button" id="marketPastReturnBtn" style="border:1px solid #9C27B0;background:#fff;color:#6A1B9A;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;cursor:pointer;">最新へ戻る</button>';
+    const retBtn = document.getElementById('marketPastReturnBtn');
+    if (retBtn) {
+      retBtn.onclick = function () { setSelectedDate_(''); };
+    }
+  }
+
   function renderMarketMeta_() {
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     const meta = document.getElementById('marketActiveMeta');
     const commentEl = document.getElementById('marketActiveComment');
-    const isLoading = !!_loading[_active];
+    const isLoading = isDailyLoading_(_active, _selectedDate);
+
+    renderPastDateBanner_(data);
 
     if (commentEl) {
       const c = data && data.comment ? String(data.comment) : '';
@@ -754,7 +1326,7 @@
 
     if (!meta || !conf) return;
     if (_active === 'recommend') {
-      const reg = _recState.region === 'osaka' ? 'osaka' : 'tokyo';
+      const reg = _recState.region || 'tokyo';
       const ctx = _forecastCtxCache[reg];
       if (!ctx || !ctx.itemStats) {
         meta.textContent = isLoading ? '⏳ 市場実績・原価データを取得しています...' : '対象市場データを準備中';
@@ -764,7 +1336,8 @@
       }
       const statCnt = Object.keys(ctx.itemStats || {}).length;
       const costCnt = Object.keys(ctx.orgCost10aByCrop || {}).length;
-      const mLabel = reg === 'osaka' ? '大阪・本場' : '東京・大田';
+      const mConf = MARKETS[reg];
+      const mLabel = (mConf && mConf.tabLabel) || (ctx.market || reg);
       meta.style.color = '#607D8B';
       meta.style.fontWeight = '400';
       meta.textContent = mLabel + ' / 最新実績 ' + (ctx.latestDate || '平年モデル')
@@ -806,8 +1379,9 @@
     }
 
     const src = data.source === 'csv' ? 'CSV取込'
-      : (data.source === 'tokyo-fallback' || data.fallbackSource === 'tokyo' ? '代理取得(大田)'
-        : (data.fromSheet || String(data.source || '').indexOf('sheet') === 0 ? '保存データ' : (data.source || '')));
+      : (data.source === 'maff-seisen' ? '農水省統計'
+        : (data.source === 'tokyo-fallback' || data.fallbackSource === 'tokyo' ? '代理取得(大田)'
+          : (data.fromSheet || String(data.source || '').indexOf('sheet') === 0 ? '保存データ' : (data.source || ''))));
     meta.style.color = '#607D8B';
     meta.style.fontWeight = '400';
     const dateDisp = fmtDateLabel_(data.date);
@@ -843,29 +1417,68 @@
     }
   }
 
+  function buildYoYMap_(yoyData) {
+    const map = {};
+    if (!yoyData || !Array.isArray(yoyData.items)) return map;
+    yoyData.items.forEach(function (it) {
+      const k = normalizeItemMatchKey_(it.name);
+      if (!k || map[k]) return;
+      const mid = it.mid != null && isFinite(Number(it.mid)) ? Number(it.mid) : null;
+      const unitSize = it.unitSize != null && isFinite(Number(it.unitSize)) && Number(it.unitSize) > 0 ? Number(it.unitSize) : 1;
+      const perKg = mid != null ? (mid / unitSize) : null;
+      map[k] = {
+        name: it.name,
+        mid: mid,
+        unitSize: unitSize,
+        perKg: perKg,
+        date: yoyData.date || ''
+      };
+    });
+    return map;
+  }
+
   function renderActiveTable_() {
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     const tbody = document.getElementById('marketActiveTbody');
     if (!tbody || !conf) return;
 
-    const isLoading = !!_loading[_active];
-    const isRefresh = !!_loadingRefresh[_active];
+    const colSpan = _compareYoY ? 7 : 6;
+    const isLoading = isDailyLoading_(_active, _selectedDate);
+    const isRefresh = isDailyRefreshing_(_active, _selectedDate);
 
     if (!data || !Array.isArray(data.items)) {
       if (isLoading) {
-        const title = isRefresh ? '最新の日報CSVを取り込み中...' : '市況データを読み込み中...';
+        const title = isRefresh ? '最新の日報データを取り込み中...' : '市況データを読み込み中...';
         tbody.innerHTML = [
-          '<tr><td colspan="6" style="padding:36px 16px;text-align:center;">',
+          '<tr><td colspan="' + colSpan + '" style="padding:36px 16px;text-align:center;">',
           '  <div style="width:36px;height:36px;margin:0 auto 12px;border:3.5px solid ' + conf.border + ';border-top-color:' + conf.color + ';border-radius:50%;animation:marketSpin 0.8s linear infinite;"></div>',
           '  <div style="font-size:14px;font-weight:700;color:' + conf.color + ';margin-bottom:4px;">' + title + '</div>',
           '  <div style="font-size:11px;color:#78909C;line-height:1.5;">サーバーから市況データを取得しています。そのまま少々お待ちください。</div>',
           '</td></tr>'
         ].join('');
       } else {
-        tbody.innerHTML = '<tr><td colspan="6" style="padding:16px;text-align:center;color:#90A4AE;">データなし</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="' + colSpan + '" style="padding:16px;text-align:center;color:#90A4AE;">データなし</td></tr>';
       }
       return;
+    }
+
+    let yoyMap = null;
+    let yoyLoading = false;
+    if (_compareYoY) {
+      const curDate = fmtDateLabel_(data.date);
+      const yoyDate = curDate && curDate !== '—' ? shiftYearsYmd_(curDate, -1) : '';
+      if (yoyDate) {
+        const yoyData = getDailyData_(_active, yoyDate);
+        if (yoyData && Array.isArray(yoyData.items)) {
+          yoyMap = buildYoYMap_(yoyData);
+        } else if (isDailyLoading_(_active, yoyDate)) {
+          yoyLoading = true;
+        } else if (!_fetchedAt[dailyCacheKey_(resolveDataRegion_(_active), yoyDate)]) {
+          yoyLoading = true;
+          fetchDailyForDate_(_active, yoyDate, false, true);
+        }
+      }
     }
 
     const filtered = getFilteredItems_(data);
@@ -873,33 +1486,62 @@
 
     const loadingBannerRow = isLoading ? [
       '<tr style="background:' + conf.bg + ';border-bottom:2px solid ' + conf.border + ';">',
-      '  <td colspan="6" style="padding:10px 8px;">',
+      '  <td colspan="' + colSpan + '" style="padding:10px 8px;">',
       '    <div style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;font-weight:700;color:' + conf.color + ';">',
       '      <span style="display:inline-block;width:14px;height:14px;flex:0 0 14px;border:2px solid ' + conf.border + ';border-top-color:' + conf.color + ';border-radius:50%;animation:marketSpin 0.8s linear infinite;"></span>',
-      '      <span>' + (isRefresh ? '最新の日報CSVを取り込み中です。完了すると自動で切り替わります...' : '最新の市況データを確認中です。完了すると自動で切り替わります...') + '</span>',
+      '      <span>' + (isRefresh ? '最新の日報データを取り込み中です。完了すると自動で切り替わります...' : '市況データを確認中です。完了すると自動で切り替わります...') + '</span>',
       '    </div>',
       '  </td>',
       '</tr>'
     ].join('') : '';
 
     if (!items.length) {
-      tbody.innerHTML = loadingBannerRow + '<tr><td colspan="6" style="padding:16px;text-align:center;color:#90A4AE;">該当する品目がありません</td></tr>';
+      tbody.innerHTML = loadingBannerRow + '<tr><td colspan="' + colSpan + '" style="padding:16px;text-align:center;color:#90A4AE;">該当する品目がありません</td></tr>';
       return;
     }
 
-    const showTrend = _active === 'osaka';
+    const reg = resolveDataRegion_(_active);
+    const hasTrendData = items.some(function (it) { return !!(it.trend && it.trend !== ''); })
+      || (reg !== 'tokyo' && reg !== 'tokyo_toyosu');
     const rowOpacity = isLoading ? 'opacity:0.55;' : '';
     tbody.innerHTML = loadingBannerRow + items.map(function (it) {
       const tr = trendLabel_(it.trend);
       const unitHint = (it.unitSize != null)
-        ? ('<div style="font-size:10px;color:#90A4AE;">/' + esc_(fmtNum_(it.unitSize)) + 'kg</div>')
+        ? ('<div style="font-size:10px;color:#90A4AE;">/' + esc_(fmtNum_(it.unitSize)) + esc_(it.unit || 'kg') + '</div>')
         : '';
       const origin = it.origin
         ? ('<div style="font-size:10px;color:#78909C;">' + esc_(it.origin) + '</div>')
         : '';
-      const trendCell = showTrend
+      const trendCell = hasTrendData
         ? ('<td style="padding:8px 6px;text-align:center;font-weight:bold;color:' + tr.color + ';white-space:nowrap;">' + esc_(tr.text) + '</td>')
         : ('<td style="padding:8px 6px;text-align:center;color:#90A4AE;">—</td>');
+
+      let yoyCell = '';
+      if (_compareYoY) {
+        if (yoyLoading) {
+          yoyCell = '<td style="padding:8px 6px;text-align:right;color:#90A4AE;font-size:10.5px;">読込中…</td>';
+        } else if (yoyMap) {
+          const hit = yoyMap[normalizeItemMatchKey_(it.name)];
+          const curMid = it.mid != null && isFinite(Number(it.mid)) ? Number(it.mid) : null;
+          const curUnit = it.unitSize != null && isFinite(Number(it.unitSize)) && Number(it.unitSize) > 0 ? Number(it.unitSize) : 1;
+          const curPerKg = curMid != null ? (curMid / curUnit) : null;
+          if (hit && hit.perKg != null && hit.perKg > 0 && curPerKg != null) {
+            const pct = ((curPerKg - hit.perKg) / hit.perKg) * 100;
+            const pCol = pct >= 3 ? '#C62828' : (pct <= -3 ? '#1565C0' : '#546E7A');
+            const pStr = (pct > 0 ? '+' : '') + pct.toFixed(1) + '%';
+            const prevDisp = Math.round(hit.perKg * 10) / 10;
+            yoyCell = '<td style="padding:8px 6px;text-align:right;white-space:nowrap;">'
+              + '<div style="font-weight:800;color:' + pCol + ';font-size:11.5px;">' + esc_(pStr) + '</div>'
+              + '<div style="font-size:9.5px;color:#78909C;">昨年 ' + esc_(fmtNum_(prevDisp)) + '円/kg</div>'
+              + '</td>';
+          } else {
+            yoyCell = '<td style="padding:8px 6px;text-align:right;color:#90A4AE;font-size:11px;">—</td>';
+          }
+        } else {
+          yoyCell = '<td style="padding:8px 6px;text-align:right;color:#90A4AE;font-size:11px;">—</td>';
+        }
+      }
+
       const histBtn = '<button type="button" class="market-row-chart-btn" data-item="' + esc_(it.name) + '" title="' + esc_(it.name) + 'の日別推移グラフを見る" style="border:1px solid ' + conf.border + ';background:' + conf.bg + ';color:' + conf.color + ';border-radius:4px;padding:1px 5px;font-size:11px;line-height:1.3;cursor:pointer;margin-left:5px;vertical-align:middle;">📈</button>';
       const forecastBtn = '<button type="button" class="market-row-forecast-btn" data-item="' + esc_(it.name) + '" title="' + esc_(it.name) + 'の6ヶ月価格・市況予測を見る" style="border:1px solid #B2DFDB;background:#E0F2F1;color:#00695C;border-radius:4px;padding:1px 5px;font-size:11px;line-height:1.3;cursor:pointer;margin-left:3px;vertical-align:middle;">🔮</button>';
       return [
@@ -909,6 +1551,7 @@
         '  <td style="padding:8px 6px;text-align:right;white-space:nowrap;">' + esc_(fmtYen_(it.high)) + unitHint + '</td>',
         '  <td style="padding:8px 6px;text-align:right;white-space:nowrap;">' + esc_(fmtYen_(it.mid)) + '</td>',
         '  <td style="padding:8px 6px;text-align:right;white-space:nowrap;">' + esc_(fmtYen_(it.low)) + '</td>',
+        yoyCell,
         trendCell,
         '</tr>'
       ].join('');
@@ -966,12 +1609,12 @@
   function renderChartPanel_() {
     const wrap = document.getElementById('marketChartPanel');
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     if (!wrap || !conf) return;
 
     if (!data || !Array.isArray(data.items)) {
-      if (_loading[_active]) {
-        const title = _loadingRefresh[_active] ? '最新の日報CSVを取り込み中...' : '市況データを読み込み中...';
+      if (isDailyLoading_(_active, _selectedDate)) {
+        const title = isDailyRefreshing_(_active, _selectedDate) ? '最新の日報データを取り込み中...' : '市況データを読み込み中...';
         wrap.innerHTML = [
           '<div style="padding:36px 16px;text-align:center;">',
           '  <div style="width:36px;height:36px;margin:0 auto 12px;border:3.5px solid ' + conf.border + ';border-top-color:' + conf.color + ';border-radius:50%;animation:marketSpin 0.8s linear infinite;"></div>',
@@ -996,7 +1639,7 @@
 
   function renderCompareChart_(wrap) {
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     const filtered = getFilteredItems_(data);
     let items = filtered.items.slice();
     let capNote = '';
@@ -1198,18 +1841,19 @@
   }
 
   function resolveHistoryTargetItem_(data) {
+    const reg = resolveDataRegion_(_active);
     const names = uniqueItemNames_(data && data.items);
-    const cur = String(_historyItem[_active] || '').trim();
+    const cur = String(_historyItem[reg] || '').trim();
     if (cur && (!names.length || names.indexOf(cur) >= 0)) return cur;
-    const selected = Array.from(_selectedItems[_active] || []);
+    const selected = Array.from(getSelectedSet_(_active));
     for (let i = 0; i < selected.length; i++) {
       if (!names.length || names.indexOf(selected[i]) >= 0) {
-        _historyItem[_active] = selected[i];
+        _historyItem[reg] = selected[i];
         return selected[i];
       }
     }
     if (names.length) {
-      _historyItem[_active] = names[0];
+      _historyItem[reg] = names[0];
       return names[0];
     }
     return cur;
@@ -1263,8 +1907,9 @@
     });
   }
 
-  async function ensureItemHistoryLoaded_(regionKey, marketName, itemName, days) {
-    const cacheKey = regionKey + ':' + marketName + ':' + itemName + ':' + String(days);
+  async function ensureItemHistoryLoaded_(regionKey, marketName, itemName, days, periodKey) {
+    const pKey = periodKey || String(days);
+    const cacheKey = regionKey + ':' + marketName + ':' + itemName + ':' + pKey;
     const cached = _historyCache[cacheKey];
     if (cached && (Date.now() - cached.fetchedAt < HISTORY_CACHE_TTL_MS)) {
       return cached.points;
@@ -1273,16 +1918,32 @@
     _historyLoadingKey = cacheKey;
     _historyError = '';
     try {
-      const res = await callMarketGas_('getMarketPriceHistory', {
-        region: regionKey,
-        market: marketName,
-        itemName: itemName,
-        days: days
-      });
+      let res;
+      if (pKey === 'lastYear') {
+        const prevYear = Number(todayYmd_().slice(0, 4)) - 1;
+        res = await callMarketGas_('getMarketYearOverview', {
+          region: regionKey,
+          market: marketName,
+          year: prevYear,
+          itemName: itemName,
+          backfill: true
+        });
+      } else {
+        res = await callMarketGas_('getMarketPriceHistory', {
+          region: regionKey,
+          market: marketName,
+          itemName: itemName,
+          days: days
+        });
+      }
       const points = aggregateHistoryByDate_(res && res.rows);
-      _historyCache[cacheKey] = { points: points, fetchedAt: Date.now() };
+      _historyCache[cacheKey] = {
+        points: points,
+        backfilledMonths: Number((res && res.backfilledMonths) || 0),
+        fetchedAt: Date.now()
+      };
       _historyLoadingKey = '';
-      if (_viewMode === 'chart' && _chartTab === 'history' && _active === regionKey && _historyItem[_active] === itemName) {
+      if (_viewMode === 'chart' && _chartTab === 'history' && resolveDataRegion_(_active) === regionKey && _historyItem[regionKey] === itemName) {
         const wrap = document.getElementById('marketChartPanel');
         if (wrap) renderHistoryChart_(wrap);
       }
@@ -1291,7 +1952,7 @@
       _historyLoadingKey = '';
       _historyError = String((err && err.message) || err || '履歴の取得に失敗しました')
         .replace(/^Error:\s*/i, '').replace(/^Exception:\s*/i, '');
-      if (_viewMode === 'chart' && _chartTab === 'history' && _active === regionKey) {
+      if (_viewMode === 'chart' && _chartTab === 'history' && resolveDataRegion_(_active) === regionKey) {
         const wrap = document.getElementById('marketChartPanel');
         if (wrap) renderHistoryChart_(wrap);
       }
@@ -1299,13 +1960,71 @@
     }
   }
 
+  async function ensureYoYOverlayLoaded_(regionKey, marketName, itemName, startDate, endDate) {
+    const cacheKey = regionKey + ':' + marketName + ':' + itemName + ':yoy:' + startDate + ':' + endDate;
+    const cached = _historyCache[cacheKey];
+    if (cached && (Date.now() - cached.fetchedAt < HISTORY_CACHE_TTL_MS)) {
+      return cached.points;
+    }
+    if (_historyLoadingKey === cacheKey) return null;
+    _historyLoadingKey = cacheKey;
+    try {
+      const res = await callMarketGas_('getMarketPriceHistory', {
+        region: regionKey,
+        market: marketName,
+        itemName: itemName,
+        startDate: startDate,
+        endDate: endDate
+      });
+      let points = aggregateHistoryByDate_(res && res.rows);
+      if (points.length < 2) {
+        const y1 = Number(startDate.slice(0, 4));
+        const y2 = Number(endDate.slice(0, 4));
+        const years = y1 && y2 && y1 !== y2 ? [y1, y2] : [y2 || y1];
+        let mergedRows = [];
+        for (let i = 0; i < years.length; i++) {
+          if (!years[i]) continue;
+          const ov = await callMarketGas_('getMarketYearOverview', {
+            region: regionKey,
+            market: marketName,
+            year: years[i],
+            itemName: itemName,
+            backfill: true
+          }).catch(function () { return null; });
+          if (ov && Array.isArray(ov.rows)) {
+            mergedRows = mergedRows.concat(ov.rows);
+          }
+        }
+        const filtered = mergedRows.filter(function (r) {
+          const d = fmtDateLabel_(r && r.date);
+          return d >= shiftYearsYmd_(startDate, 0) && d <= endDate;
+        });
+        const agg = aggregateHistoryByDate_(filtered.length ? filtered : mergedRows);
+        if (agg.length > points.length) points = agg;
+      }
+      _historyCache[cacheKey] = { points: points, fetchedAt: Date.now() };
+      _historyLoadingKey = '';
+      if (_viewMode === 'chart' && _chartTab === 'history' && resolveDataRegion_(_active) === regionKey && _historyItem[regionKey] === itemName) {
+        const wrap = document.getElementById('marketChartPanel');
+        if (wrap) renderHistoryChart_(wrap);
+      }
+      return points;
+    } catch (e) {
+      _historyLoadingKey = '';
+      _historyCache[cacheKey] = { points: [], fetchedAt: Date.now() };
+      return [];
+    }
+  }
+
   function renderHistoryChart_(wrap) {
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const reg = resolveDataRegion_(_active);
+    const data = getDailyData_(_active, _selectedDate);
     const marketName = (data && data.market) || conf.defaultMarket;
     const itemName = resolveHistoryTargetItem_(data);
     const allNames = uniqueItemNames_(data && data.items);
     if (itemName && allNames.indexOf(itemName) < 0) allNames.unshift(itemName);
+    const prevYearNum = Number(todayYmd_().slice(0, 4)) - 1;
 
     const q = String((document.getElementById('marketActiveFilter') || {}).value || '').trim().toLowerCase();
     let optionsHtml = '';
@@ -1329,13 +2048,20 @@
     }
 
     const periodBtns = [
-      { days: 30, label: '30日' },
-      { days: 90, label: '90日' },
-      { days: 0, label: '全期間' }
+      { key: '30d', days: 30, label: '30日' },
+      { key: '90d', days: 90, label: '90日' },
+      { key: '1y', days: 365, label: '1年' },
+      { key: 'lastYear', days: 0, label: '昨年(' + prevYearNum + '年)' },
+      { key: 'all', days: 0, label: '全期間' }
     ].map(function (p) {
-      const on = _historyDays === p.days;
-      return '<button type="button" class="market-hist-days-btn" data-days="' + p.days + '" style="border:none;border-radius:5px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;background:' + (on ? conf.color : 'transparent') + ';color:' + (on ? '#fff' : '#546E7A') + ';">' + p.label + '</button>';
+      const on = _historyPeriodKey === p.key;
+      return '<button type="button" class="market-hist-days-btn" data-pkey="' + p.key + '" data-days="' + p.days + '" style="border:none;border-radius:5px;padding:4px 7px;font-size:11px;font-weight:700;cursor:pointer;background:' + (on ? conf.color : 'transparent') + ';color:' + (on ? '#fff' : '#546E7A') + ';">' + p.label + '</button>';
     }).join('');
+
+    const canOverlayYoY = _historyPeriodKey === '30d' || _historyPeriodKey === '90d' || _historyPeriodKey === '1y';
+    const yoyChkHtml = canOverlayYoY
+      ? '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:#6A1B9A;cursor:pointer;user-select:none;"><input type="checkbox" id="marketHistOverlayYoY" ' + (_historyOverlayYoY ? 'checked' : '') + ' style="accent-color:#7B1FA2;cursor:pointer;" /><span>📅 前年同月日を重ねる</span></label>'
+      : '';
 
     const controlsHtml = [
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #eceff1;">',
@@ -1344,7 +2070,8 @@
       '    <select id="marketHistoryItemSelect" style="flex:1;min-width:120px;max-width:220px;padding:5px 8px;border:1px solid ' + conf.border + ';border-radius:6px;font-size:12px;font-weight:700;color:#37474F;background:#fff;">' + optionsHtml + '</select>',
       '  </div>',
       '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">',
-      '    <div style="display:inline-flex;gap:2px;background:#f5f7f8;padding:3px;border-radius:6px;border:1px solid #e0e0e0;">' + periodBtns + '</div>',
+      '    <div style="display:inline-flex;gap:2px;background:#f5f7f8;padding:3px;border-radius:6px;border:1px solid #e0e0e0;flex-wrap:wrap;">' + periodBtns + '</div>',
+      yoyChkHtml,
       '    <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:#455A64;cursor:pointer;user-select:none;"><input type="checkbox" id="marketHistPerKg" ' + (_perKgMode ? 'checked' : '') + ' style="accent-color:' + conf.color + ';cursor:pointer;" /><span>⚖️ 1kg換算</span></label>',
       '  </div>',
       '</div>'
@@ -1356,7 +2083,7 @@
       return;
     }
 
-    const cacheKey = _active + ':' + marketName + ':' + itemName + ':' + String(_historyDays);
+    const cacheKey = reg + ':' + marketName + ':' + itemName + ':' + _historyPeriodKey;
     const cached = _historyCache[cacheKey];
     const isFresh = cached && (Date.now() - cached.fetchedAt < HISTORY_CACHE_TTL_MS);
 
@@ -1374,11 +2101,11 @@
       wrap.innerHTML = controlsHtml + [
         '<div style="padding:30px 12px;text-align:center;">',
         '  <div style="width:28px;height:28px;margin:0 auto 10px;border:3px solid ' + conf.border + ';border-top-color:' + conf.color + ';border-radius:50%;animation:marketSpin 0.8s linear infinite;"></div>',
-        '  <div style="font-size:12px;font-weight:700;color:' + conf.color + ';">「' + esc_(itemName) + '」の履歴データを取得中...</div>',
+        '  <div style="font-size:12px;font-weight:700;color:' + conf.color + ';">「' + esc_(itemName) + '」の' + (_historyPeriodKey === 'lastYear' ? (prevYearNum + '年データ') : '履歴データ') + 'を取得中...</div>',
         '</div>'
       ].join('');
       bindHistoryControls_(wrap, marketName, []);
-      ensureItemHistoryLoaded_(_active, marketName, itemName, _historyDays);
+      ensureItemHistoryLoaded_(reg, marketName, itemName, _historyDays, _historyPeriodKey);
       return;
     }
 
@@ -1387,7 +2114,7 @@
       wrap.innerHTML = controlsHtml + [
         '<div style="padding:24px 12px;text-align:center;color:#78909C;font-size:12px;">',
         '  <div>「' + esc_(itemName) + '」の履歴データが見つかりませんでした。</div>',
-        (_historyDays > 0
+        (_historyPeriodKey !== 'all'
           ? '<button type="button" id="marketHistAllDaysBtn" style="margin-top:10px;border:1px solid ' + conf.color + ';background:#fff;color:' + conf.color + ';border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;">全期間で検索</button>'
           : ''),
         '</div>'
@@ -1396,12 +2123,49 @@
       return;
     }
 
+    // 前年重ね合わせデータの準備
+    let yoyPoints = null;
+    let yoyOverlayLoading = false;
+    if (canOverlayYoY && _historyOverlayYoY && points.length) {
+      const yoyStart = shiftYearsYmd_(points[0].date, -1);
+      const yoyEnd = shiftYearsYmd_(points[points.length - 1].date, -1);
+      const yoyKey = reg + ':' + marketName + ':' + itemName + ':yoy:' + yoyStart + ':' + yoyEnd;
+      const yoyCached = _historyCache[yoyKey];
+      if (yoyCached && (Date.now() - yoyCached.fetchedAt < HISTORY_CACHE_TTL_MS)) {
+        yoyPoints = yoyCached.points || [];
+      } else {
+        yoyOverlayLoading = true;
+        ensureYoYOverlayLoaded_(reg, marketName, itemName, yoyStart, yoyEnd);
+      }
+    }
+
     const mapped = points.map(function (pt) {
+      let yoyMid = null;
+      let yoyDate = '';
+      if (yoyPoints && yoyPoints.length) {
+        const targetPrev = shiftYearsYmd_(pt.date, -1);
+        const targetMs = Date.parse(targetPrev + 'T12:00:00Z');
+        let bestPt = null;
+        let bestDiff = Infinity;
+        yoyPoints.forEach(function (yp) {
+          const diff = Math.abs(Date.parse(yp.date + 'T12:00:00Z') - targetMs);
+          if (diff <= 16 * 86400000 && diff < bestDiff) {
+            bestDiff = diff;
+            bestPt = yp;
+          }
+        });
+        if (bestPt) {
+          yoyMid = normalizeUnitPrice_(bestPt.mid, bestPt.unitSize, _perKgMode);
+          yoyDate = bestPt.date;
+        }
+      }
       return {
         date: pt.date,
         high: normalizeUnitPrice_(pt.high, pt.unitSize, _perKgMode),
         mid: normalizeUnitPrice_(pt.mid, pt.unitSize, _perKgMode),
         low: normalizeUnitPrice_(pt.low, pt.unitSize, _perKgMode),
+        yoyMid: yoyMid,
+        yoyDate: yoyDate,
         qtyKg: pt.qtyKg,
         origin: pt.origin,
         unitSize: pt.unitSize,
@@ -1451,14 +2215,22 @@
 
     const oneDayNote = n < 2
       ? '<div style="font-size:11px;color:#546E7A;background:' + conf.bg + ';border:1px solid ' + conf.border + ';border-radius:6px;padding:6px 10px;margin-bottom:8px;">現在1日分のデータがあります。日々の市況取込により推移線が伸びていきます。</div>'
-      : '';
+      : (_historyPeriodKey === 'lastYear'
+        ? '<div style="font-size:11px;color:#4A148C;background:#F3E5F5;border:1px solid #CE93D8;border-radius:6px;padding:6px 10px;margin-bottom:8px;">📅 ' + prevYearNum + '年の市場推移を表示しています（未保存月は各月15日前後の代表営業日から自動補完）。</div>'
+        : (yoyOverlayLoading
+          ? '<div style="font-size:11px;color:#6A1B9A;background:#F3E5F5;border:1px solid #CE93D8;border-radius:6px;padding:6px 10px;margin-bottom:8px;">⏳ 前年同時期のデータを取得しています...</div>'
+          : ''));
 
+    const hasYoYOverlayLine = mapped.some(function (p) { return p.yoyMid != null; });
     const legendHtml = [
       '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:4px;font-size:10px;color:#607D8B;">',
       '  <div style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;">',
       '    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:14px;border-top:2px dashed #d32f2f;"></span><span>高値</span></span>',
       '    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:14px;border-top:2.5px solid ' + conf.color + ';"></span><span>中値</span></span>',
       '    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:14px;border-top:2px dashed #0288d1;"></span><span>安値</span></span>',
+      (hasYoYOverlayLine
+        ? '    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:14px;border-top:2px dashed #7B1FA2;"></span><span style="color:#6A1B9A;font-weight:700;">前年同月日</span></span>'
+        : ''),
       '    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="display:inline-block;width:10px;height:8px;background:' + conf.color + ';opacity:0.45;border-radius:2px;"></span><span>入荷量(kg)</span></span>',
       '  </div>',
       '  <span>' + (_perKgMode ? '単位: 円/kg' : '単位: 取引単位あたり (円)') + '</span>',
@@ -1481,13 +2253,23 @@
     const proxyBadge = pt.sourceUrl && pt.sourceUrl.indexOf('fallback:tokyo:') === 0
       ? ' <span style="display:inline-block;background:#fff;border:1px solid ' + conf.border + ';color:' + conf.color + ';border-radius:4px;padding:0 5px;font-size:10px;font-weight:700;margin-left:4px;">大田代理</span>'
       : '';
+    let yoyInfo = '';
+    if (pt.yoyMid != null) {
+      let diffStr = '';
+      if (pt.mid != null && pt.yoyMid > 0) {
+        const pct = ((pt.mid - pt.yoyMid) / pt.yoyMid) * 100;
+        const pCol = pct >= 3 ? '#C62828' : (pct <= -3 ? '#1565C0' : '#546E7A');
+        diffStr = ' (<strong style="color:' + pCol + ';">' + (pct > 0 ? '+' : '') + pct.toFixed(1) + '%</strong>)';
+      }
+      yoyInfo = ' ｜ <span style="color:#6A1B9A;">前年(' + esc_(pt.yoyDate) + '): <strong>' + esc_(fmtChartPrice_(pt.yoyMid, _perKgMode)) + '</strong>' + diffStr + '</span>';
+    }
     return [
       '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">',
       '  <strong>📅 ' + esc_(pt.date) + proxyBadge + '</strong>',
       '  <span>高: <strong style="color:#c62828;">' + esc_(fmtChartPrice_(pt.high, _perKgMode)) + '</strong>' +
       ' ｜ 中: <strong style="color:' + conf.color + ';">' + esc_(fmtChartPrice_(pt.mid, _perKgMode)) + '</strong>' +
       ' ｜ 安: <strong style="color:#0277bd;">' + esc_(fmtChartPrice_(pt.low, _perKgMode)) + '</strong>' + esc_(unitInfo) +
-      ' ｜ 数量: <strong>' + esc_(fmtNum_(pt.qtyKg)) + ' kg</strong>' + originInfo + '</span>',
+      ' ｜ 数量: <strong>' + esc_(fmtNum_(pt.qtyKg)) + ' kg</strong>' + originInfo + yoyInfo + '</span>',
       '</div>'
     ].join('');
   }
@@ -1517,6 +2299,7 @@
       if (p.high != null) allPrices.push(p.high);
       if (p.mid != null) allPrices.push(p.mid);
       if (p.low != null) allPrices.push(p.low);
+      if (p.yoyMid != null) allPrices.push(p.yoyMid);
     });
     let pMinRaw = allPrices.length ? Math.min.apply(null, allPrices) : 0;
     let pMaxRaw = allPrices.length ? Math.max.apply(null, allPrices) : 1000;
@@ -1641,6 +2424,7 @@
 
     drawSeries('high', '#d32f2f', '1.6', '4 3', '2.5');
     drawSeries('low', '#0288d1', '1.6', '4 3', '2.5');
+    drawSeries('yoyMid', '#7B1FA2', '2.0', '5 3', '2.6');
     drawSeries('mid', conf.color, '2.6', '', '3.2');
 
     // X軸日付ラベル
@@ -1683,7 +2467,7 @@
     const sel = wrap.querySelector('#marketHistoryItemSelect');
     if (sel) {
       sel.onchange = function () {
-        _historyItem[_active] = sel.value;
+        _historyItem[resolveDataRegion_(_active)] = sel.value;
         _historySelectedIdx = -1;
         _historyError = '';
         renderHistoryChart_(wrap);
@@ -1691,12 +2475,20 @@
     }
     wrap.querySelectorAll('.market-hist-days-btn').forEach(function (btn) {
       btn.onclick = function () {
+        _historyPeriodKey = btn.getAttribute('data-pkey') || '90d';
         _historyDays = Number(btn.getAttribute('data-days')) || 0;
         _historySelectedIdx = -1;
         _historyError = '';
         renderHistoryChart_(wrap);
       };
     });
+    const yoyOverlayChk = wrap.querySelector('#marketHistOverlayYoY');
+    if (yoyOverlayChk) {
+      yoyOverlayChk.onchange = function () {
+        _historyOverlayYoY = !!yoyOverlayChk.checked;
+        renderHistoryChart_(wrap);
+      };
+    }
     const perKgChk = wrap.querySelector('#marketHistPerKg');
     if (perKgChk) {
       perKgChk.onchange = function () {
@@ -1714,6 +2506,7 @@
     const allDaysBtn = wrap.querySelector('#marketHistAllDaysBtn');
     if (allDaysBtn) {
       allDaysBtn.onclick = function () {
+        _historyPeriodKey = 'all';
         _historyDays = 0;
         _historySelectedIdx = -1;
         _historyError = '';
@@ -2669,8 +3462,9 @@
   }
 
   function buildFallbackForecastCtx_(region) {
-    const reg = region === 'osaka' ? 'osaka' : 'tokyo';
-    const d = _cache[reg];
+    const reg = resolveDataRegion_(region || 'tokyo');
+    const conf = MARKETS[reg] || {};
+    const d = _cache[dailyCacheKey_(reg, '')] || _cache[dailyCacheKey_(reg, _selectedDate)];
     const items = (d && Array.isArray(d.items)) ? d.items : [];
     const dateLabel = d ? fmtDateLabel_(d.date) : '—';
     const latestDate = dateLabel && dateLabel !== '—' ? dateLabel : '';
@@ -2704,7 +3498,7 @@
     });
     return {
       region: reg,
-      market: reg === 'osaka' ? '大阪・本場' : '東京・大田',
+      market: (conf && conf.tabLabel) || reg,
       today: todayYmd_(),
       latestDate: latestDate,
       itemStats: map,
@@ -2714,7 +3508,7 @@
   }
 
   async function ensureForecastContextLoaded_(region, force) {
-    const reg = region === 'osaka' ? 'osaka' : 'tokyo';
+    const reg = resolveDataRegion_(region || 'tokyo');
     const amf = window.AgriMarketForecast;
     if (!amf || typeof amf.loadContext !== 'function') {
       return _forecastCtxCache[reg] || buildFallbackForecastCtx_(reg);
@@ -2737,7 +3531,7 @@
     if (_active === 'recommend') {
       renderMarketMeta_();
       renderRecommendPanel_();
-    } else if (_active === reg && _viewMode === 'chart' && _chartTab === 'forecast') {
+    } else if (resolveDataRegion_(_active) === reg && _viewMode === 'chart' && _chartTab === 'forecast') {
       renderMarketMeta_();
       const chartWrap = document.getElementById('marketChartPanel');
       if (chartWrap) renderForecastChart_(chartWrap);
@@ -2748,14 +3542,14 @@
   function renderForecastChart_(wrap) {
     if (!wrap) return;
     const conf = MARKETS[_active];
-    const data = _cache[_active];
+    const data = getDailyData_(_active, _selectedDate);
     const amf = window.AgriMarketForecast;
     if (!amf || typeof amf.forecastCropMarketSeries !== 'function') {
       wrap.innerHTML = '<div style="padding:20px;text-align:center;color:#90A4AE;font-size:12px;">価格・市況予測モジュールを読み込み中です。</div>';
       return;
     }
 
-    const reg = _active === 'osaka' ? 'osaka' : 'tokyo';
+    const reg = resolveDataRegion_(_active);
     if (!_forecastCtxCache[reg] && !_forecastCtxLoading[reg]) {
       ensureForecastContextLoaded_(reg, false);
     }
@@ -2792,7 +3586,7 @@
     if (primaryOrigin && !impactsMap[primaryOrigin] && !_originFetchTried.has(primaryOrigin) && typeof amf.fetchOriginWeatherImpact === 'function') {
       _originFetchTried.add(primaryOrigin);
       amf.fetchOriginWeatherImpact(primaryOrigin).then(function () {
-        if (_active === reg && _viewMode === 'chart' && _chartTab === 'forecast') {
+        if (resolveDataRegion_(_active) === reg && _viewMode === 'chart' && _chartTab === 'forecast') {
           renderForecastChart_(wrap);
         }
       }).catch(function () {});
@@ -2883,7 +3677,7 @@
     const selEl = wrap.querySelector('#marketForecastItemSelect');
     if (selEl) {
       selEl.onchange = function () {
-        _historyItem[_active] = selEl.value;
+        _historyItem[reg] = selEl.value;
         _historySelectedIdx = -1;
         renderForecastChart_(wrap);
       };
@@ -2915,7 +3709,16 @@
 
     const today = todayYmd_();
     if (!_recState.sowingDate) _recState.sowingDate = today;
-    const reg = _recState.region === 'osaka' ? 'osaka' : 'tokyo';
+    const enabledRegions = [];
+    (_displaySettings.enabledMarkets || ['tokyo', 'osaka']).forEach(function (k) {
+      const dr = resolveDataRegion_(k);
+      if (enabledRegions.indexOf(dr) < 0) enabledRegions.push(dr);
+    });
+    if (!enabledRegions.length) enabledRegions.push('tokyo', 'osaka');
+    if (enabledRegions.indexOf(_recState.region) < 0) {
+      _recState.region = enabledRegions[0];
+    }
+    const reg = _recState.region || 'tokyo';
     if (!_forecastCtxCache[reg] && !_forecastCtxLoading[reg]) {
       ensureForecastContextLoaded_(reg, false);
     }
@@ -3021,12 +3824,13 @@
     wrap.innerHTML = [
       '<div style="background:#fff;border:1px solid #B2DFDB;border-radius:10px;padding:10px 12px;margin-bottom:10px;">',
       '  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;">',
-      '    <div style="display:flex;align-items:center;gap:4px;">',
+      '    <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">',
       '      <span style="font-size:11.5px;font-weight:800;color:#37474F;">対象市場:</span>',
-      ['tokyo', 'osaka'].map(function (rKey) {
+      enabledRegions.map(function (rKey) {
         const on = reg === rKey;
-        const label = rKey === 'osaka' ? '大阪・本場' : '東京・大田';
-        return '<button type="button" class="market-rec-reg-btn" data-reg="' + rKey + '" style="border:1px solid ' + (on ? '#00695C' : '#cfd8dc') + ';background:' + (on ? '#00695C' : '#fff') + ';color:' + (on ? '#fff' : '#455A64') + ';border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;">' + label + '</button>';
+        const mConf = MARKETS[rKey] || {};
+        const label = mConf.tabLabel || mConf.defaultMarket || rKey;
+        return '<button type="button" class="market-rec-reg-btn" data-reg="' + esc_(rKey) + '" style="border:1px solid ' + (on ? '#00695C' : '#cfd8dc') + ';background:' + (on ? '#00695C' : '#fff') + ';color:' + (on ? '#fff' : '#455A64') + ';border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;">' + esc_(label) + '</button>';
       }).join(''),
       '    </div>',
       '    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">',
@@ -3079,7 +3883,7 @@
 
     wrap.querySelectorAll('.market-rec-reg-btn').forEach(function (btn) {
       btn.onclick = function () {
-        const nextReg = btn.getAttribute('data-reg') === 'osaka' ? 'osaka' : 'tokyo';
+        const nextReg = btn.getAttribute('data-reg') || 'tokyo';
         if (_recState.region === nextReg) return;
         _recState.region = nextReg;
         _fetchedAt.recommend = 0;
@@ -3131,17 +3935,21 @@
     wrap.querySelectorAll('.market-rec-jump-fc').forEach(function (btn) {
       btn.onclick = function () {
         const crop = btn.getAttribute('data-crop') || 'キャベツ';
-        _active = reg;
+        const enabled = _displaySettings.enabledMarkets || ['tokyo', 'osaka'];
+        let targetTab = enabled.find(function (k) { return resolveDataRegion_(k) === reg; }) || reg;
+        if (!MARKETS[targetTab]) targetTab = 'tokyo';
+        _active = targetTab;
         _historyItem[reg] = crop;
         _historySelectedIdx = -1;
         _viewMode = 'chart';
         _chartTab = 'forecast';
         applyActiveChrome_();
-        if (_cache[reg] && Array.isArray(_cache[reg].items)) {
+        const cached = getDailyData_(targetTab, _selectedDate);
+        if (cached && Array.isArray(cached.items)) {
           renderActiveView_();
-          renderLoadedStatus_(reg, _cache[reg]);
+          renderLoadedStatus_(targetTab, cached);
         } else {
-          loadMarket_(reg, false);
+          loadMarket_(targetTab, false);
         }
       };
     });
@@ -3179,7 +3987,7 @@
       setStatus_('国内' + jpCnt + '品目・国際原料' + intlCnt + '品目を表示中（ライブ取得 ' + liveCount + '/4ソース）', false, false);
       return;
     }
-    const selected = _selectedItems[key] || new Set();
+    const selected = getSelectedSet_(key);
     const total = data && data.count != null ? data.count : ((data && data.items) || []).length;
     if (selected.size) {
       setStatus_(selected.size + '品目を選択中（全' + total + '品目）', false, false);
@@ -3188,12 +3996,142 @@
     }
   }
 
+  function resolveMarketApi_(key) {
+    const reg = resolveDataRegion_(key);
+    const conf = MARKETS[reg] || MARKETS[key] || {};
+    if (reg === 'tokyo') {
+      return { getAction: 'getTokyoMarketDaily', importAction: 'importTokyoMarketDaily', baseParams: { market: '大田' } };
+    }
+    if (reg === 'osaka') {
+      return { getAction: 'getOsakaMarketDaily', importAction: 'importOsakaMarketDaily', baseParams: { ichiba: 1 } };
+    }
+    return {
+      getAction: 'getRegionalMarketDaily',
+      importAction: 'importRegionalMarketDaily',
+      baseParams: { region: reg, market: conf.defaultMarket || '' }
+    };
+  }
+
+  async function fetchDailyForDate_(key, targetDate, refresh, isBgYoY) {
+    const conf = MARKETS[key];
+    if (!conf) return null;
+    const dataRegion = resolveDataRegion_(key);
+    const dk = dailyCacheKey_(dataRegion, targetDate);
+
+    if (!refresh && _cache[dk] && _fetchedAt[dk] && (Date.now() - _fetchedAt[dk] < AUTO_CACHE_TTL_MS)) {
+      const cachedDate = fmtDateLabel_(_cache[dk].date);
+      if (targetDate || (cachedDate && cachedDate !== '—' && cachedDate >= todayYmd_() && _cache[dk].source !== 'sheet-fallback')) {
+        if (!isBgYoY && key === _active && (targetDate || '') === (_selectedDate || '')) {
+          applyActiveChrome_();
+          renderActiveView_();
+          renderLoadedStatus_(key, _cache[dk]);
+        }
+        return _cache[dk];
+      }
+    }
+    if (_loading[dk]) return null;
+
+    _loading[dk] = true;
+    _loadingRefresh[dk] = !!refresh;
+    if (!isBgYoY && key === _active && (targetDate || '') === (_selectedDate || '')) {
+      applyActiveChrome_();
+      renderActiveView_();
+      setStatus_(loadingStatusMessage_(key), false, true);
+    }
+
+    try {
+      const api = resolveMarketApi_(key);
+      const params = Object.assign({}, api.baseParams, { refresh: !!refresh }, targetDate ? { date: targetDate, nearDate: true } : {});
+      const data = await callMarketGas_(refresh ? api.importAction : api.getAction, params);
+      _cache[dk] = data || null;
+      _fetchedAt[dk] = Date.now();
+      if (refresh) {
+        _autoRefreshed[dk] = true;
+        clearHistoryCacheForRegion_(dataRegion);
+      }
+      _loading[dk] = false;
+      _loadingRefresh[dk] = false;
+
+      if (isBgYoY) {
+        if (key === _active && _viewMode === 'table' && _compareYoY) {
+          renderActiveTable_();
+        }
+        return data || null;
+      }
+
+      if (key === _active && (targetDate || '') === (_selectedDate || '')) {
+        applyActiveChrome_();
+        renderActiveView_();
+        renderLoadedStatus_(key, data);
+      }
+      if (!targetDate) {
+        const dataDate = fmtDateLabel_(data && data.date);
+        const isStaleDate = !dataDate || dataDate === '—' || dataDate < todayYmd_();
+        const isFallback = !!(data && data.source === 'sheet-fallback');
+        if (!refresh && !_autoRefreshed[dk] && (isStaleDate || isFallback)) {
+          _autoRefreshed[dk] = true;
+          setTimeout(function () { fetchDailyForDate_(key, '', true, false); }, 50);
+        }
+      }
+      return data || null;
+    } catch (err) {
+      console.warn(key + ' market load failed', err);
+      _loading[dk] = false;
+      _loadingRefresh[dk] = false;
+      if (isBgYoY) {
+        _fetchedAt[dk] = Date.now(); // 失敗時は無限再試行を防ぐ
+        if (key === _active && _viewMode === 'table' && _compareYoY) {
+          renderActiveTable_();
+        }
+        return null;
+      }
+      applyActiveChrome_();
+      if (key === _active && (targetDate || '') === (_selectedDate || '')) {
+        renderItemChips_();
+        let msg = String((err && err.message) || err || '取得に失敗しました');
+        msg = msg.replace(/^Error:\s*/i, '').replace(/^Exception:\s*/i, '');
+        if (/大阪/.test(msg) || dataRegion === 'osaka') {
+          if (/障害|503|取得できません|Failed to fetch|タイムアウト|Aborted|timeout/i.test(msg)) {
+            msg = '大阪市公式日報サイトに接続できません（農水省統計・東京タブをご利用いただけます）。';
+          }
+        } else if (dataRegion === 'tokyo' && /取得できません|Failed to fetch|タイムアウト|Aborted|timeout/i.test(msg)) {
+          msg = '東京都日報の取得に失敗しました。通信が混み合っているか、当日分が未公開の可能性があります。「更新」で再試行してください。';
+        }
+        setStatus_(msg, true, false);
+        if (_cache[dk]) {
+          renderActiveView_();
+        } else {
+          renderMarketMeta_();
+          const colSpan = _compareYoY ? 7 : 6;
+          const help = targetDate
+            ? esc_(msg)
+            : (dataRegion === 'osaka'
+              ? '大阪市公式サイト障害の可能性があります。東京・他地域タブをお試しください。'
+              : '取得に失敗しました。「更新」で再試行するか、しばらくしてから開いてください。');
+          const tbody = document.getElementById('marketActiveTbody');
+          if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="' + colSpan + '" style="padding:16px;text-align:center;color:#c62828;">' + help + '</td></tr>';
+          }
+          const chartPanel = document.getElementById('marketChartPanel');
+          if (chartPanel && _viewMode === 'chart') {
+            chartPanel.innerHTML = '<div style="padding:20px;text-align:center;color:#c62828;font-size:12px;">' + help + '</div>';
+          }
+        }
+      }
+      return null;
+    } finally {
+      _loading[dk] = false;
+      _loadingRefresh[dk] = false;
+      applyActiveChrome_();
+    }
+  }
+
   async function loadMarket_(key, refresh) {
     const conf = MARKETS[key];
     if (!conf) return;
     ensurePanelDom_();
-    if (_loading[key]) return;
     if (key === 'recommend') {
+      if (_loading.recommend) return;
       if (!refresh && _forecastCtxCache[_recState.region] && _fetchedAt.recommend && (Date.now() - _fetchedAt.recommend < AUTO_CACHE_TTL_MS)) {
         applyActiveChrome_();
         if (_active === 'recommend') {
@@ -3225,6 +4163,7 @@
       return;
     }
     if (key === 'fertilizer') {
+      if (_loading.fertilizer) return;
       if (!refresh && _cache[key] && _fetchedAt[key] && (Date.now() - _fetchedAt[key] < FERT_CACHE_TTL_MS)) {
         applyActiveChrome_();
         if (key === _active) {
@@ -3233,100 +4172,54 @@
         }
         return;
       }
-    } else if (!refresh && _cache[key] && _fetchedAt[key] && (Date.now() - _fetchedAt[key] < AUTO_CACHE_TTL_MS)) {
-      const cachedDate = fmtDateLabel_(_cache[key].date);
-      if (cachedDate && cachedDate !== '—' && cachedDate >= todayYmd_() && _cache[key].source !== 'sheet-fallback') {
-        applyActiveChrome_();
-        if (key === _active) {
-          renderActiveView_();
-          renderLoadedStatus_(key, _cache[key]);
-        }
-        return;
-      }
-    }
-    _loading[key] = true;
-    _loadingRefresh[key] = !!refresh;
-    applyActiveChrome_();
-    if (key === _active) {
-      renderActiveView_();
-      setStatus_(loadingStatusMessage_(key), false, true);
-    }
-    try {
-      const params = Object.assign({}, conf.getParams || {}, { refresh: !!refresh });
-      const data = await callMarketGas_(refresh ? conf.importAction : conf.getAction, params);
-      _cache[key] = data || null;
-      _fetchedAt[key] = Date.now();
-      if (refresh) {
-        _autoRefreshed[key] = true;
-        if (key !== 'fertilizer') clearHistoryCacheForRegion_(key);
-      }
-      _loading[key] = false;
-      _loadingRefresh[key] = false;
+      _loading.fertilizer = true;
+      _loadingRefresh.fertilizer = !!refresh;
       applyActiveChrome_();
       if (key === _active) {
         renderActiveView_();
-        renderLoadedStatus_(key, data);
+        setStatus_(loadingStatusMessage_(key), false, true);
       }
-      if (key !== 'fertilizer') {
-        const dataDate = fmtDateLabel_(data && data.date);
-        const isStaleDate = !dataDate || dataDate === '—' || dataDate < todayYmd_();
-        const isFallback = !!(data && data.source === 'sheet-fallback');
-        if (!refresh && !_autoRefreshed[key] && (isStaleDate || isFallback)) {
-          _autoRefreshed[key] = true;
-          setTimeout(function () { loadMarket_(key, true); }, 50);
-        }
-      }
-    } catch (err) {
-      console.warn(key + ' market load failed', err);
-      _loading[key] = false;
-      _loadingRefresh[key] = false;
-      applyActiveChrome_();
-      if (key === _active) {
-        if (key !== 'fertilizer') renderItemChips_();
-        let msg = String((err && err.message) || err || '取得に失敗しました');
-        msg = msg.replace(/^Error:\s*/i, '').replace(/^Exception:\s*/i, '');
-        if (key === 'fertilizer') {
-          msg = '肥料価格動向の取得に失敗しました。「更新」で再試行してください。（' + msg + '）';
-        } else if (/大阪/.test(msg) || key === 'osaka') {
-          if (/障害|503|取得できません|Failed to fetch|タイムアウト|Aborted|timeout/i.test(msg)) {
-            msg = '大阪市公式日報サイトに接続できません（障害またはメンテナンスの可能性）。保存データが無い場合は東京タブをご利用ください。';
-          }
-        } else if (key === 'tokyo' && /取得できません|Failed to fetch|タイムアウト|Aborted|timeout/i.test(msg)) {
-          msg = '東京都日報の取得に失敗しました。通信が混み合っているか、当日分が未公開の可能性があります。「更新」で再試行してください。';
-        }
-        setStatus_(msg, true, false);
-        if (_cache[key]) {
+      try {
+        const params = Object.assign({}, conf.getParams || {}, { refresh: !!refresh });
+        const data = await callMarketGas_(refresh ? conf.importAction : conf.getAction, params);
+        _cache.fertilizer = data || null;
+        _fetchedAt.fertilizer = Date.now();
+        if (refresh) _autoRefreshed.fertilizer = true;
+        _loading.fertilizer = false;
+        _loadingRefresh.fertilizer = false;
+        applyActiveChrome_();
+        if (key === _active) {
           renderActiveView_();
-        } else {
-          renderMarketMeta_();
-          if (key === 'fertilizer') {
+          renderLoadedStatus_(key, data);
+        }
+      } catch (err) {
+        console.warn('fertilizer market load failed', err);
+        _loading.fertilizer = false;
+        _loadingRefresh.fertilizer = false;
+        applyActiveChrome_();
+        if (key === _active) {
+          let msg = String((err && err.message) || err || '取得に失敗しました').replace(/^Error:\s*/i, '').replace(/^Exception:\s*/i, '');
+          msg = '肥料価格動向の取得に失敗しました。「更新」で再試行してください。（' + msg + '）';
+          setStatus_(msg, true, false);
+          if (_cache.fertilizer) {
+            renderActiveView_();
+          } else {
+            renderMarketMeta_();
             const fertPanel = document.getElementById('marketFertilizerPanel');
             if (fertPanel) {
               fertPanel.innerHTML = '<div style="background:#fff;border:1px solid #ef9a9a;border-radius:8px;padding:20px;text-align:center;color:#c62828;font-size:12px;">' + esc_(msg) + '</div>';
             }
-          } else {
-            const tbody = document.getElementById('marketActiveTbody');
-            if (tbody) {
-              const help = key === 'osaka'
-                ? '大阪市公式サイト障害の可能性があります。東京・大田タブをお試しください。'
-                : '取得に失敗しました。「更新」で再試行するか、しばらくしてから開いてください。';
-              tbody.innerHTML = '<tr><td colspan="6" style="padding:16px;text-align:center;color:#c62828;">' + help + '</td></tr>';
-            }
-            const chartPanel = document.getElementById('marketChartPanel');
-            if (chartPanel && _viewMode === 'chart') {
-              const help = key === 'osaka'
-                ? '大阪市公式サイト障害の可能性があります。東京・大田タブをお試しください。'
-                : '取得に失敗しました。「更新」で再試行するか、しばらくしてから開いてください。';
-              chartPanel.innerHTML = '<div style="padding:20px;text-align:center;color:#c62828;font-size:12px;">' + help + '</div>';
-            }
           }
         }
+      } finally {
+        _loading.fertilizer = false;
+        _loadingRefresh.fertilizer = false;
+        applyActiveChrome_();
       }
-    } finally {
-      _loading[key] = false;
-      _loadingRefresh[key] = false;
-      applyActiveChrome_();
+      return;
     }
+
+    return fetchDailyForDate_(key, _selectedDate, refresh, false);
   }
 
   function bindChrome() {
@@ -3346,20 +4239,31 @@
     open(initialMarket) {
       const modal = document.getElementById('cropMarketModal');
       if (!modal) return;
+      _settingsOpen = false;
       if (initialMarket && MARKETS[initialMarket]) {
         _active = initialMarket;
+        _userPickedTabInOpen = true;
+      } else if (!_userPickedTabInOpen) {
+        _active = _displaySettings.defaultMarket || (_displaySettings.enabledMarkets && _displaySettings.enabledMarkets[0]) || 'tokyo';
       }
       bindChrome();
       ensurePanelDom_();
       applyActiveChrome_();
       modal.style.display = 'flex';
-      // 既定は東京。大阪公式サイト障害時に先読みでタイムアウトしないよう、開いたタブだけ読む
-      if (_loading[_active]) {
+      syncDisplaySettingsFromServer_();
+      if (isDailyLoading_(_active, _selectedDate)) {
         renderActiveLoadingView_();
       } else {
-        const ttl = _active === 'fertilizer' ? FERT_CACHE_TTL_MS : AUTO_CACHE_TTL_MS;
-        if (_fetchedAt[_active] && (Date.now() - _fetchedAt[_active] > ttl)) {
-          _autoRefreshed[_active] = false;
+        if (_active === 'fertilizer' || _active === 'recommend') {
+          const ttl = _active === 'fertilizer' ? FERT_CACHE_TTL_MS : AUTO_CACHE_TTL_MS;
+          if (_fetchedAt[_active] && (Date.now() - _fetchedAt[_active] > ttl)) {
+            _autoRefreshed[_active] = false;
+          }
+        } else {
+          const dk = dailyCacheKey_(resolveDataRegion_(_active), _selectedDate);
+          if (_fetchedAt[dk] && (Date.now() - _fetchedAt[dk] > AUTO_CACHE_TTL_MS)) {
+            _autoRefreshed[dk] = false;
+          }
         }
         loadMarket_(_active, false);
       }

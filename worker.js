@@ -4845,13 +4845,14 @@ window.openMainMenu = (id) => {
             ${lotRateWrap}
             <div class="field-infowindow-grid">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
+              <button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFieldPhotosList('${id}')" style="background:#2E7D32;">📷 写真追加 (${photoCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFertilizerCalcModal('${id}')" style="background:#6D4C41;">🧪 肥料量計算</button>
+              <button type="button" class="field-infowindow-btn" onclick="openAdminCadForField('${id}')" style="background:#E65100;">🛤️ 畝CADを確認</button>
               <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f;">⚠️ 問題を報告</button>
-            </div>
-            <button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" class="field-infowindow-btn-single" style="margin-top:6px; background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>`;
+            </div>`;
     setTimeout(() => {
       window.refreshFieldMenuCultivationSchedules_(id, false);
       if (typeof window.refreshFieldMenuLotRate_ === 'function') {
@@ -4861,8 +4862,10 @@ window.openMainMenu = (id) => {
   } else {
     window._activeMainMenuFieldId = '';
     // 看板マーカーまたは worker2 の場合
-    const navBtn = `<button type="button" onclick="executeNavigation('${id}')" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#4285F4;">🚗 ナビ開始</button>`
-      + `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>`;
+    const navBtn = `<div class="field-infowindow-grid" style="margin-bottom:6px;">
+              <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
+              <button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>
+            </div>`;
     let actions = `<div class="field-infowindow-actions-list">`;
     actions += `<button type="button" onclick="actionManagePhotos('${id}', 'growth')" class="field-infowindow-btn-single" style="background:#4CAF50;">📷 現地写真 (${growthCount})</button>`;
     let availableWorks = pdlWorkMaster || [];
@@ -15104,7 +15107,7 @@ window.hydrateCadUneCountFromHistory_ = async (polyId) => {
   }
 };
 
-// ===== 農業CAD分割データ（作業記録連携） =====
+// ===== 畝CAD分割データ（作業記録連携） =====
 window.workDrawnRidges = [];
 window.workMapSelectingRidgesForFieldId = null;
 /** @type {Object.<string, {wholeField:boolean, indices:number[]}>} */
@@ -17727,7 +17730,7 @@ window.refreshRidgePolygonSection_ = () => {
           </div>`;
   }).join('');
   box.innerHTML = `<label class="form-label" style="color:#00695c; margin-bottom:4px;">🛤️ 畝ポリゴン登録</label>
-          <div style="font-size:11px; color:#666; margin-bottom:2px;">選んだ圃場の畝ポリゴンを農業CADで登録・確認します。</div>
+          <div style="font-size:11px; color:#666; margin-bottom:2px;">選んだ圃場の畝ポリゴンを畝CADで登録・確認します。</div>
           ${rows}`;
 };
 
@@ -18206,7 +18209,7 @@ window.refreshRidgeProgressUI = () => {
     }
     const safePid = String(pid).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const cadSetupBtn = (uneCount <= 0 && isAdmin)
-      ? `<button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#FF9800; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🚜 農業CADを設定</button>`
+      ? `<button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#FF9800; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🚜 畝CADを設定</button>`
       : '';
     const mapRidgeBtn = (uneCount > 0)
       ? `<button type="button" onclick="openMapSelectForRidge('${safePid}')" style="background:#1565C0; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🗺️ マップで畝選択</button>`
@@ -18597,7 +18600,7 @@ window.refreshIrrigationValveUI = () => {
 
   let html = `<div style="background:#e3f2fd; padding:12px; border-radius:8px; border:1px solid #90caf9;">
           <div style="font-weight:bold; color:#1565C0; margin-bottom:8px;">💧 吸水栓（給水栓）開・閉登録</div>
-          <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">農業CADの吸水ピン番号に対応（開＝給水中 / 閉＝止水中）</div>`;
+          <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">畝CADの吸水ピン番号に対応（開＝給水中 / 閉＝止水中）</div>`;
 
   let anyValve = false;
   fieldIds.forEach(pid => {
@@ -18635,10 +18638,10 @@ window.refreshIrrigationValveUI = () => {
   });
 
   if (!anyValve) {
-    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に吸水栓がありません。農業CADで吸水ピンを登録してください。</div>`;
+    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に吸水栓がありません。畝CADで吸水ピンを登録してください。</div>`;
     if (isAdmin && fieldIds.length > 0) {
       const firstId = String(fieldIds[0]).replace(/'/g, "\\'");
-      html += `<button type="button" onclick="openAdminCadForField('${firstId}')" style="margin-top:8px; width:100%; background:#FF9800; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:bold; cursor:pointer;">🚜 農業CADを開いて吸水ピンを登録</button>`;
+      html += `<button type="button" onclick="openAdminCadForField('${firstId}')" style="margin-top:8px; width:100%; background:#FF9800; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:bold; cursor:pointer;">🚜 畝CADを開いて吸水ピンを登録</button>`;
     }
   }
   html += `</div>`;
@@ -18680,7 +18683,7 @@ window.refreshDrainageValveUI = () => {
 
   let html = `<div style="background:#e0f7fa; padding:12px; border-radius:8px; border:1px solid #4dd0e1;">
           <div style="font-weight:bold; color:#00838F; margin-bottom:8px;">🕳️ 排水溝 開・閉登録</div>
-          <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">農業CADの排水ピン番号に対応（開＝排水中 / 閉＝閉栓）</div>`;
+          <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">畝CADの排水ピン番号に対応（開＝排水中 / 閉＝閉栓）</div>`;
 
   let anyValve = false;
   fieldIds.forEach(pid => {
@@ -18691,7 +18694,7 @@ window.refreshDrainageValveUI = () => {
     html += `<div class="drain-field-block" data-poly-id="${pid}" style="background:#fff; padding:10px; border-radius:8px; margin-bottom:10px; border:1px solid #b2ebf2;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
               <div style="font-weight:bold; color:#006064; font-size:13px;">📍 ${poly.name || pid}</div>
-              ${isAdmin ? `<button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#00ACC1; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🚜 農業CADを開く</button>` : ''}
+              ${isAdmin ? `<button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#00ACC1; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🚜 畝CADを開く</button>` : ''}
             </div>`;
     if (pins.length === 0) {
       html += `<div style="font-size:12px; color:#888;">この圃場にはCADの排水ピンが登録されていません。</div>`;
@@ -18718,10 +18721,10 @@ window.refreshDrainageValveUI = () => {
   });
 
   if (!anyValve) {
-    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に排水溝がありません。農業CADで排水ピンを登録してください。</div>`;
+    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に排水溝がありません。畝CADで排水ピンを登録してください。</div>`;
     if (isAdmin && fieldIds.length > 0) {
       const firstId = String(fieldIds[0]).replace(/'/g, "\\'");
-      html += `<button type="button" onclick="openAdminCadForField('${firstId}')" style="margin-top:8px; width:100%; background:#00ACC1; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:bold; cursor:pointer;">🚜 農業CADを開いて排水ピンを登録</button>`;
+      html += `<button type="button" onclick="openAdminCadForField('${firstId}')" style="margin-top:8px; width:100%; background:#00ACC1; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:bold; cursor:pointer;">🚜 畝CADを開いて排水ピンを登録</button>`;
     }
   }
   html += `</div>`;
@@ -18729,7 +18732,7 @@ window.refreshDrainageValveUI = () => {
   box.innerHTML = html;
 };
 
-// ===== 管理者：農業CAD / 機械マスタ追加（潅水UIから） =====
+// ===== 管理者：畝CAD / 機械マスタ追加（潅水UIから） =====
 window.isBulkWorkMemoUiOpen_ = () => !!(window._bulkWorkMemoActive
   || document.getElementById('bulk_work_memo_review_scroll')
   || document.getElementById('bulk_work_memo_manual_add_scroll')
@@ -18741,8 +18744,8 @@ window.syncAdminCadModalBulkChrome_ = (fromBulk) => {
   const closeBtn = document.getElementById('adminCadCloseBtn');
   if (title) {
     title.textContent = fromBulk
-      ? '🚜 農業CAD（一括入力から開いています）'
-      : '🚜 農業CAD（吸水ピン設定）';
+      ? '🚜 畝CAD（一括入力から開いています）'
+      : '🚜 畝CAD（吸水ピン設定）';
   }
   if (backBtn) backBtn.style.display = fromBulk ? '' : 'none';
   if (closeBtn) {
@@ -18840,7 +18843,7 @@ window.openAdminCadForField = (polyId) => {
   const modal = document.getElementById('adminCadModal');
   const iframe = document.getElementById('adminCadIframe');
   if (!modal || !iframe) {
-    if (typeof customAlert === 'function') customAlert('農業CAD画面の準備ができていません。ページを再読み込みしてください。');
+    if (typeof customAlert === 'function') customAlert('畝CAD画面の準備ができていません。ページを再読み込みしてください。');
     return;
   }
   // 管理者未ログインでも iframe は開くが、Admin側でログイン必須（CADはログイン後）
@@ -21539,7 +21542,7 @@ window.buildWorkRecordUiFlagsHtml_ = (prefix, flags) => {
             ${row('show_field', f.showField !== false, '🗺️ 圃場選択を出す', 'マップから圃場を選べます')}
             ${row('show_machine', !!f.showMachine, '🚜 農機マスタを出す', '使用した機械を選べます')}
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
-            ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを農業CADで登録できます')}
+            ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを畝CADで登録できます')}
             ${row('show_maintenance', !!f.showMaintenance, '🔧 整備UIを出す', '整備対象・症状・整備内容の入力欄を出します（カテゴリ保全/整備だけでは出ません）')}
             ${row('show_field_maintenance', !!f.showFieldMaintenance, '🏗️ 圃場整備UIを出す', '露地・ハウスごとの整備内容マスタから選んで記録できます')}
             ${row('show_pre_inspection', !!f.showPreInspection, '🌅 始動前点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の始動前点検の確認・記録ができます')}

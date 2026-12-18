@@ -15,11 +15,11 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000562"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000605">
-  <link rel="stylesheet" href="cad.css?v=1788600000593">
+  <link rel="stylesheet" href="schedule.css?v=1788600000608">
+  <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
-  <link rel="stylesheet" href="map-print-guide.css?v=1788600000593">
+  <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
   <link rel="stylesheet" href="shipping-accounting.css?v=1788600000593">
   <link rel="stylesheet" href="shipping-master.css?v=1788600000528">
@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
   <link rel="stylesheet" href="cultivation-multi.css?v=1788600000600">
   <link rel="stylesheet" href="find-hub.css?v=1788600000602">
+  <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <script type="importmap">
     {
       "imports": {
@@ -38,7 +39,7 @@
     }
   </script>
   <script src="swipe-back.js?v=1788600000549" defer></script>
-  <script src="i18n.js?v=1788600000593" defer></script>
+  <script src="i18n.js?v=1788600000608" defer></script>
 </head>
 
 <body>
@@ -72,6 +73,9 @@
         <div id="accountMenuDropdown" onclick="event.stopPropagation()">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             class="sched-account-item sched-account-item-me">👤 マイページ</button>
+          <button type="button" id="btnReleaseNotes" class="sched-account-item sched-account-item-notes"
+            onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報">🆕 更新情報<span
+              data-release-notes-badge class="sched-account-badge" style="display:none;">0</span></button>
           <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
             class="sched-account-item sched-account-item-admin" style="display:none;">🗺️ 管理者画面</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
@@ -94,9 +98,6 @@
         title="出勤暦">🗓️ 出勤暦</button>
       <button type="button" id="btnWorkAssignTop" class="sched-top-btn sched-top-btn-assign" onclick="openWorkAssignPlanner()"
         title="作業割振">🧑‍🌾 作業割振</button>
-      <button type="button" id="btnReleaseNotes" class="sched-top-btn sched-top-btn-notes" onclick="openReleaseNotesModal_()"
-        title="更新情報">🆕 更新情報<span data-release-notes-badge class="sched-top-badge"
-          style="display:none;">0</span></button>
       <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新" aria-label="更新">🔄</button>
       <select id="trackingUserSelect" class="desktop-only" aria-hidden="true">
         <option value="ALL">全員</option>
@@ -772,6 +773,12 @@
   </div>
 
   <div class="schedule-side-fabs">
+    <button id="btnMapPrintGuideSide" type="button" class="schedule-side-fab schedule-side-fab-print"
+      onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_()" title="地図拡大表示・道案内印刷" aria-label="地図拡大表示・道案内印刷">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path fill="currentColor" d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/>
+      </svg>
+    </button>
     <button id="btnSoilMoisture" type="button" class="schedule-side-fab schedule-side-fab-moisture"
       onclick="toggleSoilMoistureMapOverlay()" title="推定土壌水分を地図表示" aria-label="水分率">
       <span class="schedule-side-fab-moisture-icon">💧</span>
@@ -786,6 +793,10 @@
       onclick="openPesticideLookup_()" title="農薬を検索して適用表を見る" aria-label="農薬">
       <span class="schedule-side-fab-pest-icon">🧪</span>
       <span class="schedule-side-fab-pest-label">農薬</span>
+    </button>
+    <button id="btnCurrentLocation" type="button" class="schedule-side-fab schedule-side-fab-location"
+      onclick="moveToCurrentLocation_()" title="現在地" aria-label="現在地">
+      📍
     </button>
     <button id="btnToggleViewpoint" type="button" class="schedule-side-fab" onclick="cycleNextViewpoint()"
       style="color: #6A1B9A; font-size: 24px; transition: all 0.3s ease;" title="視野切替（ピン拡大 / 空き地タップで登録）" aria-label="視野切替（ピン拡大 / 空き地タップで登録）">
@@ -904,6 +915,11 @@
     <button type="button" onclick="openSowingProgressModal()">
       <div style="font-size:20px;">🌱</div>
       <div style="font-weight:bold;">播種・育苗</div>
+    </button>
+    <button type="button" id="btnSheetImporter" onclick="window.openSheetImporterModal && openSheetImporterModal()"
+      title="スプレッドシート取込（栽培管理・育苗管理・定植記録）">
+      <div style="font-size:20px;">📊</div>
+      <div style="font-weight:bold;">シート取込</div>
     </button>
     <button type="button" onclick="openCropMarketModal()">
       <div style="font-size:20px;">📈</div>
@@ -1413,7 +1429,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000605';
+    const cacheBust = '1788600000608';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1593,13 +1609,14 @@
       }).catch(function () { }))
       .then(() => appendScript('cultivation-diagram.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('cultivation-multi.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('sheet-importer.js?v=' + cacheBust).catch(function () { }))
       .then(() => finishScheduleBootstrapIfReady())
       .catch(err => {
         console.error('予定確認アプリの読み込み失敗', err);
         window.failScheduleInitialLoad('アプリの読み込みに失敗しました');
       });
   </script>
-  <script type="module" src="cad3d.js?v=1788600000538"></script>
+  <script type="module" src="cad3d.js?v=1788600000608"></script>
 
   <!-- Radar Modal -->
   <div id="radarModal"
@@ -1615,10 +1632,10 @@
     </div>
   </div>
 
-  <!-- 農地CAD（ネイティブ統合） -->
+  <!-- 畝CAD（ネイティブ統合） -->
   <div id="cadOverlay">
     <div id="cadHeader">
-      <div style="font-weight:bold; font-size:16px;">🚜 農業CAD <span id="cadTargetName"
+      <div style="font-weight:bold; font-size:16px;">🚜 畝CAD <span id="cadTargetName"
           style="font-size:12px; color:#aaa; margin-left:10px;"></span></div>
       <div style="display:flex; gap:8px; align-items:center;">
         <button type="button" onclick="openCadPlantingModal()"
@@ -2205,7 +2222,7 @@
     style="display:none; position:fixed; inset:0; z-index:1000000; background:rgba(0,0,0,0.45); align-items:center; justify-content:center;">
     <div
       style="background:#fff; color:#333; width:92%; max-width:420px; max-height:80vh; border-radius:12px; padding:14px; display:flex; flex-direction:column; box-shadow:0 8px 28px rgba(0,0,0,0.28);">
-      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;">🚜 農業CADの登録 <span id="cadRegistryFieldName"
+      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;">🚜 畝CADの登録 <span id="cadRegistryFieldName"
           style="font-size:13px; color:#666;"></span></div>
       <div id="cadRegistryList" style="overflow:auto; flex:1; min-height:80px;"></div>
       <div style="display:flex; gap:6px; margin-top:10px;">

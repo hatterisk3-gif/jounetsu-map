@@ -1,4 +1,4 @@
-/* 農業CAD 共通 / 3Dプレビュー */
+/* 畝CAD 共通 / 3Dプレビュー */
 
 #cadOverlay {
   position: fixed;
@@ -179,13 +179,13 @@
   display: none !important;
 }
 
-/* 🌟 農業CAD：地図拡大時に変形用の「つまみ」を程よいサイズに保つ */
+/* 🌟 畝CAD：地図拡大時に変形用の「つまみ」を程よいサイズに保つ */
 #cadMap div[style*="cursor"]:not(.gmnoprint):not(.gm-control-active):not(:has(.polygon-label)):not(:has(canvas)) {
   scale: min(1, calc(2.2 / var(--cad-scale, 1))) !important;
   transform-origin: center center !important;
 }
 
-/* 🌟 農業CAD：ポリゴン編集時の巨大化するundo矢印を非表示にする */
+/* 🌟 畝CAD：ポリゴン編集時の巨大化するundo矢印を非表示にする */
 #cadMap img[src*="undo_poly"] {
   display: none !important;
 }

@@ -64,6 +64,10 @@ function scheduleCachedScheduleLoginRetry_() {
 
 // We need to stop loadData if not logged in.
 let map, infoWindow, loadedPolygons = {};
+let latestUserPos = null;
+let latestUserPosAt = 0;
+let userLocationMarker = null;
+let userLocationWatchId = null;
 let globalSchedules = [];
 let globalCompletedSchedules = [];
 let globalOutsourceWorks = [];
@@ -1765,6 +1769,118 @@ window.loadTrackingData = async function loadTrackingData() {
   }
 }
 
+function updateScheduleUserLocationMarker_(pos) {
+  if (!pos) return;
+  const lat = Number(pos.lat);
+  const lng = Number(pos.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  latestUserPos = { lat, lng };
+  latestUserPosAt = Date.now();
+  window.latestUserPos = latestUserPos;
+  if (map && typeof google === 'object' && google.maps) {
+    if (!userLocationMarker) {
+      userLocationMarker = new google.maps.Marker({
+        position: latestUserPos,
+        map: map,
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: '#4285F4',
+          fillOpacity: 1,
+          strokeColor: 'white',
+          strokeWeight: 2
+        },
+        zIndex: 999,
+        clickable: false
+      });
+      window.userLocationMarker = userLocationMarker;
+    } else {
+      userLocationMarker.setPosition(latestUserPos);
+      if (!userLocationMarker.getMap()) userLocationMarker.setMap(map);
+    }
+  }
+}
+
+function startScheduleLocationWatch_() {
+  if (userLocationWatchId != null || !navigator.geolocation) return;
+  userLocationWatchId = navigator.geolocation.watchPosition(
+    (p) => {
+      updateScheduleUserLocationMarker_({ lat: p.coords.latitude, lng: p.coords.longitude });
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 30000, timeout: 27000 }
+  );
+}
+
+function maybeAutoStartScheduleLocationWatch_() {
+  if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+    navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+      if (status && status.state === 'granted') startScheduleLocationWatch_();
+    }).catch(() => {});
+  }
+}
+
+window.moveToCurrentLocation_ = function () {
+  const btn = document.getElementById('btnCurrentLocation');
+  const notify = (msg) => {
+    if (typeof customAlert === 'function') customAlert(msg);
+    else alert(msg);
+  };
+  const setLocating = (active) => {
+    if (!btn) return;
+    btn.disabled = !!active;
+    btn.classList.toggle('is-locating', !!active);
+    btn.textContent = active ? '⏳' : '📍';
+    btn.title = active ? '現在地を取得中...' : '現在地';
+  };
+  const focusMap = (pos) => {
+    updateScheduleUserLocationMarker_(pos);
+    if (map && latestUserPos) {
+      map.setCenter(latestUserPos);
+      map.setZoom(18);
+    }
+  };
+
+  if (latestUserPos) {
+    focusMap(latestUserPos);
+    startScheduleLocationWatch_();
+    if ((Date.now() - latestUserPosAt) > 30000 && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          updateScheduleUserLocationMarker_({ lat: p.coords.latitude, lng: p.coords.longitude });
+          if (map && latestUserPos) map.panTo(latestUserPos);
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      );
+    }
+    return;
+  }
+
+  if (!navigator.geolocation) {
+    notify('この端末は現在地取得に対応していません。');
+    return;
+  }
+
+  setLocating(true);
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      focusMap({ lat: p.coords.latitude, lng: p.coords.longitude });
+      startScheduleLocationWatch_();
+      setLocating(false);
+    },
+    (err) => {
+      setLocating(false);
+      if (err && err.code === 1) {
+        notify('位置情報の利用が許可されていません。ブラウザの設定で位置情報を許可してください。');
+      } else {
+        notify('現在地を取得できませんでした。');
+      }
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+  );
+};
+
 function initMap() {
   if (map) {
     loadData({ silentRetry: !!hasScheduleCache_() });
@@ -1907,6 +2023,9 @@ function initMap() {
   window.loadedPolygons = loadedPolygons;
   if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
   if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
+
+  if (latestUserPos) updateScheduleUserLocationMarker_(latestUserPos);
+  maybeAutoStartScheduleLocationWatch_();
 
   loadData();
 }
@@ -2613,7 +2732,7 @@ function showPopup(p, latLng) {
     funcHtml = `<div style="font-size:11px; color:#555; margin-bottom:5px;">機能: <b>${p.signFunction || '一般看板'}</b></div>`;
   }
 
-  // 圃場の場合のみ農地CAD・衛星写真等のボタンを追加
+  // 圃場の場合のみ畝CAD・衛星写真等のボタンを追加
   let cadBtn = '';
   let cpBtn = '';
   let manureBtn = '';
@@ -2623,7 +2742,7 @@ function showPopup(p, latLng) {
     }
     cadBtn = `<div style="margin-top:8px;">
             <button type="button" class="schedule-field-popup-btn" onclick="openCadRegistry('${p.id}')"
-              style="background:#FF9800;">🚜 農地CADを開く</button>
+              style="background:#FF9800;">🚜 畝CADを開く</button>
           </div>`;
     cpBtn = `<div style="margin-top:6px;">
             <button type="button" class="schedule-field-popup-btn" onclick="startCultivationPlanForField('${p.id}')"
@@ -8608,7 +8727,7 @@ window.mapSelectionPlanId = null;
 window.mapSelectedFieldIds = [];
 window.mapSelectingRidgesForFieldId = null;
 
-/** 農業CADのuneSimDataを正規化して畝配列を返す */
+/** 畝CADのuneSimDataを正規化して畝配列を返す */
 function parseCadUneSimData(uneSimData) {
   if (!uneSimData || String(uneSimData).trim() === '' || String(uneSimData).trim() === '[]') {
     return null;
@@ -8819,7 +8938,7 @@ window.updateFieldSelectionBanner = function () {
       const fp = loadedPolygons[window.mapSelectingRidgesForFieldId];
       hintEl.innerText = (fp ? fp.name : '') + ' の畝をタップして選択/解除';
     } else {
-      hintEl.innerText = '農業CAD登録がある圃場は畝単位で選べます';
+      hintEl.innerText = '畝CAD登録がある圃場は畝単位で選べます';
     }
   }
 
@@ -9777,6 +9896,7 @@ window.syncTrackingUI = function () {
     }
     if (navigator.geolocation && window.passionWatchId === null) {
       window.passionWatchId = navigator.geolocation.watchPosition((p) => {
+        updateScheduleUserLocationMarker_({ lat: p.coords.latitude, lng: p.coords.longitude });
         const now = Date.now();
         if (now - window.passionLastTime < 10000) return;
         window.passionLastTime = now;
