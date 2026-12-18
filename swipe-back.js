@@ -39,6 +39,7 @@
   let lastBackAt = 0;
   let toastTimer = null;
   let state = null;
+  let navConfirmOpen = false;
 
   function normalizeElement(target) {
     let el = target || null;
@@ -416,6 +417,64 @@
     return false;
   }
 
+  function confirmHtmlNavigation(msg, onConfirm) {
+    if (navConfirmOpen) return;
+    navConfirmOpen = true;
+    const stale = document.getElementById('pmSwipeBackConfirmModal');
+    if (stale) stale.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'pmSwipeBackConfirmModal';
+    modal.setAttribute('data-no-swipe-back', '1');
+    modal.style.cssText = 'position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,0.6); display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; font-family:sans-serif;';
+
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff; max-width:300px; width:100%; border-radius:12px; padding:20px 18px; text-align:center; box-shadow:0 8px 24px rgba(0,0,0,0.3); box-sizing:border-box;';
+
+    const msgEl = document.createElement('div');
+    msgEl.style.cssText = 'white-space:pre-line; font-size:15px; font-weight:bold; line-height:1.5; margin-bottom:16px; color:#333;';
+    msgEl.textContent = msg;
+    card.appendChild(msgEl);
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex; gap:10px;';
+
+    const closeModal = function () {
+      navConfirmOpen = false;
+      modal.remove();
+    };
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'キャンセル';
+    cancelBtn.style.cssText = 'flex:1; padding:11px 8px; border-radius:8px; border:1px solid #ddd; background:#f5f5f5; color:#333; font-size:14px; font-weight:bold; cursor:pointer;';
+    cancelBtn.onclick = function () {
+      closeModal();
+      lastBackAt = 0;
+    };
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.textContent = '移動する';
+    okBtn.style.cssText = 'flex:1; padding:11px 8px; border-radius:8px; border:none; background:#1565C0; color:#fff; font-size:14px; font-weight:bold; cursor:pointer;';
+    okBtn.onclick = function () {
+      closeModal();
+      if (typeof onConfirm === 'function') onConfirm();
+    };
+
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(okBtn);
+    card.appendChild(btnRow);
+    modal.appendChild(card);
+    modal.addEventListener('click', function (e) {
+      if (e.target === modal) {
+        closeModal();
+        lastBackAt = 0;
+      }
+    });
+    document.body.appendChild(modal);
+  }
+
   function goBack() {
     if (!enabled) return false;
     const now = Date.now();
@@ -432,22 +491,23 @@
     }
     if (closedTop) return true;
 
-    if (typeof window.shouldConfirmAppExit === 'function' && window.shouldConfirmAppExit()) {
-      const msg = '編集中の内容が保存されていない可能性があります。前の画面に戻りますか？';
-      const ok = (typeof window.confirm === 'function') ? window.confirm(msg) : true;
-      if (!ok) {
-        lastBackAt = 0;
-        return false;
-      }
+    if (!(window.history && Number(window.history.length) > 1 && typeof window.history.back === 'function')) {
+      showFirstScreenToast();
+      return false;
     }
 
-    if (window.history && Number(window.history.length) > 1 && typeof window.history.back === 'function') {
+    const hasUnsaved = (typeof window.shouldConfirmAppExit === 'function' && window.shouldConfirmAppExit());
+    const msg = hasUnsaved
+      ? '編集中の内容が保存されていない可能性があります。\n画面を移動しますか？'
+      : '画面を移動しますか？';
+
+    confirmHtmlNavigation(msg, function () {
+      const prevSup = window.__pmSuppressExitGuard;
+      window.__pmSuppressExitGuard = true;
+      setTimeout(function () { window.__pmSuppressExitGuard = prevSup; }, 1500);
       window.history.back();
-      return true;
-    }
-
-    showFirstScreenToast();
-    return false;
+    });
+    return true;
   }
 
   function onTouchStart(e) {
@@ -575,8 +635,57 @@
     document.head.appendChild(style);
   }
 
+  function onBackControlClick(e) {
+    if (!enabled || window.__pmBypassBackConfirm || navConfirmOpen) return;
+    const target = normalizeElement(e && e.target);
+    const el = target && typeof target.closest === 'function' ? target.closest('a, button, [role="button"]') : null;
+    if (!el || el.disabled || (typeof el.closest === 'function' && el.closest('#pmSwipeBackConfirmModal'))) return;
+
+    const label = controlLabel(el);
+    if (!/戻る/.test(label.text) && !/戻る/.test(label.aria)) return;
+
+    let switchesHtml = false;
+    if (el.tagName === 'A') {
+      const rawHref = String(el.getAttribute('href') || '').trim();
+      if (rawHref && rawHref.charAt(0) !== '#' && rawHref.toLowerCase().indexOf('javascript:') !== 0) {
+        try {
+          const url = new URL(el.href, window.location.href);
+          if (url.pathname !== window.location.pathname || url.origin !== window.location.origin) {
+            switchesHtml = true;
+          }
+        } catch (err) { }
+      }
+    }
+    const onclickAttr = String(el.getAttribute('onclick') || '');
+    if (!switchesHtml && /history\s*\.\s*back\s*\(|location\s*\.\s*(href|assign|replace)\s*[\(=]/.test(onclickAttr)) {
+      switchesHtml = true;
+    }
+    if (!switchesHtml) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const hasUnsaved = (typeof window.shouldConfirmAppExit === 'function' && window.shouldConfirmAppExit());
+    const msg = hasUnsaved
+      ? '編集中の内容が保存されていない可能性があります。\n画面を移動しますか？'
+      : '画面を移動しますか？';
+
+    confirmHtmlNavigation(msg, function () {
+      const prevSup = window.__pmSuppressExitGuard;
+      window.__pmSuppressExitGuard = true;
+      setTimeout(function () { window.__pmSuppressExitGuard = prevSup; }, 1500);
+      if (el.tagName === 'A' && el.href) {
+        window.location.href = el.href;
+      } else {
+        window.__pmBypassBackConfirm = true;
+        try { el.click(); } finally { window.__pmBypassBackConfirm = false; }
+      }
+    });
+  }
+
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     installOverscrollLock();
+    document.addEventListener('click', onBackControlClick, true);
     document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
     document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
