@@ -5339,6 +5339,7 @@ window.fieldPhotoPendingFiles = [];
 window.fieldPhotoSelectedTags = [];
 window.fieldPhotoActiveFilterTag = 'ALL';
 window.fieldPhotoTagEditMode = false;
+window.fieldPhotoTagEditAction = null;
 window.fieldPhotoSelectedSowing = null;
 window.fieldPhotoActiveFilterSowing = 'ALL';
 window.fieldPhotoSowingPickerExpanded = false;
@@ -9545,7 +9546,27 @@ window.editFieldPhotoRecord = (recordId, polyId) => {
 
 window.toggleFieldPhotoTagEditMode = () => {
   window.fieldPhotoTagEditMode = !window.fieldPhotoTagEditMode;
+  window.fieldPhotoTagEditAction = null;
   window.renderFieldPhotoTagSelector();
+};
+
+window.setFieldPhotoTagEditAction = (action) => {
+  window.fieldPhotoTagEditAction = (window.fieldPhotoTagEditAction === action) ? null : action;
+  window.renderFieldPhotoTagSelector();
+};
+
+window.promptAddFieldPhotoTag = async () => {
+  const input = await customPrompt('追加するタグ名を入力してください', '');
+  if (input === null) return;
+  const val = String(input).trim();
+  if (!val) return;
+  if (!Array.isArray(window.fieldPhotoSelectedTags)) window.fieldPhotoSelectedTags = [];
+  if (!window.fieldPhotoSelectedTags.includes(val)) {
+    window.fieldPhotoSelectedTags.push(val);
+  }
+  saveFieldPhotoCustomTag_(val);
+  window.renderFieldPhotoTagSelector();
+  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
 window.renameFieldPhotoTag = async (oldTag) => {
@@ -9593,7 +9614,24 @@ window.deleteFieldPhotoTag = async (tag) => {
 window.renderFieldPhotoTagSelector = () => {
   const wrap = document.getElementById('field_photo_tags_wrap');
   const modeBtn = document.getElementById('field_photo_tag_edit_mode_btn');
+  const toolsEl = document.getElementById('field_photo_tag_tools');
   const isEditMode = !!window.fieldPhotoTagEditMode;
+  const action = isEditMode ? (window.fieldPhotoTagEditAction || null) : null;
+  if (toolsEl) {
+    if (isEditMode) {
+      const renameActive = action === 'rename';
+      const deleteActive = action === 'delete';
+      toolsEl.style.display = 'flex';
+      toolsEl.innerHTML = `
+        <button type="button" onclick="promptAddFieldPhotoTag()" title="タグを追加" style="width:30px; height:30px; border-radius:50%; border:1px solid #A5D6A7; background:#E8F5E9; color:#2E7D32; font-size:15px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;">＋</button>
+        <button type="button" onclick="setFieldPhotoTagEditAction('rename')" title="タグ名を編集" style="width:30px; height:30px; border-radius:50%; border:1px solid ${renameActive ? '#1565C0' : '#90CAF9'}; background:${renameActive ? '#1565C0' : '#E3F2FD'}; color:${renameActive ? '#fff' : '#1565C0'}; font-size:13px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;">✏️</button>
+        <button type="button" onclick="setFieldPhotoTagEditAction('delete')" title="タグを削除" style="width:30px; height:30px; border-radius:50%; border:1px solid ${deleteActive ? '#C62828' : '#FFCDD2'}; background:${deleteActive ? '#C62828' : '#FFEBEE'}; color:${deleteActive ? '#fff' : '#C62828'}; font-size:13px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;">🗑️</button>
+      `;
+    } else {
+      toolsEl.style.display = 'none';
+      toolsEl.innerHTML = '';
+    }
+  }
   if (modeBtn) {
     if (isEditMode) {
       modeBtn.innerText = '✓ 完了';
@@ -9612,18 +9650,27 @@ window.renderFieldPhotoTagSelector = () => {
   const selected = window.fieldPhotoSelectedTags || [];
   let html = '';
   if (available.length === 0) {
-    html = '<span style="font-size:12px; color:#888;">タグがありません。下の入力欄から追加してください。</span>';
+    html = '<span style="font-size:12px; color:#888;">タグがありません。「✏️ 編集・削除」→「＋」から追加してください。</span>';
   } else {
+    if (isEditMode && action === 'rename') {
+      html += '<div style="flex-basis:100%; font-size:11px; color:#666; margin-bottom:2px;">編集するタグをタップしてください</div>';
+    } else if (isEditMode && action === 'delete') {
+      html += '<div style="flex-basis:100%; font-size:11px; color:#666; margin-bottom:2px;">削除するタグをタップしてください</div>';
+    }
     available.forEach(tag => {
       const isOn = selected.includes(tag);
       const jsTag = String(tag).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      if (isEditMode) {
+      if (isEditMode && action === 'rename') {
         html += `
-          <div style="display:inline-flex; align-items:center; border-radius:18px; border:1px solid #90CAF9; background:#F5FAFF; padding:3px 4px 3px 10px; gap:4px;">
-            <span style="font-size:12px; font-weight:bold; color:#333;">🏷️ ${escapeHtmlFieldPhoto_(tag)}</span>
-            <button type="button" onclick="renameFieldPhotoTag('${jsTag}')" style="background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:12px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;" title="タグ名を編集">✏️</button>
-            <button type="button" onclick="deleteFieldPhotoTag('${jsTag}')" style="background:#FFEBEE; color:#C62828; border:1px solid #FFCDD2; border-radius:12px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;" title="タグを削除">🗑️</button>
-          </div>
+          <button type="button" onclick="renameFieldPhotoTag('${jsTag}')" style="padding:7px 12px; border-radius:18px; font-size:12px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; gap:4px; border:1px solid #90CAF9; background:#F5FAFF; color:#1565C0;">
+            <span>✏️</span><span>${escapeHtmlFieldPhoto_(tag)}</span>
+          </button>
+        `;
+      } else if (isEditMode && action === 'delete') {
+        html += `
+          <button type="button" onclick="deleteFieldPhotoTag('${jsTag}')" style="padding:7px 12px; border-radius:18px; font-size:12px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; gap:4px; border:1px solid #FFCDD2; background:#FFF5F5; color:#C62828;">
+            <span>🗑️</span><span>${escapeHtmlFieldPhoto_(tag)}</span>
+          </button>
         `;
       } else {
         html += `
@@ -9647,18 +9694,7 @@ window.toggleFieldPhotoTag = (tag) => {
 };
 
 window.addCustomFieldPhotoTag = () => {
-  const input = document.getElementById('field_photo_custom_tag_input');
-  if (!input) return;
-  const val = input.value.trim();
-  if (!val) return;
-  if (!Array.isArray(window.fieldPhotoSelectedTags)) window.fieldPhotoSelectedTags = [];
-  if (!window.fieldPhotoSelectedTags.includes(val)) {
-    window.fieldPhotoSelectedTags.push(val);
-  }
-  saveFieldPhotoCustomTag_(val);
-  input.value = '';
-  window.renderFieldPhotoTagSelector();
-  if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
+  return window.promptAddFieldPhotoTag();
 };
 
 window.renderFieldPhotoSowingSelectedBadge_ = () => {
@@ -9899,6 +9935,7 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     ? [...targetRec.data.photoTags]
     : [];
   window.fieldPhotoTagEditMode = false;
+  window.fieldPhotoTagEditAction = null;
   window.fieldPhotoSelectedSowing = (isEdit && targetRec && targetRec.data && targetRec.data.sowingLink)
     ? normalizeFieldPhotoSowingLink_(targetRec.data.sowingLink)
     : null;
@@ -9955,21 +9992,20 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       </label>
       <input type="text" id="field_photo_title_input" class="form-input" value="${escapeHtmlFieldPhoto_(defaultTitleVal)}" placeholder="例：東側畝の定植後、害虫発生状況 など..." style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:14px; font-weight:bold; margin-bottom:16px;">
 
-      <!-- タグ選択＆手入力追加 -->
+      <!-- タグ選択＆編集 -->
       <div style="margin-bottom:16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
           <label class="form-label" style="color:#333; font-size:14px; font-weight:bold; margin:0;">
-            🏷️ タグ <span style="color:#888; font-size:11px; font-weight:normal;">(複数選択・手入力追加可)</span>
+            🏷️ タグ <span style="color:#888; font-size:11px; font-weight:normal;">(複数選択可)</span>
           </label>
-          <button type="button" id="field_photo_tag_edit_mode_btn" onclick="toggleFieldPhotoTagEditMode()" style="background:#f5f7f8; color:#455A64; border:1px solid #cfd8dc; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
-            ✏️ 編集・削除
-          </button>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <div id="field_photo_tag_tools" style="display:none; gap:6px; align-items:center;"></div>
+            <button type="button" id="field_photo_tag_edit_mode_btn" onclick="toggleFieldPhotoTagEditMode()" style="background:#f5f7f8; color:#455A64; border:1px solid #cfd8dc; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
+              ✏️ 編集・削除
+            </button>
+          </div>
         </div>
         <div id="field_photo_tags_wrap" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;"></div>
-        <div style="display:flex; gap:6px;">
-          <input type="text" id="field_photo_custom_tag_input" class="form-input" placeholder="＋ その他タグを手入力..." style="flex:1; margin-bottom:0; padding:8px 10px; font-size:13px; border:1px solid #cfd8dc; border-radius:8px;" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomFieldPhotoTag();}">
-          <button type="button" onclick="addCustomFieldPhotoTag()" style="background:#546E7A; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 追加</button>
-        </div>
       </div>
 
       <!-- 写真選択ボタン -->
