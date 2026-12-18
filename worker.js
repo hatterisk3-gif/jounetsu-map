@@ -9913,6 +9913,9 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     return;
   }
   activePolyId = polyId;
+  if (window._fpBurstCamState && typeof window.closeFieldPhotoBurstCamera_ === 'function') {
+    window.closeFieldPhotoBurstCamera_();
+  }
   window._fieldPhotoFormGen = (window._fieldPhotoFormGen || 0) + 1;
   clearFieldPhotoPendingFiles_();
   window.fieldPhotoSelectMode = false;
@@ -10012,12 +10015,15 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       <label class="form-label" style="margin-top:0; color:#2E7D32; font-size:14px; font-weight:bold;">
         📷 写真を選択 / 撮影 <span style="color:#d32f2f; font-size:11px;">(必須)</span>
       </label>
-      <div style="display:flex; gap:10px; margin-bottom:8px;">
-        <label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
-          📸 カメラ
-          <input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
+      <div style="display:flex; gap:8px; margin-bottom:8px;">
+        <button type="button" onclick="openFieldPhotoBurstCamera()" style="flex:1.3; background:#4CAF50; color:white; text-align:center; padding:12px 8px; border:none; border-radius:8px; font-weight:bold; font-size:14px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap;">
+          📸 連続撮影
+        </button>
+        <label style="flex:1; background:#00897B; color:white; text-align:center; padding:12px 6px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:4px; white-space:nowrap;">
+          📷 標準カメラ
+          <input id="field_photo_native_camera_input" type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
         </label>
-        <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:6px;">
+        <label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px 6px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; gap:4px; white-space:nowrap;">
           🖼️ フォルダ
           <input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="handleFieldPhotoInput(this)">
         </label>
@@ -10527,6 +10533,15 @@ window.handleFieldPhotoInput = async (input) => {
   const polyId = activePolyId ? String(activePolyId) : '';
   const noticeEl = document.getElementById('field_photo_dedup_notice');
 
+  const isCameraCapture = input.hasAttribute('capture') && !sourceMsg;
+  if (isCameraCapture) {
+    selectedFiles.forEach(f => appendFieldPhotoPendingItem_(f, null));
+    renderFieldPhotoPreviews();
+    if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_({ syncBlobs: true });
+    else if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+    return;
+  }
+
   if (typeof window.filterDuplicateFieldPhotos_ !== 'function') {
     selectedFiles.forEach(f => appendFieldPhotoPendingItem_(f, null));
     renderFieldPhotoPreviews();
@@ -10578,6 +10593,276 @@ window.handleFieldPhotoInput = async (input) => {
     noticeEl.innerHTML = '';
   }
   showFieldPhotoDedupToast_(result.accepted.length, result.skipped.length, sourceMsg);
+};
+
+window.openFieldPhotoBurstCamera = () => {
+  if (!window.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    const nativeInp = document.getElementById('field_photo_native_camera_input');
+    if (nativeInp) nativeInp.click();
+    return;
+  }
+  if (document.getElementById('fp_burst_cam_overlay')) return;
+
+  const formGen = window._fieldPhotoFormGen || 0;
+  const st = {
+    stream: null,
+    facing: 'environment',
+    items: [],
+    torchOn: false,
+    busy: false,
+    inflight: 0,
+    seq: 0,
+    closed: false,
+    formGen: formGen,
+    onVisibilityChange: null
+  };
+  window._fpBurstCamState = st;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'fp_burst_cam_overlay';
+  overlay.style.cssText = 'position:fixed; inset:0; z-index:1500000; background:#000; display:flex; flex-direction:column; touch-action:manipulation; user-select:none; -webkit-user-select:none;';
+  overlay.innerHTML = `
+    <div style="padding:max(10px, env(safe-area-inset-top)) 12px 10px; display:flex; align-items:center; justify-content:space-between; color:#fff; background:rgba(0,0,0,0.45); flex-shrink:0;">
+      <button type="button" onclick="closeFieldPhotoBurstCamera_()" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:18px; padding:6px 12px; font-size:13px; font-weight:bold; cursor:pointer; white-space:nowrap;">✕ 閉じる</button>
+      <div id="fp_burst_cam_count" style="font-size:15px; font-weight:bold; letter-spacing:0.5px;">0枚</div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button type="button" id="fp_burst_cam_torch" style="display:none; background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:50%; width:36px; height:36px; font-size:16px; cursor:pointer; align-items:center; justify-content:center; padding:0;" title="ライト切替">🔦</button>
+        <button type="button" onclick="switchFieldPhotoBurstCamera_()" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:50%; width:36px; height:36px; font-size:16px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;" title="カメラ切替">🔄</button>
+      </div>
+    </div>
+    <div style="flex:1; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; background:#000;">
+      <video id="fp_burst_cam_video" autoplay playsinline muted style="width:100%; height:100%; object-fit:contain; background:#000;"></video>
+      <div id="fp_burst_cam_flash" style="position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms;"></div>
+      <div id="fp_burst_cam_status" style="position:absolute; left:16px; right:16px; text-align:center; color:#fff; font-size:13px; line-height:1.5; text-shadow:0 1px 4px rgba(0,0,0,0.8); pointer-events:none;">カメラを起動中...</div>
+    </div>
+    <div style="padding:10px 12px max(14px, env(safe-area-inset-bottom)); background:rgba(0,0,0,0.72); flex-shrink:0;">
+      <div id="fp_burst_cam_thumbs" style="display:flex; align-items:center; gap:6px; overflow-x:auto; height:60px; margin-bottom:10px;"></div>
+      <div style="display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px;">
+        <div></div>
+        <button type="button" id="fp_burst_cam_shutter" onpointerdown="event.preventDefault(); captureFieldPhotoBurstShot_();" style="width:72px; height:72px; border-radius:50%; background:#fff; border:4px solid #ccc; cursor:pointer; box-shadow:0 2px 10px rgba(0,0,0,0.45); padding:0;" aria-label="撮影"></button>
+        <div style="display:flex; justify-content:flex-end;">
+          <button type="button" onclick="closeFieldPhotoBurstCamera_()" style="background:#43A047; color:#fff; border:none; border-radius:20px; padding:10px 16px; font-size:14px; font-weight:bold; cursor:pointer; white-space:nowrap;">完了</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  const onVisibilityChange = () => {
+    const cur = window._fpBurstCamState;
+    if (!cur || cur !== st || cur.closed) return;
+    if (document.hidden) {
+      if (cur.stream) {
+        try { cur.stream.getTracks().forEach(t => t.stop()); } catch (e) { }
+        cur.stream = null;
+      }
+      const v = document.getElementById('fp_burst_cam_video');
+      if (v) v.srcObject = null;
+    } else {
+      startFieldPhotoBurstStream_();
+    }
+  };
+  st.onVisibilityChange = onVisibilityChange;
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  startFieldPhotoBurstStream_();
+};
+
+async function startFieldPhotoBurstStream_() {
+  const st = window._fpBurstCamState;
+  if (!st || st.closed) return;
+  const video = document.getElementById('fp_burst_cam_video');
+  const statusEl = document.getElementById('fp_burst_cam_status');
+  const shutterEl = document.getElementById('fp_burst_cam_shutter');
+  const torchBtn = document.getElementById('fp_burst_cam_torch');
+
+  if (st.stream) {
+    try { st.stream.getTracks().forEach(t => t.stop()); } catch (e) { }
+    st.stream = null;
+  }
+  if (statusEl) statusEl.textContent = 'カメラを起動中...';
+  if (torchBtn) torchBtn.style.display = 'none';
+
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: st.facing }, width: { ideal: 2560 }, height: { ideal: 1920 } }
+    });
+  } catch (err) {
+    if (st.closed) return;
+    const prefix = (err && err.name === 'NotAllowedError') ? 'カメラの使用が許可されていません。' : '';
+    if (statusEl) statusEl.textContent = prefix + 'カメラを起動できませんでした。「📷 標準カメラ」をお使いください。';
+    if (shutterEl) {
+      shutterEl.disabled = true;
+      shutterEl.style.opacity = '0.4';
+    }
+    return;
+  }
+
+  if (st.closed || !document.getElementById('fp_burst_cam_overlay')) {
+    try { stream.getTracks().forEach(t => t.stop()); } catch (e) { }
+    return;
+  }
+
+  st.stream = stream;
+  if (shutterEl) {
+    shutterEl.disabled = false;
+    shutterEl.style.opacity = '1';
+  }
+  if (video) {
+    video.srcObject = stream;
+    await video.play().catch(() => { });
+  }
+  if (statusEl) statusEl.textContent = '';
+
+  const track = stream.getVideoTracks()[0];
+  const caps = (track && typeof track.getCapabilities === 'function') ? track.getCapabilities() : {};
+  if (torchBtn && caps && caps.torch) {
+    torchBtn.style.display = 'inline-flex';
+    torchBtn.style.background = st.torchOn ? '#FBC02D' : 'rgba(255,255,255,0.16)';
+    torchBtn.style.color = st.torchOn ? '#000' : '#fff';
+    torchBtn.onclick = async () => {
+      const cur = window._fpBurstCamState;
+      if (!cur || cur.closed || !cur.stream) return;
+      const t = cur.stream.getVideoTracks()[0];
+      if (!t || typeof t.applyConstraints !== 'function') return;
+      const next = !cur.torchOn;
+      try {
+        await t.applyConstraints({ advanced: [{ torch: next }] });
+        cur.torchOn = next;
+        torchBtn.style.background = next ? '#FBC02D' : 'rgba(255,255,255,0.16)';
+        torchBtn.style.color = next ? '#000' : '#fff';
+      } catch (e) { }
+    };
+  }
+}
+
+window.switchFieldPhotoBurstCamera_ = () => {
+  const st = window._fpBurstCamState;
+  if (!st || st.closed) return;
+  st.facing = (st.facing === 'environment') ? 'user' : 'environment';
+  st.torchOn = false;
+  startFieldPhotoBurstStream_();
+};
+
+window.captureFieldPhotoBurstShot_ = () => {
+  const st = window._fpBurstCamState;
+  if (!document.getElementById('field_photos_preview_box')) {
+    if (st) window.closeFieldPhotoBurstCamera_();
+    return;
+  }
+  const video = document.getElementById('fp_burst_cam_video');
+  if (!st || st.closed || !video || !video.videoWidth || !video.videoHeight) return;
+  if (st.inflight >= 3) return;
+  st.inflight++;
+
+  const cvs = document.createElement('canvas');
+  cvs.width = video.videoWidth;
+  cvs.height = video.videoHeight;
+  const ctx = cvs.getContext('2d');
+  if (!ctx) {
+    st.inflight = Math.max(0, st.inflight - 1);
+    return;
+  }
+  ctx.drawImage(video, 0, 0, cvs.width, cvs.height);
+
+  const flashEl = document.getElementById('fp_burst_cam_flash');
+  if (flashEl) {
+    flashEl.style.opacity = '0.7';
+    setTimeout(() => {
+      if (flashEl) flashEl.style.opacity = '0';
+    }, 80);
+  }
+  try {
+    if (navigator.vibrate) navigator.vibrate(25);
+  } catch (e) { }
+
+  const formGen = st.formGen;
+  cvs.toBlob((blob) => {
+    st.inflight = Math.max(0, st.inflight - 1);
+    if (!blob) return;
+    if ((window._fieldPhotoFormGen || 0) !== formGen || !document.getElementById('field_photos_preview_box')) return;
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+    st.seq = (st.seq || 0) + 1;
+    const filename = `camera_${stamp}_${st.seq}.jpg`;
+    const file = new File([blob], filename, { type: 'image/jpeg', lastModified: Date.now() });
+
+    appendFieldPhotoPendingItem_(file, null);
+    const item = window.fieldPhotoPendingFiles[window.fieldPhotoPendingFiles.length - 1];
+    st.items.push(item);
+    renderFieldPhotoPreviews();
+    if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_({ syncBlobs: true });
+    if (!st.closed) renderFieldPhotoBurstThumbs_();
+  }, 'image/jpeg', 0.9);
+};
+
+function renderFieldPhotoBurstThumbs_() {
+  const st = window._fpBurstCamState;
+  if (!st) return;
+  const countEl = document.getElementById('fp_burst_cam_count');
+  const thumbsEl = document.getElementById('fp_burst_cam_thumbs');
+  if (countEl) countEl.textContent = `${st.items.length}枚`;
+  if (!thumbsEl) return;
+
+  let html = '';
+  for (let i = st.items.length - 1; i >= 0; i--) {
+    const it = st.items[i];
+    if (!it || !it.previewUrl) continue;
+    html += `
+      <div style="position:relative; flex-shrink:0; width:56px; height:56px;">
+        <img src="${it.previewUrl}" style="width:56px; height:56px; object-fit:cover; border-radius:6px; border:1px solid rgba(255,255,255,0.45); display:block;">
+        <button type="button" onclick="removeFieldPhotoBurstItem_(${i})" style="position:absolute; top:-4px; right:-4px; width:20px; height:20px; border-radius:50%; background:rgba(0,0,0,0.8); color:#fff; border:1px solid rgba(255,255,255,0.6); font-size:11px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; padding:0;">✕</button>
+      </div>
+    `;
+  }
+  thumbsEl.innerHTML = html;
+}
+
+window.removeFieldPhotoBurstItem_ = (i) => {
+  const st = window._fpBurstCamState;
+  if (!st || !Array.isArray(st.items) || i < 0 || i >= st.items.length) return;
+  const target = st.items[i];
+  const idx = Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles.indexOf(target) : -1;
+  if (idx >= 0 && typeof window.removeFieldPhotoPreview === 'function') {
+    window.removeFieldPhotoPreview(idx);
+  }
+  st.items.splice(i, 1);
+  renderFieldPhotoBurstThumbs_();
+};
+
+window.closeFieldPhotoBurstCamera_ = () => {
+  const st = window._fpBurstCamState;
+  if (st) {
+    st.closed = true;
+    if (st.stream) {
+      try { st.stream.getTracks().forEach(t => t.stop()); } catch (e) { }
+      st.stream = null;
+    }
+    if (st.onVisibilityChange) {
+      try { document.removeEventListener('visibilitychange', st.onVisibilityChange); } catch (e) { }
+      st.onVisibilityChange = null;
+    }
+  }
+  const video = document.getElementById('fp_burst_cam_video');
+  if (video) video.srcObject = null;
+  const overlay = document.getElementById('fp_burst_cam_overlay');
+  if (overlay) overlay.remove();
+
+  if (document.getElementById('field_photos_preview_box')) {
+    renderFieldPhotoPreviews();
+  }
+  const count = st && Array.isArray(st.items) ? st.items.length : 0;
+  if (count > 0) {
+    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+    const msg = `📸 ${count}枚追加しました`;
+    if (typeof window.showRecordSyncToast === 'function') window.showRecordSyncToast(msg, 'ok');
+    else if (typeof window.showToast === 'function') window.showToast(msg);
+  }
+  window._fpBurstCamState = null;
 };
 
 window.renderFieldPhotoPreviews = () => {
