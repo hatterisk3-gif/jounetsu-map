@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.annotation.NonNull;
 import androidx.browser.customtabs.CustomTabsIntent;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
@@ -13,6 +14,7 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
 
     private boolean googleAuthPending = false;
+    private NativePhotoGalleryBridge galleryBridge = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -21,8 +23,27 @@ public class MainActivity extends BridgeActivity {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
+            galleryBridge = new NativePhotoGalleryBridge(this, webView);
+            webView.addJavascriptInterface(galleryBridge, "PassionMapAndroidGallery");
         }
         handleGoogleAuthIntent(getIntent());
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        if (galleryBridge != null && galleryBridge.handlePermissionResult(requestCode, permissions, grantResults)) {
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (galleryBridge != null) {
+            galleryBridge.shutdown();
+            galleryBridge = null;
+        }
+        super.onDestroy();
     }
 
     @Override
