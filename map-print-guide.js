@@ -731,11 +731,20 @@
     global.addEventListener('resize', syncFabPosition_);
     if (typeof ResizeObserver === 'function') {
       try {
-        var ro = new ResizeObserver(syncFabPosition_);
+        var scheduleSync = function () {
+          if (typeof global.requestAnimationFrame === 'function') {
+            global.requestAnimationFrame(syncFabPosition_);
+          } else {
+            syncFabPosition_();
+          }
+        };
+        var ro = new ResizeObserver(scheduleSync);
         var cp = document.querySelector('.control-panel');
         if (cp) ro.observe(cp);
         var fl = document.getElementById('mapLayerFilterRoot');
         if (fl) ro.observe(fl);
+        var hud = document.getElementById('scheduleMapWeatherHud');
+        if (hud) ro.observe(hud);
       } catch (e) { /* ignore */ }
     }
   }

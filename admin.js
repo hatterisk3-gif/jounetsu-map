@@ -2115,12 +2115,63 @@ function executeLogout() {
     location.reload();
 }
 
+function updateAdminUserLocationMarker_(pos) {
+    if (!pos) return;
+    const lat = Number(pos.lat);
+    const lng = Number(pos.lng);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    latestUserPos = { lat: lat, lng: lng };
+    window.latestUserPos = latestUserPos;
+    if (map && typeof google === 'object' && google.maps) {
+        if (!userLocationMarker) {
+            userLocationMarker = new google.maps.Marker({
+                position: latestUserPos,
+                map,
+                icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#4285F4', fillOpacity: 1, strokeColor: 'white', strokeWeight: 2 },
+                zIndex: 999
+            });
+        } else {
+            userLocationMarker.setPosition(latestUserPos);
+        }
+    }
+}
+
+function hasAdminInitialLocationDeepLink_() {
+    if (deepLinkFieldHandled || window.sharedLocationMarker || window._openedFromWorkerMapSelect) return true;
+    try {
+        const link = pendingMapDeepLink || parseMapDeepLinkFromSearch(window.location.search);
+        if (!link) return false;
+        if ((link.lat != null && link.lng != null) || link.fieldId || link.openCad || link.fromWorkerMapSelect) return true;
+        if (link.sharedText && typeof looksLikeMapLocationShare_ === 'function' && looksLikeMapLocationShare_(link.sharedText)) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+}
+
+function isAdminLoggedInForInitialGps_() {
+    if (window._adminLoginConfirmed || window._adminCacheSessionActive) return true;
+    const ls = document.getElementById('loginScreen');
+    return !!(ls && ls.style.display === 'none');
+}
+
+function tryCenterAdminMapOnInitialGps_() {
+    if (!map || !isAdminLoggedInForInitialGps_() || typeof window.centerMapOnInitialGps_ !== 'function') return;
+    window.centerMapOnInitialGps_(map, {
+        initialPos: latestUserPos,
+        skip: hasAdminInitialLocationDeepLink_(),
+        shouldSkip: hasAdminInitialLocationDeepLink_,
+        onPosition: updateAdminUserLocationMarker_
+    });
+}
+
 function startLocationWatch() {
+    tryCenterAdminMapOnInitialGps_();
+    if (window._adminLocationWatchId != null) return;
     if (navigator.geolocation) {
-        navigator.geolocation.watchPosition(p => {
-            latestUserPos = { lat: p.coords.latitude, lng: p.coords.longitude };
-            if (map) {
-                if (!userLocationMarker) { userLocationMarker = new google.maps.Marker({ position: latestUserPos, map, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#4285F4', fillOpacity: 1, strokeColor: 'white', strokeWeight: 2 }, zIndex: 999 }); } else { userLocationMarker.setPosition(latestUserPos); }
+        window._adminLocationWatchId = navigator.geolocation.watchPosition(p => {
+            const pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+            updateAdminUserLocationMarker_(pos);
+            if (map && typeof window.notifyInitialMapGpsPosition_ === 'function') {
+                window.notifyInitialMapGpsPosition_(map, pos);
             }
         }, null, { enableHighAccuracy: true, maximumAge: 30000, timeout: 27000 });
     }
@@ -11120,16 +11171,16 @@ function initMap() {
     });
 
     document.getElementById('btnCurrentLocation').onclick = () => {
+        if (typeof window.cancelInitialMapGpsCenter_ === 'function') window.cancelInitialMapGpsCenter_(map);
         if (latestUserPos) { map.setCenter(latestUserPos); map.setZoom(18); }
         else if (navigator.geolocation) {
             const btn = document.getElementById('btnCurrentLocation');
             const orgText = btn.innerHTML;
             btn.innerHTML = "取得中..."; btn.disabled = true;
             navigator.geolocation.getCurrentPosition(p => {
-                latestUserPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+                const pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+                updateAdminUserLocationMarker_(pos);
                 map.setCenter(latestUserPos); map.setZoom(18);
-                if (!userLocationMarker) { userLocationMarker = new google.maps.Marker({ position: latestUserPos, map, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#4285F4', fillOpacity: 1, strokeColor: 'white', strokeWeight: 2 }, zIndex: 999 }); }
-                else { userLocationMarker.setPosition(latestUserPos); }
                 btn.innerHTML = orgText; btn.disabled = false;
             }, function () { customAlert("現在地を取得できません"); btn.innerHTML = orgText; btn.disabled = false; }, { enableHighAccuracy: true });
         }
@@ -11165,6 +11216,7 @@ function initMap() {
     window.loadedPolygons = loadedPolygons;
     if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
     if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
+    tryCenterAdminMapOnInitialGps_();
 }
 window.initMap = initMap;
 

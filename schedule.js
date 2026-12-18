@@ -1806,6 +1806,9 @@ function startScheduleLocationWatch_() {
   userLocationWatchId = navigator.geolocation.watchPosition(
     (p) => {
       updateScheduleUserLocationMarker_({ lat: p.coords.latitude, lng: p.coords.longitude });
+      if (map && typeof window.notifyInitialMapGpsPosition_ === 'function') {
+        window.notifyInitialMapGpsPosition_(map, latestUserPos);
+      }
     },
     () => {},
     { enableHighAccuracy: true, maximumAge: 30000, timeout: 27000 }
@@ -1821,6 +1824,9 @@ function maybeAutoStartScheduleLocationWatch_() {
 }
 
 window.moveToCurrentLocation_ = function () {
+  if (map && typeof window.cancelInitialMapGpsCenter_ === 'function') {
+    window.cancelInitialMapGpsCenter_(map);
+  }
   const btn = document.getElementById('btnCurrentLocation');
   const notify = (msg) => {
     if (typeof customAlert === 'function') customAlert(msg);
@@ -2026,6 +2032,15 @@ function initMap() {
 
   if (latestUserPos) updateScheduleUserLocationMarker_(latestUserPos);
   maybeAutoStartScheduleLocationWatch_();
+  if (typeof window.centerMapOnInitialGps_ === 'function') {
+    window.centerMapOnInitialGps_(map, {
+      initialPos: latestUserPos,
+      onPosition: (pos) => {
+        updateScheduleUserLocationMarker_(pos);
+        startScheduleLocationWatch_();
+      }
+    });
+  }
 
   loadData();
 }

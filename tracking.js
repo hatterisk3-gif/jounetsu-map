@@ -295,6 +295,9 @@
     if (typeof window.saveSharedMapView_ === 'function') {
       try { window.saveSharedMapView_(); } catch (e) {}
     }
+    if (typeof window.markSkipInitialMapGpsOnce_ === 'function') {
+      try { window.markSkipInitialMapGpsOnce_(); } catch (e) {}
+    }
     window.location.href = url;
   };
 

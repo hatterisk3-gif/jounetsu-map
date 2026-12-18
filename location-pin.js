@@ -663,11 +663,15 @@
     onSelect: null,
     onEmptyTap: null,
     allowEmptyTap: false,
+    emptyTapAction: null,
+    emptyTapZoom: 17,
     mapDiv: null,
     emptyTapClickHandler: null,
     emptyTapDownHandler: null,
     emptyTapMoveHandler: null,
-    emptyTapPointer: null
+    emptyTapMapClickListener: null,
+    emptyTapPointer: null,
+    lastHandledAt: 0
   };
 
   function latLngFromMapContainerPixel_(map, x, y) {
@@ -934,9 +938,13 @@
         try { div.removeEventListener('pointermove', vpState.emptyTapMoveHandler, true); } catch (e) {}
       }
     }
+    if (vpState.emptyTapMapClickListener && typeof google !== 'undefined' && google.maps && google.maps.event) {
+      try { google.maps.event.removeListener(vpState.emptyTapMapClickListener); } catch (e) {}
+    }
     vpState.emptyTapClickHandler = null;
     vpState.emptyTapDownHandler = null;
     vpState.emptyTapMoveHandler = null;
+    vpState.emptyTapMapClickListener = null;
     vpState.emptyTapPointer = null;
     vpState.mapDiv = null;
   }
@@ -1128,9 +1136,39 @@
     try { map.setZoom(overviewZ); } catch (e) {}
   }
 
+  function triggerEmptyTap_(lat, lng) {
+    if (!vpState.open || !vpState.allowEmptyTap) return false;
+    var nLat = Number(lat);
+    var nLng = Number(lng);
+    if (!isFinite(nLat) || !isFinite(nLng)) return false;
+
+    var mapRef = vpState.map;
+    var action = vpState.emptyTapAction;
+    var targetZoom = vpState.emptyTapZoom || 17;
+    var cb = vpState.onEmptyTap;
+    vpState.lastHandledAt = Date.now();
+
+    if (action === 'zoom') {
+      var curZ = (mapRef && typeof mapRef.getZoom === 'function' && isFinite(mapRef.getZoom())) ? mapRef.getZoom() : 0;
+      var destZoom = Math.max(targetZoom, Math.min(curZ, 19));
+      ViewpointPicker.close({ restoreView: false, keepPoiSuppressed: true });
+      animateZoomToViewpoint_(mapRef, nLat, nLng, destZoom, restoreViewpointPoi_);
+      if (typeof cb === 'function') {
+        try { cb(nLat, nLng, mapRef); } catch (e) {}
+      }
+      return true;
+    }
+
+    ViewpointPicker.close({ restoreView: false });
+    if (typeof cb === 'function') {
+      try { cb(nLat, nLng, mapRef); } catch (e) {}
+    }
+    return true;
+  }
+
   function bindEmptyTapHandlers_(map) {
     clearVpEmptyTapHandlers_();
-    if (!vpState.allowEmptyTap || typeof vpState.onEmptyTap !== 'function') return;
+    if (!vpState.allowEmptyTap) return;
     var div = typeof map.getDiv === 'function' ? map.getDiv() : null;
     if (!div) return;
     vpState.mapDiv = div;
@@ -1138,6 +1176,10 @@
 
     vpState.emptyTapDownHandler = function (ev) {
       if (!ev) return;
+      if (ev.isPrimary === false) {
+        if (vpState.emptyTapPointer) vpState.emptyTapPointer.moved = true;
+        return;
+      }
       vpState.emptyTapPointer = {
         x: ev.clientX,
         y: ev.clientY,
@@ -1172,11 +1214,7 @@
       if (ev.stopPropagation) ev.stopPropagation();
       if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
 
-      var cb = vpState.onEmptyTap;
-      ViewpointPicker.close({ restoreView: false });
-      if (typeof cb === 'function') {
-        try { cb(pos.lat, pos.lng, map); } catch (e) {}
-      }
+      triggerEmptyTap_(pos.lat, pos.lng);
     };
 
     try {
@@ -1184,6 +1222,19 @@
       div.addEventListener('pointermove', vpState.emptyTapMoveHandler, true);
       div.addEventListener('click', vpState.emptyTapClickHandler, true);
     } catch (e) {}
+
+    if (typeof google !== 'undefined' && google.maps && google.maps.event) {
+      try {
+        vpState.emptyTapMapClickListener = google.maps.event.addListener(map, 'click', function (e) {
+          if (!vpState.open || !vpState.allowEmptyTap) return;
+          if (!e || !e.latLng) return;
+          if (e && typeof e.stop === 'function') {
+            try { e.stop(); } catch (err) {}
+          }
+          triggerEmptyTap_(e.latLng.lat(), e.latLng.lng());
+        });
+      } catch (e) {}
+    }
   }
 
   function animateZoomToViewpoint_(map, lat, lng, targetZoom, onDone) {
@@ -1244,6 +1295,15 @@
       return !!(vpState.open || vpState.poiBackup);
     },
 
+    wasJustHandled: function (windowMs) {
+      var ms = windowMs || 450;
+      return vpState.lastHandledAt > 0 && (Date.now() - vpState.lastHandledAt) < ms;
+    },
+
+    handleEmptyTapAt: function (lat, lng) {
+      return triggerEmptyTap_(lat, lng);
+    },
+
     close: function (opts) {
       opts = opts || {};
       var mapRef = vpState.map;
@@ -1286,6 +1346,8 @@
       vpState.onSelect = null;
       vpState.onEmptyTap = null;
       vpState.allowEmptyTap = false;
+      vpState.emptyTapAction = null;
+      vpState.emptyTapZoom = 17;
     },
 
     open: function (map, viewpoints, opts) {
@@ -1302,7 +1364,8 @@
         return isFinite(Number(v.lat)) && isFinite(Number(v.lng));
       });
 
-      var allowEmptyTap = !!opts.allowEmptyTap && typeof opts.onEmptyTap === 'function';
+      var emptyTapAction = opts.emptyTapAction === 'zoom' ? 'zoom' : null;
+      var allowEmptyTap = !!opts.allowEmptyTap && (typeof opts.onEmptyTap === 'function' || emptyTapAction === 'zoom');
       if (!validVps.length && !allowEmptyTap) {
         if (typeof global.customAlert === 'function') global.customAlert('視野地点の座標が不正です');
         return false;
@@ -1325,8 +1388,10 @@
       vpState.prevZoom = typeof map.getZoom === 'function' ? map.getZoom() : null;
       vpState.userInteracted = false;
       vpState.onSelect = typeof opts.onSelect === 'function' ? opts.onSelect : null;
-      vpState.onEmptyTap = allowEmptyTap ? opts.onEmptyTap : null;
+      vpState.onEmptyTap = typeof opts.onEmptyTap === 'function' ? opts.onEmptyTap : null;
       vpState.allowEmptyTap = allowEmptyTap;
+      vpState.emptyTapAction = allowEmptyTap ? emptyTapAction : null;
+      vpState.emptyTapZoom = (opts.emptyTapZoom != null && isFinite(Number(opts.emptyTapZoom))) ? Number(opts.emptyTapZoom) : 17;
 
       suppressViewpointPoi_(map);
 
@@ -1335,6 +1400,7 @@
 
       validVps.forEach(function (vp, idx) {
         var ov = new PinClass(vp, idx, function (pickedVp, pickedIdx) {
+          vpState.lastHandledAt = Date.now();
           var lat = Number(pickedVp.lat);
           var lng = Number(pickedVp.lng);
           var zoom = Number(pickedVp.zoom) || 16;
@@ -1351,7 +1417,11 @@
       var banner = ensureBannerEl_();
       var textEl = document.getElementById('viewpointPickerBannerText');
       if (textEl) {
-        if (allowEmptyTap) {
+        if (allowEmptyTap && emptyTapAction === 'zoom') {
+          textEl.textContent = validVps.length
+            ? ('🔭 ピンまたは空き地タップで拡大（' + validVps.length + '地点）')
+            : '🔭 地図をタップするとその場所へ拡大';
+        } else if (allowEmptyTap) {
           textEl.textContent = validVps.length
             ? ('🔭 ピンで拡大 / 空き地タップで新規登録（' + validVps.length + '地点）')
             : '🔭 地図をタップして視野地点を登録';
@@ -1365,6 +1435,7 @@
 
       vpState.dragListener = google.maps.event.addListener(map, 'dragstart', function () {
         vpState.userInteracted = true;
+        if (vpState.emptyTapPointer) vpState.emptyTapPointer.moved = true;
       });
       vpState.keyHandler = function (ev) {
         if (ev && ev.key === 'Escape' && vpState.open) {

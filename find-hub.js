@@ -1,7 +1,8 @@
 /**
- * Google Find Hub 連携・資産位置マップ表示モジュール（schedule.html 用）
+ * Google Find Hub 連携・資産位置マップ表示モジュール（schedule.html / worker.html / admin.html 共通）
  * - 車両・農機・道具・資材と Find Hub タグを紐付けて Google Maps に表示
  * - Webhook 自動同期設定（Edge Function: find-hub-sync）と手動/GPS/地図タップ更新に対応
+ * - 初期表示はデフォルト ON（任意で OFF 切替・状態保存可）、バッテリー残量可視化対応
  */
 (function (global) {
   'use strict';
@@ -59,7 +60,9 @@
     modalQuery: '',
     editingId: '',
     formOpen: false,
-    formDraft: null
+    formDraft: null,
+    toastTimer: null,
+    barObserverBound: false
   };
 
   function escHtml_(s) {
@@ -74,10 +77,143 @@
   function showToast_(msg, kind) {
     if (typeof global.showMapSyncToast === 'function') {
       global.showMapSyncToast(msg, kind || 'info');
-    } else if (typeof global.customAlert === 'function') {
-      global.customAlert(msg);
-    } else {
+      return;
+    }
+    if (typeof document === 'undefined' || !document.body) {
       try { console.log('[FindHub]', msg); } catch (e) {}
+      return;
+    }
+    var toast = document.getElementById('findHubToast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'findHubToast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      document.body.appendChild(toast);
+    }
+    var k = (kind === 'success' || kind === 'ok') ? 'success' : (kind === 'error' ? 'error' : 'info');
+    toast.className = 'fh-toast is-' + k + ' is-visible';
+    toast.textContent = String(msg || '');
+    if (state_.toastTimer) clearTimeout(state_.toastTimer);
+    state_.toastTimer = setTimeout(function () {
+      var el = document.getElementById('findHubToast');
+      if (el) el.classList.remove('is-visible');
+    }, 2800);
+  }
+
+  function getBatteryMeta_(battery) {
+    if (battery == null || battery === '' || !isFinite(Number(battery))) {
+      return {
+        hasValue: false,
+        pct: null,
+        level: 'unknown',
+        icon: '🔋',
+        text: '未取得',
+        shortText: '',
+        barColor: '#94a3b8'
+      };
+    }
+    var pct = Math.max(0, Math.min(100, Math.round(Number(battery))));
+    if (pct <= 20) {
+      return {
+        hasValue: true,
+        pct: pct,
+        level: 'low',
+        icon: '🪫',
+        text: pct + '%（残量低下）',
+        shortText: '🪫' + pct + '%',
+        barColor: '#ef4444'
+      };
+    }
+    if (pct <= 50) {
+      return {
+        hasValue: true,
+        pct: pct,
+        level: 'mid',
+        icon: '🔋',
+        text: pct + '%',
+        shortText: '🔋' + pct + '%',
+        barColor: '#f59e0b'
+      };
+    }
+    return {
+      hasValue: true,
+      pct: pct,
+      level: 'high',
+      icon: '🔋',
+      text: pct + '%',
+      shortText: '🔋' + pct + '%',
+      barColor: '#22c55e'
+    };
+  }
+
+  function buildBatteryPillHtml_(battery) {
+    var b = getBatteryMeta_(battery);
+    if (!b.hasValue) {
+      return '<span class="fh-batt-pill fh-batt-unknown">🔋 未取得</span>';
+    }
+    return '<span class="fh-batt-pill fh-batt-' + b.level + '">' +
+      '<span class="fh-batt-bar" aria-hidden="true"><span class="fh-batt-fill" style="width:' + b.pct + '%;"></span></span>' +
+      b.icon + ' ' + escHtml_(b.text) +
+      '</span>';
+  }
+
+  function findNearestFieldName_(lat, lng) {
+    if (typeof global.schedFindNearestFieldName_ === 'function') {
+      try { return global.schedFindNearestFieldName_(lat, lng) || ''; } catch (e) {}
+    }
+    try {
+      var polys = global.loadedPolygons;
+      if (!polys || typeof polys !== 'object') return '';
+      var nLat = Number(lat);
+      var nLng = Number(lng);
+      if (!isFinite(nLat) || !isFinite(nLng)) return '';
+      var cosLat = Math.cos(nLat * Math.PI / 180);
+      var best = '';
+      var bestDist = Infinity;
+      Object.keys(polys).forEach(function (id) {
+        var p = polys[id];
+        if (!p || p.isMarker || !p.name) return;
+        var cLat = null;
+        var cLng = null;
+        var pts = Array.isArray(p.coords) && p.coords.length ? p.coords : null;
+        if (!pts && p.polygon && typeof p.polygon.getPath === 'function') {
+          try {
+            var path = p.polygon.getPath();
+            if (path && typeof path.getArray === 'function') pts = path.getArray();
+          } catch (e2) {}
+        }
+        if (pts && pts.length) {
+          var sumLat = 0;
+          var sumLng = 0;
+          var n = 0;
+          pts.forEach(function (pt) {
+            if (!pt) return;
+            var la = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat);
+            var ln = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng);
+            if (!isFinite(la) || !isFinite(ln)) return;
+            sumLat += la;
+            sumLng += ln;
+            n++;
+          });
+          if (n > 0) {
+            cLat = sumLat / n;
+            cLng = sumLng / n;
+          }
+        } else if (p.lat != null && p.lng != null) {
+          cLat = Number(p.lat);
+          cLng = Number(p.lng);
+        }
+        if (!isFinite(cLat) || !isFinite(cLng)) return;
+        var d = (cLat - nLat) * (cLat - nLat) + ((cLng - nLng) * cosLat) * ((cLng - nLng) * cosLat);
+        if (d < bestDist) {
+          bestDist = d;
+          best = String(p.name);
+        }
+      });
+      return best;
+    } catch (e) {
+      return '';
     }
   }
 
@@ -163,13 +299,24 @@
     return String(t.assetName || t.findDeviceName || t.findDeviceId || 'タグ').trim();
   }
 
-  function buildPinIcon_(assetType, stale, selected) {
+  function buildPinIcon_(assetType, stale, selected, battery) {
     var meta = getCategoryMeta_(assetType);
     var dotColor = stale ? '#f59e0b' : '#22c55e';
+    var batt = getBatteryMeta_(battery);
     var pinPath = 'M28 5C17 5 8 13.8 8 24.5c0 13.5 17.2 28.5 18.9 30a1.7 1.7 0 0 0 2.2 0C30.8 53 48 38 48 24.5 48 13.8 39 5 28 5z';
     var selectedRing = selected
       ? '<path d="' + pinPath + '" fill="none" stroke="#FFEB3B" stroke-width="9" stroke-linejoin="round"/>'
       : '';
+    var battSvg = '';
+    if (batt.hasValue) {
+      var fillW = Math.max(1.5, Math.round((batt.pct / 100) * 12 * 10) / 10);
+      battSvg =
+        '<g aria-hidden="true">' +
+          '<rect x="2" y="3" width="16" height="9.5" rx="2.2" fill="#0f172a" stroke="#ffffff" stroke-width="1.6"/>' +
+          '<rect x="18.2" y="5.5" width="2" height="4.5" rx="0.8" fill="#ffffff"/>' +
+          '<rect x="4" y="4.8" width="' + fillW + '" height="5.9" rx="1" fill="' + batt.barColor + '"/>' +
+        '</g>';
+    }
     var svg =
       '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="66" viewBox="0 0 56 66">' +
       '<ellipse cx="28" cy="60" rx="11" ry="4" fill="rgba(15,23,42,0.42)"/>' +
@@ -179,6 +326,7 @@
       '<circle cx="28" cy="24" r="13.5" fill="#ffffff"/>' +
       '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + meta.emoji + '</text>' +
       '<circle cx="42" cy="11" r="5.5" fill="' + dotColor + '" stroke="#ffffff" stroke-width="2"/>' +
+      battSvg +
       '</svg>';
     return {
       url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
@@ -191,15 +339,21 @@
   function buildMarkerLabel_(tracker, timeInfo, selected) {
     var catKey = CATEGORY_META[tracker.assetType] ? tracker.assetType : 'unlinked';
     var meta = getCategoryMeta_(catKey);
+    var batt = getBatteryMeta_(tracker.battery);
     var labelText = getDisplayTitle_(tracker);
-    if (labelText.length > 16) labelText = labelText.slice(0, 15) + '…';
+    var maxLen = batt.hasValue ? 14 : 16;
+    if (labelText.length > maxLen) labelText = labelText.slice(0, maxLen - 1) + '…';
+    if (batt.hasValue) {
+      labelText += ' ' + batt.shortText;
+    }
     return {
       text: labelText,
-      color: selected ? '#ffffff' : meta.ink,
+      color: selected ? '#ffffff' : (batt.level === 'low' ? '#b91c1c' : meta.ink),
       fontSize: '12px',
       fontWeight: 'bold',
       className: 'fh-map-label fh-map-label-' + catKey +
         (timeInfo && timeInfo.stale ? ' is-stale' : '') +
+        (batt.level === 'low' ? ' is-low-battery' : '') +
         (selected ? ' is-selected' : '')
     };
   }
@@ -210,7 +364,7 @@
       if (!t) return;
       var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
       var isSelected = state_.selectedId === t.id;
-      try { marker.setIcon(buildPinIcon_(t.assetType, timeInfo.stale, isSelected)); } catch (e) {}
+      try { marker.setIcon(buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery)); } catch (e) {}
       try { marker.setLabel(buildMarkerLabel_(t, timeInfo, isSelected)); } catch (e) {}
       try { marker.setZIndex(isSelected ? 9000 : 8500); } catch (e) {}
     });
@@ -245,7 +399,70 @@
       }
     }
     var btn = document.getElementById('btnFindHub');
-    if (btn) btn.classList.toggle('is-find-active', !!state_.active);
+    if (btn) {
+      btn.classList.toggle('is-find-active', !!state_.active);
+      btn.setAttribute('aria-pressed', state_.active ? 'true' : 'false');
+      btn.title = state_.active
+        ? 'Find Hub 位置表示（ON・タップでOFF）'
+        : 'Find Hub 位置表示（OFF・タップでON）';
+    }
+  }
+
+  function updateBarPosition_() {
+    if (typeof document === 'undefined') return;
+    var bar = document.getElementById('findHubMapBar');
+    var pickBanner = document.getElementById('findHubPickBanner');
+    var cp = document.querySelector('.control-panel');
+    var hud = document.getElementById('scheduleMapWeatherHud');
+    var winH = global.innerHeight || 800;
+    var baseBottom = 0;
+    if (cp) {
+      var rect = cp.getBoundingClientRect();
+      if (rect && rect.height > 0 && rect.top >= 0 && rect.top < winH * 0.45 && rect.bottom > 0) {
+        baseBottom = rect.bottom;
+      }
+    }
+    if (hud) {
+      var hudRect = hud.getBoundingClientRect();
+      if (hudRect && hudRect.height > 0 && hudRect.top >= 0 && hudRect.top < winH * 0.45 && hudRect.bottom > 0) {
+        baseBottom = Math.max(baseBottom, hudRect.bottom);
+      }
+    }
+    var topPx = baseBottom > 0
+      ? Math.min(Math.ceil(baseBottom) + 6, Math.max(120, Math.floor(winH * 0.48)))
+      : null;
+    if (bar) {
+      bar.style.top = topPx != null ? (topPx + 'px') : '';
+    }
+    if (pickBanner) {
+      if (bar && bar.style.display !== 'none') {
+        var barRect = bar.getBoundingClientRect();
+        if (barRect && barRect.height > 0 && barRect.bottom > 0) {
+          pickBanner.style.top = (Math.ceil(barRect.bottom) + 6) + 'px';
+          return;
+        }
+      }
+      pickBanner.style.top = topPx != null ? (topPx + 'px') : '';
+    }
+  }
+
+  function bindBarPositionObservers_() {
+    if (state_.barObserverBound) return;
+    state_.barObserverBound = true;
+    global.addEventListener('resize', updateBarPosition_);
+    if (typeof ResizeObserver === 'function') {
+      try {
+        var cp = document.querySelector('.control-panel');
+        var hud = document.getElementById('scheduleMapWeatherHud');
+        if (cp || hud) {
+          var ro = new ResizeObserver(updateBarPosition_);
+          if (cp) ro.observe(cp);
+          if (hud) ro.observe(hud);
+        }
+      } catch (e) {}
+    }
+    setTimeout(updateBarPosition_, 200);
+    setTimeout(updateBarPosition_, 1000);
   }
 
   function ensureMapBar_() {
@@ -256,11 +473,17 @@
       bar.onclick = function (ev) { ev.stopPropagation(); };
       bar.ontouchstart = function (ev) { ev.stopPropagation(); };
       document.body.appendChild(bar);
+      bindBarPositionObservers_();
     }
 
     var counts = { all: 0, vehicle: 0, machine: 0, tool: 0, material: 0, unlinked: 0 };
+    var lowBatteryCount = 0;
     state_.trackers.forEach(function (t) {
-      if (t.enabled === false || !isValidCoords_(t.lat, t.lng)) return;
+      if (t.enabled === false) return;
+      if (t.battery != null && isFinite(Number(t.battery)) && Number(t.battery) <= 20) {
+        lowBatteryCount++;
+      }
+      if (!isValidCoords_(t.lat, t.lng)) return;
       counts.all++;
       var k = CATEGORY_META[t.assetType] ? t.assetType : 'unlinked';
       counts[k]++;
@@ -283,16 +506,20 @@
       syncLabel = '同期待機';
     }
     var manageBtnLabel = state_.isAdmin ? '⚙️ 管理' : '🔍 一覧';
+    var lowBattHtml = lowBatteryCount > 0
+      ? '<button type="button" class="fh-bar-lowbatt-pill" id="fhBarLowBattBtn" title="バッテリー残量が20%以下のタグを確認">🪫 低残量 ' + lowBatteryCount + '</button>'
+      : '';
 
     bar.innerHTML =
       '<div class="fh-bar-inner">' +
         '<div class="fh-bar-chips">' + chipsHtml + '</div>' +
+        lowBattHtml +
         '<span class="fh-bar-sync-pill" title="最終自動同期">' + escHtml_(syncLabel) + '</span>' +
         '<div class="fh-bar-actions">' +
           '<button type="button" class="fh-bar-btn" id="fhBarFitBtn" title="表示中のタグ全体が収まるように移動">🎯 全体</button>' +
           '<button type="button" class="fh-bar-btn" id="fhBarRefreshBtn" title="最新位置を再取得">🔄</button>' +
           '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">' + manageBtnLabel + '</button>' +
-          '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーを閉じる">✕</button>' +
+          '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーをオフにする">✕</button>' +
         '</div>' +
       '</div>';
 
@@ -303,6 +530,12 @@
         renderMarkers_();
       };
     });
+    var lowBattBtn = document.getElementById('fhBarLowBattBtn');
+    if (lowBattBtn) {
+      lowBattBtn.onclick = function () {
+        openFindHubManagerModal('list');
+      };
+    }
     var fitBtn = document.getElementById('fhBarFitBtn');
     if (fitBtn) {
       fitBtn.onclick = function () {
@@ -327,6 +560,7 @@
         toggleScheduleFindHubLayer(false);
       };
     }
+    updateBarPosition_();
     return bar;
   }
 
@@ -381,8 +615,8 @@
     var asset = findAssetRecord_(t.assetType, t.assetId);
     var title = getDisplayTitle_(t);
     var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
-    var nearestField = (typeof global.schedFindNearestFieldName_ === 'function' && isValidCoords_(t.lat, t.lng))
-      ? global.schedFindNearestFieldName_(Number(t.lat), Number(t.lng))
+    var nearestField = isValidCoords_(t.lat, t.lng)
+      ? findNearestFieldName_(Number(t.lat), Number(t.lng))
       : '';
     var gmapUrl = 'https://www.google.com/maps/search/?api=1&query=' +
       encodeURIComponent(Number(t.lat).toFixed(6) + ',' + Number(t.lng).toFixed(6));
@@ -394,9 +628,7 @@
       (t.findDeviceId ? ' (' + escHtml_(t.findDeviceId) + ')' : '') + '</strong></div>';
     rowsHtml += '<div class="fh-iw-row"><span>最終測位</span><strong>' +
       escHtml_(timeInfo.rel + ' / ' + timeInfo.abs) + '</strong></div>';
-    if (t.battery != null) {
-      rowsHtml += '<div class="fh-iw-row"><span>バッテリー</span><strong>🔋 ' + escHtml_(String(t.battery)) + '%</strong></div>';
-    }
+    rowsHtml += '<div class="fh-iw-row"><span>バッテリー</span><strong>' + buildBatteryPillHtml_(t.battery) + '</strong></div>';
     if (t.accuracy != null) {
       rowsHtml += '<div class="fh-iw-row"><span>精度</span><strong>約 ' + escHtml_(String(t.accuracy)) + ' m</strong></div>';
     }
@@ -501,7 +733,7 @@
       var marker = new global.google.maps.Marker({
         position: { lat: Number(t.lat), lng: Number(t.lng) },
         map: map,
-        icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected),
+        icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery),
         label: buildMarkerLabel_(t, timeInfo, isSelected),
         zIndex: isSelected ? 9000 : 8500
       });
@@ -544,7 +776,9 @@
       state_.loadedOnce = true;
 
       if (state_.active) {
-        ensureMapBar_().style.display = 'block';
+        var bar = ensureMapBar_();
+        bar.style.display = 'block';
+        updateBarPosition_();
         renderMarkers_();
       } else {
         updateCountBadges_();
@@ -590,7 +824,8 @@
     } catch (e) {}
   }
 
-  function toggleScheduleFindHubLayer(forceState) {
+  function toggleScheduleFindHubLayer(forceState, opts) {
+    opts = opts || {};
     var mainMap = resolveMainGoogleMap_();
     if (!mainMap) {
       if (forceState !== false) {
@@ -601,7 +836,9 @@
 
     var next = typeof forceState === 'boolean' ? forceState : !state_.active;
     state_.active = next;
-    saveActivePref_(next);
+    if (opts.persist !== false) {
+      saveActivePref_(next);
+    }
     updateCountBadges_();
 
     if (!next) {
@@ -615,6 +852,7 @@
 
     var mapBar = ensureMapBar_();
     mapBar.style.display = 'block';
+    updateBarPosition_();
     startPolling_();
 
     if (!state_.loadedOnce) {
@@ -682,6 +920,7 @@
         : 'タップした場所へタグの現在位置を更新します';
     }
     banner.style.display = 'block';
+    updateBarPosition_();
 
     state_.pickListener = global.google.maps.event.addListenerOnce(map, 'click', async function (ev) {
       var ctx = state_.pickContext;
@@ -799,6 +1038,7 @@
         assetQuery: '',
         shareUrl: '',
         latText: '',
+        batteryText: '',
         memo: '',
         enabled: true
       };
@@ -814,6 +1054,9 @@
       shareUrl: tracker.shareUrl || '',
       latText: isValidCoords_(tracker.lat, tracker.lng)
         ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
+        : '',
+      batteryText: (tracker.battery != null && isFinite(Number(tracker.battery)))
+        ? String(Math.round(Number(tracker.battery)))
         : '',
       memo: tracker.memo || '',
       enabled: tracker.enabled !== false
@@ -840,6 +1083,7 @@
       d.assetQuery = val('fhFieldAssetQuery');
       d.shareUrl = val('fhFieldShareUrl');
       d.latText = val('fhFieldCoords');
+      d.batteryText = val('fhFieldBattery');
       d.memo = val('fhFieldMemo');
       var enEl = document.getElementById('fhFieldEnabled');
       d.enabled = enEl ? !!enEl.checked : true;
@@ -953,13 +1197,17 @@
       '</div>' +
       '<div class="fh-grid-2">' +
         '<div class="fh-field">' +
+          '<label for="fhFieldBattery">バッテリー残量（%・任意）</label>' +
+          '<input id="fhFieldBattery" class="fh-input" type="number" min="0" max="100" step="1" placeholder="例: 85（空欄で未取得）" value="' + escHtml_(d.batteryText) + '">' +
+        '</div>' +
+        '<div class="fh-field">' +
           '<label for="fhFieldShareUrl">Find Hub 直リンクURL（任意）</label>' +
           '<input id="fhFieldShareUrl" class="fh-input" type="url" placeholder="https://www.google.com/android/find/..." value="' + escHtml_(d.shareUrl) + '">' +
         '</div>' +
-        '<div class="fh-field">' +
-          '<label for="fhFieldMemo">メモ（置き場所・タグ電池など）</label>' +
-          '<input id="fhFieldMemo" class="fh-input" type="text" placeholder="例: 運転席ダッシュボード裏" value="' + escHtml_(d.memo) + '">' +
-        '</div>' +
+      '</div>' +
+      '<div class="fh-field">' +
+        '<label for="fhFieldMemo">メモ（置き場所・タグ電池など）</label>' +
+        '<input id="fhFieldMemo" class="fh-input" type="text" placeholder="例: 運転席ダッシュボード裏" value="' + escHtml_(d.memo) + '">' +
       '</div>' +
       '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px;">' +
         '<label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; cursor:pointer;">' +
@@ -1003,7 +1251,6 @@
         if (t.findDeviceId) subParts.push('ID: ' + t.findDeviceId);
         if (hasPos) subParts.push('測位: ' + timeInfo.rel + ' (' + timeInfo.abs + ')');
         else subParts.push('位置未設定');
-        if (t.battery != null) subParts.push('🔋' + t.battery + '%');
         if (t.memo) subParts.push('📝' + t.memo);
 
         return '<div class="fh-item-card' + (t.assetType === 'unlinked' ? ' is-unlinked' : '') + '">' +
@@ -1013,6 +1260,7 @@
                 meta.emoji + ' ' + escHtml_(meta.label) +
               '</span>' +
               '<span>' + escHtml_(title) + '</span>' +
+              buildBatteryPillHtml_(t.battery) +
               (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '') +
             '</div>' +
             '<div class="fh-item-sub">' + escHtml_(subParts.join(' ／ ')) + '</div>' +
@@ -1220,6 +1468,16 @@
       showToast_('タグ名または紐付ける資産を入力してください', 'error');
       return;
     }
+    var batteryVal = null;
+    var batteryRaw = String(d.batteryText || '').trim();
+    if (batteryRaw !== '') {
+      var parsedBatt = Number(batteryRaw);
+      if (!isFinite(parsedBatt) || parsedBatt < 0 || parsedBatt > 100) {
+        showToast_('バッテリー残量は 0〜100 の数値で入力してください', 'error');
+        return;
+      }
+      batteryVal = Math.round(parsedBatt);
+    }
 
     var btn = document.getElementById('fhFormSaveBtn');
     if (btn) btn.disabled = true;
@@ -1234,6 +1492,7 @@
         shareUrl: String(d.shareUrl || '').trim(),
         lat: coords ? coords.lat : null,
         lng: coords ? coords.lng : null,
+        battery: batteryVal,
         memo: String(d.memo || '').trim(),
         enabled: !!d.enabled
       };
@@ -1340,13 +1599,19 @@
       '          | selectattr(\'attributes.latitude\', \'defined\')\n' +
       '          | selectattr(\'attributes.longitude\', \'defined\')\n' +
       '          | rejectattr(\'entity_id\', \'search\', \'_last_location$\') -%}\n' +
+      '        {%- set batt_attr = e.attributes.battery_level | default(e.attributes.battery | default(\'\')) -%}\n' +
+      '        {%- set batt_sensor = states(\'sensor.\' ~ e.object_id ~ \'_battery\') -%}\n' +
+      '        {%- set batt_sensor2 = states(\'sensor.\' ~ e.object_id ~ \'_battery_level\') -%}\n' +
+      '        {%- set batt_raw = batt_attr if (batt_attr | string) not in [\'\', \'None\', \'unknown\', \'unavailable\']\n' +
+      '            else (batt_sensor if batt_sensor not in [\'unknown\', \'unavailable\', \'none\', \'\']\n' +
+      '            else (batt_sensor2 if batt_sensor2 not in [\'unknown\', \'unavailable\', \'none\', \'\'] else none)) -%}\n' +
       '        {%- set items.list = items.list + [{\n' +
       '          "deviceId": e.entity_id,\n' +
       '          "deviceName": e.name,\n' +
       '          "lat": e.attributes.latitude,\n' +
       '          "lng": e.attributes.longitude,\n' +
       '          "accuracy": e.attributes.gps_accuracy | default(none),\n' +
-      '          "battery": e.attributes.battery_level | default(e.attributes.battery | default(none)),\n' +
+      '          "battery": (batt_raw | float) if batt_raw is not none else none,\n' +
       '          "lastSeenAt": e.last_updated.isoformat()\n' +
       '        }] -%}\n' +
       '      {%- endfor -%}\n' +
@@ -1386,7 +1651,7 @@
       '<div class="fh-webhook-box">' +
         '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 1テナント自動同期の仕組み</div>' +
         '<div style="font-size:12px; color:#475569; line-height:1.55;">' +
-          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが schedule.html から確認</b>できます。' +
+          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが予定確認・作業画面・管理画面のすべてから確認</b>できます。' +
         '</div>' +
       '</div>' +
       '<div class="fh-webhook-box">' +
@@ -1623,31 +1888,87 @@
     if (modal) modal.style.display = 'none';
   }
 
-  // 初回ロード時、前回のレイヤーON状態を復元（または件数バッジだけ軽量同期）
-  function scheduleAutoRestore_() {
-    var savedOn = false;
+  function isLayerEnabledByDefault_() {
     try {
-      savedOn = localStorage.getItem(STORAGE_ACTIVE_KEY) === '1';
+      return localStorage.getItem(STORAGE_ACTIVE_KEY) !== '0';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function hasActiveSession_() {
+    try {
+      if (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getAccessToken === 'function') {
+        if (global.PassionMapSupabaseBridge.getAccessToken()) return true;
+      }
+      if (global.PassionMapSupabaseConfig && global.PassionMapSupabaseConfig.enabled === false) {
+        return true;
+      }
+      var raw = localStorage.getItem('passionMapSupabaseSession');
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.access_token) return true;
+      }
     } catch (e) {}
+    return false;
+  }
+
+  function activateOrSyncOnReady_() {
+    if (!resolveMainGoogleMap_() || !hasActiveSession_()) return false;
+    if (isLayerEnabledByDefault_()) {
+      if (!state_.active) {
+        toggleScheduleFindHubLayer(true, { persist: false });
+      } else if (!state_.loadedOnce) {
+        refreshScheduleFindHub({ includeAssets: true, showToast: false });
+      }
+    } else if (typeof global.callGAS === 'function' && !state_.loadedOnce) {
+      refreshScheduleFindHub({ includeAssets: false, showToast: false }).catch(function () {});
+    }
+    return true;
+  }
+
+  // 初回ロード時、デフォルトON（明示的にOFF保存時のみ非表示）＆ログイン後に自動復元
+  function scheduleAutoRestore_() {
+    updateCountBadges_();
+
+    if (!state_.sessionListenerBound && typeof global.addEventListener === 'function') {
+      state_.sessionListenerBound = true;
+      global.addEventListener('passionmap:session-changed', function (ev) {
+        var detail = ev && ev.detail;
+        if (!detail || !detail.access_token) {
+          stopPolling_();
+          cancelMapPick_();
+          clearMarkers_();
+          state_.active = false;
+          state_.loadedOnce = false;
+          state_.trackers = [];
+          var bar = document.getElementById('findHubMapBar');
+          if (bar) bar.style.display = 'none';
+          updateCountBadges_();
+          return;
+        }
+        setTimeout(function () {
+          if (!activateOrSyncOnReady_()) {
+            var retry = 0;
+            var t = setInterval(function () {
+              retry++;
+              if (activateOrSyncOnReady_() || retry >= 30) clearInterval(t);
+            }, 300);
+          }
+        }, 150);
+      });
+    }
 
     var tries = 0;
     var timer = setInterval(function () {
       tries++;
-      if (resolveMainGoogleMap_()) {
+      if (resolveMainGoogleMap_() && hasActiveSession_()) {
         clearInterval(timer);
-        if (savedOn) {
-          if (!state_.active) toggleScheduleFindHubLayer(true);
-        } else if (typeof global.callGAS === 'function' && !state_.loadedOnce) {
-          setTimeout(function () {
-            if (!state_.active && !state_.loadedOnce) {
-              refreshScheduleFindHub({ includeAssets: false, showToast: false }).catch(function () {});
-            }
-          }, 1500);
-        }
-      } else if (tries >= 40) {
+        activateOrSyncOnReady_();
+      } else if (tries >= 60) {
         clearInterval(timer);
       }
-    }, 500);
+    }, 400);
   }
 
   global.toggleScheduleFindHubLayer = toggleScheduleFindHubLayer;

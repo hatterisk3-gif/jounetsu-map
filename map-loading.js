@@ -669,9 +669,168 @@
     return cleanName;
   }
 
+  var INITIAL_GPS_SKIP_KEY = 'passionMapSkipInitialGpsTs';
+
+  function markSkipInitialMapGpsOnce_() {
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+        sessionStorage.setItem(INITIAL_GPS_SKIP_KEY, String(Date.now()));
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function consumeSkipInitialMapGpsOnce_() {
+    try {
+      if (typeof sessionStorage === 'undefined' || !sessionStorage) return false;
+      var raw = sessionStorage.getItem(INITIAL_GPS_SKIP_KEY);
+      sessionStorage.removeItem(INITIAL_GPS_SKIP_KEY);
+      var ts = parseInt(raw, 10);
+      return isFinite(ts) && ts > 0 && (Date.now() - ts) <= 15000;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function normalizeGpsPos_(pos) {
+    if (!pos || pos.lat == null || pos.lng == null) return null;
+    var lat = Number(pos.lat);
+    var lng = Number(pos.lng);
+    if (!isFinite(lat) || !isFinite(lng)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat: lat, lng: lng };
+  }
+
+  function cancelInitialMapGpsCenter_(targetMap) {
+    if (targetMap && targetMap._initialGpsState) {
+      targetMap._initialGpsState.cancelled = true;
+    }
+  }
+
+  function notifyInitialMapGpsPosition_(targetMap, pos) {
+    if (targetMap && targetMap._initialGpsState && typeof targetMap._initialGpsState.applyPos === 'function') {
+      return targetMap._initialGpsState.applyPos(pos);
+    }
+    return false;
+  }
+
+  /**
+   * 地図起動時に一度だけ現在地（GPS）へセンタリングする。
+   * 画面切替時・ディープリンク時・手動操作済みの場合は位置を奪わない。
+   */
+  function centerMapOnInitialGps_(targetMap, options) {
+    options = options || {};
+    if (!targetMap || targetMap._initialGpsCenterStarted) return false;
+    targetMap._initialGpsCenterStarted = true;
+
+    var skippedBySwitch = consumeSkipInitialMapGpsOnce_();
+    if (skippedBySwitch || options.skip) return false;
+
+    var initCenter = null;
+    try {
+      if (typeof targetMap.getCenter === 'function') initCenter = targetMap.getCenter();
+    } catch (e) { initCenter = null; }
+    var initLat = initCenter && typeof initCenter.lat === 'function' ? initCenter.lat() : null;
+    var initLng = initCenter && typeof initCenter.lng === 'function' ? initCenter.lng() : null;
+
+    var state = { applied: false, cancelled: false, applyPos: null };
+    targetMap._initialGpsState = state;
+
+    try {
+      if (typeof google !== 'undefined' && google.maps && google.maps.event && typeof google.maps.event.addListenerOnce === 'function') {
+        google.maps.event.addListenerOnce(targetMap, 'dragstart', function () {
+          state.cancelled = true;
+        });
+      }
+    } catch (e) { /* ignore */ }
+
+    function applyPos(rawPos) {
+      var pos = normalizeGpsPos_(rawPos);
+      if (!pos) return false;
+
+      if (typeof options.onPosition === 'function') {
+        try { options.onPosition(pos); } catch (e) { /* ignore */ }
+      }
+
+      if (state.applied || state.cancelled) return false;
+      if (typeof options.shouldSkip === 'function') {
+        try {
+          if (options.shouldSkip()) {
+            state.cancelled = true;
+            return false;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      try {
+        var cur = typeof targetMap.getCenter === 'function' ? targetMap.getCenter() : null;
+        if (cur && initLat != null && initLng != null) {
+          var curLat = typeof cur.lat === 'function' ? cur.lat() : null;
+          var curLng = typeof cur.lng === 'function' ? cur.lng() : null;
+          if (curLat != null && curLng != null && (Math.abs(curLat - initLat) > 0.0005 || Math.abs(curLng - initLng) > 0.0005)) {
+            state.cancelled = true;
+            return false;
+          }
+        }
+      } catch (e) { /* ignore */ }
+
+      state.applied = true;
+      if (typeof targetMap.setCenter === 'function') targetMap.setCenter(pos);
+
+      var minZoom = options.minZoom != null ? options.minZoom : 16;
+      var maxZoom = options.maxZoom != null ? options.maxZoom : 18;
+      var defaultZoom = options.defaultZoom != null ? options.defaultZoom : 16;
+      if (options.zoom != null && isFinite(Number(options.zoom))) {
+        if (typeof targetMap.setZoom === 'function') targetMap.setZoom(Number(options.zoom));
+      } else {
+        var curZoom = typeof targetMap.getZoom === 'function' ? targetMap.getZoom() : null;
+        if (!(curZoom >= minZoom && curZoom <= maxZoom) && typeof targetMap.setZoom === 'function') {
+          targetMap.setZoom(defaultZoom);
+        }
+      }
+      return true;
+    }
+
+    state.applyPos = applyPos;
+
+    if (normalizeGpsPos_(options.initialPos)) {
+      applyPos(options.initialPos);
+      return true;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+      return false;
+    }
+
+    function requestPos(highAccuracy, allowFallback) {
+      try {
+        navigator.geolocation.getCurrentPosition(
+          function (p) {
+            if (!p || !p.coords) return;
+            applyPos({ lat: p.coords.latitude, lng: p.coords.longitude });
+          },
+          function (err) {
+            if (allowFallback && (!err || err.code !== 1) && !state.applied && !state.cancelled) {
+              requestPos(false, false);
+            }
+          },
+          highAccuracy
+            ? { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+            : { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+        );
+      } catch (e) { /* ignore */ }
+    }
+
+    requestPos(true, true);
+    return true;
+  }
+
   global.setupStretchedZoom = setupStretchedZoom;
   global.ensureNoPoiStretchedMapType_ = ensureNoPoiStretchedMapType;
   global.formatMapFieldLabelWithArea_ = formatMapFieldLabelWithArea_;
+  global.markSkipInitialMapGpsOnce_ = markSkipInitialMapGpsOnce_;
+  global.centerMapOnInitialGps_ = centerMapOnInitialGps_;
+  global.notifyInitialMapGpsPosition_ = notifyInitialMapGpsPosition_;
+  global.cancelInitialMapGpsCenter_ = cancelInitialMapGpsCenter_;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { ensureOverlay(); });

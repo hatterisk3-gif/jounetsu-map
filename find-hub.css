@@ -1,4 +1,4 @@
-/* Google Find Hub 連携・マップ位置表示（schedule.html 用） */
+/* Google Find Hub 連携・マップ位置表示（schedule.html / worker.html / admin.html 共通） */
 
 .sched-top-btn-find {
   color: #00695c;
@@ -13,21 +13,109 @@
   box-shadow: 0 0 0 2px rgba(0, 150, 136, 0.32);
 }
 
-/* アプリ内Googleマップ等が開いている時は非表示 */
+/* worker.html 上段チップボタン */
+.worker-top-bar .fh-top-btn-worker {
+  color: #00695c;
+  background: #e0f2f1;
+  border: 2px solid #26a69a;
+}
+
+.worker-top-bar .fh-top-btn-worker.is-find-active {
+  background: #00695c;
+  color: #ffffff;
+  border-color: #004d40;
+  box-shadow: 0 0 0 2px rgba(0, 150, 136, 0.34), 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.worker-top-bar .fh-top-btn-worker .fh-top-count-badge {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  z-index: 3;
+  background: #00695c;
+  color: #ffffff;
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-weight: bold;
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+}
+
+.worker-top-bar .fh-top-btn-worker.is-find-active .fh-top-count-badge {
+  background: #ffeb3b;
+  color: #004d40;
+}
+
+/* admin.html コントロールパネル内ボタン */
+.control-panel .fh-top-btn-admin {
+  background: #e0f2f1;
+  color: #00695c;
+  border: 1px solid #4db6ac;
+  font-weight: bold;
+  font-size: 11px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.control-panel .fh-top-btn-admin.is-find-active {
+  background: #00695c;
+  color: #ffffff;
+  border-color: #004d40;
+  box-shadow: 0 0 0 2px rgba(0, 150, 136, 0.32);
+}
+
+.control-panel .fh-top-btn-admin .fh-top-count-badge {
+  background: #00695c;
+  color: #ffffff;
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  padding: 0 5px;
+  font-weight: 800;
+  text-align: center;
+  pointer-events: none;
+}
+
+.control-panel .fh-top-btn-admin.is-find-active .fh-top-count-badge {
+  background: #ffffff;
+  color: #00695c;
+}
+
+/* アプリ内Googleマップ・計測・ピッキング表示時は非表示 */
 html.in-app-gmap-open #findHubMapBar,
-html.in-app-gmap-open #findHubPickBanner {
+html.in-app-gmap-open #findHubPickBanner,
+html.mp-studio-open #findHubMapBar,
+html.mp-studio-open #findHubPickBanner,
+body.ridge-measuring-mode #findHubMapBar,
+body.ridge-measuring-mode #findHubPickBanner,
+body.bulk-work-memo-map-picking #findHubMapBar,
+body.bulk-work-memo-map-picking #findHubPickBanner {
   display: none !important;
 }
 
-/* 地図上部フローティングバー */
+/* 地図上部フローティングバー（#mapLayerFilterRoot z-index:1800 / #rightPanel z-index:3000 より背面・重なり防止） */
 #findHubMapBar {
   position: fixed;
   top: calc(52px + env(safe-area-inset-top, 0px));
-  left: 10px;
-  right: 10px;
-  max-width: 760px;
-  margin: 0 auto;
-  z-index: 1900;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 140px));
+  margin: 0;
+  z-index: 1750;
   display: none;
   background: rgba(15, 23, 42, 0.92);
   color: #f8fafc;
@@ -196,6 +284,12 @@ html.in-app-gmap-open #findHubPickBanner {
 .fh-map-label.is-selected.fh-map-label-tool { background: #6A1B9A !important; }
 .fh-map-label.is-selected.fh-map-label-material { background: #2E7D32 !important; }
 .fh-map-label.is-selected.fh-map-label-unlinked { background: #334155 !important; }
+
+.fh-map-label.is-low-battery:not(.is-selected) {
+  border-color: #dc2626 !important;
+  color: #b91c1c !important;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.45), 0 0 0 1.5px rgba(254, 202, 202, 0.95);
+}
 
 /* Google Maps InfoWindow 内カード */
 .fh-iw-card {
@@ -659,6 +753,127 @@ html.in-app-gmap-open #findHubPickBanner {
   white-space: nowrap;
 }
 
+.fh-bar-lowbatt-pill {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+  background: rgba(220, 38, 38, 0.92);
+  border: 1px solid #fca5a5;
+  border-radius: 999px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+/* バッテリー残量ピル（InfoWindow / 一覧モーダル共通） */
+.fh-batt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.fh-batt-bar {
+  position: relative;
+  display: inline-block;
+  width: 20px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 2.5px;
+  padding: 1px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.fh-batt-bar::after {
+  content: '';
+  position: absolute;
+  right: -3.5px;
+  top: 2px;
+  width: 2px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: currentColor;
+}
+
+.fh-batt-fill {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.fh-batt-high {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.fh-batt-mid {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.fh-batt-low {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.fh-batt-unknown {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
+/* 非ブロッキング トースト通知 */
+#findHubToast {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translate(-50%, 16px);
+  z-index: 10100;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+  opacity: 0;
+  max-width: min(90vw, 440px);
+  text-align: center;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+#findHubToast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#findHubToast.is-success {
+  background: rgba(6, 95, 70, 0.96);
+  border-color: #6ee7b7;
+}
+
+#findHubToast.is-error {
+  background: rgba(153, 27, 27, 0.96);
+  border-color: #fca5a5;
+}
+
 .fh-test-box {
   background: #ffffff;
   border: 1px solid #cbd5e1;
@@ -709,12 +924,17 @@ html.in-app-gmap-open #findHubPickBanner {
   line-height: 1.6;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   #findHubMapBar {
-    left: 6px;
-    right: 6px;
+    left: 8px;
+    right: 64px;
+    transform: none;
+    width: auto;
     padding: 5px 6px;
   }
+}
+
+@media (max-width: 600px) {
   .fh-bar-sync-pill {
     display: none;
   }

@@ -278,12 +278,27 @@
   function updateUiPosition_() {
     if (!uiRoot) return;
     var panel = document.querySelector('.control-panel');
+    var winH = global.innerHeight || 800;
+    var winW = global.innerWidth || 1024;
+    var baseBottom = 0;
     if (panel) {
       var rect = panel.getBoundingClientRect();
-      if (rect && rect.height > 0 && rect.top >= 0 && rect.top < (global.innerHeight || 800) * 0.45 && rect.bottom > 0) {
-        uiRoot.style.top = (Math.ceil(rect.bottom) + 8) + 'px';
-        return;
+      if (rect && rect.height > 0 && rect.top >= 0 && rect.top < winH * 0.45 && rect.bottom > 0) {
+        baseBottom = rect.bottom;
       }
+    }
+    var hud = document.getElementById('scheduleMapWeatherHud');
+    if (hud) {
+      var hudRect = hud.getBoundingClientRect();
+      if (hudRect && hudRect.height > 0 && hudRect.top >= 0 && hudRect.top < winH * 0.45 && hudRect.bottom > 0) {
+        if (winW - hudRect.right < 120) {
+          baseBottom = Math.max(baseBottom, hudRect.bottom);
+        }
+      }
+    }
+    if (baseBottom > 0) {
+      uiRoot.style.top = (Math.ceil(baseBottom) + 8) + 'px';
+      return;
     }
     uiRoot.style.top = '';
   }
@@ -371,9 +386,11 @@
     if (typeof ResizeObserver === 'function') {
       try {
         var cp = document.querySelector('.control-panel');
-        if (cp) {
+        var hud = document.getElementById('scheduleMapWeatherHud');
+        if (cp || hud) {
           var ro = new ResizeObserver(updateUiPosition_);
-          ro.observe(cp);
+          if (cp) ro.observe(cp);
+          if (hud) ro.observe(hud);
         }
       } catch (e) { /* ignore */ }
     }

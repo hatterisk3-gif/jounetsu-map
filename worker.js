@@ -1271,19 +1271,72 @@ else setTimeout(function () {
   if (typeof window.refreshAccountNameButtons === 'function') window.refreshAccountNameButtons();
 }, 400);
 
+function updateWorkerUserLocationMarker_(pos) {
+  if (!pos) return;
+  const lat = Number(pos.lat);
+  const lng = Number(pos.lng);
+  if (!isFinite(lat) || !isFinite(lng)) return;
+  latestUserPos = { lat: lat, lng: lng };
+  window.latestUserPos = latestUserPos;
+  if (map && typeof google === 'object' && google.maps) {
+    if (!userLocationMarker) {
+      userLocationMarker = new google.maps.Marker({
+        position: latestUserPos, map: map,
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#4285F4', fillOpacity: 1, strokeColor: 'white', strokeWeight: 2 },
+        zIndex: 999
+      });
+    } else {
+      userLocationMarker.setPosition(latestUserPos);
+    }
+  }
+}
+
+function hasWorkerInitialLocationDeepLink_() {
+  if (window._pigManureDeepLinkConsumed || window.sharedLocationMarker) return true;
+  try {
+    const params = new URLSearchParams((window.location && window.location.search) || '');
+    if (params.get('p') || params.get('s') || params.get('pigManure') || params.get('fieldId')) return true;
+    const lat = parseFloat(params.get('lat'));
+    const lng = parseFloat(params.get('lng'));
+    if (!isNaN(lat) && !isNaN(lng)) return true;
+    const shareKind = String(params.get('share_kind') || '').trim();
+    if (shareKind === 'location') return true;
+    const sharedText = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join(' ');
+    if (sharedText && typeof window.looksLikeMapLocationShare_ === 'function' && window.looksLikeMapLocationShare_(sharedText)) {
+      return true;
+    }
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function isWorkerLoggedInForInitialGps_() {
+  if (window._workerLoginSucceeded) return true;
+  try {
+    if (document.documentElement.classList.contains('worker-has-session')) return true;
+  } catch (e) { /* ignore */ }
+  const ls = document.getElementById('loginScreen');
+  return !!(ls && ls.style.display === 'none');
+}
+
+function tryCenterWorkerMapOnInitialGps_() {
+  if (!map || !isWorkerLoggedInForInitialGps_() || typeof window.centerMapOnInitialGps_ !== 'function') return;
+  window.centerMapOnInitialGps_(map, {
+    initialPos: latestUserPos,
+    skip: hasWorkerInitialLocationDeepLink_(),
+    shouldSkip: hasWorkerInitialLocationDeepLink_,
+    onPosition: updateWorkerUserLocationMarker_
+  });
+}
+
 function startLocationWatch() {
+  tryCenterWorkerMapOnInitialGps_();
   if (window._userLocationWatchId != null) return;
   if (navigator.geolocation) {
     window._userLocationWatchId = navigator.geolocation.watchPosition(p => {
-      latestUserPos = { lat: p.coords.latitude, lng: p.coords.longitude };
-      if (map) {
-        if (!userLocationMarker) {
-          userLocationMarker = new google.maps.Marker({
-            position: latestUserPos, map: map,
-            icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#4285F4', fillOpacity: 1, strokeColor: 'white', strokeWeight: 2 },
-            zIndex: 999
-          });
-        } else { userLocationMarker.setPosition(latestUserPos); }
+      const pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+      updateWorkerUserLocationMarker_(pos);
+      if (map && typeof window.notifyInitialMapGpsPosition_ === 'function') {
+        window.notifyInitialMapGpsPosition_(map, pos);
       }
     }, null, { enableHighAccuracy: true, maximumAge: 30000, timeout: 27000 });
   }
@@ -2595,6 +2648,8 @@ window.resetWorkMapSelectionVisuals = (opts) => {
       isMapSelecting = false;
     }
     window.workMapSelectingRidgesForFieldId = null;
+    window._fieldPhotoTargetMapSelectMode = false;
+    window._pendingFieldPhotoTargetPolyId = null;
     if (typeof window.clearWorkDrawnRidges === 'function') window.clearWorkDrawnRidges();
     const selectUI = document.getElementById('mapSelectUI');
     if (selectUI) selectUI.style.display = 'none';
@@ -3518,6 +3573,9 @@ function initMap() {
 
   infoWindow = new google.maps.InfoWindow();
   google.maps.event.addListener(map, 'click', (e) => {
+    if (window.ViewpointPicker && ((typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) || (typeof window.ViewpointPicker.wasJustHandled === 'function' && window.ViewpointPicker.wasJustHandled()))) {
+      return;
+    }
     if (window._keepFieldInfoWindow_) return;
     if (window._workerMapRegMode && typeof window.handleWorkerMapRegMapClick_ === 'function') {
       window.handleWorkerMapRegMapClick_(e);
@@ -4116,12 +4174,14 @@ function initMap() {
   });
 
   document.getElementById('btnCurrentLocation').onclick = () => {
+    if (typeof window.cancelInitialMapGpsCenter_ === 'function') window.cancelInitialMapGpsCenter_(map);
     if (latestUserPos) { map.setCenter(latestUserPos); map.setZoom(18); }
     else if (navigator.geolocation) {
       const btn = document.getElementById('btnCurrentLocation');
       const orgText = btn.innerHTML; btn.innerHTML = "取得中..."; btn.disabled = true;
       navigator.geolocation.getCurrentPosition(p => {
-        latestUserPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+        const pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+        updateWorkerUserLocationMarker_(pos);
         map.setCenter(latestUserPos); map.setZoom(18);
         btn.innerHTML = orgText; btn.disabled = false;
       }, function () { customAlert("現在地を取得できませんでした"); btn.innerHTML = orgText; btn.disabled = false; }, { enableHighAccuracy: true });
@@ -4138,6 +4198,7 @@ function initMap() {
 
   setupSearch();
   setupWorkerMapSearch();
+  tryCenterWorkerMapOnInitialGps_();
 }
 
 // ====================================================
@@ -4234,35 +4295,30 @@ window.cycleNextViewpoint = function () {
     }
   }
 
-  if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle) {
+  if ((!allVps || !allVps.length) && typeof callGAS === 'function' && !window._vpFetchingForCycle && !window._vpFetchTriedForCycle) {
     window._vpFetchingForCycle = true;
+    window._vpFetchTriedForCycle = true;
     const btn = document.getElementById('btnToggleViewpoint');
     if (btn) btn.disabled = true;
     callGAS('getViewpoints', {}, 1, { timeoutMs: 15000 }).then(res => {
       window._vpFetchingForCycle = false;
       if (btn) btn.disabled = false;
-      if (res && res.success && Array.isArray(res.viewpoints) && res.viewpoints.length) {
+      if (res && res.success && Array.isArray(res.viewpoints)) {
         window.pdlViewpoints = res.viewpoints;
         if (typeof pdlViewpoints !== 'undefined') pdlViewpoints = res.viewpoints;
         try { localStorage.setItem('passionMapViewpointsCache', JSON.stringify(res.viewpoints)); } catch (e) { }
-        window.cycleNextViewpoint();
-      } else if (typeof customAlert === 'function') {
-        customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
       }
+      window.cycleNextViewpoint();
     }).catch(() => {
       window._vpFetchingForCycle = false;
       if (btn) btn.disabled = false;
-      if (typeof customAlert === 'function') customAlert('視野地点の取得に失敗しました');
+      window.cycleNextViewpoint();
     });
     return;
   }
+  window._vpFetchTriedForCycle = false;
 
-  if (!allVps || !allVps.length) {
-    if (typeof customAlert === 'function') {
-      customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
-    }
-    return;
-  }
+  allVps = window.pdlViewpoints || allVps || [];
 
   // 拠点に紐づく視野地点を抽出
   let targetVps = [];
@@ -4285,23 +4341,16 @@ window.cycleNextViewpoint = function () {
     }
   }
 
-  // 所属拠点の視野がない場合の判定
-  if (!targetVps.length) {
-    if (trimmedUserLoc) {
-      if (typeof customAlert === 'function') {
-        customAlert(`所属拠点「${trimmedUserLoc}」の視野地点はまだ登録されていません。\n管理者画面（＋ ＞ 視野地点登録）で拠点を「${trimmedUserLoc}」にして地点を登録してください。`);
-      }
-      return;
-    } else {
-      // ユーザーの拠点が未設定の場合は全地点を対象
-      targetVps = allVps;
-    }
+  // ユーザーの拠点が未設定の場合は全地点を対象（拠点設定ありで0件時は他拠点ピンを混ぜない）
+  if (!targetVps.length && !trimmedUserLoc) {
+    targetVps = allVps;
   }
-
-  if (!targetVps.length) return;
 
   if (window.ViewpointPicker && typeof window.ViewpointPicker.open === 'function') {
     window.ViewpointPicker.open(map, targetVps, {
+      allowEmptyTap: true,
+      emptyTapAction: 'zoom',
+      emptyTapZoom: 17,
       onSelect: function (picked, idx, validList) {
         window._currentViewpointIndex = idx;
         if (typeof window.showViewpointToast === 'function') {
@@ -4309,6 +4358,17 @@ window.cycleNextViewpoint = function () {
         }
       }
     });
+    return;
+  }
+
+  if (!targetVps.length) {
+    if (typeof customAlert === 'function') {
+      if (trimmedUserLoc && allVps && allVps.length) {
+        customAlert(`所属拠点「${trimmedUserLoc}」の視野地点はまだ登録されていません。\n管理者画面（＋ ＞ 視野地点登録）で拠点を「${trimmedUserLoc}」にして地点を登録してください。`);
+      } else {
+        customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
+      }
+    }
     return;
   }
 
@@ -4410,6 +4470,16 @@ function createSignboardMarker(name, pos, icon, id, signFunc) {
   if (isLocPin && typeof window.attachLocationPinGlow_ === 'function') window.attachLocationPinGlow_(marker);
   if (isLocPin && typeof window.syncLocationPinGlowScale_ === 'function') window.syncLocationPinGlowScale_(map);
   google.maps.event.addListener(marker, 'click', (e) => {
+    if (window.ViewpointPicker && typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) {
+      if (typeof window.stopMapEvent_ === 'function') window.stopMapEvent_(e);
+      if (e && e.latLng && typeof window.ViewpointPicker.handleEmptyTapAt === 'function') {
+        window.ViewpointPicker.handleEmptyTapAt(e.latLng.lat(), e.latLng.lng());
+      }
+      return;
+    }
+    if (window.ViewpointPicker && typeof window.ViewpointPicker.wasJustHandled === 'function' && window.ViewpointPicker.wasJustHandled()) {
+      return;
+    }
     if (typeof window.stopMapEvent_ === 'function') window.stopMapEvent_(e);
     window._keepFieldInfoWindow_ = true;
     setTimeout(() => { window._keepFieldInfoWindow_ = false; }, 350);
@@ -4423,6 +4493,12 @@ function createSignboardMarker(name, pos, icon, id, signFunc) {
       return;
     }
     if (isMapSelecting) {
+      if (window._fieldPhotoTargetMapSelectMode) {
+        if (typeof window.showRecordSyncToast === 'function') {
+          window.showRecordSyncToast('圃場（畑）をタップしてください', 'info');
+        }
+        return;
+      }
       if (window._deliveryDestMapSelectMode && typeof window.handleDeliveryDestMapTap === 'function') {
         window.handleDeliveryDestMapTap(id);
         return;
@@ -4497,6 +4573,16 @@ window.stopMapEvent_ = (e) => {
 
 /** 圃場ポリゴン／ラベルタップ（マップ選択中は選択、通常時は作業・生育メニュー） */
 function handleFieldPolygonClick_(id, e) {
+  if (window.ViewpointPicker && typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) {
+    if (typeof window.stopMapEvent_ === 'function') window.stopMapEvent_(e);
+    if (e && e.latLng && typeof window.ViewpointPicker.handleEmptyTapAt === 'function') {
+      window.ViewpointPicker.handleEmptyTapAt(e.latLng.lat(), e.latLng.lng());
+    }
+    return;
+  }
+  if (window.ViewpointPicker && typeof window.ViewpointPicker.wasJustHandled === 'function' && window.ViewpointPicker.wasJustHandled()) {
+    return;
+  }
   if (typeof window.stopMapEvent_ === 'function') window.stopMapEvent_(e);
   if (window._workerMapRegMode && typeof window.handleWorkerMapRegMapClick_ === 'function') {
     window.handleWorkerMapRegMapClick_(e);
@@ -4512,6 +4598,10 @@ function handleFieldPolygonClick_(id, e) {
     return;
   }
   if (isMapSelecting) {
+    if (window._fieldPhotoTargetMapSelectMode && typeof window.handleFieldPhotoTargetMapTap === 'function') {
+      window.handleFieldPhotoTargetMapTap(id);
+      return;
+    }
     if (window._deliveryDestMapSelectMode && typeof window.handleDeliveryDestMapTap === 'function') {
       window.handleDeliveryDestMapTap(id);
       return;
@@ -9913,6 +10003,36 @@ window.applyManualFieldPhotoSowing = (polyId) => {
   if (typeof schedulePhotoGrowthDraftSave_ === 'function') schedulePhotoGrowthDraftSave_();
 };
 
+function buildFieldPhotoTargetOptionsHtml_(currentPolyId) {
+  const curId = String(currentPolyId || '');
+  const fields = [];
+  if (typeof loadedPolygons !== 'undefined' && loadedPolygons) {
+    Object.keys(loadedPolygons).forEach(id => {
+      if (id === '__global__') return;
+      const item = loadedPolygons[id];
+      if (!item || item.isMarker) return;
+      fields.push({ id: String(id), name: String(item.name || id) });
+    });
+  }
+  fields.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+
+  const opts = [];
+  const curItem = (curId && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[curId] : null;
+  if (curItem && curItem.isMarker) {
+    opts.push(`<option value="${escapeHtmlFieldPhoto_(curId)}" selected>🪧 ${escapeHtmlFieldPhoto_(curItem.name || curId)}（現在選択中）</option>`);
+  } else if (curId && !fields.some(f => f.id === curId) && curItem) {
+    opts.push(`<option value="${escapeHtmlFieldPhoto_(curId)}" selected>${escapeHtmlFieldPhoto_(curItem.name || curId)}</option>`);
+  }
+  if (fields.length === 0 && opts.length === 0) {
+    opts.push('<option value="">（圃場がありません）</option>');
+  }
+  fields.forEach(f => {
+    const sel = (f.id === curId) ? ' selected' : '';
+    opts.push(`<option value="${escapeHtmlFieldPhoto_(f.id)}"${sel}>🌿 ${escapeHtmlFieldPhoto_(f.name)}</option>`);
+  });
+  return opts.join('');
+}
+
 window.renderFieldPhotoAddForm = (id, editRecordId) => {
   const polyId = id || activePolyId;
   const p = loadedPolygons[polyId];
@@ -9989,11 +10109,34 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     ? String(targetRec.data.notes || targetRec.data.memo || targetRec.data.comment || '')
     : '';
 
+  const targetSectionHtml = window.fieldPhotoEditingRecordId
+    ? `<div style="background:#E3F2FD; border-radius:8px; padding:10px 12px; margin-bottom:14px; color:#0D47A1; font-size:13px; font-weight:bold; border:1px solid #90CAF9;">
+        📍 編集中: ${escapeHtmlFieldPhoto_(p.name)}
+      </div>`
+    : `<div id="field_photo_target_box" style="background:#E8F5E9; border-radius:8px; padding:10px 12px; margin-bottom:14px; border:1px solid #C8E6C9;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+          <label for="field_photo_target_select" style="color:#1B5E20; font-size:13px; font-weight:bold; margin:0;">
+            📍 登録対象
+          </label>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button type="button" id="field_photo_open_map_btn" onclick="openFieldPhotoTargetMapSelect()" style="background:#2E7D32; color:#fff; border:none; border-radius:16px; padding:6px 11px; font-size:12px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; box-shadow:0 1px 3px rgba(46,125,50,0.28);">
+              🗺️ 地図
+            </button>
+            <button type="button" id="field_photo_gps_target_btn" onclick="selectFieldPhotoTargetByCurrentLocation()" title="現在地の畑を登録対象に自動設定" aria-label="現在地の畑を登録対象に自動設定" style="background:#fff; color:#1565C0; border:1.5px solid #64B5F6; border-radius:16px; padding:5px 10px; font-size:12px; font-weight:bold; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex-shrink:0;"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5S10.62 6.5 12 6.5s2.5 1.12 2.5 2.5S13.38 11.5 12 11.5z"/></svg>
+              <span id="field_photo_gps_target_label">現在地</span>
+            </button>
+          </div>
+        </div>
+        <select id="field_photo_target_select" onchange="setFieldPhotoTargetPoly_(this.value, { source: 'select' })" class="form-input" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #81C784; border-radius:8px; font-size:14px; font-weight:bold; color:#1B5E20; background:#fff; margin-bottom:0;">
+          ${buildFieldPhotoTargetOptionsHtml_(polyId)}
+        </select>
+        <div id="field_photo_target_status" style="display:none; margin-top:6px; font-size:11.5px; font-weight:bold; line-height:1.4;"></div>
+      </div>`;
+
   const html = `
     <div style="background:white; padding:16px; border-radius:10px; box-shadow:0 1px 4px rgba(0,0,0,0.08);">
-      <div style="background:${window.fieldPhotoEditingRecordId ? '#E3F2FD' : '#E8F5E9'}; border-radius:8px; padding:10px 12px; margin-bottom:14px; color:${window.fieldPhotoEditingRecordId ? '#0D47A1' : '#1B5E20'}; font-size:13px; font-weight:bold; border:1px solid ${window.fieldPhotoEditingRecordId ? '#90CAF9' : '#C8E6C9'};">
-        📍 ${window.fieldPhotoEditingRecordId ? '編集中' : '登録対象'}: ${escapeHtmlFieldPhoto_(p.name)}
-      </div>
+      ${targetSectionHtml}
 
       <div id="field_photo_ridge_locator" style="display:none; margin-bottom:14px;"></div>
 
@@ -10063,8 +10206,8 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
           <div style="font-size:11px; font-weight:bold; color:#00695C; margin-bottom:5px;">＋ 播種日を手入力して設定</div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
             <input type="date" id="field_photo_sowing_manual_date" class="form-input" style="flex:1; min-width:130px; margin-bottom:0; padding:7px 8px; font-size:12.5px; border:1px solid #B2DFDB; border-radius:8px; background:#fff;">
-            <input type="text" id="field_photo_sowing_manual_note" list="field_photo_sowing_crop_datalist" class="form-input" placeholder="作物・品種・メモ（任意）" style="flex:1.2; min-width:130px; margin-bottom:0; padding:7px 9px; font-size:12.5px; border:1px solid #B2DFDB; border-radius:8px; background:#fff;" onkeydown="if(event.key==='Enter'){event.preventDefault();applyManualFieldPhotoSowing('${escapeJsSingleFieldPhoto_(polyId)}');}">
-            <button type="button" onclick="applyManualFieldPhotoSowing('${escapeJsSingleFieldPhoto_(polyId)}')" style="background:#00695C; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 設定</button>
+            <input type="text" id="field_photo_sowing_manual_note" list="field_photo_sowing_crop_datalist" class="form-input" placeholder="作物・品種・メモ（任意）" style="flex:1.2; min-width:130px; margin-bottom:0; padding:7px 9px; font-size:12.5px; border:1px solid #B2DFDB; border-radius:8px; background:#fff;" onkeydown="if(event.key==='Enter'){event.preventDefault();applyManualFieldPhotoSowing();}">
+            <button type="button" onclick="applyManualFieldPhotoSowing()" style="background:#00695C; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 設定</button>
           </div>
           ${cropDatalistHtml}
         </div>
@@ -10123,20 +10266,442 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
 
   const footerEl = document.getElementById('rightPanelFooter');
   if (footerEl) {
-    const jsPolyId = escapeJsSingleFieldPhoto_(polyId);
     const saveBtnLabel = window.fieldPhotoEditingRecordId ? '💾 変更を保存する' : '💾 保存する';
     const saveBtnBg = window.fieldPhotoEditingRecordId ? '#1565C0' : '#2E7D32';
     footerEl.innerHTML = `
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button id="submitFieldPhotoBtn" type="button" onclick="submitFieldPhotoRecord('${jsPolyId}')" style="background:${saveBtnBg}; color:white; flex:1; min-width:140px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 3px 6px rgba(0,0,0,0.2);">
+        <button id="submitFieldPhotoBtn" type="button" onclick="submitFieldPhotoRecord()" style="background:${saveBtnBg}; color:white; flex:1; min-width:140px; padding:13px 10px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 3px 6px rgba(0,0,0,0.2);">
           ${saveBtnLabel}
         </button>
-        <button type="button" onclick="leaveFieldPhotoForm_('${jsPolyId}')" style="background:#eee; color:#333; padding:13px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:13.5px;">
+        <button type="button" onclick="leaveFieldPhotoForm_()" style="background:#eee; color:#333; padding:13px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:13.5px;">
           戻る
         </button>
       </div>
     `;
   }
+};
+
+window._fieldPhotoTargetMapSelectMode = false;
+window._pendingFieldPhotoTargetPolyId = null;
+
+window.setFieldPhotoTargetPoly_ = (newPolyId, opts) => {
+  opts = opts || {};
+  if (window.fieldPhotoEditingRecordId) return;
+  const sid = String(newPolyId || '').trim();
+  if (!sid || typeof loadedPolygons === 'undefined' || !loadedPolygons || !loadedPolygons[sid]) return;
+  const p = loadedPolygons[sid];
+  activePolyId = sid;
+
+  const titleEl = document.getElementById('rightPanelTitle');
+  if (titleEl) {
+    titleEl.innerText = `${p.name} - 📷 写真の追加`;
+  }
+
+  const screenEl = document.querySelector('#rightPanelContent [data-pg-screen="field_photo_form"]');
+  if (screenEl) {
+    screenEl.setAttribute('data-pg-poly-id', sid);
+  }
+
+  const sel = document.getElementById('field_photo_target_select');
+  if (sel) {
+    const hasOpt = Array.from(sel.options || []).some(o => String(o.value) === sid);
+    if (!hasOpt) {
+      sel.innerHTML = buildFieldPhotoTargetOptionsHtml_(sid);
+    }
+    sel.value = sid;
+  }
+
+  if (opts.source === 'select') {
+    const statusEl = document.getElementById('field_photo_target_status');
+    if (statusEl) {
+      statusEl.style.display = 'none';
+      statusEl.textContent = '';
+    }
+  }
+
+  if (typeof window.prefetchFieldPhotoFingerprints_ === 'function') {
+    window.prefetchFieldPhotoFingerprints_([sid]);
+  }
+  if (typeof window.initFieldPhotoRidgeLocator_ === 'function') {
+    window.initFieldPhotoRidgeLocator_(sid);
+  }
+  if (typeof window.renderFieldPhotoSowingSelector === 'function') {
+    window.renderFieldPhotoSowingSelector(sid);
+  }
+
+  const sowingFetchGen = window._fieldPhotoFormGen || 0;
+  if (typeof shouldShowFieldPhotoSowingSection_ === 'function' && shouldShowFieldPhotoSowingSection_(sid)) {
+    if (typeof loadFieldPhotoSowingRecords_ === 'function') {
+      loadFieldPhotoSowingRecords_(false).then(() => {
+        if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && String(activePolyId) === sid && document.getElementById('field_photo_sowing_candidates_wrap')) {
+          window.renderFieldPhotoSowingSelector(sid);
+        }
+      });
+    }
+    if (typeof window.refreshFieldMenuCultivationSchedules_ === 'function') {
+      window.refreshFieldMenuCultivationSchedules_(sid, false).then(() => {
+        if ((window._fieldPhotoFormGen || 0) === sowingFetchGen && String(activePolyId) === sid && document.getElementById('field_photo_sowing_candidates_wrap')) {
+          window.renderFieldPhotoSowingSelector(sid);
+        }
+      }).catch(() => {});
+    }
+  }
+
+  if (typeof savePhotoGrowthDraftNow_ === 'function') {
+    savePhotoGrowthDraftNow_();
+  }
+};
+
+window.findFieldPolygonAtLatLng_ = (lat, lng, accuracyM) => {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!isFinite(numLat) || !isFinite(numLng) || typeof loadedPolygons === 'undefined' || !loadedPolygons) {
+    return { matched: null, inside: false, distanceM: Infinity, nearest: null, nearestDistanceM: Infinity };
+  }
+  const origin = { lat: numLat, lng: numLng };
+  const hasGoogleMaps = (typeof google !== 'undefined' && google.maps);
+  const here = hasGoogleMaps ? new google.maps.LatLng(numLat, numLng) : null;
+
+  let insideBest = null;
+  let insideCenterDist = Infinity;
+  let nearest = null;
+  let nearestDistanceM = Infinity;
+
+  for (const id in loadedPolygons) {
+    if (id === '__global__') continue;
+    const p = loadedPolygons[id];
+    if (!p || p.isMarker) continue;
+
+    let rawPts = [];
+    try {
+      if (p.polygon && typeof p.polygon.getPath === 'function') {
+        const path = p.polygon.getPath();
+        if (path && typeof path.getLength === 'function') {
+          for (let i = 0; i < path.getLength(); i++) {
+            rawPts.push(path.getAt(i));
+          }
+        }
+      }
+    } catch (e) { }
+    if (rawPts.length < 3 && Array.isArray(p.coords)) {
+      rawPts = p.coords;
+    }
+
+    const localPts = rawPts.map(pt => fieldPhotoRidgeToLocalMeters_(pt, origin)).filter(Boolean);
+    let edgeDist = localPts.length >= 3 ? fieldPhotoRidgeDistToPolygon_(localPts) : Infinity;
+
+    let isInside = false;
+    try {
+      if (here && p.polygon && hasGoogleMaps && google.maps.geometry && google.maps.geometry.poly) {
+        isInside = !!google.maps.geometry.poly.containsLocation(here, p.polygon);
+      }
+    } catch (e) { }
+    if (edgeDist === 0) isInside = true;
+
+    const entry = {
+      id: String(id),
+      name: String(p.name || id)
+    };
+
+    if (isInside) {
+      let cDist = 0;
+      try {
+        if (here && hasGoogleMaps && google.maps.geometry && google.maps.geometry.spherical && typeof window.getPolyCenterLatLng_ === 'function') {
+          const center = window.getPolyCenterLatLng_(p);
+          if (center) cDist = google.maps.geometry.spherical.computeDistanceBetween(here, center);
+        }
+      } catch (e) { }
+      if (!insideBest || cDist < insideCenterDist) {
+        insideBest = entry;
+        insideCenterDist = cDist;
+      }
+      if (0 < nearestDistanceM) {
+        nearest = entry;
+        nearestDistanceM = 0;
+      }
+      continue;
+    }
+
+    if (!isFinite(edgeDist)) {
+      try {
+        if (here && hasGoogleMaps && google.maps.geometry && google.maps.geometry.spherical && typeof window.getPolyCenterLatLng_ === 'function') {
+          const center = window.getPolyCenterLatLng_(p);
+          if (center) edgeDist = google.maps.geometry.spherical.computeDistanceBetween(here, center);
+        }
+      } catch (e) { }
+    }
+
+    if (isFinite(edgeDist) && edgeDist < nearestDistanceM) {
+      nearest = entry;
+      nearestDistanceM = edgeDist;
+    }
+  }
+
+  if (insideBest) {
+    return {
+      matched: insideBest,
+      inside: true,
+      distanceM: 0,
+      nearest: insideBest,
+      nearestDistanceM: 0
+    };
+  }
+
+  const rawAcc = Number(accuracyM);
+  const thresholdM = Math.max(30, Math.min(50, isFinite(rawAcc) && rawAcc > 0 ? rawAcc : 30));
+  if (nearest && nearestDistanceM <= thresholdM) {
+    return {
+      matched: nearest,
+      inside: false,
+      distanceM: nearestDistanceM,
+      nearest: nearest,
+      nearestDistanceM: nearestDistanceM
+    };
+  }
+
+  return {
+    matched: null,
+    inside: false,
+    distanceM: nearestDistanceM,
+    nearest: nearest,
+    nearestDistanceM: nearestDistanceM
+  };
+};
+
+window.selectFieldPhotoTargetByCurrentLocation = () => {
+  if (window.fieldPhotoEditingRecordId || window._fieldPhotoGpsLocating) return;
+  const btn = document.getElementById('field_photo_gps_target_btn');
+  const labelEl = document.getElementById('field_photo_gps_target_label');
+  const statusEl = document.getElementById('field_photo_target_status');
+  const formGen = window._fieldPhotoFormGen || 0;
+
+  window._fieldPhotoGpsLocating = true;
+  if (btn) btn.disabled = true;
+  if (labelEl) labelEl.textContent = '取得中...';
+  if (statusEl) {
+    statusEl.style.display = 'block';
+    statusEl.style.color = '#1565C0';
+    statusEl.textContent = '📡 現在地を取得中...';
+  }
+
+  const finish = () => {
+    window._fieldPhotoGpsLocating = false;
+    const curBtn = document.getElementById('field_photo_gps_target_btn');
+    const curLbl = document.getElementById('field_photo_gps_target_label');
+    if (curBtn) curBtn.disabled = false;
+    if (curLbl) curLbl.textContent = '現在地';
+  };
+
+  const applyCoords = (lat, lng, accuracy) => {
+    if ((window._fieldPhotoFormGen || 0) !== formGen || !document.getElementById('field_photo_target_select')) {
+      return;
+    }
+    const res = window.findFieldPolygonAtLatLng_(lat, lng, accuracy);
+    const curStatus = document.getElementById('field_photo_target_status');
+    if (res && res.matched) {
+      window.setFieldPhotoTargetPoly_(res.matched.id, { source: 'gps' });
+      const msg = res.inside
+        ? `現在地の畑「${res.matched.name}」を登録対象に設定しました`
+        : `現在地付近の畑「${res.matched.name}」（約${Math.round(res.distanceM)}m）を登録対象に設定しました`;
+      if (curStatus) {
+        curStatus.style.display = 'block';
+        curStatus.style.color = '#1B5E20';
+        curStatus.textContent = '📍 ' + msg;
+      }
+      if (typeof window.showRecordSyncToast === 'function') {
+        window.showRecordSyncToast('📍 ' + msg, 'ok');
+      }
+    } else {
+      const msg = (res && res.nearest && isFinite(res.nearestDistanceM))
+        ? `現在地に該当する畑がありません（最寄り: ${res.nearest.name} 約${Math.round(res.nearestDistanceM)}m）。「地図」または一覧から選んでください`
+        : '近くに登録された畑が見つかりませんでした';
+      if (curStatus) {
+        curStatus.style.display = 'block';
+        curStatus.style.color = '#E65100';
+        curStatus.textContent = '⚠️ ' + msg;
+      }
+      if (typeof window.showRecordSyncToast === 'function') {
+        window.showRecordSyncToast('⚠️ ' + msg, 'warn');
+      }
+    }
+  };
+
+  if (!navigator.geolocation) {
+    finish();
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.style.color = '#C62828';
+      statusEl.textContent = '⚠️ この端末では位置情報が利用できません';
+    }
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast('⚠️ この端末では位置情報が利用できません', 'warn');
+    }
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      finish();
+      latestUserPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+    },
+    () => {
+      finish();
+      if ((window._fieldPhotoFormGen || 0) !== formGen || !document.getElementById('field_photo_target_select')) {
+        return;
+      }
+      if (typeof latestUserPos !== 'undefined' && latestUserPos && isFinite(latestUserPos.lat) && isFinite(latestUserPos.lng)) {
+        applyCoords(latestUserPos.lat, latestUserPos.lng, null);
+        return;
+      }
+      const curStatus = document.getElementById('field_photo_target_status');
+      const errMsg = '現在地を取得できませんでした。位置情報を許可してください';
+      if (curStatus) {
+        curStatus.style.display = 'block';
+        curStatus.style.color = '#C62828';
+        curStatus.textContent = '⚠️ ' + errMsg;
+      }
+      if (typeof customAlert === 'function') {
+        customAlert(errMsg);
+      } else if (typeof window.showRecordSyncToast === 'function') {
+        window.showRecordSyncToast('⚠️ ' + errMsg, 'warn');
+      }
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+  );
+};
+
+window.getFieldPhotoTargetMapSelectUIHtml_ = () => {
+  return '' +
+    '<div style="width:100%; text-align:center; font-weight:bold; font-size:14px; margin-bottom:4px;" id="mapSelectCount">🗺️ 登録対象の圃場をタップしてください</div>' +
+    '<div style="width:100%; text-align:center; font-size:11px; color:#b2dfdb; margin-bottom:6px;" id="fieldPhotoTargetMapSelectLabel">地図上の圃場をタップして選んでください</div>' +
+    '<button type="button" onclick="confirmFieldPhotoTargetMapSelect()" style="flex:1; background:#4CAF50; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px;">この圃場に決定</button>' +
+    '<button type="button" onclick="cancelFieldPhotoTargetMapSelect()" style="flex:1; background:#666; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px;">キャンセル</button>';
+};
+
+window.updateFieldPhotoTargetMapSelectBanner_ = () => {
+  const label = document.getElementById('fieldPhotoTargetMapSelectLabel');
+  if (!label) return;
+  const pid = window._pendingFieldPhotoTargetPolyId ? String(window._pendingFieldPhotoTargetPolyId) : '';
+  const p = (pid && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[pid] : null;
+  if (!p || p.isMarker) {
+    label.textContent = '地図上の圃場をタップして選んでください';
+    return;
+  }
+  label.innerHTML = `選択中: <b>${escapeHtmlFieldPhoto_(p.name || pid)}</b>`;
+};
+
+window.openFieldPhotoTargetMapSelect = () => {
+  if (window.fieldPhotoEditingRecordId) return;
+  window._fieldPhotoTargetMapSelectMode = true;
+  const curId = activePolyId ? String(activePolyId) : '';
+  const curP = (curId && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[curId] : null;
+  window._pendingFieldPhotoTargetPolyId = (curP && !curP.isMarker) ? curId : null;
+
+  if (typeof infoWindow !== 'undefined' && infoWindow) {
+    try { infoWindow.close(); } catch (e) { }
+  }
+  const rightPanel = document.getElementById('rightPanel');
+  if (rightPanel) rightPanel.style.display = 'none';
+  if (typeof window.setMapSelectingMode_ === 'function') {
+    window.setMapSelectingMode_(true);
+  } else {
+    isMapSelecting = true;
+  }
+
+  const selectUI = document.getElementById('mapSelectUI');
+  if (selectUI) {
+    selectUI.innerHTML = window.getFieldPhotoTargetMapSelectUIHtml_();
+    selectUI.style.display = 'flex';
+  }
+
+  if (typeof map !== 'undefined' && map) {
+    const targetPoly = window._pendingFieldPhotoTargetPolyId ? loadedPolygons[window._pendingFieldPhotoTargetPolyId] : null;
+    const center = (targetPoly && typeof window.getPolyCenterLatLng_ === 'function')
+      ? window.getPolyCenterLatLng_(targetPoly)
+      : null;
+    if (center) {
+      map.setCenter(center);
+      if (typeof map.getZoom === 'function' && map.getZoom() < 17) map.setZoom(17);
+    } else if (typeof latestUserPos !== 'undefined' && latestUserPos && isFinite(latestUserPos.lat) && isFinite(latestUserPos.lng)) {
+      map.setCenter({ lat: latestUserPos.lat, lng: latestUserPos.lng });
+      if (typeof map.getZoom === 'function' && map.getZoom() < 17) map.setZoom(17);
+    }
+  }
+
+  if (typeof window.updateMapSelectVisuals === 'function') window.updateMapSelectVisuals();
+  window.updateFieldPhotoTargetMapSelectBanner_();
+};
+
+window.handleFieldPhotoTargetMapTap = (polyId) => {
+  const sid = String(polyId || '').trim();
+  const p = (sid && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[sid] : null;
+  if (!p || p.isMarker || sid === '__global__') {
+    if (typeof window.showRecordSyncToast === 'function') {
+      window.showRecordSyncToast('圃場（畑）をタップしてください', 'info');
+    }
+    return;
+  }
+  window._pendingFieldPhotoTargetPolyId = sid;
+  if (typeof window.updateMapSelectVisuals === 'function') window.updateMapSelectVisuals();
+};
+
+window.confirmFieldPhotoTargetMapSelect = () => {
+  const chosenId = window._pendingFieldPhotoTargetPolyId ? String(window._pendingFieldPhotoTargetPolyId) : '';
+  const p = (chosenId && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[chosenId] : null;
+  if (!p || p.isMarker || chosenId === '__global__') {
+    if (typeof customAlert === 'function') customAlert('地図上の圃場をタップして選んでください。');
+    return;
+  }
+
+  window._fieldPhotoTargetMapSelectMode = false;
+  window._pendingFieldPhotoTargetPolyId = null;
+  if (typeof window.setMapSelectingMode_ === 'function') {
+    window.setMapSelectingMode_(false);
+  } else {
+    isMapSelecting = false;
+  }
+  const selectUI = document.getElementById('mapSelectUI');
+  if (selectUI) {
+    selectUI.style.display = 'none';
+    if (typeof window.getDefaultMapSelectUIHtml === 'function') {
+      selectUI.innerHTML = window.getDefaultMapSelectUIHtml();
+    }
+  }
+  if (typeof window.updateMapSelectVisuals === 'function') window.updateMapSelectVisuals();
+  const rightPanel = document.getElementById('rightPanel');
+  if (rightPanel) rightPanel.style.display = 'flex';
+
+  window.setFieldPhotoTargetPoly_(chosenId, { source: 'map' });
+  const statusEl = document.getElementById('field_photo_target_status');
+  if (statusEl) {
+    statusEl.style.display = 'block';
+    statusEl.style.color = '#1B5E20';
+    statusEl.textContent = `✅ 地図から「${p.name || chosenId}」を選択しました`;
+  }
+  if (typeof window.showRecordSyncToast === 'function') {
+    window.showRecordSyncToast(`🗺️ 登録対象を「${p.name || chosenId}」に設定しました`, 'ok');
+  }
+};
+
+window.cancelFieldPhotoTargetMapSelect = () => {
+  window._fieldPhotoTargetMapSelectMode = false;
+  window._pendingFieldPhotoTargetPolyId = null;
+  if (typeof window.setMapSelectingMode_ === 'function') {
+    window.setMapSelectingMode_(false);
+  } else {
+    isMapSelecting = false;
+  }
+  const selectUI = document.getElementById('mapSelectUI');
+  if (selectUI) {
+    selectUI.style.display = 'none';
+    if (typeof window.getDefaultMapSelectUIHtml === 'function') {
+      selectUI.innerHTML = window.getDefaultMapSelectUIHtml();
+    }
+  }
+  if (typeof window.updateMapSelectVisuals === 'function') window.updateMapSelectVisuals();
+  const rightPanel = document.getElementById('rightPanel');
+  if (rightPanel) rightPanel.style.display = 'flex';
 };
 
 // ===== 写真追加：GPS現在地 × 畝CAD で「何畝目か」を表示 =====
@@ -11011,7 +11576,8 @@ async function confirmDiscardFieldPhotoFormForNavigation_(opts) {
 }
 
 function leaveFieldPhotoForm_(polyId) {
-  const run = () => { if (typeof window.renderFieldPhotosTable === 'function') window.renderFieldPhotosTable(polyId); };
+  const pid = polyId || activePolyId;
+  const run = () => { if (typeof window.renderFieldPhotosTable === 'function') window.renderFieldPhotosTable(pid); };
   if (blockFieldPhotoFormLeave_(run, [])) return;
   run();
 }
@@ -14618,6 +15184,10 @@ window.applyMapSelect = () => {
   }
 };
 window.cancelMapSelect = () => {
+  if (window._fieldPhotoTargetMapSelectMode && typeof window.cancelFieldPhotoTargetMapSelect === 'function') {
+    window.cancelFieldPhotoTargetMapSelect();
+    return;
+  }
   if (window._deliveryDestMapSelectMode) {
     window.cancelDeliveryDestMapSelect();
     return;
@@ -14874,6 +15444,36 @@ window.getWorkMapSelectFieldStyle_ = (mode, baseColor) => {
 };
 
 window.updateMapSelectVisuals = () => {
+  if (isMapSelecting && window._fieldPhotoTargetMapSelectMode) {
+    if (typeof window.updateFieldPhotoTargetMapSelectBanner_ === 'function') {
+      window.updateFieldPhotoTargetMapSelectBanner_();
+    }
+    const pendingId = window._pendingFieldPhotoTargetPolyId ? String(window._pendingFieldPhotoTargetPolyId) : '';
+    for (let id in loadedPolygons) {
+      const p = loadedPolygons[id];
+      if (!p) continue;
+      if (p.isMarker && p.marker) {
+        window.applySignMarkerSelectStyle_(p, false);
+      } else if (!p.isMarker && p.polygon) {
+        const sid = String(id);
+        const baseColor = window.getWorkerFieldBaseColor_(p);
+        const isSel = !!(pendingId && sid === pendingId);
+        if (isSel) {
+          p.polygon.setOptions(window.getWorkMapSelectFieldStyle_('selected', baseColor));
+          if (typeof window.syncWorkMapSelectHighlightOverlay_ === 'function') {
+            window.syncWorkMapSelectHighlightOverlay_(sid, p.polygon, true);
+          }
+        } else {
+          if (typeof window.syncWorkMapSelectHighlightOverlay_ === 'function') {
+            window.syncWorkMapSelectHighlightOverlay_(sid, p.polygon, false);
+          }
+          p.polygon.setOptions(window.getWorkMapSelectFieldStyle_('idle', baseColor));
+        }
+      }
+    }
+    return;
+  }
+
   if (typeof window.updateWorkMapSelectBanner === 'function') window.updateWorkMapSelectBanner();
 
   if (!isMapSelecting && typeof window.clearWorkMapSelectHighlightOverlays_ === 'function') {
@@ -52069,6 +52669,12 @@ window.selectNewlyRegisteredMapItem_ = (newId) => {
   const sid = String(newId || '');
   if (!sid || !loadedPolygons[sid]) return;
   const p = loadedPolygons[sid];
+  if (window._fieldPhotoTargetMapSelectMode) {
+    if (!p.isMarker && typeof window.handleFieldPhotoTargetMapTap === 'function') {
+      window.handleFieldPhotoTargetMapTap(sid);
+    }
+    return;
+  }
   if (window._deliveryDestMapSelectMode && typeof window.handleDeliveryDestMapTap === 'function') {
     window.handleDeliveryDestMapTap(sid);
     return;
