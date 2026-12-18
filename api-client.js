@@ -568,10 +568,73 @@
     if (!clientId) {
       throw new Error('Google OAuth クライアントIDが未設定です');
     }
-    await ensureGoogleGsiScript_();
     var scope = String(opts.scope || 'openid email profile').trim();
     var promptMode = (typeof opts.prompt === 'string') ? opts.prompt : '';
     var hintEmail = (promptMode !== 'select_account' && opts.hint) ? String(opts.hint).trim() : '';
+
+    if (global.PassionMapAndroidAuth && typeof global.PassionMapAndroidAuth.openGoogleAuth === 'function') {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var resumeTimer = null;
+        var state = String(Date.now()) + '_' + Math.random().toString(36).slice(2, 10);
+
+        function cleanup() {
+          if (resumeTimer) {
+            clearTimeout(resumeTimer);
+            resumeTimer = null;
+          }
+          try { delete global.__pmNativeGoogleAuthCallback; } catch (e1) { global.__pmNativeGoogleAuthCallback = null; }
+          try { delete global.__pmNativeGoogleAuthResume; } catch (e2) { global.__pmNativeGoogleAuthResume = null; }
+        }
+
+        global.__pmNativeGoogleAuthCallback = function (fragmentStr) {
+          if (settled) return;
+          var sp = new URLSearchParams(String(fragmentStr || ''));
+          var retState = sp.get('state') || '';
+          if (retState && retState !== state) return;
+          settled = true;
+          cleanup();
+          var accessToken = sp.get('access_token') || '';
+          if (accessToken) {
+            resolve({
+              accessToken: accessToken,
+              expiresIn: Number(sp.get('expires_in')) || 3500
+            });
+          } else {
+            reject(new Error(sp.get('error') || 'Google認証がキャンセルされました'));
+          }
+        };
+
+        global.__pmNativeGoogleAuthResume = function () {
+          if (settled || resumeTimer) return;
+          resumeTimer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error('Googleログインがキャンセルされました'));
+          }, 700);
+        };
+
+        var authUrl = 'https://jounetsu-map.pages.dev/app-google-auth.html'
+          + '?client_id=' + encodeURIComponent(clientId)
+          + '&scope=' + encodeURIComponent(scope)
+          + '&prompt=' + encodeURIComponent(promptMode)
+          + '&hint=' + encodeURIComponent(hintEmail)
+          + '&state=' + encodeURIComponent(state);
+
+        try {
+          global.PassionMapAndroidAuth.openGoogleAuth(authUrl);
+        } catch (e) {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(e);
+          }
+        }
+      });
+    }
+
+    await ensureGoogleGsiScript_();
     return new Promise(function (resolve, reject) {
       try {
         var clientConfig = {
