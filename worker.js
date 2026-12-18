@@ -10296,8 +10296,8 @@ window.renderFieldPhotoRidgeLocator_ = () => {
 
   const headerHtml = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-      <div style="font-size:12px; font-weight:bold; color:#00695C;">🛤️ 現在地の畝（GPS × 畝CAD）</div>
-      <button type="button" onclick="refreshFieldPhotoRidgeLocator_()" style="background:#fff; color:#00695C; border:1px solid #80CBC4; border-radius:14px; padding:3px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">🔄 更新</button>
+      <div style="font-size:12px; font-weight:bold; color:#00695C;">🛤️ 現在地の畝</div>
+      <button type="button" onclick="openAdminCadForField('${escapeJsSingleFieldPhoto_(st.polyId)}')" style="background:#00695C; color:#fff; border:none; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">🛤️ 畝CADを開く</button>
     </div>
   `;
 
@@ -10324,10 +10324,6 @@ window.renderFieldPhotoRidgeLocator_ = () => {
   }
 
   const bestNum = res.best.index + 1;
-  const cadLabel = (typeof window.getWorkCadRidgeLabel === 'function')
-    ? window.getWorkCadRidgeLabel(res.best.une, res.best.index)
-    : ('畝' + bestNum);
-  const showCadLabel = cadLabel && cadLabel !== ('畝' + bestNum);
 
   let mainHtml = '';
   if (res.best.dist > 15) {
@@ -10338,54 +10334,21 @@ window.renderFieldPhotoRidgeLocator_ = () => {
       <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px;">
         <span style="font-size:22px; font-weight:bold; color:#004D40; line-height:1.1;">${esc(bestNum)}畝目</span>
         <span style="font-size:13px; font-weight:bold; color:#00695C;">/ 全${esc(res.total)}畝</span>
-        ${showCadLabel ? `<span style="font-size:11.5px; color:#00695C;">（CAD表示: ${esc(cadLabel)}）</span>` : ''}
       </div>
     `;
   }
 
-  const rangeHtml = (res.rangeMin !== res.rangeMax)
-    ? `<div style="font-size:12px; color:#00695C; margin-top:4px;">GPS誤差を考えると ${esc(res.rangeMin)}〜${esc(res.rangeMax)}畝目のあたり</div>`
+  const errorHtml = st.error
+    ? `<div style="font-size:11px; color:#00796B; margin-top:6px;">${esc(st.error)}</div>`
     : '';
-
-  const secAgo = st.updatedAt ? Math.max(0, Math.round((Date.now() - st.updatedAt) / 1000)) : 0;
-  const footerText = st.stale
-    ? '前回の位置'
-    : `精度 ±${Math.round(Number(st.accuracy) || 0)}m・${secAgo}秒前`;
-  const errorBit = st.error ? `（${esc(st.error)}）` : '';
 
   box.innerHTML = `
     <div style="background:#E0F2F1; border:1px solid #80CBC4; color:#00695C; border-radius:10px; padding:10px 12px;">
       ${headerHtml}
       ${mainHtml}
-      ${rangeHtml}
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
-        <div style="font-size:11px; color:#00796B;">${esc(footerText)}${errorBit}</div>
-        <button type="button" onclick="insertFieldPhotoRidgeToMemo_()" style="background:#00695C; color:#fff; border:none; border-radius:8px; padding:5px 10px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">📝 メモに追記</button>
-      </div>
+      ${errorHtml}
     </div>
   `;
-};
-
-window.insertFieldPhotoRidgeToMemo_ = () => {
-  const st = window._fieldPhotoRidgeState;
-  const memoEl = document.getElementById('field_photo_memo_input');
-  if (!st || !st.pos || !Array.isArray(st.shapes) || !memoEl) return;
-  const res = window.computeFieldPhotoRidgePosition_(st.shapes, st.pos, st.accuracy);
-  if (!res || !res.best) return;
-
-  const bestNum = res.best.index + 1;
-  const tagText = (res.rangeMin !== res.rangeMax)
-    ? `[位置: ${bestNum}畝目付近(${res.rangeMin}〜${res.rangeMax})]`
-    : `[位置: ${bestNum}畝目付近]`;
-
-  const cur = String(memoEl.value || '');
-  if (cur.indexOf(tagText) < 0) {
-    memoEl.value = cur.trim() ? `${cur.replace(/\s+$/, '')}\n${tagText}` : tagText;
-    if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_();
-  }
-  if (typeof window.showRecordSyncToast === 'function') {
-    window.showRecordSyncToast(`📝 ${tagText} をメモに追記しました`, 'ok');
-  }
 };
 
 window.stopFieldPhotoRidgeLocator_ = () => {
@@ -10468,39 +10431,6 @@ window.initFieldPhotoRidgeLocator_ = async (polyId) => {
     onSuccess,
     onError,
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
-  );
-};
-
-window.refreshFieldPhotoRidgeLocator_ = () => {
-  const st = window._fieldPhotoRidgeState;
-  if (!st) return;
-  const gen = window._fieldPhotoFormGen || 0;
-  const alive = () => (
-    window._fieldPhotoRidgeState === st
-    && (window._fieldPhotoFormGen || 0) === gen
-    && !!document.getElementById('field_photo_ridge_locator')
-  );
-  if (!navigator.geolocation) {
-    st.error = 'この端末では位置情報が使えません';
-    window.renderFieldPhotoRidgeLocator_();
-    return;
-  }
-  navigator.geolocation.getCurrentPosition(
-    (p) => {
-      if (!alive()) return;
-      st.pos = { lat: p.coords.latitude, lng: p.coords.longitude };
-      st.accuracy = p.coords.accuracy;
-      st.updatedAt = Date.now();
-      st.stale = false;
-      st.error = '';
-      window.renderFieldPhotoRidgeLocator_();
-    },
-    (err) => {
-      if (!alive()) return;
-      st.error = (err && err.code === 1) ? '位置情報の許可がありません' : '現在地を取得できません';
-      window.renderFieldPhotoRidgeLocator_();
-    },
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
   );
 };
 
