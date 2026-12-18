@@ -9990,25 +9990,27 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       <div id="field_photo_ridge_locator" style="display:none; margin-bottom:14px;"></div>
 
       <!-- タイトル入力欄 -->
-      <label class="form-label" style="margin-top:0; color:#333; font-size:14px; font-weight:bold;">
-        📌 タイトル <span style="color:#888; font-size:11px; font-weight:normal;">(任意)</span>
-      </label>
-      <input type="text" id="field_photo_title_input" class="form-input" value="${escapeHtmlFieldPhoto_(defaultTitleVal)}" placeholder="例：東側畝の定植後、害虫発生状況 など..." style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:14px; font-weight:bold; margin-bottom:16px;">
+      <div style="background:#FAFAFA; border:1px solid #CFD8DC; border-radius:10px; padding:11px 12px; margin-bottom:14px;">
+        <label class="form-label" style="display:block; margin:0 0 6px 0; color:#333; font-size:14px; font-weight:bold;">
+          📌 タイトル <span style="color:#888; font-size:11px; font-weight:normal;">(任意)</span>
+        </label>
+        <input type="text" id="field_photo_title_input" class="form-input" value="${escapeHtmlFieldPhoto_(defaultTitleVal)}" placeholder="例：東側畝の定植後、害虫発生状況 など..." style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:14px; font-weight:bold; background:#fff; margin-bottom:0;">
+      </div>
 
       <!-- タグ選択＆編集 -->
-      <div style="margin-bottom:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+      <div style="background:#FAFAFA; border:1px solid #CFD8DC; border-radius:10px; padding:11px 12px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
           <label class="form-label" style="color:#333; font-size:14px; font-weight:bold; margin:0;">
             🏷️ タグ <span style="color:#888; font-size:11px; font-weight:normal;">(複数選択可)</span>
           </label>
           <div style="display:flex; gap:6px; align-items:center;">
             <div id="field_photo_tag_tools" style="display:none; gap:6px; align-items:center;"></div>
-            <button type="button" id="field_photo_tag_edit_mode_btn" onclick="toggleFieldPhotoTagEditMode()" style="background:#f5f7f8; color:#455A64; border:1px solid #cfd8dc; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
+            <button type="button" id="field_photo_tag_edit_mode_btn" onclick="toggleFieldPhotoTagEditMode()" style="background:#fff; color:#455A64; border:1px solid #cfd8dc; border-radius:14px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
               ✏️ 編集・削除
             </button>
           </div>
         </div>
-        <div id="field_photo_tags_wrap" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;"></div>
+        <div id="field_photo_tags_wrap" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:0;"></div>
       </div>
 
       <!-- 写真選択ボタン -->
