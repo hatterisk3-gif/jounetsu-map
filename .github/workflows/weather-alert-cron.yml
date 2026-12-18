@@ -2,12 +2,16 @@ name: Weather Alert Cron
 
 on:
   schedule:
-    # 毎時 :05 (UTC/JST とも毎時05分) に実行し、各組織で設定されたチェック時刻に一致するルールを配信
-    - cron: '5 * * * *'
+    # 15分ごとに実行し、雨予報アラート（毎時チェック時刻一致時）およびハウス換気アラート（設定間隔ごと）を配信
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       force_slot:
-        description: 'テスト用: 時刻スロットを強制指定 (例: 18:00)。空欄なら現在のJST時刻を使用'
+        description: 'テスト用: 雨予報の時刻スロットを強制指定 (例: 18:00)。空欄なら現在のJST時刻を使用'
+        required: false
+        default: ''
+      force_rule_key:
+        description: 'テスト用: 強制実行するルールキー (例: house_ventilation)'
         required: false
         default: ''
 
@@ -20,6 +24,7 @@ jobs:
           NOTIFICATION_CRON_SECRET: ${{ secrets.NOTIFICATION_CRON_SECRET }}
           MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
           FORCE_SLOT: ${{ inputs.force_slot }}
+          FORCE_RULE_KEY: ${{ inputs.force_rule_key }}
         run: |
           SECRET="${NOTIFICATION_CRON_SECRET:-$MARKET_SYNC_SECRET}"
           if [ -z "$SECRET" ]; then
@@ -27,10 +32,7 @@ jobs:
             exit 0
           fi
 
-          payload='{"action":"cronDispatch","params":{}}'
-          if [ -n "$FORCE_SLOT" ]; then
-            payload="{\"action\":\"cronDispatch\",\"params\":{\"forceSlot\":\"${FORCE_SLOT}\"}}"
-          fi
+          payload=$(node -e "const p={}; if(process.env.FORCE_SLOT) p.forceSlot=process.env.FORCE_SLOT; if(process.env.FORCE_RULE_KEY) p.forceRuleKey=process.env.FORCE_RULE_KEY; console.log(JSON.stringify({action:'cronDispatch',params:p}));")
 
           response_file=$(mktemp)
           http_code=$(curl -sS -w '%{http_code}' -o "$response_file" \

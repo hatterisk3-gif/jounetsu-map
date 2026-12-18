@@ -40,20 +40,39 @@ interface Membership {
   location: string | null;
 }
 
-interface NotificationRule {
+interface RainCondition {
+  minRainMm: number;
+  minProbPct: number;
+  dayOffset: number;
+}
+
+interface HouseVentilationCondition {
+  openTempC: number;
+  closeTempC: number;
+  sustainMinutes: number;
+  forecastEnabled: boolean;
+  forecastLeadMinutes: number;
+  forecastMarginC: number;
+  cooldownMinutes: number;
+}
+
+interface RainSchedule {
+  times: string[];
+  daysOfWeek: number[];
+}
+
+interface HouseVentilationSchedule {
+  activeStartHour: number;
+  activeEndHour: number;
+  checkIntervalMinutes: number;
+  daysOfWeek: number[];
+}
+
+interface BaseNotificationRule {
   key: string;
   name: string;
   description: string;
   enabled: boolean;
-  condition: {
-    minRainMm: number;
-    minProbPct: number;
-    dayOffset: number;
-  };
-  schedule: {
-    times: string[];
-    daysOfWeek: number[];
-  };
   channels: {
     inApp: boolean;
     email: boolean;
@@ -66,6 +85,23 @@ interface NotificationRule {
     memberIds: string[];
     extraEmails: string[];
   };
+}
+
+interface RainNotificationRule extends BaseNotificationRule {
+  condition: RainCondition;
+  schedule: RainSchedule;
+}
+
+interface HouseVentilationRule extends BaseNotificationRule {
+  key: "house_ventilation";
+  condition: HouseVentilationCondition;
+  schedule: HouseVentilationSchedule;
+}
+
+type NotificationRule = RainNotificationRule | HouseVentilationRule;
+
+function isHouseVentilationRule(rule: NotificationRule): rule is HouseVentilationRule {
+  return rule.key === "house_ventilation";
 }
 
 interface NotificationSettings {
@@ -95,6 +131,33 @@ interface RainForecastResult {
   peakHour: string;
   peakMmPerH: number;
   rainWindowText: string;
+}
+
+type HouseVentAlertKind = "open" | "close" | "pre_open" | "pre_close" | "none";
+
+interface TempSample {
+  timeMs: number;
+  timeStr: string;
+  tempC: number;
+}
+
+interface HouseVentilationData {
+  currentTempC: number;
+  samples: TempSample[];
+  source: "minutely_15" | "hourly_interpolated";
+}
+
+interface HouseVentilationEvaluation {
+  alertKind: HouseVentAlertKind;
+  matched: boolean;
+  targetDate: string;
+  currentTempC: number;
+  sustainedMinutes: number;
+  forecastTempC: number | null;
+  forecastTimeLabel: string;
+  forecastMaxC: number | null;
+  forecastMinC: number | null;
+  reasonText: string;
 }
 
 function requireEnv(name: string): string {
@@ -137,10 +200,14 @@ function getJstNowParts(nowMs = Date.now()) {
   const mm = d.getUTCMonth() + 1;
   const dd = d.getUTCDate();
   const hh = d.getUTCHours();
+  const min = d.getUTCMinutes();
   return {
     ymd: `${yyyy}-${pad2(mm)}-${pad2(dd)}`,
     hourSlot: `${pad2(hh)}:00`,
     dayOfWeek: d.getUTCDay(),
+    hour: hh,
+    minute: min,
+    hhmm: `${pad2(hh)}${pad2(min)}`,
   };
 }
 
@@ -160,7 +227,7 @@ function formatShortDateJa(ymd: string): string {
   return `${m}/${d} (${weekdays[dt.getUTCDay()] || ""})`;
 }
 
-function buildDefaultRainRule(): NotificationRule {
+function buildDefaultRainRule(): RainNotificationRule {
   return {
     key: "rain_tomorrow",
     name: "明日の雨予報アラート",
@@ -168,6 +235,32 @@ function buildDefaultRainRule(): NotificationRule {
     enabled: true,
     condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
     schedule: { times: ["18:00"], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+    channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+    recipients: { mode: "all", memberIds: [], extraEmails: [] },
+  };
+}
+
+function buildDefaultHouseVentilationRule(): HouseVentilationRule {
+  return {
+    key: "house_ventilation",
+    name: "ハウス換気（外気温）アラート",
+    description: "外気温が設定温度を超過・下回ったとき、または近づいたときにハウスの開閉を通知します",
+    enabled: false,
+    condition: {
+      openTempC: 22,
+      closeTempC: 15,
+      sustainMinutes: 30,
+      forecastEnabled: true,
+      forecastLeadMinutes: 60,
+      forecastMarginC: 2.0,
+      cooldownMinutes: 120,
+    },
+    schedule: {
+      activeStartHour: 6,
+      activeEndHour: 20,
+      checkIntervalMinutes: 15,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    },
     channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
     recipients: { mode: "all", memberIds: [], extraEmails: [] },
   };
@@ -181,39 +274,18 @@ function normalizeTimeSlot(raw: unknown): string | null {
   return `${pad2(h)}:00`;
 }
 
-function normalizeRule(raw: unknown, fallback: NotificationRule): NotificationRule {
-  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const condRaw = r.condition && typeof r.condition === "object" ? (r.condition as Record<string, unknown>) : {};
-  const schedRaw = r.schedule && typeof r.schedule === "object" ? (r.schedule as Record<string, unknown>) : {};
+function normalizeRecipientsAndChannels(
+  r: Record<string, unknown>,
+  fallback: BaseNotificationRule,
+) {
   const chanRaw = r.channels && typeof r.channels === "object" ? (r.channels as Record<string, unknown>) : {};
   const rcptRaw = r.recipients && typeof r.recipients === "object" ? (r.recipients as Record<string, unknown>) : {};
-
-  const minRainNum = Number(condRaw.minRainMm);
-  const minProbNum = Number(condRaw.minProbPct);
-  const dayOffNum = Number(condRaw.dayOffset);
-
-  const rawTimes = Array.isArray(schedRaw.times) ? schedRaw.times : fallback.schedule.times;
-  const times = Array.from(
-    new Set(rawTimes.map(normalizeTimeSlot).filter((x): x is string => Boolean(x))),
-  ).sort();
-
-  const rawDows = Array.isArray(schedRaw.daysOfWeek) ? schedRaw.daysOfWeek : fallback.schedule.daysOfWeek;
-  const daysOfWeek = Array.from(
-    new Set(
-      rawDows
-        .map((x) => Number(x))
-        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
-    ),
-  ).sort((a, b) => a - b);
-
   const modeRaw = String(rcptRaw.mode || fallback.recipients.mode).trim();
   const mode: "all" | "admins" | "selected" =
     modeRaw === "admins" || modeRaw === "selected" ? modeRaw : "all";
-
   const memberIds = Array.isArray(rcptRaw.memberIds)
     ? Array.from(new Set(rcptRaw.memberIds.map((x) => String(x || "").trim()).filter(Boolean)))
     : [];
-
   const extraEmails = Array.isArray(rcptRaw.extraEmails)
     ? Array.from(
       new Set(
@@ -223,6 +295,45 @@ function normalizeRule(raw: unknown, fallback: NotificationRule): NotificationRu
       ),
     )
     : [];
+  return {
+    channels: {
+      inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : fallback.channels.inApp,
+      email: typeof chanRaw.email === "boolean" ? chanRaw.email : fallback.channels.email,
+      webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : fallback.channels.webPush,
+      line: typeof chanRaw.line === "boolean" ? chanRaw.line : false,
+      webhook: typeof chanRaw.webhook === "boolean" ? chanRaw.webhook : false,
+    },
+    recipients: { mode, memberIds, extraEmails },
+  };
+}
+
+function normalizeDaysOfWeek(rawDows: unknown, fallback: number[]): number[] {
+  const src = Array.isArray(rawDows) ? rawDows : fallback;
+  const daysOfWeek = Array.from(
+    new Set(
+      src
+        .map((x) => Number(x))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+    ),
+  ).sort((a, b) => a - b);
+  return daysOfWeek.length ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+}
+
+function normalizeRainRule(raw: unknown, fallback: RainNotificationRule): RainNotificationRule {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const condRaw = r.condition && typeof r.condition === "object" ? (r.condition as Record<string, unknown>) : {};
+  const schedRaw = r.schedule && typeof r.schedule === "object" ? (r.schedule as Record<string, unknown>) : {};
+
+  const minRainNum = Number(condRaw.minRainMm);
+  const minProbNum = Number(condRaw.minProbPct);
+  const dayOffNum = Number(condRaw.dayOffset);
+
+  const rawTimes = Array.isArray(schedRaw.times) ? schedRaw.times : fallback.schedule.times;
+  const times = Array.from(
+    new Set(rawTimes.map(normalizeTimeSlot).filter((x): x is string => Boolean(x))),
+  ).sort();
+  const daysOfWeek = normalizeDaysOfWeek(schedRaw.daysOfWeek, fallback.schedule.daysOfWeek);
+  const common = normalizeRecipientsAndChannels(r, fallback);
 
   return {
     key: oneLine(r.key, 64) || fallback.key,
@@ -236,16 +347,66 @@ function normalizeRule(raw: unknown, fallback: NotificationRule): NotificationRu
     },
     schedule: {
       times: times.length ? times : ["18:00"],
-      daysOfWeek: daysOfWeek.length ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6],
+      daysOfWeek,
     },
-    channels: {
-      inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : fallback.channels.inApp,
-      email: typeof chanRaw.email === "boolean" ? chanRaw.email : fallback.channels.email,
-      webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : fallback.channels.webPush,
-      line: typeof chanRaw.line === "boolean" ? chanRaw.line : false,
-      webhook: typeof chanRaw.webhook === "boolean" ? chanRaw.webhook : false,
+    channels: common.channels,
+    recipients: common.recipients,
+  };
+}
+
+function normalizeHouseVentilationRule(raw: unknown, fallback: HouseVentilationRule): HouseVentilationRule {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const condRaw = r.condition && typeof r.condition === "object" ? (r.condition as Record<string, unknown>) : {};
+  const schedRaw = r.schedule && typeof r.schedule === "object" ? (r.schedule as Record<string, unknown>) : {};
+
+  const openNum = Number(condRaw.openTempC);
+  const closeNum = Number(condRaw.closeTempC);
+  let openTempC = Number.isFinite(openNum) ? round1(clamp(openNum, -20, 50)) : fallback.condition.openTempC;
+  let closeTempC = Number.isFinite(closeNum) ? round1(clamp(closeNum, -20, 50)) : fallback.condition.closeTempC;
+  if (closeTempC >= openTempC) {
+    if (openTempC <= -20) {
+      openTempC = -19;
+      closeTempC = -20;
+    } else {
+      closeTempC = round1(Math.max(-20, openTempC - 1));
+    }
+  }
+
+  const sustainNum = Number(condRaw.sustainMinutes);
+  const leadNum = Number(condRaw.forecastLeadMinutes);
+  const marginNum = Number(condRaw.forecastMarginC);
+  const cooldownNum = Number(condRaw.cooldownMinutes);
+
+  const startNum = Number(schedRaw.activeStartHour);
+  const endNum = Number(schedRaw.activeEndHour);
+  const intervalNum = Number(schedRaw.checkIntervalMinutes);
+  const checkIntervalMinutes = intervalNum === 30 || intervalNum === 60 ? intervalNum : 15;
+
+  const daysOfWeek = normalizeDaysOfWeek(schedRaw.daysOfWeek, fallback.schedule.daysOfWeek);
+  const common = normalizeRecipientsAndChannels(r, fallback);
+
+  return {
+    key: "house_ventilation",
+    name: oneLine(r.name, 80) || fallback.name,
+    description: oneLine(r.description, 200) || fallback.description,
+    enabled: typeof r.enabled === "boolean" ? r.enabled : fallback.enabled,
+    condition: {
+      openTempC,
+      closeTempC,
+      sustainMinutes: Number.isFinite(sustainNum) ? Math.round(clamp(sustainNum, 0, 180)) : fallback.condition.sustainMinutes,
+      forecastEnabled: typeof condRaw.forecastEnabled === "boolean" ? condRaw.forecastEnabled : fallback.condition.forecastEnabled,
+      forecastLeadMinutes: Number.isFinite(leadNum) ? Math.round(clamp(leadNum, 15, 180)) : fallback.condition.forecastLeadMinutes,
+      forecastMarginC: Number.isFinite(marginNum) ? round1(clamp(marginNum, 0, 10)) : fallback.condition.forecastMarginC,
+      cooldownMinutes: Number.isFinite(cooldownNum) ? Math.round(clamp(cooldownNum, 30, 720)) : fallback.condition.cooldownMinutes,
     },
-    recipients: { mode, memberIds, extraEmails },
+    schedule: {
+      activeStartHour: Number.isFinite(startNum) ? Math.round(clamp(startNum, 0, 23)) : fallback.schedule.activeStartHour,
+      activeEndHour: Number.isFinite(endNum) ? Math.round(clamp(endNum, 0, 23)) : fallback.schedule.activeEndHour,
+      checkIntervalMinutes,
+      daysOfWeek,
+    },
+    channels: common.channels,
+    recipients: common.recipients,
   };
 }
 
@@ -264,14 +425,21 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
   const lngNum = locRaw.lng === "" || locRaw.lng == null ? null : Number(locRaw.lng);
 
   const defaultRain = buildDefaultRainRule();
+  const defaultHv = buildDefaultHouseVentilationRule();
   const rawRules = Array.isArray(obj.rules) ? obj.rules : [];
   const rainRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "rain_tomorrow");
-  const normalizedRain = normalizeRule(rainRaw, defaultRain);
+  const hvRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "house_ventilation");
+  const normalizedRain = normalizeRainRule(rainRaw, defaultRain);
+  const normalizedHv = normalizeHouseVentilationRule(hvRaw, defaultHv);
 
   const extraRules = rawRules
-    .filter((x) => x && typeof x === "object" && (x as Record<string, unknown>).key && (x as Record<string, unknown>).key !== "rain_tomorrow")
+    .filter((x) => {
+      if (!x || typeof x !== "object") return false;
+      const k = (x as Record<string, unknown>).key;
+      return Boolean(k) && k !== "rain_tomorrow" && k !== "house_ventilation";
+    })
     .slice(0, 10)
-    .map((x) => normalizeRule(x, defaultRain));
+    .map((x) => normalizeRainRule(x, defaultRain));
 
   return {
     location: {
@@ -282,7 +450,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
       lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
     },
     emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
-    rules: [normalizedRain, ...extraRules],
+    rules: [normalizedRain, normalizedHv, ...extraRules],
     futureChannels: {
       lineEnabled: Boolean(futRaw.lineEnabled),
       webhookUrl: oneLine(futRaw.webhookUrl, 300),
@@ -464,6 +632,308 @@ async function fetchRainForecast(lat: number, lng: number, dayOffset = 1): Promi
   };
 }
 
+function parseJstIsoMs(timeStr: string): number {
+  const s = String(timeStr || "").trim();
+  if (!s) return NaN;
+  const hasTz = /(?:Z|[+-]\d{2}:\d{2})$/.test(s);
+  return Date.parse(hasTz ? s : `${s}+09:00`);
+}
+
+function buildInterpolated15MinSamplesFromHourly(
+  hTimes: string[],
+  hTemps: unknown[],
+): TempSample[] {
+  const hourlyPoints: TempSample[] = [];
+  for (let i = 0; i < hTimes.length; i++) {
+    const tStr = String(hTimes[i] || "");
+    const ms = parseJstIsoMs(tStr);
+    const val = Number(hTemps[i]);
+    if (!Number.isFinite(ms) || !Number.isFinite(val)) continue;
+    hourlyPoints.push({ timeMs: ms, timeStr: tStr, tempC: round1(val) });
+  }
+  if (hourlyPoints.length === 0) return [];
+  const out: TempSample[] = [];
+  for (let i = 0; i < hourlyPoints.length; i++) {
+    const cur = hourlyPoints[i];
+    out.push(cur);
+    const next = hourlyPoints[i + 1];
+    if (!next || next.timeMs - cur.timeMs !== 3600000) continue;
+    for (let q = 1; q <= 3; q++) {
+      const ms = cur.timeMs + q * 15 * 60000;
+      const d = new Date(ms + 9 * 3600 * 1000);
+      const tStr = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+      const tempC = round1(cur.tempC + ((next.tempC - cur.tempC) * q) / 4);
+      out.push({ timeMs: ms, timeStr: tStr, tempC });
+    }
+  }
+  return out;
+}
+
+async function fetchHouseVentilationData(lat: number, lng: number): Promise<HouseVentilationData> {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
+    `&current=temperature_2m&minutely_15=temperature_2m&hourly=temperature_2m` +
+    `&past_minutely_15=16&forecast_days=2&timezone=Asia%2FTokyo`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`気温データ取得エラー (Open-Meteo HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as Record<string, unknown>;
+  const currentObj = (data.current && typeof data.current === "object" ? data.current : {}) as Record<string, unknown>;
+  const m15 = (data.minutely_15 && typeof data.minutely_15 === "object" ? data.minutely_15 : {}) as Record<string, unknown[]>;
+  const hourly = (data.hourly && typeof data.hourly === "object" ? data.hourly : {}) as Record<string, unknown[]>;
+
+  const mTimes = Array.isArray(m15.time) ? m15.time.map(String) : [];
+  const mTemps = Array.isArray(m15.temperature_2m) ? m15.temperature_2m : [];
+  let samples: TempSample[] = [];
+  for (let i = 0; i < mTimes.length; i++) {
+    const ms = parseJstIsoMs(mTimes[i]);
+    const val = Number(mTemps[i]);
+    if (!Number.isFinite(ms) || !Number.isFinite(val)) continue;
+    samples.push({ timeMs: ms, timeStr: mTimes[i], tempC: round1(val) });
+  }
+
+  let source: "minutely_15" | "hourly_interpolated" = "minutely_15";
+  if (samples.length < 4) {
+    const hTimes = Array.isArray(hourly.time) ? hourly.time.map(String) : [];
+    const hTemps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+    samples = buildInterpolated15MinSamplesFromHourly(hTimes, hTemps);
+    source = "hourly_interpolated";
+  }
+  samples.sort((a, b) => a.timeMs - b.timeMs);
+
+  const curRaw = Number(currentObj.temperature_2m);
+  let currentTempC = Number.isFinite(curRaw) ? round1(curRaw) : NaN;
+  if (!Number.isFinite(currentTempC) && samples.length > 0) {
+    const nowMs = Date.now();
+    const past = samples.filter((s) => s.timeMs <= nowMs);
+    currentTempC = past.length ? past[past.length - 1].tempC : samples[0].tempC;
+  }
+  if (!Number.isFinite(currentTempC)) {
+    throw new Error("現在の外気温データを取得できませんでした");
+  }
+
+  return { currentTempC, samples, source };
+}
+
+function calcSustainedMinutes(
+  pastSamples: TempSample[],
+  nowMs: number,
+  predicate: (tempC: number) => boolean,
+): number {
+  let earliestMs: number | null = null;
+  for (let i = pastSamples.length - 1; i >= 0; i--) {
+    const s = pastSamples[i];
+    if (!predicate(s.tempC)) break;
+    earliestMs = s.timeMs;
+  }
+  if (earliestMs == null) return 0;
+  return Math.max(0, Math.round((nowMs - earliestMs) / 60000));
+}
+
+function evaluateHouseVentilation(
+  data: HouseVentilationData,
+  cond: HouseVentilationCondition,
+  nowMs = Date.now(),
+): HouseVentilationEvaluation {
+  const targetDate = getJstNowParts(nowMs).ymd;
+  const currentTempC = data.currentTempC;
+  const pastSamples = data.samples.filter((s) => s.timeMs <= nowMs);
+  const sustainMs = Math.max(0, cond.sustainMinutes) * 60000;
+  const sustainWindowStart = nowMs - sustainMs;
+  const windowSamples = pastSamples.filter((s) => s.timeMs >= sustainWindowStart);
+
+  const futureEndMs = nowMs + Math.max(0, cond.forecastLeadMinutes) * 60000;
+  const futureSamples = data.samples.filter((s) => s.timeMs > nowMs && s.timeMs <= futureEndMs);
+  let forecastMaxC: number | null = null;
+  let forecastMinC: number | null = null;
+  for (const s of futureSamples) {
+    if (forecastMaxC == null || s.tempC > forecastMaxC) forecastMaxC = s.tempC;
+    if (forecastMinC == null || s.tempC < forecastMinC) forecastMinC = s.tempC;
+  }
+
+  const isOpenTemp = (t: number) => t >= cond.openTempC;
+  const isCloseTemp = (t: number) => t <= cond.closeTempC;
+
+  // 1. 開ける温度判定
+  if (isOpenTemp(currentTempC)) {
+    const sustainedMinutes = calcSustainedMinutes(pastSamples, nowMs, isOpenTemp);
+    const windowAllOk = cond.sustainMinutes <= 0 ||
+      (windowSamples.length > 0 && windowSamples.every((s) => isOpenTemp(s.tempC)));
+    if (windowAllOk) {
+      return {
+        alertKind: "open",
+        matched: true,
+        targetDate,
+        currentTempC,
+        sustainedMinutes,
+        forecastTempC: null,
+        forecastTimeLabel: "",
+        forecastMaxC,
+        forecastMinC,
+        reasonText: cond.sustainMinutes > 0
+          ? `外気温 ${currentTempC}℃（開ける基準 ${cond.openTempC}℃以上を ${sustainedMinutes}分継続）`
+          : `外気温 ${currentTempC}℃（開ける基準 ${cond.openTempC}℃以上に到達）`,
+      };
+    }
+  }
+
+  // 2. 閉める温度判定
+  if (isCloseTemp(currentTempC)) {
+    const sustainedMinutes = calcSustainedMinutes(pastSamples, nowMs, isCloseTemp);
+    const windowAllOk = cond.sustainMinutes <= 0 ||
+      (windowSamples.length > 0 && windowSamples.every((s) => isCloseTemp(s.tempC)));
+    if (windowAllOk) {
+      return {
+        alertKind: "close",
+        matched: true,
+        targetDate,
+        currentTempC,
+        sustainedMinutes,
+        forecastTempC: null,
+        forecastTimeLabel: "",
+        forecastMaxC,
+        forecastMinC,
+        reasonText: cond.sustainMinutes > 0
+          ? `外気温 ${currentTempC}℃（閉める基準 ${cond.closeTempC}℃以下を ${sustainedMinutes}分継続）`
+          : `外気温 ${currentTempC}℃（閉める基準 ${cond.closeTempC}℃以下に到達）`,
+      };
+    }
+  }
+
+  // 3. 事前予報判定（設定温度に近づいてきたら）
+  if (cond.forecastEnabled && cond.forecastLeadMinutes > 0 && futureSamples.length > 0) {
+    if (currentTempC < cond.openTempC) {
+      const preOpenHit = futureSamples.find(
+        (s) => s.tempC >= cond.openTempC - cond.forecastMarginC && (s.tempC > currentTempC || s.tempC >= cond.openTempC),
+      );
+      if (preOpenHit) {
+        const timeLabel = preOpenHit.timeStr.slice(11, 16) || "";
+        return {
+          alertKind: "pre_open",
+          matched: true,
+          targetDate,
+          currentTempC,
+          sustainedMinutes: 0,
+          forecastTempC: preOpenHit.tempC,
+          forecastTimeLabel: timeLabel,
+          forecastMaxC,
+          forecastMinC,
+          reasonText: `${timeLabel}頃に ${preOpenHit.tempC}℃ 予想（現在 ${currentTempC}℃ ／ 開ける基準 ${cond.openTempC}℃ に接近）`,
+        };
+      }
+    }
+
+    if (currentTempC > cond.closeTempC) {
+      const preCloseHit = futureSamples.find(
+        (s) => s.tempC <= cond.closeTempC + cond.forecastMarginC && (s.tempC < currentTempC || s.tempC <= cond.closeTempC),
+      );
+      if (preCloseHit) {
+        const timeLabel = preCloseHit.timeStr.slice(11, 16) || "";
+        return {
+          alertKind: "pre_close",
+          matched: true,
+          targetDate,
+          currentTempC,
+          sustainedMinutes: 0,
+          forecastTempC: preCloseHit.tempC,
+          forecastTimeLabel: timeLabel,
+          forecastMaxC,
+          forecastMinC,
+          reasonText: `${timeLabel}頃に ${preCloseHit.tempC}℃ 予想（現在 ${currentTempC}℃ ／ 閉める基準 ${cond.closeTempC}℃ に接近）`,
+        };
+      }
+    }
+  }
+
+  let waitReason = `現在 ${currentTempC}℃（開ける ${cond.openTempC}℃以上 / 閉める ${cond.closeTempC}℃以下の範囲外）`;
+  if (isOpenTemp(currentTempC) && cond.sustainMinutes > 0) {
+    const mins = calcSustainedMinutes(pastSamples, nowMs, isOpenTemp);
+    waitReason = `現在 ${currentTempC}℃（開ける基準到達中: ${mins}分 / 必要継続 ${cond.sustainMinutes}分）`;
+  } else if (isCloseTemp(currentTempC) && cond.sustainMinutes > 0) {
+    const mins = calcSustainedMinutes(pastSamples, nowMs, isCloseTemp);
+    waitReason = `現在 ${currentTempC}℃（閉める基準到達中: ${mins}分 / 必要継続 ${cond.sustainMinutes}分）`;
+  }
+
+  return {
+    alertKind: "none",
+    matched: false,
+    targetDate,
+    currentTempC,
+    sustainedMinutes: 0,
+    forecastTempC: null,
+    forecastTimeLabel: "",
+    forecastMaxC,
+    forecastMinC,
+    reasonText: waitReason,
+  };
+}
+
+function composeHouseVentilationContent(
+  orgName: string,
+  locLabel: string,
+  rule: HouseVentilationRule,
+  ev: HouseVentilationEvaluation,
+) {
+  const c = rule.condition;
+  let title = "";
+  let leadLine = "";
+  let actionHint = "";
+
+  if (ev.alertKind === "open") {
+    const sustainTxt = c.sustainMinutes > 0 ? `・${ev.sustainedMinutes}分継続` : "";
+    title = `🪟【ハウスを開ける】外気温 ${ev.currentTempC}℃（基準 ${c.openTempC}℃以上${sustainTxt}）`;
+    leadLine = `外気温が ${ev.currentTempC}℃ になりました（開ける基準 ${c.openTempC}℃以上${sustainTxt}）。ハウスの窓を開けて換気してください。`;
+    actionHint = "ハウスの側窓・天窓の開放をご確認のうえ、過昇温を防いでください。";
+  } else if (ev.alertKind === "close") {
+    const sustainTxt = c.sustainMinutes > 0 ? `・${ev.sustainedMinutes}分継続` : "";
+    title = `🪟【ハウスを閉める】外気温 ${ev.currentTempC}℃（基準 ${c.closeTempC}℃以下${sustainTxt}）`;
+    leadLine = `外気温が ${ev.currentTempC}℃ に下がりました（閉める基準 ${c.closeTempC}℃以下${sustainTxt}）。ハウスの窓を閉めて保温してください。`;
+    actionHint = "ハウスの窓・扉の閉め忘れがないかご確認ください。";
+  } else if (ev.alertKind === "pre_open") {
+    title = `🌤️【開ける事前予報】${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.openTempC}℃）`;
+    leadLine = `${ev.forecastTimeLabel}頃に外気温が ${ev.forecastTempC}℃ まで上昇し、開ける基準（${c.openTempC}℃）に近づく予報です。`;
+    actionHint = "まもなく換気タイミングになります。開窓の準備をご検討ください。";
+  } else if (ev.alertKind === "pre_close") {
+    title = `🌆【閉める事前予報】${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.closeTempC}℃）`;
+    leadLine = `${ev.forecastTimeLabel}頃に外気温が ${ev.forecastTempC}℃ まで低下し、閉める基準（${c.closeTempC}℃）に近づく予報です。`;
+    actionHint = "まもなく保温タイミングになります。閉窓の準備をご検討ください。";
+  } else {
+    title = `🌡️ 外気温 ${ev.currentTempC}℃（基準内）`;
+    leadLine = ev.reasonText;
+    actionHint = "";
+  }
+
+  const parts = [
+    leadLine,
+    `・現在外気温: ${ev.currentTempC}℃`,
+    `・基準設定: 開ける ${c.openTempC}℃以上 / 閉める ${c.closeTempC}℃以下（継続 ${c.sustainMinutes}分）`,
+  ];
+  if (ev.forecastMaxC != null && ev.forecastMinC != null) {
+    parts.push(`・今後${c.forecastLeadMinutes}分の予想範囲: ${ev.forecastMinC}℃ 〜 ${ev.forecastMaxC}℃`);
+  }
+  parts.push(`・判定地点: ${locLabel}`);
+
+  const pushBody = `現在 ${ev.currentTempC}℃（開 ${c.openTempC}℃ / 閉 ${c.closeTempC}℃）｜${locLabel}`;
+  const emailSubject = `【情熱MAP】${orgName ? `${orgName} ` : ""}${title}`;
+  const emailText = [
+    `${orgName || "情熱MAP"} ハウス換気（外気温）アラート`,
+    "",
+    ...parts,
+    "",
+    actionHint,
+    "※送信条件・通知先・温度基準は情熱MAPの「🔔 通知設定」から変更できます。",
+  ].filter(Boolean).join("\n");
+
+  return {
+    title,
+    inAppBody: parts.join("\n"),
+    pushBody,
+    emailSubject,
+    emailText,
+  };
+}
 interface MemberRow {
   id: string;
   display_name: string;
@@ -488,7 +958,7 @@ function resolveTargetMembers(members: MemberRow[], rule: NotificationRule): Mem
 function composeRainAlertContent(
   orgName: string,
   locLabel: string,
-  rule: NotificationRule,
+  rule: RainNotificationRule,
   forecast: RainForecastResult,
 ) {
   const dayWord = rule.condition.dayOffset === 1 ? "明日" : (rule.condition.dayOffset === 0 ? "今日" : `${rule.condition.dayOffset}日後`);
@@ -611,6 +1081,36 @@ async function wasAlreadyDelivered(
   return Boolean(data && data.length > 0);
 }
 
+async function wasDeliveredWithinCooldown(
+  admin: SupabaseClient,
+  orgId: string,
+  ruleKey: string,
+  alertKind: HouseVentAlertKind,
+  cooldownMinutes: number,
+): Promise<boolean> {
+  if (alertKind === "none" || cooldownMinutes <= 0) return false;
+  const cutoffIso = new Date(Date.now() - cooldownMinutes * 60000).toISOString();
+  const { data, error } = await admin
+    .from("notification_deliveries")
+    .select("slot_key")
+    .eq("org_id", orgId)
+    .eq("rule_key", ruleKey)
+    .eq("status", "sent")
+    .gte("created_at", cutoffIso)
+    .limit(100);
+  if (error || !data) return false;
+
+  const prefixes = [`${alertKind}_`];
+  if (alertKind === "pre_open") prefixes.push("open_");
+  if (alertKind === "pre_close") prefixes.push("close_");
+
+  return (data as Array<{ slot_key: string }>).some((row) => {
+    const sk = String(row.slot_key || "");
+    if (!sk || sk.startsWith("manual_")) return false;
+    return prefixes.some((p) => sk.startsWith(p));
+  });
+}
+
 async function recordDelivery(
   admin: SupabaseClient,
   row: {
@@ -650,6 +1150,342 @@ async function recordDelivery(
   }
 }
 
+async function deliverRuleNotificationChannels(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: NotificationRule;
+  targetDate: string;
+  slotKey: string;
+  content: {
+    title: string;
+    inAppBody: string;
+    pushBody: string;
+    emailSubject: string;
+    emailText: string;
+  };
+  commonPayload: Record<string, unknown>;
+  pushTag: string;
+  pushData: Record<string, unknown>;
+  targetMembers: MemberRow[];
+}) {
+  const {
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate,
+    slotKey,
+    content,
+    commonPayload,
+    pushTag,
+    pushData,
+    targetMembers,
+  } = opts;
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  // 1. アプリ内通知
+  if (rule.channels.inApp) {
+    const dup = await wasAlreadyDelivered(
+      admin,
+      org.id,
+      rule.key,
+      targetDate,
+      slotKey,
+      "in_app",
+      "org",
+    );
+    if (!dup) {
+      await recordDelivery(admin, {
+        org_id: org.id,
+        rule_key: rule.key,
+        target_date: targetDate,
+        slot_key: slotKey,
+        channel: "in_app",
+        recipient_target: "org",
+        title: content.title,
+        body: content.inAppBody,
+        payload: commonPayload,
+        status: "sent",
+      });
+      inAppSent = 1;
+    }
+  }
+
+  // 2. メール通知
+  if (rule.channels.email) {
+    const mailProvider = resolveMailProvider();
+    const emailTargets = new Map<string, string | null>();
+    for (const m of targetMembers) {
+      const em = String(m.email || "").trim();
+      if (isEmail(em)) {
+        const key = em.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, m.id);
+      }
+    }
+    for (const extra of rule.recipients.extraEmails) {
+      if (isEmail(extra)) {
+        const key = extra.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, null);
+      }
+    }
+
+    if (mailProvider && emailTargets.size > 0) {
+      for (const [emailLower, memberId] of emailTargets.entries()) {
+        const dup = await wasAlreadyDelivered(
+          admin,
+          org.id,
+          rule.key,
+          targetDate,
+          slotKey,
+          "email",
+          emailLower,
+        );
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: content.emailSubject,
+            text: content.emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          emailSent++;
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Web Push 通知
+  if (rule.channels.webPush) {
+    const vapid = resolveVapidConfig();
+    const targetMemberIds = targetMembers.map((m) => m.id);
+    if (vapid && targetMemberIds.length > 0) {
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetMemberIds);
+      if (subErr) throw new Error(subErr.message);
+
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const dup = await wasAlreadyDelivered(
+          admin,
+          org.id,
+          rule.key,
+          targetDate,
+          slotKey,
+          "web_push",
+          sub.id,
+        );
+        if (dup) continue;
+
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: content.title,
+          body: content.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: pushTag,
+          url: APP_URL_FALLBACK,
+          data: pushData,
+        });
+
+        if (pushRes.ok) {
+          pushSent++;
+          await admin
+            .from("push_subscriptions")
+            .update({ last_used_at: new Date().toISOString() })
+            .eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin
+              .from("push_subscriptions")
+              .update({ is_active: false })
+              .eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return { inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+}
+
+async function dispatchHouseVentilationForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: HouseVentilationRule;
+  slotKeyPrefix: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKeyPrefix, dispatch, forceIgnoreThreshold } = opts;
+  const fieldOptions = await loadFieldOptions(admin, org.id);
+  const loc = resolveLocationFromFields(settings.location, fieldOptions);
+  if (!loc) {
+    throw new HttpError(400, "判定地点（登録圃場の座標または緯度・経度）が設定されていません");
+  }
+
+  const data = await fetchHouseVentilationData(loc.lat, loc.lng);
+  const evaluation = evaluateHouseVentilation(data, rule.condition);
+
+  const summary = {
+    ruleKey: rule.key,
+    location: loc,
+    evaluation,
+    matched: evaluation.matched,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+
+  if (!dispatch) return summary;
+  if (!evaluation.matched && !forceIgnoreThreshold) {
+    summary.skippedReason = "below_threshold";
+    return summary;
+  }
+
+  const isCronMode = slotKeyPrefix !== "" && !slotKeyPrefix.startsWith("manual_");
+  if (isCronMode && evaluation.matched) {
+    const inCooldown = await wasDeliveredWithinCooldown(
+      admin,
+      org.id,
+      rule.key,
+      evaluation.alertKind,
+      rule.condition.cooldownMinutes,
+    );
+    if (inCooldown) {
+      summary.skippedReason = "cooldown";
+      return summary;
+    }
+  }
+
+  const slotKey = isCronMode
+    ? `${evaluation.alertKind}_${getJstNowParts().hhmm}`
+    : (slotKeyPrefix || `manual_${crypto.randomUUID()}`);
+
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const content = composeHouseVentilationContent(org.name, loc.label, rule, evaluation);
+  const commonPayload = {
+    locationLabel: loc.label,
+    lat: loc.lat,
+    lng: loc.lng,
+    alertKind: evaluation.alertKind,
+    currentTempC: evaluation.currentTempC,
+    openTempC: rule.condition.openTempC,
+    closeTempC: rule.condition.closeTempC,
+    sustainMinutes: rule.condition.sustainMinutes,
+    sustainedMinutes: evaluation.sustainedMinutes,
+    forecastTempC: evaluation.forecastTempC,
+    forecastTimeLabel: evaluation.forecastTimeLabel,
+    forecastMaxC: evaluation.forecastMaxC,
+    forecastMinC: evaluation.forecastMinC,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate: evaluation.targetDate,
+    slotKey,
+    content,
+    commonPayload,
+    pushTag: `house-vent-${evaluation.alertKind}-${evaluation.targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      alertKind: evaluation.alertKind,
+      targetDate: evaluation.targetDate,
+      currentTempC: evaluation.currentTempC,
+    },
+    targetMembers,
+  });
+
+  summary.dispatched = true;
+  summary.inAppSent = counts.inAppSent;
+  summary.emailSent = counts.emailSent;
+  summary.emailFailed = counts.emailFailed;
+  summary.pushSent = counts.pushSent;
+  summary.pushFailed = counts.pushFailed;
+  return summary;
+}
+
 async function dispatchRuleForOrg(opts: {
   admin: SupabaseClient;
   org: { id: string; name: string };
@@ -660,6 +1496,18 @@ async function dispatchRuleForOrg(opts: {
   forceIgnoreThreshold?: boolean;
 }) {
   const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  if (isHouseVentilationRule(rule)) {
+    return await dispatchHouseVentilationForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKeyPrefix: slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+
   const fieldOptions = await loadFieldOptions(admin, org.id);
   const loc = resolveLocationFromFields(settings.location, fieldOptions);
   if (!loc) {
@@ -708,199 +1556,30 @@ async function dispatchRuleForOrg(opts: {
     memberIds: targetMembers.map((m) => m.id),
   };
 
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate: forecast.targetDate,
+    slotKey,
+    content,
+    commonPayload,
+    pushTag: `rain-alert-${forecast.targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      targetDate: forecast.targetDate,
+      rainMm: forecast.rainMm,
+    },
+    targetMembers,
+  });
+
   summary.dispatched = true;
-
-  // 1. アプリ内通知
-  if (rule.channels.inApp) {
-    const dup = await wasAlreadyDelivered(
-      admin,
-      org.id,
-      rule.key,
-      forecast.targetDate,
-      slotKey,
-      "in_app",
-      "org",
-    );
-    if (!dup) {
-      await recordDelivery(admin, {
-        org_id: org.id,
-        rule_key: rule.key,
-        target_date: forecast.targetDate,
-        slot_key: slotKey,
-        channel: "in_app",
-        recipient_target: "org",
-        title: content.title,
-        body: content.inAppBody,
-        payload: commonPayload,
-        status: "sent",
-      });
-      summary.inAppSent = 1;
-    }
-  }
-
-  // 2. メール通知
-  if (rule.channels.email) {
-    const mailProvider = resolveMailProvider();
-    const emailTargets = new Map<string, string | null>();
-    for (const m of targetMembers) {
-      const em = String(m.email || "").trim();
-      if (isEmail(em)) {
-        const key = em.toLowerCase();
-        if (!emailTargets.has(key)) emailTargets.set(key, m.id);
-      }
-    }
-    for (const extra of rule.recipients.extraEmails) {
-      if (isEmail(extra)) {
-        const key = extra.toLowerCase();
-        if (!emailTargets.has(key)) emailTargets.set(key, null);
-      }
-    }
-
-    if (mailProvider && emailTargets.size > 0) {
-      for (const [emailLower, memberId] of emailTargets.entries()) {
-        const dup = await wasAlreadyDelivered(
-          admin,
-          org.id,
-          rule.key,
-          forecast.targetDate,
-          slotKey,
-          "email",
-          emailLower,
-        );
-        if (dup) continue;
-        try {
-          await sendMail(mailProvider, {
-            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
-            to: [emailLower],
-            subject: content.emailSubject,
-            text: content.emailText,
-          });
-          await recordDelivery(admin, {
-            org_id: org.id,
-            rule_key: rule.key,
-            target_date: forecast.targetDate,
-            slot_key: slotKey,
-            channel: "email",
-            recipient_member_id: memberId,
-            recipient_target: emailLower,
-            title: content.emailSubject,
-            body: content.pushBody,
-            payload: commonPayload,
-            status: "sent",
-          });
-          summary.emailSent++;
-        } catch (err) {
-          summary.emailFailed++;
-          await recordDelivery(admin, {
-            org_id: org.id,
-            rule_key: rule.key,
-            target_date: forecast.targetDate,
-            slot_key: slotKey,
-            channel: "email",
-            recipient_member_id: memberId,
-            recipient_target: emailLower,
-            title: content.emailSubject,
-            body: content.pushBody,
-            payload: commonPayload,
-            status: "failed",
-            error_message: errorMessage(err),
-          });
-        }
-      }
-    }
-  }
-
-  // 3. Web Push 通知
-  if (rule.channels.webPush) {
-    const vapid = resolveVapidConfig();
-    const targetMemberIds = targetMembers.map((m) => m.id);
-    if (vapid && targetMemberIds.length > 0) {
-      const { data: subs, error: subErr } = await admin
-        .from("push_subscriptions")
-        .select("id, member_id, endpoint, p256dh, auth_secret")
-        .eq("org_id", org.id)
-        .eq("is_active", true)
-        .in("member_id", targetMemberIds);
-      if (subErr) throw new Error(subErr.message);
-
-      for (const sub of (subs || []) as Array<{
-        id: string;
-        member_id: string;
-        endpoint: string;
-        p256dh: string;
-        auth_secret: string;
-      }>) {
-        const dup = await wasAlreadyDelivered(
-          admin,
-          org.id,
-          rule.key,
-          forecast.targetDate,
-          slotKey,
-          "web_push",
-          sub.id,
-        );
-        if (dup) continue;
-
-        const pushRes = await sendWebPush(vapid, sub, {
-          title: content.title,
-          body: content.pushBody,
-          icon: "/icon.png",
-          badge: "/icon.png",
-          tag: `rain-alert-${forecast.targetDate}`,
-          url: APP_URL_FALLBACK,
-          data: {
-            ruleKey: rule.key,
-            targetDate: forecast.targetDate,
-            rainMm: forecast.rainMm,
-          },
-        });
-
-        if (pushRes.ok) {
-          summary.pushSent++;
-          await admin
-            .from("push_subscriptions")
-            .update({ last_used_at: new Date().toISOString() })
-            .eq("id", sub.id);
-          await recordDelivery(admin, {
-            org_id: org.id,
-            rule_key: rule.key,
-            target_date: forecast.targetDate,
-            slot_key: slotKey,
-            channel: "web_push",
-            recipient_member_id: sub.member_id,
-            recipient_target: sub.id,
-            title: content.title,
-            body: content.pushBody,
-            payload: commonPayload,
-            status: "sent",
-          });
-        } else {
-          summary.pushFailed++;
-          if (pushRes.expired) {
-            await admin
-              .from("push_subscriptions")
-              .update({ is_active: false })
-              .eq("id", sub.id);
-          }
-          await recordDelivery(admin, {
-            org_id: org.id,
-            rule_key: rule.key,
-            target_date: forecast.targetDate,
-            slot_key: slotKey,
-            channel: "web_push",
-            recipient_member_id: sub.member_id,
-            recipient_target: sub.id,
-            title: content.title,
-            body: content.pushBody,
-            payload: commonPayload,
-            status: "failed",
-            error_message: pushRes.error || `HTTP ${pushRes.status}`,
-          });
-        }
-      }
-    }
-  }
-
+  summary.inAppSent = counts.inAppSent;
+  summary.emailSent = counts.emailSent;
+  summary.emailFailed = counts.emailFailed;
+  summary.pushSent = counts.pushSent;
+  summary.pushFailed = counts.pushFailed;
   return summary;
 }
 
@@ -990,16 +1669,22 @@ async function handleSaveConfig(admin: SupabaseClient, membership: Membership, p
   if (error) throw new Error(error.message);
 
   try {
-    const rainRule = normalized.rules[0];
+    const rainRule = normalized.rules.find((r) => !isHouseVentilationRule(r)) as RainNotificationRule | undefined;
+    const hvRule = normalized.rules.find(isHouseVentilationRule);
+    const details: string[] = [];
+    if (rainRule) {
+      details.push(`雨予報:${rainRule.enabled ? "有効" : "無効"}(${rainRule.condition.minRainMm}mm以上/${rainRule.schedule.times.join(",")})`);
+    }
+    if (hvRule) {
+      details.push(`換気:${hvRule.enabled ? "有効" : "無効"}(開${hvRule.condition.openTempC}℃/閉${hvRule.condition.closeTempC}℃/間隔${hvRule.condition.sustainMinutes}分)`);
+    }
     await admin.from("audit_logs").insert({
       org_id: membership.org_id,
       actor_member_id: membership.id,
       actor_name: oneLine(params.userName, 60) || oneLine(membership.display_name, 60) || "管理者",
       action: "通知設定更新",
-      target: rainRule ? rainRule.name : "通知設定",
-      detail: rainRule
-        ? `${rainRule.enabled ? "有効" : "無効"} / ${rainRule.condition.minRainMm}mm以上 / 時刻:${rainRule.schedule.times.join(",")}`
-        : "更新",
+      target: "通知設定",
+      detail: details.join(" ／ ") || "更新",
     });
   } catch {
     // 監査ログ失敗は無視
@@ -1108,32 +1793,45 @@ async function handleSendTest(
 ) {
   const { org, settings } = await loadOrgAndSettings(admin, membership.org_id);
   const channelReq = String(params.channel || "all").trim();
+  const ruleKey = oneLine(params.ruleKey, 64) || "rain_tomorrow";
+  const isHvTest = ruleKey === "house_ventilation";
   const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
   const wantEmail = channelReq === "all" || channelReq === "email";
   const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
 
   const fieldOptions = await loadFieldOptions(admin, membership.org_id);
   const loc = resolveLocationFromFields(settings.location, fieldOptions);
-  let forecastSummary = "サンプル: 明日 12.5mm の雨予報";
-  let targetDate = addDaysYmd(getJstNowParts().ymd, 1);
+  let forecastSummary = isHvTest
+    ? "サンプル: 外気温 23.5℃（開ける基準 22℃以上・30分継続）"
+    : "サンプル: 明日 12.5mm の雨予報";
+  let targetDate = isHvTest ? getJstNowParts().ymd : addDaysYmd(getJstNowParts().ymd, 1);
+
   if (loc) {
     try {
-      const f = await fetchRainForecast(loc.lat, loc.lng, 1);
-      targetDate = f.targetDate;
-      forecastSummary = `明日の予報: ${f.rainMm}mm（降水確率 ${f.probMax}%） / ${loc.label}`;
+      if (isHvTest) {
+        const hvRule = settings.rules.find(isHouseVentilationRule) || buildDefaultHouseVentilationRule();
+        const hvData = await fetchHouseVentilationData(loc.lat, loc.lng);
+        const ev = evaluateHouseVentilation(hvData, hvRule.condition);
+        targetDate = ev.targetDate;
+        forecastSummary = `現在の外気温: ${ev.currentTempC}℃（開 ${hvRule.condition.openTempC}℃ / 閉 ${hvRule.condition.closeTempC}℃） / ${loc.label}`;
+      } else {
+        const f = await fetchRainForecast(loc.lat, loc.lng, 1);
+        targetDate = f.targetDate;
+        forecastSummary = `明日の予報: ${f.rainMm}mm（降水確率 ${f.probMax}%） / ${loc.label}`;
+      }
     } catch {
       // Open-Meteo 取得失敗時はサンプル文言のままテスト継続
     }
   }
 
   const slotKey = `manual_${crypto.randomUUID()}`;
-  const title = "【テスト】情熱MAP 雨予報アラート";
-  const results: Record<string, unknown> = { forecastSummary };
+  const title = isHvTest ? "【テスト】情熱MAP ハウス換気アラート" : "【テスト】情熱MAP 雨予報アラート";
+  const results: Record<string, unknown> = { forecastSummary, ruleKey };
 
   if (wantInApp) {
     await recordDelivery(admin, {
       org_id: membership.org_id,
-      rule_key: "rain_tomorrow",
+      rule_key: ruleKey,
       target_date: targetDate,
       slot_key: slotKey,
       channel: "in_app",
@@ -1141,7 +1839,7 @@ async function handleSendTest(
       recipient_target: `member:${membership.id}`,
       title,
       body: `これは通知のテストです（${forecastSummary}）。`,
-      payload: { isTest: true },
+      payload: { isTest: true, ruleKey },
       status: "sent",
     });
     results.inApp = { ok: true };
@@ -1219,9 +1917,17 @@ async function handleSendTest(
   return results;
 }
 
+function isWithinActiveHours(hour: number, startHour: number, endHour: number): boolean {
+  if (startHour <= endHour) {
+    return hour >= startHour && hour <= endHour;
+  }
+  return hour >= startHour || hour <= endHour;
+}
+
 async function handleCronDispatch(admin: SupabaseClient, params: Record<string, unknown>) {
   const jst = getJstNowParts();
   const slotOverride = normalizeTimeSlot(params.forceSlot);
+  const forceRuleKey = oneLine(params.forceRuleKey, 64);
   const currentSlot = slotOverride || jst.hourSlot;
   const currentDow = jst.dayOfWeek;
 
@@ -1253,7 +1959,18 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
     for (const rule of settings.rules) {
       if (!rule.enabled) continue;
       if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
-      if (!rule.schedule.times.includes(currentSlot)) continue;
+
+      if (isHouseVentilationRule(rule)) {
+        const forced = forceRuleKey === "house_ventilation";
+        if (!forced) {
+          if (!isWithinActiveHours(jst.hour, rule.schedule.activeStartHour, rule.schedule.activeEndHour)) continue;
+          if ((jst.minute % rule.schedule.checkIntervalMinutes) >= 15) continue;
+        }
+      } else {
+        const forced = forceRuleKey === rule.key || Boolean(slotOverride);
+        if (!forced && jst.minute >= 15) continue;
+        if (!rule.schedule.times.includes(currentSlot)) continue;
+      }
 
       try {
         const res = await dispatchRuleForOrg({
@@ -1261,7 +1978,7 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
           org,
           settings,
           rule,
-          slotKey: currentSlot,
+          slotKey: isHouseVentilationRule(rule) ? jst.hhmm : currentSlot,
           dispatch: true,
         });
         processed.push({ orgId: org.id, orgName: org.name, ...res });
@@ -1279,6 +1996,7 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
   return {
     jstDate: jst.ymd,
     slot: currentSlot,
+    hhmm: jst.hhmm,
     dayOfWeek: currentDow,
     evaluatedOrgs: settingRows?.length || 0,
     processed,

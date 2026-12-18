@@ -2,13 +2,23 @@
    情熱MAP 通知・気象アラート UI (notifications.css)
    ========================================================================== */
 
-.pm-weather-banner {
+.pm-weather-banner-stack {
   position: fixed;
   top: max(112px, calc(env(safe-area-inset-top, 0px) + 104px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 5200;
   width: min(94vw, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.pm-weather-banner {
+  position: relative;
+  width: 100%;
+  pointer-events: auto;
   background: linear-gradient(135deg, #e1f5fe 0%, #ffffff 100%);
   border: 2px solid #0288d1;
   border-radius: 12px;
@@ -18,6 +28,54 @@
   color: #0d3b66;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
 }
+
+.pm-weather-banner.is-vent-open {
+  background: linear-gradient(135deg, #fff3e0 0%, #ffffff 100%);
+  border-color: #ef6c00;
+  box-shadow: 0 8px 24px rgba(239, 108, 0, 0.22);
+  color: #4e2600;
+}
+
+.pm-weather-banner.is-vent-open .pm-weather-banner-title { color: #e65100; }
+.pm-weather-banner.is-vent-open .pm-weather-banner-btn { border-color: #ffcc80; color: #e65100; }
+.pm-weather-banner.is-vent-open .pm-weather-banner-btn.is-primary { background: #ef6c00; border-color: #ef6c00; color: #ffffff; }
+.pm-weather-banner.is-vent-open .pm-weather-banner-close { background: rgba(230, 81, 0, 0.1); color: #e65100; }
+
+.pm-weather-banner.is-vent-pre-open {
+  background: linear-gradient(135deg, #fffde7 0%, #ffffff 100%);
+  border-color: #f9a825;
+  box-shadow: 0 8px 24px rgba(249, 168, 37, 0.22);
+  color: #5d4037;
+}
+
+.pm-weather-banner.is-vent-pre-open .pm-weather-banner-title { color: #f57f17; }
+.pm-weather-banner.is-vent-pre-open .pm-weather-banner-btn { border-color: #ffe082; color: #ef6c00; }
+.pm-weather-banner.is-vent-pre-open .pm-weather-banner-btn.is-primary { background: #f9a825; border-color: #f9a825; color: #ffffff; }
+.pm-weather-banner.is-vent-pre-open .pm-weather-banner-close { background: rgba(245, 127, 23, 0.12); color: #f57f17; }
+
+.pm-weather-banner.is-vent-close {
+  background: linear-gradient(135deg, #e8eaf6 0%, #ffffff 100%);
+  border-color: #3949ab;
+  box-shadow: 0 8px 24px rgba(57, 73, 171, 0.22);
+  color: #1a237e;
+}
+
+.pm-weather-banner.is-vent-close .pm-weather-banner-title { color: #283593; }
+.pm-weather-banner.is-vent-close .pm-weather-banner-btn { border-color: #9fa8da; color: #283593; }
+.pm-weather-banner.is-vent-close .pm-weather-banner-btn.is-primary { background: #3949ab; border-color: #3949ab; color: #ffffff; }
+.pm-weather-banner.is-vent-close .pm-weather-banner-close { background: rgba(40, 53, 147, 0.1); color: #283593; }
+
+.pm-weather-banner.is-vent-pre-close {
+  background: linear-gradient(135deg, #e0f2f1 0%, #ffffff 100%);
+  border-color: #00897b;
+  box-shadow: 0 8px 24px rgba(0, 137, 123, 0.22);
+  color: #004d40;
+}
+
+.pm-weather-banner.is-vent-pre-close .pm-weather-banner-title { color: #00695c; }
+.pm-weather-banner.is-vent-pre-close .pm-weather-banner-btn { border-color: #80cbc4; color: #00695c; }
+.pm-weather-banner.is-vent-pre-close .pm-weather-banner-btn.is-primary { background: #00897b; border-color: #00897b; color: #ffffff; }
+.pm-weather-banner.is-vent-pre-close .pm-weather-banner-close { background: rgba(0, 105, 92, 0.1); color: #00695c; }
 
 .pm-weather-banner-row {
   display: flex;
@@ -178,6 +236,61 @@
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 13px 14px;
+}
+
+.pm-notify-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pm-notify-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 2px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pm-notify-tab.is-active {
+  border-color: #0288d1;
+  background: #e1f5fe;
+  color: #01579b;
+}
+
+.pm-notify-tab-dot {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.pm-notify-tab-dot.is-on {
+  background: #e8f5e9;
+  color: #1b5e20;
+  border: 1px solid #a5d6a7;
+}
+
+.pm-notify-tab-dot.is-off {
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #cbd5e1;
+}
+
+.pm-notify-subbox {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
 }
 
 .pm-notify-card-head {
@@ -398,6 +511,18 @@
   background: #e1f5fe;
   border-color: #4fc3f7;
   color: #01579b;
+}
+
+.pm-notify-result-box.is-warm {
+  background: #fff3e0;
+  border-color: #ffb74d;
+  color: #e65100;
+}
+
+.pm-notify-result-box.is-cool {
+  background: #e8eaf6;
+  border-color: #9fa8da;
+  color: #283593;
 }
 
 .pm-notify-result-box.is-clear {

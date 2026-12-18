@@ -8,6 +8,7 @@
   'use strict';
 
   const RAIN_CACHE_TTL_MS = 15 * 60 * 1000;
+  const HV_CACHE_TTL_MS = 15 * 60 * 1000;
   const TIME_SLOTS = [
     '06:00', '07:00', '08:00', '09:00', '10:00', '11:00',
     '12:00', '13:00', '14:00', '15:00', '16:00', '17:00',
@@ -18,6 +19,7 @@
   const state = {
     config: null,
     draft: null,
+    activeRuleKey: 'rain_tomorrow',
     memberSearch: '',
     loading: false,
     saving: false,
@@ -26,8 +28,72 @@
     localPushSubscribed: false,
     localPushEndpoint: '',
     initTriggered: false,
-    deepLinkHandled: false
+    deepLinkHandled: false,
+    hvPollTimer: null
   };
+
+  function buildDefaultRainRule() {
+    return {
+      key: 'rain_tomorrow',
+      name: '明日の雨予報アラート',
+      description: '明日の予想降水量が基準値以上の場合に通知します',
+      enabled: true,
+      condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
+      schedule: { times: ['18:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+      channels: { inApp: true, email: true, webPush: true },
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+  }
+
+  function buildDefaultHouseVentRule() {
+    return {
+      key: 'house_ventilation',
+      name: 'ハウス換気（外気温）アラート',
+      description: '外気温が設定温度を超過・下回ったとき、または近づいたときにハウスの開閉を通知します',
+      enabled: false,
+      condition: {
+        openTempC: 22,
+        closeTempC: 15,
+        sustainMinutes: 30,
+        forecastEnabled: true,
+        forecastLeadMinutes: 60,
+        forecastMarginC: 2.0,
+        cooldownMinutes: 120
+      },
+      schedule: {
+        activeStartHour: 6,
+        activeEndHour: 20,
+        checkIntervalMinutes: 15,
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6]
+      },
+      channels: { inApp: true, email: true, webPush: true },
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+  }
+
+  function ensureDraftRules(settings) {
+    if (!settings || typeof settings !== 'object') return;
+    if (!Array.isArray(settings.rules)) settings.rules = [];
+    if (!settings.rules.some(function (r) { return r && r.key === 'rain_tomorrow'; })) {
+      settings.rules.unshift(buildDefaultRainRule());
+    }
+    if (!settings.rules.some(function (r) { return r && r.key === 'house_ventilation'; })) {
+      settings.rules.push(buildDefaultHouseVentRule());
+    }
+  }
+
+  function getRuleByKey(settings, key) {
+    const rules = (settings && Array.isArray(settings.rules)) ? settings.rules : [];
+    const hit = rules.find(function (r) { return r && r.key === key; });
+    if (hit) return hit;
+    return key === 'house_ventilation' ? buildDefaultHouseVentRule() : buildDefaultRainRule();
+  }
+
+  function getActiveDraftRule() {
+    if (!state.draft) return buildDefaultRainRule();
+    ensureDraftRules(state.draft);
+    return getRuleByKey(state.draft, state.activeRuleKey);
+  }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -294,6 +360,245 @@
     };
   }
 
+  function getJstNowInfo(nowMs) {
+    const d = new Date((nowMs || Date.now()) + 9 * 3600 * 1000);
+    return {
+      ymd: d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()),
+      hour: d.getUTCHours(),
+      minute: d.getUTCMinutes(),
+      dayOfWeek: d.getUTCDay()
+    };
+  }
+
+  function isWithinActiveHours(hour, startHour, endHour) {
+    if (startHour <= endHour) return hour >= startHour && hour <= endHour;
+    return hour >= startHour || hour <= endHour;
+  }
+
+  function round1(n) {
+    return Math.round((Number(n) || 0) * 10) / 10;
+  }
+
+  function parseJstIsoMs(timeStr) {
+    const s = String(timeStr || '').trim();
+    if (!s) return NaN;
+    const hasTz = /(?:Z|[+-]\d{2}:\d{2})$/.test(s);
+    return Date.parse(hasTz ? s : (s + '+09:00'));
+  }
+
+  function buildInterpolated15MinSamplesFromHourly(hTimes, hTemps) {
+    const hourlyPoints = [];
+    for (let i = 0; i < hTimes.length; i++) {
+      const tStr = String(hTimes[i] || '');
+      const ms = parseJstIsoMs(tStr);
+      const val = Number(hTemps[i]);
+      if (!isFinite(ms) || !isFinite(val)) continue;
+      hourlyPoints.push({ timeMs: ms, timeStr: tStr, tempC: round1(val) });
+    }
+    if (!hourlyPoints.length) return [];
+    const out = [];
+    for (let i = 0; i < hourlyPoints.length; i++) {
+      const cur = hourlyPoints[i];
+      out.push(cur);
+      const next = hourlyPoints[i + 1];
+      if (!next || next.timeMs - cur.timeMs !== 3600000) continue;
+      for (let q = 1; q <= 3; q++) {
+        const ms = cur.timeMs + q * 15 * 60000;
+        const d = new Date(ms + 9 * 3600 * 1000);
+        const tStr = d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) +
+          'T' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes());
+        out.push({
+          timeMs: ms,
+          timeStr: tStr,
+          tempC: round1(cur.tempC + ((next.tempC - cur.tempC) * q) / 4)
+        });
+      }
+    }
+    return out;
+  }
+
+  async function fetchHouseVentilationClient(lat, lng) {
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(lat) +
+      '&longitude=' + encodeURIComponent(lng) +
+      '&current=temperature_2m&minutely_15=temperature_2m&hourly=temperature_2m' +
+      '&past_minutely_15=16&forecast_days=2&timezone=Asia%2FTokyo';
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Open-Meteo HTTP ' + res.status);
+    const data = await res.json();
+    const curObj = (data && data.current) || {};
+    const m15 = (data && data.minutely_15) || {};
+    const hourly = (data && data.hourly) || {};
+
+    const mTimes = Array.isArray(m15.time) ? m15.time : [];
+    const mTemps = Array.isArray(m15.temperature_2m) ? m15.temperature_2m : [];
+    let samples = [];
+    for (let i = 0; i < mTimes.length; i++) {
+      const tStr = String(mTimes[i] || '');
+      const ms = parseJstIsoMs(tStr);
+      const val = Number(mTemps[i]);
+      if (!isFinite(ms) || !isFinite(val)) continue;
+      samples.push({ timeMs: ms, timeStr: tStr, tempC: round1(val) });
+    }
+    if (samples.length < 4) {
+      const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+      const hTemps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+      samples = buildInterpolated15MinSamplesFromHourly(hTimes, hTemps);
+    }
+    samples.sort(function (a, b) { return a.timeMs - b.timeMs; });
+
+    let currentTempC = isFinite(Number(curObj.temperature_2m)) ? round1(curObj.temperature_2m) : NaN;
+    if (!isFinite(currentTempC) && samples.length) {
+      const nowMs = Date.now();
+      const past = samples.filter(function (s) { return s.timeMs <= nowMs; });
+      currentTempC = past.length ? past[past.length - 1].tempC : samples[0].tempC;
+    }
+    if (!isFinite(currentTempC)) throw new Error('現在の外気温データを取得できませんでした');
+    return { currentTempC: currentTempC, samples: samples };
+  }
+
+  function calcSustainedMinutesClient(pastSamples, nowMs, predicate) {
+    let earliestMs = null;
+    for (let i = pastSamples.length - 1; i >= 0; i--) {
+      const s = pastSamples[i];
+      if (!predicate(s.tempC)) break;
+      earliestMs = s.timeMs;
+    }
+    if (earliestMs == null) return 0;
+    return Math.max(0, Math.round((nowMs - earliestMs) / 60000));
+  }
+
+  function evaluateHouseVentilationClient(data, cond, nowMs) {
+    nowMs = nowMs || Date.now();
+    const targetDate = getJstNowInfo(nowMs).ymd;
+    const currentTempC = data.currentTempC;
+    const pastSamples = data.samples.filter(function (s) { return s.timeMs <= nowMs; });
+    const sustainMs = Math.max(0, Number(cond.sustainMinutes || 0)) * 60000;
+    const windowSamples = pastSamples.filter(function (s) { return s.timeMs >= nowMs - sustainMs; });
+
+    const leadMin = Math.max(0, Number(cond.forecastLeadMinutes || 0));
+    const futureSamples = data.samples.filter(function (s) { return s.timeMs > nowMs && s.timeMs <= nowMs + leadMin * 60000; });
+    let forecastMaxC = null;
+    let forecastMinC = null;
+    futureSamples.forEach(function (s) {
+      if (forecastMaxC == null || s.tempC > forecastMaxC) forecastMaxC = s.tempC;
+      if (forecastMinC == null || s.tempC < forecastMinC) forecastMinC = s.tempC;
+    });
+
+    const openTemp = Number(cond.openTempC);
+    const closeTemp = Number(cond.closeTempC);
+    const sustainMin = Number(cond.sustainMinutes || 0);
+    const marginC = Number(cond.forecastMarginC || 0);
+
+    const isOpen = function (t) { return t >= openTemp; };
+    const isClose = function (t) { return t <= closeTemp; };
+
+    if (isOpen(currentTempC)) {
+      const sustainedMinutes = calcSustainedMinutesClient(pastSamples, nowMs, isOpen);
+      const ok = sustainMin <= 0 || (windowSamples.length > 0 && windowSamples.every(function (s) { return isOpen(s.tempC); }));
+      if (ok) {
+        return {
+          alertKind: 'open',
+          matched: true,
+          targetDate: targetDate,
+          currentTempC: currentTempC,
+          sustainedMinutes: sustainedMinutes,
+          forecastTempC: null,
+          forecastTimeLabel: '',
+          forecastMaxC: forecastMaxC,
+          forecastMinC: forecastMinC,
+          reasonText: sustainMin > 0
+            ? ('外気温 ' + currentTempC + '℃（開ける基準 ' + openTemp + '℃以上を ' + sustainedMinutes + '分継続）')
+            : ('外気温 ' + currentTempC + '℃（開ける基準 ' + openTemp + '℃以上に到達）')
+        };
+      }
+    }
+
+    if (isClose(currentTempC)) {
+      const sustainedMinutes = calcSustainedMinutesClient(pastSamples, nowMs, isClose);
+      const ok = sustainMin <= 0 || (windowSamples.length > 0 && windowSamples.every(function (s) { return isClose(s.tempC); }));
+      if (ok) {
+        return {
+          alertKind: 'close',
+          matched: true,
+          targetDate: targetDate,
+          currentTempC: currentTempC,
+          sustainedMinutes: sustainedMinutes,
+          forecastTempC: null,
+          forecastTimeLabel: '',
+          forecastMaxC: forecastMaxC,
+          forecastMinC: forecastMinC,
+          reasonText: sustainMin > 0
+            ? ('外気温 ' + currentTempC + '℃（閉める基準 ' + closeTemp + '℃以下を ' + sustainedMinutes + '分継続）')
+            : ('外気温 ' + currentTempC + '℃（閉める基準 ' + closeTemp + '℃以下に到達）')
+        };
+      }
+    }
+
+    if (cond.forecastEnabled && leadMin > 0 && futureSamples.length) {
+      if (currentTempC < openTemp) {
+        const preOpenHit = futureSamples.find(function (s) {
+          return s.tempC >= openTemp - marginC && (s.tempC > currentTempC || s.tempC >= openTemp);
+        });
+        if (preOpenHit) {
+          const timeLabel = preOpenHit.timeStr.slice(11, 16) || '';
+          return {
+            alertKind: 'pre_open',
+            matched: true,
+            targetDate: targetDate,
+            currentTempC: currentTempC,
+            sustainedMinutes: 0,
+            forecastTempC: preOpenHit.tempC,
+            forecastTimeLabel: timeLabel,
+            forecastMaxC: forecastMaxC,
+            forecastMinC: forecastMinC,
+            reasonText: timeLabel + '頃に ' + preOpenHit.tempC + '℃ 予想（現在 ' + currentTempC + '℃ ／ 開ける基準 ' + openTemp + '℃ に接近）'
+          };
+        }
+      }
+      if (currentTempC > closeTemp) {
+        const preCloseHit = futureSamples.find(function (s) {
+          return s.tempC <= closeTemp + marginC && (s.tempC < currentTempC || s.tempC <= closeTemp);
+        });
+        if (preCloseHit) {
+          const timeLabel = preCloseHit.timeStr.slice(11, 16) || '';
+          return {
+            alertKind: 'pre_close',
+            matched: true,
+            targetDate: targetDate,
+            currentTempC: currentTempC,
+            sustainedMinutes: 0,
+            forecastTempC: preCloseHit.tempC,
+            forecastTimeLabel: timeLabel,
+            forecastMaxC: forecastMaxC,
+            forecastMinC: forecastMinC,
+            reasonText: timeLabel + '頃に ' + preCloseHit.tempC + '℃ 予想（現在 ' + currentTempC + '℃ ／ 閉める基準 ' + closeTemp + '℃ に接近）'
+          };
+        }
+      }
+    }
+
+    let waitReason = '現在 ' + currentTempC + '℃（開ける ' + openTemp + '℃以上 / 閉める ' + closeTemp + '℃以下の範囲外）';
+    if (isOpen(currentTempC) && sustainMin > 0) {
+      waitReason = '現在 ' + currentTempC + '℃（開ける基準到達中: ' + calcSustainedMinutesClient(pastSamples, nowMs, isOpen) + '分 / 必要継続 ' + sustainMin + '分）';
+    } else if (isClose(currentTempC) && sustainMin > 0) {
+      waitReason = '現在 ' + currentTempC + '℃（閉める基準到達中: ' + calcSustainedMinutesClient(pastSamples, nowMs, isClose) + '分 / 必要継続 ' + sustainMin + '分）';
+    }
+
+    return {
+      alertKind: 'none',
+      matched: false,
+      targetDate: targetDate,
+      currentTempC: currentTempC,
+      sustainedMinutes: 0,
+      forecastTempC: null,
+      forecastTimeLabel: '',
+      forecastMaxC: forecastMaxC,
+      forecastMinC: forecastMinC,
+      reasonText: waitReason
+    };
+  }
+
   function isCurrentUserInRuleRecipients(cfg, rule) {
     if (!rule || !rule.recipients) return true;
     const mode = rule.recipients.mode || 'all';
@@ -307,14 +612,38 @@
     return true;
   }
 
+  function ensureBannerStack() {
+    if (!document.body) return null;
+    let stack = document.getElementById('pmWeatherBannerStack');
+    if (stack) return stack;
+    stack = document.createElement('div');
+    stack.id = 'pmWeatherBannerStack';
+    stack.className = 'pm-weather-banner-stack';
+    document.body.appendChild(stack);
+    return stack;
+  }
+
+  function cleanupBannerStackIfEmpty() {
+    const stack = document.getElementById('pmWeatherBannerStack');
+    if (stack && stack.children.length === 0) stack.remove();
+  }
+
   function removeWeatherAlertBanner() {
     const existing = document.getElementById('pmWeatherAlertBanner');
     if (existing) existing.remove();
+    cleanupBannerStackIfEmpty();
+  }
+
+  function removeHouseVentBanner() {
+    const existing = document.getElementById('pmHouseVentBanner');
+    if (existing) existing.remove();
+    cleanupBannerStackIfEmpty();
   }
 
   function showWeatherAlertBanner(info) {
     removeWeatherAlertBanner();
-    if (!document.body) return;
+    const stack = ensureBannerStack();
+    if (!stack) return;
 
     const banner = document.createElement('div');
     banner.id = 'pmWeatherAlertBanner';
@@ -353,7 +682,7 @@
       }
     });
     banner.querySelector('[data-pm-banner-settings]').addEventListener('click', function () {
-      openNotificationSettingsModal();
+      openNotificationSettingsModal('rain_tomorrow');
     });
     banner.querySelector('.pm-weather-banner-close').addEventListener('click', function () {
       try {
@@ -362,7 +691,65 @@
       removeWeatherAlertBanner();
     });
 
-    document.body.appendChild(banner);
+    stack.appendChild(banner);
+  }
+
+  function showHouseVentBanner(info) {
+    removeHouseVentBanner();
+    const stack = ensureBannerStack();
+    if (!stack) return;
+
+    const kind = info.alertKind || 'open';
+    const icon = (kind === 'pre_open') ? '🌤️' : ((kind === 'pre_close') ? '🌆' : '🪟');
+    const kindCls = 'is-vent-' + kind.replace('_', '-');
+
+    const banner = document.createElement('div');
+    banner.id = 'pmHouseVentBanner';
+    banner.className = 'pm-weather-banner ' + kindCls;
+    banner.setAttribute('role', 'status');
+
+    const detailParts = [
+      '現在 ' + info.currentTempC + '℃',
+      '開 ' + info.openTempC + '℃以上 / 閉 ' + info.closeTempC + '℃以下'
+    ];
+    if (info.forecastMaxC != null && info.forecastMinC != null) {
+      detailParts.push('予想範囲 ' + info.forecastMinC + '〜' + info.forecastMaxC + '℃');
+    }
+    if (info.locationLabel) detailParts.push('地点: ' + info.locationLabel);
+
+    banner.innerHTML =
+      '<div class="pm-weather-banner-row">' +
+      '  <div class="pm-weather-banner-icon">' + icon + '</div>' +
+      '  <div class="pm-weather-banner-body">' +
+      '    <div class="pm-weather-banner-title">' + esc(info.title) + '</div>' +
+      '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' +
+      '    <div class="pm-weather-banner-actions">' +
+      '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-hv-settings>🌡️ 換気設定</button>' +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-hv-weather>☁️ 天気を見る</button>' +
+      '    </div>' +
+      '  </div>' +
+      '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる" title="しばらく閉じる">×</button>' +
+      '</div>';
+
+    banner.querySelector('[data-pm-hv-settings]').addEventListener('click', function () {
+      openNotificationSettingsModal('house_ventilation');
+    });
+    banner.querySelector('[data-pm-hv-weather]').addEventListener('click', function () {
+      if (typeof global.openWeatherModal === 'function') {
+        global.openWeatherModal();
+      } else if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
+        global._activityNoticeCategoryFilter = 'weather';
+        global.openWorkerActivityNoticeModal_();
+      }
+    });
+    banner.querySelector('.pm-weather-banner-close').addEventListener('click', function () {
+      try {
+        if (info.dismissKey) localStorage.setItem('pmHouseVentDismissed:' + info.dismissKey, '1');
+      } catch (e) {}
+      removeHouseVentBanner();
+    });
+
+    stack.appendChild(banner);
   }
 
   function pushWeatherNoticeToActivityFeed(info) {
@@ -394,11 +781,12 @@
       const p = (d.payload && typeof d.payload === 'object') ? d.payload : {};
       if (Array.isArray(p.memberIds) && curId && p.memberIds.indexOf(curId) < 0) return;
       if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
+        const isHv = d.rule_key === 'house_ventilation';
         global.pushWeatherAlertActivityNotice_({
           id: 'srv_inapp_' + String(d.id),
           savedAt: createdMs,
           workDate: String(d.target_date || '').slice(0, 10),
-          title: String(d.title || '☔ 雨予報アラート'),
+          title: String(d.title || (isHv ? '🪟 ハウス換気アラート' : '☔ 雨予報アラート')),
           rainMm: p.rainMm,
           probMax: p.probMax,
           peakHour: p.peakHour || '',
@@ -470,15 +858,17 @@
 
       syncRecentInAppDeliveries(cfg);
       const settings = cfg && cfg.settings;
-      const rule = settings && Array.isArray(settings.rules) ? settings.rules[0] : null;
+      const rule = getRuleByKey(settings, 'rain_tomorrow');
       if (!rule || !rule.enabled || !(rule.channels && rule.channels.inApp) || !isCurrentUserInRuleRecipients(cfg, rule)) {
         removeWeatherAlertBanner();
+        if (!opts.skipHouseVent) checkHouseVentAlertInApp({ force: opts.force, config: cfg });
         handleOpenNoticeDeepLinkOnce();
         return null;
       }
 
       const loc = resolveLocationClientSide(cfg, settings);
       if (!loc) {
+        if (!opts.skipHouseVent) checkHouseVentAlertInApp({ force: opts.force, config: cfg });
         handleOpenNoticeDeepLinkOnce();
         return null;
       }
@@ -522,11 +912,151 @@
         sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), matched: matched, bannerInfo: bannerInfo }));
       } catch (e) {}
 
+      if (!opts.skipHouseVent) {
+        checkHouseVentAlertInApp({ force: opts.force, config: cfg });
+      }
       handleOpenNoticeDeepLinkOnce();
       return { matched: matched, forecast: forecast, bannerInfo: bannerInfo };
     } catch (err) {
       console.warn('checkRainAlertInApp:', err);
       handleOpenNoticeDeepLinkOnce();
+      return null;
+    }
+  }
+
+  function buildHouseVentBannerTitle(rule, ev) {
+    const c = rule.condition;
+    if (ev.alertKind === 'open') {
+      const sTxt = c.sustainMinutes > 0 ? ('・' + ev.sustainedMinutes + '分継続') : '';
+      return '🪟【ハウスを開ける】外気温 ' + ev.currentTempC + '℃（基準 ' + c.openTempC + '℃以上' + sTxt + '）';
+    }
+    if (ev.alertKind === 'close') {
+      const sTxt = c.sustainMinutes > 0 ? ('・' + ev.sustainedMinutes + '分継続') : '';
+      return '🪟【ハウスを閉める】外気温 ' + ev.currentTempC + '℃（基準 ' + c.closeTempC + '℃以下' + sTxt + '）';
+    }
+    if (ev.alertKind === 'pre_open') {
+      return '🌤️【開ける事前予報】' + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.openTempC + '℃）';
+    }
+    if (ev.alertKind === 'pre_close') {
+      return '🌆【閉める事前予報】' + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.closeTempC + '℃）';
+    }
+    return '🌡️ 外気温 ' + ev.currentTempC + '℃';
+  }
+
+  async function checkHouseVentAlertInApp(opts) {
+    opts = opts || {};
+    if (!hasActiveSession()) return null;
+    try {
+      const orgId = (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getCurrentOrgId === 'function')
+        ? await global.PassionMapSupabaseBridge.getCurrentOrgId().catch(function () { return 'default'; })
+        : 'default';
+      const cacheKey = 'pmHouseVentCache:' + orgId;
+      let cfg = opts.config || null;
+
+      if (!opts.force && !cfg) {
+        try {
+          const cachedRaw = sessionStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached && cached.at && (Date.now() - cached.at < HV_CACHE_TTL_MS)) {
+              if (cached.bannerInfo && !localStorage.getItem('pmHouseVentDismissed:' + cached.bannerInfo.dismissKey)) {
+                showHouseVentBanner(cached.bannerInfo);
+              }
+              if (cached.bannerInfo) pushWeatherNoticeToActivityFeed(cached.bannerInfo);
+              return cached;
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (!cfg) {
+        cfg = await callBridgeAction('notifications_getConfig', {});
+        state.config = cfg;
+      }
+
+      const settings = cfg && cfg.settings;
+      const rule = getRuleByKey(settings, 'house_ventilation');
+      if (!rule || !rule.enabled || !(rule.channels && rule.channels.inApp) || !isCurrentUserInRuleRecipients(cfg, rule)) {
+        removeHouseVentBanner();
+        return null;
+      }
+
+      const jstNow = getJstNowInfo();
+      const dows = Array.isArray(rule.schedule.daysOfWeek) ? rule.schedule.daysOfWeek : [];
+      if (dows.indexOf(jstNow.dayOfWeek) < 0 ||
+        !isWithinActiveHours(jstNow.hour, Number(rule.schedule.activeStartHour || 0), Number(rule.schedule.activeEndHour != null ? rule.schedule.activeEndHour : 23))) {
+        removeHouseVentBanner();
+        return null;
+      }
+
+      const loc = resolveLocationClientSide(cfg, settings);
+      if (!loc) return null;
+
+      const hvData = await fetchHouseVentilationClient(loc.lat, loc.lng);
+      const ev = evaluateHouseVentilationClient(hvData, rule.condition);
+
+      let bannerInfo = null;
+      if (ev.matched) {
+        const cooldownMin = Math.max(30, Number(rule.condition.cooldownMinutes || 120));
+        const dismissBucket = Math.floor(Date.now() / (cooldownMin * 60000));
+        const dismissKey = ev.targetDate + ':' + ev.alertKind + ':' + dismissBucket;
+        const title = buildHouseVentBannerTitle(rule, ev);
+        bannerInfo = {
+          id: 'weather_house_vent_' + ev.targetDate + '_' + ev.alertKind + '_' + dismissBucket,
+          targetDate: ev.targetDate,
+          alertKind: ev.alertKind,
+          dismissKey: dismissKey,
+          title: title,
+          currentTempC: ev.currentTempC,
+          openTempC: rule.condition.openTempC,
+          closeTempC: rule.condition.closeTempC,
+          forecastMaxC: ev.forecastMaxC,
+          forecastMinC: ev.forecastMinC,
+          locationLabel: loc.label,
+          preview: ev.reasonText + ' ／ ' + loc.label
+        };
+
+        try {
+          if (!localStorage.getItem('pmHouseVentDismissed:' + dismissKey)) {
+            showHouseVentBanner(bannerInfo);
+          } else {
+            removeHouseVentBanner();
+          }
+        } catch (e) {
+          showHouseVentBanner(bannerInfo);
+        }
+        pushWeatherNoticeToActivityFeed(bannerInfo);
+      } else {
+        removeHouseVentBanner();
+      }
+
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), matched: ev.matched, bannerInfo: bannerInfo }));
+      } catch (e) {}
+
+      return { matched: ev.matched, evaluation: ev, bannerInfo: bannerInfo };
+    } catch (err) {
+      console.warn('checkHouseVentAlertInApp:', err);
+      return null;
+    }
+  }
+
+  async function checkWeatherAlertsInApp(opts) {
+    opts = opts || {};
+    if (!hasActiveSession()) return null;
+    try {
+      let cfg = opts.config || null;
+      if (!cfg) {
+        cfg = await callBridgeAction('notifications_getConfig', {});
+        state.config = cfg;
+      }
+      const results = await Promise.all([
+        checkRainAlertInApp(Object.assign({}, opts, { config: cfg, skipHouseVent: true })),
+        checkHouseVentAlertInApp(Object.assign({}, opts, { config: cfg }))
+      ]);
+      return { rain: results[0], houseVentilation: results[1] };
+    } catch (err) {
+      console.warn('checkWeatherAlertsInApp:', err);
       return null;
     }
   }
@@ -570,7 +1100,12 @@
     }
 
     const isAdmin = Boolean(cfg.isAdmin);
-    const rule = draft.rules[0];
+    ensureDraftRules(draft);
+    const rainRule = getRuleByKey(draft, 'rain_tomorrow');
+    const hvRule = getRuleByKey(draft, 'house_ventilation');
+    const isHvTab = state.activeRuleKey === 'house_ventilation';
+    const rule = isHvTab ? hvRule : rainRule;
+
     const ch = cfg.channelsStatus || {};
     const fields = Array.isArray(cfg.fields) ? cfg.fields : [];
     const members = Array.isArray(cfg.members) ? cfg.members : [];
@@ -664,15 +1199,136 @@
       )
       : '';
 
-    const timeChipsHtml = TIME_SLOTS.map(function (slot) {
-      const active = rule.schedule.times.indexOf(slot) >= 0;
-      return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-time="' + slot + '"' + disabledAttr + '>' + slot + '</button>';
-    }).join('');
+    const timeChipsHtml = !isHvTab
+      ? TIME_SLOTS.map(function (slot) {
+        const active = (rule.schedule.times || []).indexOf(slot) >= 0;
+        return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-time="' + slot + '"' + disabledAttr + '>' + slot + '</button>';
+      }).join('')
+      : '';
 
     const dowChipsHtml = WEEKDAY_LABELS.map(function (lbl, idx) {
-      const active = rule.schedule.daysOfWeek.indexOf(idx) >= 0;
+      const active = (rule.schedule.daysOfWeek || []).indexOf(idx) >= 0;
       return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-dow="' + idx + '"' + disabledAttr + '>' + lbl + '</button>';
     }).join('');
+
+    function buildIntOptions(list, currentVal, unitSuffix, zeroLabel) {
+      return list.map(function (v) {
+        const lbl = (v === 0 && zeroLabel) ? zeroLabel : (v + unitSuffix);
+        return '<option value="' + v + '"' + (Number(currentVal) === v ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+      }).join('');
+    }
+
+    function buildHourOptions(currentHour) {
+      let html = '';
+      for (let h = 0; h < 24; h++) {
+        html += '<option value="' + h + '"' + (Number(currentHour) === h ? ' selected' : '') + '>' + pad2(h) + ':00</option>';
+      }
+      return html;
+    }
+
+    const hvCond = hvRule.condition || {};
+    const hvSched = hvRule.schedule || {};
+    const ruleConditionHtml = isHvTab
+      ? (
+        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvOpenTemp">🪟 開ける温度（℃以上）</label>' +
+        '    <input type="number" id="pmHvOpenTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.openTempC) + '"' + disabledAttr + '>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvCloseTemp">🪟 閉める温度（℃以下）</label>' +
+        '    <input type="number" id="pmHvCloseTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.closeTempC) + '"' + disabledAttr + '>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvSustainMin">⏱️ 設定間隔（超過/下回りの継続時間）</label>' +
+        '    <select id="pmHvSustainMin" class="pm-notify-select"' + disabledAttr + '>' +
+        buildIntOptions([0, 15, 30, 45, 60, 90, 120], hvCond.sustainMinutes, '分以上', '即時（0分）') +
+        '    </select>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvCooldownMin">🔁 再通知クールダウン</label>' +
+        '    <select id="pmHvCooldownMin" class="pm-notify-select"' + disabledAttr + '>' +
+        buildIntOptions([30, 60, 120, 180, 240, 360], hvCond.cooldownMinutes, '分') +
+        '    </select>' +
+        '  </div>' +
+        '</div>' +
+        '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+        '  <label class="pm-notify-switch" style="margin-bottom:8px;">' +
+        '    <input type="checkbox" id="pmHvForecastEnabled"' + (hvCond.forecastEnabled ? ' checked' : '') + disabledAttr + '> 🌤️ 予報アラート（設定温度に近づいてきたら事前通知する）' +
+        '  </label>' +
+        '  <div class="pm-notify-field-grid">' +
+        '    <div>' +
+        '      <label class="pm-notify-label" for="pmHvForecastLeadMin">🔭 予報間隔（何分先まで確認）</label>' +
+        '      <select id="pmHvForecastLeadMin" class="pm-notify-select"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
+        buildIntOptions([15, 30, 60, 90, 120, 180], hvCond.forecastLeadMinutes, '分先まで') +
+        '      </select>' +
+        '    </div>' +
+        '    <div>' +
+        '      <label class="pm-notify-label" for="pmHvForecastMarginC">📏 接近幅（基準の何℃手前で通知）</label>' +
+        '      <input type="number" id="pmHvForecastMarginC" class="pm-notify-input" min="0" max="10" step="0.5" value="' + esc(hvCond.forecastMarginC) + '"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
+        '    </div>' +
+        '  </div>' +
+        '  <div class="pm-notify-note" style="margin-top:6px;">例: 開ける温度22℃・接近幅2℃・予報間隔60分の場合、今後60分以内に20℃以上へ近づく予報が出た時点で事前通知します。</div>' +
+        '</div>'
+      )
+      : (
+        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmRuleMinRain">予想降水量の基準（mm以上）</label>' +
+        '    <input type="number" id="pmRuleMinRain" class="pm-notify-input" min="0" max="500" step="0.5" value="' + esc(rainRule.condition.minRainMm) + '"' + disabledAttr + '>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmRuleMinProb">最大降水確率の基準（%以上）</label>' +
+        '    <input type="number" id="pmRuleMinProb" class="pm-notify-input" min="0" max="100" step="5" value="' + esc(rainRule.condition.minProbPct) + '"' + disabledAttr + '>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmRuleDayOffset">対象日</label>' +
+        '    <select id="pmRuleDayOffset" class="pm-notify-select"' + disabledAttr + '>' +
+        '      <option value="1"' + (Number(rainRule.condition.dayOffset) === 1 ? ' selected' : '') + '>明日</option>' +
+        '      <option value="0"' + (Number(rainRule.condition.dayOffset) === 0 ? ' selected' : '') + '>今日</option>' +
+        '      <option value="2"' + (Number(rainRule.condition.dayOffset) === 2 ? ' selected' : '') + '>明後日</option>' +
+        '    </select>' +
+        '  </div>' +
+        '</div>'
+      );
+
+    const ruleScheduleHtml = isHvTab
+      ? (
+        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvStartHour">監視開始時刻（日本時間）</label>' +
+        '    <select id="pmHvStartHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeStartHour) + '</select>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvEndHour">監視終了時刻（日本時間）</label>' +
+        '    <select id="pmHvEndHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeEndHour) + '</select>' +
+        '  </div>' +
+        '  <div>' +
+        '    <label class="pm-notify-label" for="pmHvCheckInterval">チェック間隔</label>' +
+        '    <select id="pmHvCheckInterval" class="pm-notify-select"' + disabledAttr + '>' +
+        buildIntOptions([15, 30, 60], hvSched.checkIntervalMinutes, '分ごと') +
+        '    </select>' +
+        '  </div>' +
+        '</div>'
+      )
+      : (
+        '<div style="margin-bottom:12px;">' +
+        '  <div class="pm-notify-label">チェック時刻（日本時間・複数選択可）</div>' +
+        '  <div class="pm-notify-chips">' + timeChipsHtml + '</div>' +
+        '</div>'
+      );
+
+    const tabsHtml =
+      '<div class="pm-notify-tabs">' +
+      '  <button type="button" class="pm-notify-tab' + (!isHvTab ? ' is-active' : '') + '" data-pm-rule-tab="rain_tomorrow">' +
+      '    <span>☔ 雨予報アラート</span>' +
+      '    <span class="pm-notify-tab-dot ' + (rainRule.enabled ? 'is-on' : 'is-off') + '">' + (rainRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isHvTab ? ' is-active' : '') + '" data-pm-rule-tab="house_ventilation">' +
+      '    <span>🌡️ ハウス換気（外気温）</span>' +
+      '    <span class="pm-notify-tab-dot ' + (hvRule.enabled ? 'is-on' : 'is-off') + '">' + (hvRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
+      '</div>';
 
     const fieldOptionsHtml = fields.map(function (f) {
       const selected = draft.location.fieldId === f.id || draft.location.fieldId === f.legacyId;
@@ -682,8 +1338,10 @@
     let statusBoxHtml = '';
     if (state.statusBox) {
       const boxCls = state.statusBox.kind === 'rain' ? 'is-rain'
-        : (state.statusBox.kind === 'clear' ? 'is-clear'
-          : (state.statusBox.kind === 'error' ? 'is-error' : ''));
+        : (state.statusBox.kind === 'warm' ? 'is-warm'
+          : (state.statusBox.kind === 'cool' ? 'is-cool'
+            : (state.statusBox.kind === 'clear' ? 'is-clear'
+              : (state.statusBox.kind === 'error' ? 'is-error' : ''))));
       statusBoxHtml = '<div class="pm-notify-result-box ' + boxCls + '">' + state.statusBox.html + '</div>';
     }
 
@@ -715,8 +1373,8 @@
       '<div class="pm-notify-dialog" onclick="event.stopPropagation()">' +
       '  <div class="pm-notify-header">' +
       '    <div>' +
-      '      <h3 class="pm-notify-title">🔔 通知・雨予報アラート設定</h3>' +
-      '      <div class="pm-notify-subtitle">' + (isAdmin ? '判定条件・チェック時刻・送信先・地点を管理できます' : 'この端末のプッシュ通知設定とテスト送信が行えます（ルール編集は管理者のみ）') + '</div>' +
+      '      <h3 class="pm-notify-title">🔔 通知・気象アラート設定</h3>' +
+      '      <div class="pm-notify-subtitle">' + (isAdmin ? '雨予報・ハウス換気（外気温）の判定条件・送信先・地点を管理できます' : 'この端末のプッシュ通知設定とテスト送信が行えます（ルール編集は管理者のみ）') + '</div>' +
       '    </div>' +
       '    <button type="button" class="pm-notify-close" onclick="PassionMapNotifications.closeSettings()">閉じる ×</button>' +
       '  </div>' +
@@ -729,10 +1387,12 @@
       pushCardBody +
       '    </div>' +
 
+      tabsHtml +
+
       '    <div class="pm-notify-card">' +
       '      <div class="pm-notify-card-head">' +
       '        <div>' +
-      '          <div class="pm-notify-card-title">☔ ルール：' + esc(rule.name) + '</div>' +
+      '          <div class="pm-notify-card-title">' + (isHvTab ? '🌡️' : '☔') + ' ルール：' + esc(rule.name) + '</div>' +
       '          <div class="pm-notify-note">' + esc(rule.description) + '</div>' +
       '        </div>' +
       '        <label class="pm-notify-switch">' +
@@ -740,24 +1400,7 @@
       '        </label>' +
       '      </div>' +
 
-      '      <div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
-      '        <div>' +
-      '          <label class="pm-notify-label" for="pmRuleMinRain">予想降水量の基準（mm以上）</label>' +
-      '          <input type="number" id="pmRuleMinRain" class="pm-notify-input" min="0" max="500" step="0.5" value="' + esc(rule.condition.minRainMm) + '"' + disabledAttr + '>' +
-      '        </div>' +
-      '        <div>' +
-      '          <label class="pm-notify-label" for="pmRuleMinProb">最大降水確率の基準（%以上）</label>' +
-      '          <input type="number" id="pmRuleMinProb" class="pm-notify-input" min="0" max="100" step="5" value="' + esc(rule.condition.minProbPct) + '"' + disabledAttr + '>' +
-      '        </div>' +
-      '        <div>' +
-      '          <label class="pm-notify-label" for="pmRuleDayOffset">対象日</label>' +
-      '          <select id="pmRuleDayOffset" class="pm-notify-select"' + disabledAttr + '>' +
-      '            <option value="1"' + (Number(rule.condition.dayOffset) === 1 ? ' selected' : '') + '>明日</option>' +
-      '            <option value="0"' + (Number(rule.condition.dayOffset) === 0 ? ' selected' : '') + '>今日</option>' +
-      '            <option value="2"' + (Number(rule.condition.dayOffset) === 2 ? ' selected' : '') + '>明後日</option>' +
-      '          </select>' +
-      '        </div>' +
-      '      </div>' +
+      ruleConditionHtml +
 
       '      <div style="margin-bottom:12px;">' +
       '        <div class="pm-notify-label">通知方法（何で送るか）</div>' +
@@ -775,10 +1418,7 @@
       '        </div>' +
       '      </div>' +
 
-      '      <div style="margin-bottom:12px;">' +
-      '        <div class="pm-notify-label">チェック時刻（日本時間・複数選択可）</div>' +
-      '        <div class="pm-notify-chips">' + timeChipsHtml + '</div>' +
-      '      </div>' +
+      ruleScheduleHtml +
 
       '      <div style="margin-bottom:12px;">' +
       '        <div class="pm-notify-label">チェック曜日</div>' +
@@ -849,7 +1489,7 @@
       '  </div>' +
 
       '  <div class="pm-notify-footer">' +
-      '    <span class="pm-notify-note">※ 設定保存後、毎時チェック時刻に条件を満たすと自動配信されます</span>' +
+      '    <span class="pm-notify-note">※ 設定保存後、自動スケジュール（雨予報は毎時／ハウス換気は設定間隔ごと）で条件を満たすと配信されます</span>' +
       '    <div style="display:flex; gap:8px;">' +
       '      <button type="button" class="pm-notify-btn" onclick="PassionMapNotifications.closeSettings()">閉じる</button>' +
       (isAdmin ? '      <button type="button" class="pm-notify-btn is-success" data-pm-act="save"' + (state.saving || state.busyAction ? ' disabled' : '') + '>' + (state.saving ? '保存中...' : '💾 設定を保存') + '</button>' : '') +
@@ -862,15 +1502,58 @@
 
   function syncDraftFromDom(root) {
     if (!state.draft || !root) return;
-    const rule = state.draft.rules[0];
+    const rule = getActiveDraftRule();
     const elEnabled = root.querySelector('#pmRuleEnabled');
     if (elEnabled) rule.enabled = elEnabled.checked;
-    const elRain = root.querySelector('#pmRuleMinRain');
-    if (elRain && isFinite(Number(elRain.value))) rule.condition.minRainMm = Math.max(0, Math.min(500, Number(elRain.value)));
-    const elProb = root.querySelector('#pmRuleMinProb');
-    if (elProb && isFinite(Number(elProb.value))) rule.condition.minProbPct = Math.max(0, Math.min(100, Math.round(Number(elProb.value))));
-    const elDay = root.querySelector('#pmRuleDayOffset');
-    if (elDay && isFinite(Number(elDay.value))) rule.condition.dayOffset = Number(elDay.value);
+
+    if (state.activeRuleKey === 'house_ventilation') {
+      const elOpen = root.querySelector('#pmHvOpenTemp');
+      if (elOpen && elOpen.value !== '' && isFinite(Number(elOpen.value))) {
+        rule.condition.openTempC = Math.max(-20, Math.min(50, round1(Number(elOpen.value))));
+      }
+      const elClose = root.querySelector('#pmHvCloseTemp');
+      if (elClose && elClose.value !== '' && isFinite(Number(elClose.value))) {
+        rule.condition.closeTempC = Math.max(-20, Math.min(50, round1(Number(elClose.value))));
+      }
+      const elSustain = root.querySelector('#pmHvSustainMin');
+      if (elSustain && isFinite(Number(elSustain.value))) {
+        rule.condition.sustainMinutes = Math.max(0, Math.min(180, Math.round(Number(elSustain.value))));
+      }
+      const elCooldown = root.querySelector('#pmHvCooldownMin');
+      if (elCooldown && isFinite(Number(elCooldown.value))) {
+        rule.condition.cooldownMinutes = Math.max(30, Math.min(720, Math.round(Number(elCooldown.value))));
+      }
+      const elFcEn = root.querySelector('#pmHvForecastEnabled');
+      if (elFcEn) rule.condition.forecastEnabled = elFcEn.checked;
+      const elFcLead = root.querySelector('#pmHvForecastLeadMin');
+      if (elFcLead && isFinite(Number(elFcLead.value))) {
+        rule.condition.forecastLeadMinutes = Math.max(15, Math.min(180, Math.round(Number(elFcLead.value))));
+      }
+      const elFcMargin = root.querySelector('#pmHvForecastMarginC');
+      if (elFcMargin && elFcMargin.value !== '' && isFinite(Number(elFcMargin.value))) {
+        rule.condition.forecastMarginC = Math.max(0, Math.min(10, round1(Number(elFcMargin.value))));
+      }
+      const elStartH = root.querySelector('#pmHvStartHour');
+      if (elStartH && isFinite(Number(elStartH.value))) {
+        rule.schedule.activeStartHour = Math.max(0, Math.min(23, Math.round(Number(elStartH.value))));
+      }
+      const elEndH = root.querySelector('#pmHvEndHour');
+      if (elEndH && isFinite(Number(elEndH.value))) {
+        rule.schedule.activeEndHour = Math.max(0, Math.min(23, Math.round(Number(elEndH.value))));
+      }
+      const elIntv = root.querySelector('#pmHvCheckInterval');
+      if (elIntv && isFinite(Number(elIntv.value))) {
+        const iv = Number(elIntv.value);
+        rule.schedule.checkIntervalMinutes = (iv === 30 || iv === 60) ? iv : 15;
+      }
+    } else {
+      const elRain = root.querySelector('#pmRuleMinRain');
+      if (elRain && isFinite(Number(elRain.value))) rule.condition.minRainMm = Math.max(0, Math.min(500, Number(elRain.value)));
+      const elProb = root.querySelector('#pmRuleMinProb');
+      if (elProb && isFinite(Number(elProb.value))) rule.condition.minProbPct = Math.max(0, Math.min(100, Math.round(Number(elProb.value))));
+      const elDay = root.querySelector('#pmRuleDayOffset');
+      if (elDay && isFinite(Number(elDay.value))) rule.condition.dayOffset = Number(elDay.value);
+    }
 
     const elInApp = root.querySelector('#pmChInApp');
     if (elInApp) rule.channels.inApp = elInApp.checked;
@@ -902,6 +1585,33 @@
   function bindModalEvents(root) {
     const isAdmin = Boolean(state.config && state.config.isAdmin);
 
+    root.querySelectorAll('[data-pm-rule-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const nextKey = btn.getAttribute('data-pm-rule-tab');
+        if (!nextKey || nextKey === state.activeRuleKey) return;
+        syncDraftFromDom(root);
+        state.activeRuleKey = nextKey;
+        state.statusBox = null;
+        renderModal();
+      });
+    });
+
+    const fcChk = root.querySelector('#pmHvForecastEnabled');
+    if (fcChk) {
+      fcChk.addEventListener('change', function () {
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    }
+
+    const enChk = root.querySelector('#pmRuleEnabled');
+    if (enChk) {
+      enChk.addEventListener('change', function () {
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    }
+
     root.querySelectorAll('#pmChInApp, #pmChEmail, #pmChPush').forEach(function (chk) {
       chk.addEventListener('change', function () {
         syncDraftFromDom(root);
@@ -927,10 +1637,11 @@
       chk.addEventListener('change', function () {
         if (!isAdmin) return;
         syncDraftFromDom(root);
+        const activeRule = getActiveDraftRule();
         const mid = chk.getAttribute('data-pm-member-id');
-        const list = state.draft.rules[0].recipients.memberIds;
+        const list = activeRule.recipients.memberIds;
         if (chk.checked && list.indexOf(mid) < 0) list.push(mid);
-        if (!chk.checked) state.draft.rules[0].recipients.memberIds = list.filter(function (x) { return x !== mid; });
+        if (!chk.checked) activeRule.recipients.memberIds = list.filter(function (x) { return x !== mid; });
         renderModal();
       });
     });
@@ -939,11 +1650,12 @@
       btn.addEventListener('click', function () {
         if (!isAdmin) return;
         syncDraftFromDom(root);
+        const activeRule = getActiveDraftRule();
         const slot = btn.getAttribute('data-pm-time');
-        const times = state.draft.rules[0].schedule.times;
+        const times = activeRule.schedule.times;
         if (times.indexOf(slot) >= 0) {
           if (times.length <= 1) return;
-          state.draft.rules[0].schedule.times = times.filter(function (x) { return x !== slot; });
+          activeRule.schedule.times = times.filter(function (x) { return x !== slot; });
         } else {
           times.push(slot);
           times.sort();
@@ -956,11 +1668,12 @@
       btn.addEventListener('click', function () {
         if (!isAdmin) return;
         syncDraftFromDom(root);
+        const activeRule = getActiveDraftRule();
         const dow = Number(btn.getAttribute('data-pm-dow'));
-        const dows = state.draft.rules[0].schedule.daysOfWeek;
+        const dows = activeRule.schedule.daysOfWeek;
         if (dows.indexOf(dow) >= 0) {
           if (dows.length <= 1) return;
-          state.draft.rules[0].schedule.daysOfWeek = dows.filter(function (x) { return x !== dow; });
+          activeRule.schedule.daysOfWeek = dows.filter(function (x) { return x !== dow; });
         } else {
           dows.push(dow);
           dows.sort(function (a, b) { return a - b; });
@@ -973,7 +1686,7 @@
       btn.addEventListener('click', function () {
         if (!isAdmin) return;
         syncDraftFromDom(root);
-        state.draft.rules[0].recipients.mode = btn.getAttribute('data-pm-rcpt-mode');
+        getActiveDraftRule().recipients.mode = btn.getAttribute('data-pm-rcpt-mode');
         renderModal();
       });
     });
@@ -1067,34 +1780,64 @@
     }
 
     if (act === 'check-now') {
+      const ruleKey = state.activeRuleKey;
+      const activeRule = getActiveDraftRule();
       state.busyAction = 'check-now';
-      state.statusBox = { kind: '', html: '天気予報を確認中...' };
+      state.statusBox = { kind: '', html: ruleKey === 'house_ventilation' ? '外気温・予報を確認中...' : '天気予報を確認中...' };
       renderModal();
       try {
         let res;
         if (state.config && state.config.edgeDeployed) {
-          res = await callBridgeAction('notifications_checkNow', { dispatch: false, settings: state.draft });
+          res = await callBridgeAction('notifications_checkNow', { dispatch: false, ruleKey: ruleKey, settings: state.draft });
         } else {
           const loc = resolveLocationClientSide(state.config, state.draft);
           if (!loc) throw new Error('判定地点（圃場または緯度・経度）が設定されていません');
-          const rule = state.draft.rules[0];
-          const f = await fetchOpenMeteoForecastClient(loc.lat, loc.lng, rule.condition.dayOffset);
-          res = {
-            location: loc,
-            forecast: f,
-            matched: f.rainMm >= rule.condition.minRainMm && f.probMax >= rule.condition.minProbPct
+          if (ruleKey === 'house_ventilation') {
+            const hvData = await fetchHouseVentilationClient(loc.lat, loc.lng);
+            const ev = evaluateHouseVentilationClient(hvData, activeRule.condition);
+            res = { location: loc, evaluation: ev, matched: ev.matched };
+          } else {
+            const f = await fetchOpenMeteoForecastClient(loc.lat, loc.lng, activeRule.condition.dayOffset);
+            res = {
+              location: loc,
+              forecast: f,
+              matched: f.rainMm >= activeRule.condition.minRainMm && f.probMax >= activeRule.condition.minProbPct
+            };
+          }
+        }
+
+        if (ruleKey === 'house_ventilation') {
+          const ev = res.evaluation;
+          const c = activeRule.condition;
+          const kindBadge = ev.alertKind === 'open' ? '🪟 開ける基準に到達！'
+            : (ev.alertKind === 'close' ? '🪟 閉める基準に到達！'
+              : (ev.alertKind === 'pre_open' ? '🌤️ 開ける事前予報に一致！'
+                : (ev.alertKind === 'pre_close' ? '🌆 閉める事前予報に一致！'
+                  : '🌡️ 現在は基準外（待機中）')));
+          const boxKind = (ev.alertKind === 'open' || ev.alertKind === 'pre_open') ? 'warm'
+            : ((ev.alertKind === 'close' || ev.alertKind === 'pre_close') ? 'cool' : 'clear');
+          const rangeText = (ev.forecastMaxC != null && ev.forecastMinC != null)
+            ? ('<br>今後' + esc(c.forecastLeadMinutes) + '分の予想範囲: <strong>' + esc(ev.forecastMinC) + '℃ 〜 ' + esc(ev.forecastMaxC) + '℃</strong>')
+            : '';
+          state.statusBox = {
+            kind: boxKind,
+            html:
+              '<strong>' + kindBadge + '</strong><br>' +
+              '地点: ' + esc(res.location.label) + ' ／ 現在外気温: <strong>' + esc(ev.currentTempC) + '℃</strong><br>' +
+              '設定: 開ける ' + esc(c.openTempC) + '℃以上 / 閉める ' + esc(c.closeTempC) + '℃以下（継続 ' + esc(c.sustainMinutes) + '分）<br>' +
+              esc(ev.reasonText) + rangeText
+          };
+        } else {
+          const f = res.forecast;
+          state.statusBox = {
+            kind: res.matched ? 'rain' : 'clear',
+            html:
+              '<strong>' + (res.matched ? '☔ 通知基準に到達しています！' : '🌤️ 通知基準未満です') + '</strong><br>' +
+              '対象日: ' + esc(f.dateLabel) + ' ／ 地点: ' + esc(res.location.label) + '<br>' +
+              '予想降水量: <strong>' + esc(f.rainMm) + 'mm</strong>（基準: ' + esc(activeRule.condition.minRainMm) + 'mm以上） ／ 最大降水確率: <strong>' + esc(f.probMax) + '%</strong>' +
+              (f.rainWindowText ? ('<br>雨の時間帯: ' + esc(f.rainWindowText) + (f.peakHour ? ('（ピーク ' + esc(f.peakHour) + ' ' + esc(f.peakMmPerH) + 'mm/h）') : '')) : '')
           };
         }
-        const f = res.forecast;
-        const rule = state.draft.rules[0];
-        state.statusBox = {
-          kind: res.matched ? 'rain' : 'clear',
-          html:
-            '<strong>' + (res.matched ? '☔ 通知基準に到達しています！' : '🌤️ 通知基準未満です') + '</strong><br>' +
-            '対象日: ' + esc(f.dateLabel) + ' ／ 地点: ' + esc(res.location.label) + '<br>' +
-            '予想降水量: <strong>' + esc(f.rainMm) + 'mm</strong>（基準: ' + esc(rule.condition.minRainMm) + 'mm以上） ／ 最大降水確率: <strong>' + esc(f.probMax) + '%</strong>' +
-            (f.rainWindowText ? ('<br>雨の時間帯: ' + esc(f.rainWindowText) + (f.peakHour ? ('（ピーク ' + esc(f.peakHour) + ' ' + esc(f.peakMmPerH) + 'mm/h）') : '')) : '')
-        };
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ 予報確認エラー: ' + esc(err.message || err) };
       } finally {
@@ -1105,12 +1848,13 @@
     }
 
     if (act === 'send-test') {
+      const ruleKey = state.activeRuleKey;
       state.busyAction = 'send-test';
       state.statusBox = { kind: '', html: 'あなた宛てにテスト通知を送信しています...' };
       renderModal();
       try {
         if (state.config && state.config.edgeDeployed) {
-          const r = await callBridgeAction('notifications_sendTest', { channel: 'all' });
+          const r = await callBridgeAction('notifications_sendTest', { channel: 'all', ruleKey: ruleKey });
           const lines = ['<strong>📤 テスト送信結果</strong>（' + esc(r.forecastSummary || '') + '）'];
           if (r.inApp) lines.push('・① アプリ内通知: ' + (r.inApp.ok ? '✅ 記録済' : '❌ 失敗'));
           if (r.email) lines.push('・② メール: ' + (r.email.ok ? ('✅ 送信済 (' + esc(r.email.to) + ')') : ('⚠️ ' + esc(r.email.message || '未送信'))));
@@ -1119,17 +1863,32 @@
           state.config = await callBridgeAction('notifications_getConfig', {});
           syncRecentInAppDeliveries(state.config);
         } else {
-          const testDate = getJstYmd(1);
-          showWeatherAlertBanner({
-            targetDate: testDate,
-            title: '【テスト】明日の雨予報アラート表示テスト',
-            rainMm: 12.5,
-            probMax: 80,
-            rainWindowText: '13時〜18時頃',
-            peakHour: '15時',
-            peakMmPerH: 4.0,
-            locationLabel: 'テスト表示'
-          });
+          const testDate = getJstNowInfo().ymd;
+          if (ruleKey === 'house_ventilation') {
+            showHouseVentBanner({
+              targetDate: testDate,
+              alertKind: 'open',
+              dismissKey: '',
+              title: '【テスト】🪟 ハウスを開ける（外気温 23.5℃）',
+              currentTempC: 23.5,
+              openTempC: 22,
+              closeTempC: 15,
+              forecastMinC: 21.0,
+              forecastMaxC: 24.5,
+              locationLabel: 'テスト表示'
+            });
+          } else {
+            showWeatherAlertBanner({
+              targetDate: getJstYmd(1),
+              title: '【テスト】明日の雨予報アラート表示テスト',
+              rainMm: 12.5,
+              probMax: 80,
+              rainWindowText: '13時〜18時頃',
+              peakHour: '15時',
+              peakMmPerH: 4.0,
+              locationLabel: 'テスト表示'
+            });
+          }
           state.statusBox = {
             kind: 'clear',
             html: '✅ ① アプリ内テストバナーを表示しました。（※ メール・Web Push のテスト送信には Edge Function <code>notifications-dispatch</code> のデプロイが必要です）'
@@ -1145,23 +1904,34 @@
     }
 
     if (act === 'dispatch-now') {
-      if (!confirm('現在の判定条件を満たしている場合、設定された送信先（全員/選択メンバー）へ今すぐ通知を配信します。実行しますか？')) return;
+      const ruleKey = state.activeRuleKey;
+      if (!confirm('現在選択中のルールの判定条件を満たしている場合、設定された送信先（全員/選択メンバー）へ今すぐ通知を配信します。実行しますか？')) return;
       state.busyAction = 'dispatch-now';
-      state.statusBox = { kind: '', html: '予報判定と配信を実行中...' };
+      state.statusBox = { kind: '', html: '判定と配信を実行中...' };
       renderModal();
       try {
-        const res = await callBridgeAction('notifications_checkNow', { dispatch: true, settings: state.draft });
+        const res = await callBridgeAction('notifications_checkNow', { dispatch: true, ruleKey: ruleKey, settings: state.draft });
         state.config = await callBridgeAction('notifications_getConfig', {});
         if (!res.dispatched) {
-          state.statusBox = {
-            kind: 'clear',
-            html: '🌤️ 予想降水量 <strong>' + esc(res.forecast.rainMm) + 'mm</strong>（確率 ' + esc(res.forecast.probMax) + '%）のため、基準未満で配信はスキップされました。'
-          };
+          if (ruleKey === 'house_ventilation' && res.evaluation) {
+            state.statusBox = {
+              kind: 'clear',
+              html: '🌡️ ' + esc(res.evaluation.reasonText) + ' のため、配信はスキップされました。'
+            };
+          } else {
+            state.statusBox = {
+              kind: 'clear',
+              html: '🌤️ 予想降水量 <strong>' + esc(res.forecast.rainMm) + 'mm</strong>（確率 ' + esc(res.forecast.probMax) + '%）のため、基準未満で配信はスキップされました。'
+            };
+          }
         } else {
+          const headSummary = (ruleKey === 'house_ventilation' && res.evaluation)
+            ? (esc(res.evaluation.reasonText))
+            : (esc(res.forecast.dateLabel) + ' / ' + esc(res.forecast.rainMm) + 'mm');
           state.statusBox = {
-            kind: 'rain',
+            kind: ruleKey === 'house_ventilation' ? 'warm' : 'rain',
             html:
-              '<strong>🚀 配信を実行しました</strong>（' + esc(res.forecast.dateLabel) + ' / ' + esc(res.forecast.rainMm) + 'mm）<br>' +
+              '<strong>🚀 配信を実行しました</strong>（' + headSummary + '）<br>' +
               '① アプリ内: ' + esc(res.inAppSent) + '件 ／ ② メール: 成功 ' + esc(res.emailSent) + '件（失敗 ' + esc(res.emailFailed) + '件） ／ ③ Web Push: 成功 ' + esc(res.pushSent) + '件（失敗 ' + esc(res.pushFailed) + '件）'
           };
           syncRecentInAppDeliveries(state.config);
@@ -1176,6 +1946,7 @@
     }
 
     if (act === 'save') {
+      ensureDraftRules(state.draft);
       if (state.draft.location.mode === 'custom') {
         const lat = Number(state.draft.location.lat);
         const lng = Number(state.draft.location.lng);
@@ -1185,12 +1956,25 @@
           return;
         }
       }
-      if (state.draft.rules[0].recipients.mode === 'selected' &&
-        state.draft.rules[0].recipients.memberIds.length === 0 &&
-        state.draft.rules[0].recipients.extraEmails.length === 0) {
-        state.statusBox = { kind: 'error', html: '❌ 送信先メンバーまたは追加メールアドレスを1件以上指定してください。' };
+
+      const hvRule = getRuleByKey(state.draft, 'house_ventilation');
+      if (Number(hvRule.condition.openTempC) <= Number(hvRule.condition.closeTempC)) {
+        state.activeRuleKey = 'house_ventilation';
+        state.statusBox = { kind: 'error', html: '❌ ハウス換気設定：「開ける温度」は「閉める温度」より高い温度を指定してください。' };
         renderModal();
         return;
+      }
+
+      for (let i = 0; i < state.draft.rules.length; i++) {
+        const r = state.draft.rules[i];
+        if (r && r.recipients && r.recipients.mode === 'selected' &&
+          (!Array.isArray(r.recipients.memberIds) || r.recipients.memberIds.length === 0) &&
+          (!Array.isArray(r.recipients.extraEmails) || r.recipients.extraEmails.length === 0)) {
+          state.activeRuleKey = r.key || state.activeRuleKey;
+          state.statusBox = { kind: 'error', html: '❌ 「' + esc(r.name || r.key) + '」の送信先メンバーまたは追加メールアドレスを1件以上指定してください。' };
+          renderModal();
+          return;
+        }
       }
 
       state.saving = true;
@@ -1202,8 +1986,9 @@
         });
         state.config = await callBridgeAction('notifications_getConfig', {});
         state.draft = cloneJson(state.config.settings);
+        ensureDraftRules(state.draft);
         state.statusBox = { kind: 'clear', html: '✅ 通知設定を保存しました！' };
-        await checkRainAlertInApp({ force: true, config: state.config });
+        await checkWeatherAlertsInApp({ force: true, config: state.config });
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ 保存に失敗しました: ' + esc(err.message || err) };
       } finally {
@@ -1213,7 +1998,10 @@
     }
   }
 
-  async function openNotificationSettingsModal() {
+  async function openNotificationSettingsModal(initialRuleKey) {
+    if (initialRuleKey === 'house_ventilation' || initialRuleKey === 'rain_tomorrow') {
+      state.activeRuleKey = initialRuleKey;
+    }
     const root = ensureModalRoot();
     root.style.display = 'flex';
     state.loading = true;
@@ -1224,21 +2012,13 @@
       const cfg = await callBridgeAction('notifications_getConfig', {});
       state.config = cfg;
       state.draft = cloneJson(cfg.settings);
+      ensureDraftRules(state.draft);
     } catch (err) {
       state.config = { isAdmin: false, fields: [], members: [], deliveries: [], channelsStatus: {} };
       state.draft = {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
         emailSenderName: '情熱MAP 通知',
-        rules: [{
-          key: 'rain_tomorrow',
-          name: '明日の雨予報アラート',
-          description: '明日の予想降水量が基準値以上の場合に通知します',
-          enabled: true,
-          condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
-          schedule: { times: ['18:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
-          channels: { inApp: true, email: true, webPush: true },
-          recipients: { mode: 'all', memberIds: [], extraEmails: [] }
-        }]
+        rules: [buildDefaultRainRule(), buildDefaultHouseVentRule()]
       };
       state.statusBox = { kind: 'error', html: '❌ 設定の読み込みに失敗しました: ' + esc(err.message || err) };
     } finally {
@@ -1247,11 +2027,21 @@
     }
   }
 
+  function startHouseVentPollTimer() {
+    if (state.hvPollTimer) return;
+    state.hvPollTimer = setInterval(function () {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!hasActiveSession()) return;
+      checkHouseVentAlertInApp({ force: true });
+    }, 15 * 60 * 1000);
+  }
+
   function onInitData() {
     if (state.initTriggered) return;
     state.initTriggered = true;
+    startHouseVentPollTimer();
     setTimeout(function () {
-      checkRainAlertInApp();
+      checkWeatherAlertsInApp();
     }, 600);
   }
 
@@ -1273,10 +2063,13 @@
     openSettings: openNotificationSettingsModal,
     closeSettings: closeNotificationSettingsModal,
     checkRainAlertInApp: checkRainAlertInApp,
+    checkHouseVentAlertInApp: checkHouseVentAlertInApp,
+    checkWeatherAlertsInApp: checkWeatherAlertsInApp,
     syncPushState: syncLocalPushState
   };
   global.openNotificationSettingsModal = openNotificationSettingsModal;
   global.checkRainAlertInApp = checkRainAlertInApp;
+  global.checkWeatherAlertsInApp = checkWeatherAlertsInApp;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

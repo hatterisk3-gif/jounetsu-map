@@ -19133,22 +19133,50 @@
   function registerNotificationHandlers_() {
     var NOTIF_SETTINGS_KEY_ = 'notification_settings';
 
+    function notifDefaultRainRule_() {
+      return {
+        key: 'rain_tomorrow',
+        name: '明日の雨予報アラート',
+        description: '明日の予想降水量が基準値以上の場合に通知します',
+        enabled: true,
+        condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
+        schedule: { times: ['18:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifDefaultHouseVentRule_() {
+      return {
+        key: 'house_ventilation',
+        name: 'ハウス換気（外気温）アラート',
+        description: '外気温が設定温度を超過・下回ったとき、または近づいたときにハウスの開閉を通知します',
+        enabled: false,
+        condition: {
+          openTempC: 22,
+          closeTempC: 15,
+          sustainMinutes: 30,
+          forecastEnabled: true,
+          forecastLeadMinutes: 60,
+          forecastMarginC: 2.0,
+          cooldownMinutes: 120
+        },
+        schedule: {
+          activeStartHour: 6,
+          activeEndHour: 20,
+          checkIntervalMinutes: 15,
+          daysOfWeek: [0, 1, 2, 3, 4, 5, 6]
+        },
+        channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
     function notifDefaultSettings_() {
       return {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
         emailSenderName: '情熱MAP 通知',
-        rules: [
-          {
-            key: 'rain_tomorrow',
-            name: '明日の雨予報アラート',
-            description: '明日の予想降水量が基準値以上の場合に通知します',
-            enabled: true,
-            condition: { minRainMm: 5, minProbPct: 0, dayOffset: 1 },
-            schedule: { times: ['18:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
-            channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
-            recipients: { mode: 'all', memberIds: [], extraEmails: [] }
-          }
-        ],
+        rules: [notifDefaultRainRule_(), notifDefaultHouseVentRule_()],
         futureChannels: { lineEnabled: false, webhookUrl: '' }
       };
     }
@@ -19173,17 +19201,111 @@
       };
     }
 
+    function notifClamp_(n, min, max) {
+      return Math.max(min, Math.min(max, n));
+    }
+
+    function notifRound1_(n) {
+      return Math.round((Number(n) || 0) * 10) / 10;
+    }
+
+    function notifNormalizeCommonRule_(r, fb) {
+      var chan = (r.channels && typeof r.channels === 'object') ? r.channels : {};
+      var rcpt = (r.recipients && typeof r.recipients === 'object') ? r.recipients : {};
+      return {
+        channels: {
+          inApp: typeof chan.inApp === 'boolean' ? chan.inApp : fb.channels.inApp,
+          email: typeof chan.email === 'boolean' ? chan.email : fb.channels.email,
+          webPush: typeof chan.webPush === 'boolean' ? chan.webPush : fb.channels.webPush,
+          line: !!chan.line,
+          webhook: !!chan.webhook
+        },
+        recipients: {
+          mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
+          memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.slice() : [],
+          extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.slice() : []
+        }
+      };
+    }
+
+    function notifNormalizeRainRule_(raw) {
+      var fb = notifDefaultRainRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      return {
+        key: String(r.key || fb.key),
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          minRainMm: isFinite(Number(cond.minRainMm)) ? notifRound1_(notifClamp_(Number(cond.minRainMm), 0, 500)) : fb.condition.minRainMm,
+          minProbPct: isFinite(Number(cond.minProbPct)) ? Math.round(notifClamp_(Number(cond.minProbPct), 0, 100)) : fb.condition.minProbPct,
+          dayOffset: isFinite(Number(cond.dayOffset)) ? Math.round(notifClamp_(Number(cond.dayOffset), 0, 7)) : fb.condition.dayOffset
+        },
+        schedule: {
+          times: (Array.isArray(sched.times) && sched.times.length) ? sched.times.slice() : fb.schedule.times.slice(),
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
+    function notifNormalizeHouseVentRule_(raw) {
+      var fb = notifDefaultHouseVentRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+
+      var openTempC = isFinite(Number(cond.openTempC)) ? notifRound1_(notifClamp_(Number(cond.openTempC), -20, 50)) : fb.condition.openTempC;
+      var closeTempC = isFinite(Number(cond.closeTempC)) ? notifRound1_(notifClamp_(Number(cond.closeTempC), -20, 50)) : fb.condition.closeTempC;
+      if (closeTempC >= openTempC) {
+        if (openTempC <= -20) {
+          openTempC = -19;
+          closeTempC = -20;
+        } else {
+          closeTempC = notifRound1_(Math.max(-20, openTempC - 1));
+        }
+      }
+      var intervalNum = Number(sched.checkIntervalMinutes);
+      var checkIntervalMinutes = (intervalNum === 30 || intervalNum === 60) ? intervalNum : 15;
+
+      return {
+        key: 'house_ventilation',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          openTempC: openTempC,
+          closeTempC: closeTempC,
+          sustainMinutes: isFinite(Number(cond.sustainMinutes)) ? Math.round(notifClamp_(Number(cond.sustainMinutes), 0, 180)) : fb.condition.sustainMinutes,
+          forecastEnabled: typeof cond.forecastEnabled === 'boolean' ? cond.forecastEnabled : fb.condition.forecastEnabled,
+          forecastLeadMinutes: isFinite(Number(cond.forecastLeadMinutes)) ? Math.round(notifClamp_(Number(cond.forecastLeadMinutes), 15, 180)) : fb.condition.forecastLeadMinutes,
+          forecastMarginC: isFinite(Number(cond.forecastMarginC)) ? notifRound1_(notifClamp_(Number(cond.forecastMarginC), 0, 10)) : fb.condition.forecastMarginC,
+          cooldownMinutes: isFinite(Number(cond.cooldownMinutes)) ? Math.round(notifClamp_(Number(cond.cooldownMinutes), 30, 720)) : fb.condition.cooldownMinutes
+        },
+        schedule: {
+          activeStartHour: isFinite(Number(sched.activeStartHour)) ? Math.round(notifClamp_(Number(sched.activeStartHour), 0, 23)) : fb.schedule.activeStartHour,
+          activeEndHour: isFinite(Number(sched.activeEndHour)) ? Math.round(notifClamp_(Number(sched.activeEndHour), 0, 23)) : fb.schedule.activeEndHour,
+          checkIntervalMinutes: checkIntervalMinutes,
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
     function notifNormalizeSettings_(raw) {
       var def = notifDefaultSettings_();
       if (!raw || typeof raw !== 'object') return def;
       var obj = raw;
       var loc = (obj.location && typeof obj.location === 'object') ? obj.location : {};
-      var rules = Array.isArray(obj.rules) && obj.rules.length ? obj.rules : def.rules;
-      var baseRule = rules[0] || def.rules[0];
-      var cond = (baseRule.condition && typeof baseRule.condition === 'object') ? baseRule.condition : {};
-      var sched = (baseRule.schedule && typeof baseRule.schedule === 'object') ? baseRule.schedule : {};
-      var chan = (baseRule.channels && typeof baseRule.channels === 'object') ? baseRule.channels : {};
-      var rcpt = (baseRule.recipients && typeof baseRule.recipients === 'object') ? baseRule.recipients : {};
+      var rawRules = Array.isArray(obj.rules) ? obj.rules : [];
+      var rainRaw = rawRules.find(function (x) { return x && x.key === 'rain_tomorrow'; }) || rawRules[0] || null;
+      var hvRaw = rawRules.find(function (x) { return x && x.key === 'house_ventilation'; }) || null;
       var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
 
       return {
@@ -19195,35 +19317,7 @@
           lng: (loc.lng != null && loc.lng !== '' && isFinite(Number(loc.lng))) ? Number(loc.lng) : null
         },
         emailSenderName: String(obj.emailSenderName || def.emailSenderName),
-        rules: [
-          {
-            key: String(baseRule.key || 'rain_tomorrow'),
-            name: String(baseRule.name || def.rules[0].name),
-            description: String(baseRule.description || def.rules[0].description),
-            enabled: typeof baseRule.enabled === 'boolean' ? baseRule.enabled : true,
-            condition: {
-              minRainMm: isFinite(Number(cond.minRainMm)) ? Number(cond.minRainMm) : 5,
-              minProbPct: isFinite(Number(cond.minProbPct)) ? Number(cond.minProbPct) : 0,
-              dayOffset: isFinite(Number(cond.dayOffset)) ? Number(cond.dayOffset) : 1
-            },
-            schedule: {
-              times: (Array.isArray(sched.times) && sched.times.length) ? sched.times.slice() : ['18:00'],
-              daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : [0, 1, 2, 3, 4, 5, 6]
-            },
-            channels: {
-              inApp: typeof chan.inApp === 'boolean' ? chan.inApp : true,
-              email: typeof chan.email === 'boolean' ? chan.email : true,
-              webPush: typeof chan.webPush === 'boolean' ? chan.webPush : true,
-              line: !!chan.line,
-              webhook: !!chan.webhook
-            },
-            recipients: {
-              mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
-              memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.slice() : [],
-              extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.slice() : []
-            }
-          }
-        ],
+        rules: [notifNormalizeRainRule_(rainRaw), notifNormalizeHouseVentRule_(hvRaw)],
         futureChannels: {
           lineEnabled: !!fut.lineEnabled,
           webhookUrl: String(fut.webhookUrl || '')
