@@ -10913,19 +10913,90 @@ function hasUnsavedFieldPhotoEdits_() {
 }
 
 let fieldPhotoFormLeavePromptOpen_ = false;
-async function confirmDiscardFieldPhotoFormForNavigation_() {
-  if (!isFieldPhotoFormDirty_()) return true;
+function showFieldPhotoLeaveConfirmModal_(opts) {
+  opts = opts || {};
+  const isDirty = !!opts.isDirty;
+  const existing = document.getElementById('fieldPhotoLeaveConfirmModal');
+  if (existing) existing.remove();
+
+  return new Promise(resolve => {
+    const modal = document.createElement('div');
+    modal.id = 'fieldPhotoLeaveConfirmModal';
+    modal.setAttribute('data-no-swipe-back', '1');
+    modal.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:2000000; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box;';
+
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff; color:#333; padding:20px 18px; border-radius:12px; width:100%; max-width:320px; text-align:center; box-shadow:0 8px 24px rgba(0,0,0,0.3); box-sizing:border-box;';
+
+    const msgEl = document.createElement('div');
+    msgEl.style.cssText = 'font-size:15px; font-weight:bold; line-height:1.5; margin-bottom:16px; white-space:pre-line;';
+    msgEl.textContent = isDirty
+      ? '写真の内容に変更があります。\n変更を保存しますか？'
+      : '写真追加の画面を切り替えますか？';
+    card.appendChild(msgEl);
+
+    const btnWrap = document.createElement('div');
+    btnWrap.style.cssText = 'display:flex; flex-direction:column; gap:8px;';
+
+    let settled = false;
+    const finish = (choice) => {
+      if (settled) return;
+      settled = true;
+      modal.remove();
+      resolve(choice);
+    };
+
+    const addBtn = (label, styleText, choice) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.style.cssText = `width:100%; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; cursor:pointer; box-sizing:border-box; ${styleText}`;
+      btn.onclick = () => finish(choice);
+      btnWrap.appendChild(btn);
+    };
+
+    if (isDirty) {
+      const saveBg = window.fieldPhotoEditingRecordId ? '#1565C0' : '#2E7D32';
+      addBtn('💾 保存する', `background:${saveBg}; color:#fff; border:none;`, 'save');
+      addBtn('保存せず移動', 'background:#FFEBEE; color:#C62828; border:1px solid #FFCDD2;', 'discard');
+      addBtn('キャンセル', 'background:#f5f5f5; color:#333; border:1px solid #ddd;', 'cancel');
+    } else {
+      addBtn('画面を切り替える', 'background:#546E7A; color:#fff; border:none;', 'discard');
+      addBtn('キャンセル', 'background:#f5f5f5; color:#333; border:1px solid #ddd;', 'cancel');
+    }
+
+    card.appendChild(btnWrap);
+    modal.appendChild(card);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) finish('cancel');
+    });
+    document.body.appendChild(modal);
+  });
+}
+
+async function confirmDiscardFieldPhotoFormForNavigation_(opts) {
+  opts = opts || {};
+  const isDirty = isFieldPhotoFormDirty_();
+  const fromSwipe = !!opts.fromSwipe;
+  if (!isDirty && !fromSwipe) return true;
   if (fieldPhotoFormLeavePromptOpen_) return false;
   fieldPhotoFormLeavePromptOpen_ = true;
   try {
-    const ok = typeof customConfirm === 'function'
-      ? await customConfirm('写真の内容に変更があります。\n破棄して移動しますか？')
-      : window.confirm('写真の内容に変更があります。\n破棄して移動しますか？');
-    if (ok) {
+    const choice = await showFieldPhotoLeaveConfirmModal_({ isDirty });
+    if (choice === 'save') {
+      setTimeout(() => {
+        if (typeof window.submitFieldPhotoRecord === 'function') {
+          window.submitFieldPhotoRecord(activePolyId);
+        }
+      }, 0);
+      return false;
+    }
+    if (choice === 'discard') {
       window._fieldPhotoLeaveGranted = true;
       setTimeout(() => { window._fieldPhotoLeaveGranted = false; }, 1200);
+      return true;
     }
-    return !!ok;
+    return false;
   } finally {
     fieldPhotoFormLeavePromptOpen_ = false;
   }
@@ -10940,9 +11011,11 @@ function leaveFieldPhotoForm_(polyId) {
 function blockFieldPhotoFormLeave_(fn, args) {
   if (window._skipFieldPhotoLeaveConfirm) return false;
   if (window._fieldPhotoNavLock) return true;
+  const fromSwipe = !!window._pmSwipeBackTriggering;
+  const formOpen = !!document.getElementById('field_photo_memo_input');
   const editorOpen = !!(document.getElementById('fieldPhotoEditorModal') && typeof window.confirmCloseFieldPhotoEditor_ === 'function');
   const formDirty = isFieldPhotoFormDirty_();
-  if (!editorOpen && !formDirty) return false;
+  if (!editorOpen && !formDirty && !(fromSwipe && formOpen)) return false;
 
   const proceed = () => {
     window._skipFieldPhotoLeaveConfirm = true;
@@ -10953,8 +11026,8 @@ function blockFieldPhotoFormLeave_(fn, args) {
     }
   };
   const afterEditor = () => {
-    if (isFieldPhotoFormDirty_()) {
-      confirmDiscardFieldPhotoFormForNavigation_().then(ok => {
+    if (isFieldPhotoFormDirty_() || (fromSwipe && document.getElementById('field_photo_memo_input'))) {
+      confirmDiscardFieldPhotoFormForNavigation_({ fromSwipe }).then(ok => {
         if (ok) proceed();
         else window._fieldPhotoNavLock = false;
       });

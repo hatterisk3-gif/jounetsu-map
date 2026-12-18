@@ -423,7 +423,14 @@
     lastBackAt = now;
 
     // 開いているモーダル・パネル・サブ画面を1枚だけ閉じる。ページ全体は動かさない。
-    if (closeTopLayer()) return true;
+    window._pmSwipeBackTriggering = true;
+    let closedTop = false;
+    try {
+      closedTop = closeTopLayer();
+    } finally {
+      window._pmSwipeBackTriggering = false;
+    }
+    if (closedTop) return true;
 
     if (typeof window.shouldConfirmAppExit === 'function' && window.shouldConfirmAppExit()) {
       const msg = '編集中の内容が保存されていない可能性があります。前の画面に戻りますか？';
