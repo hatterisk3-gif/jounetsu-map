@@ -973,6 +973,144 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   gap: 6px;
 }
 
+.bulk-modal-footer--review .bulk-footer-group-primary--step {
+  grid-template-columns: auto 0.9fr 1.4fr;
+}
+
+.bulk-footer-btn--nav {
+  background: #fff;
+  color: #455A64;
+  border: 1px solid #CFD8DC;
+  border-radius: 8px;
+  padding: 12px 12px;
+  font-weight: bold;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bulk-footer-btn--nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bulk-step-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f0f0f0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bulk-step-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bulk-step-counter {
+  font-size: 13px;
+  color: #546E7A;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.bulk-step-counter strong {
+  font-size: 16px;
+  color: #E65100;
+}
+
+.bulk-list-mode-bar {
+  margin-top: 6px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bulk-mode-toggle-btn {
+  background: #FFF3E0;
+  color: #E65100;
+  border: 1px solid #FFB74D;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: bold;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bulk-step-progress {
+  width: 100%;
+  height: 5px;
+  background: #ECEFF1;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.bulk-step-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #FFB74D, #FF9800);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.bulk-step-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.bulk-step-pill {
+  flex: 0 0 auto;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid #CFD8DC;
+  background: #fff;
+  color: #546E7A;
+  font-size: 11.5px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.bulk-step-pill.is-ready {
+  background: #E8F5E9;
+  border-color: #81C784;
+  color: #2E7D32;
+}
+
+.bulk-step-pill.is-pending {
+  background: #FFF8E1;
+  border-color: #FFB74D;
+  color: #E65100;
+}
+
+.bulk-step-pill.is-conflict {
+  background: #FFEBEE;
+  border-color: #E57373;
+  color: #C62828;
+}
+
+.bulk-step-pill.is-excluded {
+  background: #F5F5F5;
+  border-color: #E0E0E0;
+  color: #9E9E9E;
+  text-decoration: line-through;
+}
+
+.bulk-step-pill.is-active {
+  background: #FF9800;
+  border-color: #E65100;
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 152, 0, 0.25);
+}
+
 .bulk-modal-footer--review .bulk-footer-group-secondary,
 .bulk-modal-footer--confirm .bulk-footer-group-secondary,
 .bulk-modal-footer--history-detail .bulk-footer-group-secondary {

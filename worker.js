@@ -26141,11 +26141,11 @@ window.renameMachineSymptomContent_ = (machine, oldName, newName) => {
 };
 
 /**
- * 症状で整備内容を絞る（同じ機械カテゴリで共通化）。
+ * 症状に応じた整備内容候補を返す（同じ機械カテゴリで共通化）。
  * 症状が複数（カンマ・読点・配列）の場合はすべて集約して重複排除。
  * 1) その症状で過去に使った整備内容
  * 2) 同じ機械カテゴリに登録済みで、症状名と対象が一致するもの（燃料ホース裂け → 燃料ホース交換）
- * 別対象（例: オイル交換）は出さない。
+ * 3) 上記以外でマスタに登録済みの整備内容（汎用的な修理内容も選択できるよう後ろに追加）
  */
 window.getMachineContentsForSymptom_ = (machine, symptomName, extraCurrent) => {
   const all = (typeof window.getMachineMaintenanceOptions_ === 'function')
@@ -26175,6 +26175,8 @@ window.getMachineContentsForSymptom_ = (machine, symptomName, extraCurrent) => {
         && window.maintContentMatchesSymptom_(name, symptom)) add(name, true);
     });
   });
+  // マスタ登録済みのその他整備内容も表示（症状との紐付けが無い汎用内容が消えないようにする）
+  all.forEach((name) => add(name, false));
   if (extraCurrent) {
     const extras = (Array.isArray(extraCurrent) ? extraCurrent : String(extraCurrent).split(/[,、]/))
       .map(s => String(s || '').trim()).filter(Boolean);
@@ -32707,8 +32709,11 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
     }
     concurrentFuelHtml = `<div style="margin-bottom:8px;">${window.buildBulkWorkMemoFuelHtml_(draft, uid, { scope: 'cw' })}</div>`;
   }
-  const concurrentFieldMaintHtml = (curFlags && curFlags.showFieldMaintenance && typeof window.buildBulkWorkMemoFieldMaintenanceHtml_ === 'function')
-    ? `<div style="margin-bottom:8px;">${window.buildBulkWorkMemoFieldMaintenanceHtml_(draft, uid, { scope: 'cw', parentRow: d })}</div>`
+  const concurrentFieldMaintInner = (curFlags && curFlags.showFieldMaintenance && typeof window.buildBulkWorkMemoFieldMaintenanceHtml_ === 'function')
+    ? window.buildBulkWorkMemoFieldMaintenanceHtml_(draft, uid, { scope: 'cw', parentRow: d })
+    : '';
+  const concurrentFieldMaintHtml = concurrentFieldMaintInner
+    ? `<div style="margin-bottom:8px;">${concurrentFieldMaintInner}</div>`
     : '';
   const concurrentExtraBlocks = [];
   if (curFlags && curFlags.showRidgePolygon) {
@@ -53253,6 +53258,8 @@ window.parseAndReviewBulkWorkMemo_ = () => {
       window._bulkWorkMemoDrafts = drafts;
       window._bulkWorkMemoSourceText = String(text || '');
       window._bulkWorkMemoActive = true;
+      window._bulkWorkMemoStepIndex = 0;
+      if (!window._bulkWorkMemoReviewMode) window._bulkWorkMemoReviewMode = 'step';
       fillThenLaunch_(() => {
         stopParseTimers_();
         window._bulkWorkMemoParsing = false;
@@ -55128,6 +55135,7 @@ window.buildBulkWorkMemoFieldMaintenanceHtml_ = (d, uid, opts) => {
   const safeEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const parentRow = opts.parentRow || d;
   const state = window.syncBulkFieldMaintHostState_(d, parentRow);
+  if (!state.polys || !state.polys.length) return '';
   const master = window.getFieldMaintenanceMasterMap_();
   const bodyHtml = window.buildFieldMaintenancePanelBodyHtml_({
     activeCat: state.activeCat,
@@ -62520,43 +62528,135 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
     }
   };
 
-  const partitions = (typeof window.partitionBulkWorkMemoDraftsForDisplay_ === 'function')
-    ? window.partitionBulkWorkMemoDraftsForDisplay_(drafts)
-    : drafts.map((d, i) => ({ kind: 'card', items: [d], startIndex: i }));
-  const cards = partitions.map(part => {
-    if (!part || !Array.isArray(part.items) || !part.items.length) return '';
-    if (part.kind === 'metaGroup') {
-      const groupSize = part.items.length;
-      const inner = part.items.map((d, gi) => {
-        const globalIndex = part.startIndex + gi;
-        return buildOneCardHtml_(d, globalIndex, {
-          groupSize: groupSize,
-          itemIndex: gi + 1
-        });
-      }).join('');
-      const header = (typeof window.buildBulkWorkMemoMetaGroupHeaderHtml_ === 'function')
-        ? window.buildBulkWorkMemoMetaGroupHeaderHtml_(part, part.startIndex)
-        : '';
-      return `<div class="bulk-meta-group" style="margin-bottom:14px; border:2px solid #8E24AA; border-radius:12px; background:#F3E5F5; box-shadow:0 2px 8px rgba(106,27,154,0.12);">
-        ${header}
-        <div class="bulk-meta-group-items" data-item-count="${groupSize}" style="padding:10px 10px 4px;">${inner}</div>
-      </div>`;
-    }
-    return buildOneCardHtml_(part.items[0], part.startIndex, null);
-  }).join('');
+  const totalCount = drafts.length;
+  if (!window._bulkWorkMemoReviewMode) window._bulkWorkMemoReviewMode = 'step';
+  if (opts.reviewMode === 'step' || opts.reviewMode === 'list') {
+    window._bulkWorkMemoReviewMode = opts.reviewMode;
+  }
+  const isStepMode = window._bulkWorkMemoReviewMode !== 'list' && totalCount > 0;
+  let stepIndex = Number(window._bulkWorkMemoStepIndex);
+  if (!Number.isFinite(stepIndex) || stepIndex < 0) stepIndex = 0;
+  if (opts.stepIndex != null && Number.isFinite(Number(opts.stepIndex))) {
+    stepIndex = Number(opts.stepIndex);
+  } else if (scrollUid && totalCount > 0) {
+    const foundIdx = drafts.findIndex(d => d && d._uid === scrollUid);
+    if (foundIdx >= 0) stepIndex = foundIdx;
+  }
+  if (totalCount > 0) {
+    stepIndex = Math.max(0, Math.min(totalCount - 1, stepIndex));
+  } else {
+    stepIndex = 0;
+  }
+  window._bulkWorkMemoStepIndex = stepIndex;
 
-  const reviewExtra = drafts.length <= 1
+  const isDraftReady_ = (d) => {
+    if (!d) return false;
+    if (d.included === false) return true;
+    if (window.bulkWorkMemoIsRestDraft_(d)) {
+      return !!window.isBulkWorkMemoRestWorkName_(d.workName);
+    }
+    return !!(d.workName && d.workMatched && window.getBulkWorkMemoCropNames_(d).length);
+  };
+
+  let cards = '';
+  let cardCountAttr = 1;
+  if (isStepMode) {
+    cards = buildOneCardHtml_(drafts[stepIndex], stepIndex, null);
+    cardCountAttr = 1;
+  } else {
+    const partitions = (typeof window.partitionBulkWorkMemoDraftsForDisplay_ === 'function')
+      ? window.partitionBulkWorkMemoDraftsForDisplay_(drafts)
+      : drafts.map((d, i) => ({ kind: 'card', items: [d], startIndex: i }));
+    cardCountAttr = partitions.length;
+    cards = partitions.map(part => {
+      if (!part || !Array.isArray(part.items) || !part.items.length) return '';
+      if (part.kind === 'metaGroup') {
+        const groupSize = part.items.length;
+        const inner = part.items.map((d, gi) => {
+          const globalIndex = part.startIndex + gi;
+          return buildOneCardHtml_(d, globalIndex, {
+            groupSize: groupSize,
+            itemIndex: gi + 1
+          });
+        }).join('');
+        const header = (typeof window.buildBulkWorkMemoMetaGroupHeaderHtml_ === 'function')
+          ? window.buildBulkWorkMemoMetaGroupHeaderHtml_(part, part.startIndex)
+          : '';
+        return `<div class="bulk-meta-group" style="margin-bottom:14px; border:2px solid #8E24AA; border-radius:12px; background:#F3E5F5; box-shadow:0 2px 8px rgba(106,27,154,0.12);">
+          ${header}
+          <div class="bulk-meta-group-items" data-item-count="${groupSize}" style="padding:10px 10px 4px;">${inner}</div>
+        </div>`;
+      }
+      return buildOneCardHtml_(part.items[0], part.startIndex, null);
+    }).join('');
+  }
+
+  const modeToggleBtnHtml = totalCount > 1
+    ? (isStepMode
+      ? `<button type="button" onclick="setBulkWorkMemoReviewMode_('list')" class="bulk-mode-toggle-btn">📋 一覧表示</button>`
+      : `<button type="button" onclick="setBulkWorkMemoReviewMode_('step')" class="bulk-mode-toggle-btn">📄 1件ずつ表示</button>`)
+    : '';
+
+  const stepBarHtml = isStepMode ? (() => {
+    const pct = totalCount > 0 ? Math.round(((stepIndex + 1) / totalCount) * 100) : 100;
+    const pills = drafts.map((d, idx) => {
+      const active = idx === stepIndex;
+      const ready = isDraftReady_(d);
+      const excluded = d && d.included === false;
+      const hasConflict = !!(d && d._uid && conflictByUid[d._uid]);
+      const cls = [
+        'bulk-step-pill',
+        active ? 'is-active' : '',
+        excluded ? 'is-excluded' : (hasConflict ? 'is-conflict' : (ready ? 'is-ready' : 'is-pending'))
+      ].filter(Boolean).join(' ');
+      return `<button type="button" class="${cls}" onclick="goBulkWorkMemoStep_(${idx})" title="${idx + 1}件目へ移動">${idx + 1}</button>`;
+    }).join('');
+    return `<div class="bulk-step-bar">
+      <div class="bulk-step-bar-top">
+        <div class="bulk-step-counter"><strong>${stepIndex + 1}件目</strong> <span>/ 全${totalCount}件</span></div>
+        ${modeToggleBtnHtml}
+      </div>
+      <div class="bulk-step-progress"><div class="bulk-step-progress-fill" style="width:${pct}%;"></div></div>
+      ${totalCount > 1 ? `<div class="bulk-step-pills">${pills}</div>` : ''}
+    </div>`;
+  })() : (modeToggleBtnHtml
+    ? `<div class="bulk-list-mode-bar">${modeToggleBtnHtml}</div>`
+    : '');
+
+  const isFirstStep = stepIndex <= 0;
+  const isLastStep = stepIndex >= totalCount - 1;
+  const currentDraftUid = drafts[stepIndex] && drafts[stepIndex]._uid ? drafts[stepIndex]._uid : '';
+  const showConflictBanner = Object.keys(conflictByUid).length > 0
+    && (!isStepMode || isLastStep || !!(currentDraftUid && conflictByUid[currentDraftUid]));
+  const showTimeGaps = !isStepMode || isLastStep;
+
+  const primaryFooterHtml = isStepMode ? `
+    <div class="bulk-footer-group-primary bulk-footer-group-primary--step">
+      <button type="button" onclick="goBulkWorkMemoStep_(${stepIndex - 1})" class="bulk-footer-btn bulk-footer-btn--nav" ${isFirstStep ? 'disabled' : ''}>← 前へ</button>
+      <button type="button" id="bulk_work_memo_temp_save_btn" onclick="saveBulkWorkMemoTemp_()" class="bulk-footer-btn bulk-footer-btn--info" style="width:100%; background:#00BCD4; color:#fff; border:none; border-radius:8px; padding:13px; font-weight:bold; font-size:14px; cursor:pointer;">💾 一時保存</button>
+      ${isLastStep
+        ? `<button type="button" id="bulk_work_memo_save_btn" onclick="openBulkWorkMemoConfirmSave_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ 一括保存</button>`
+        : `<button type="button" onclick="goBulkWorkMemoStep_(${stepIndex + 1})" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">次へ (${stepIndex + 2}/${totalCount}) →</button>`}
+    </div>` : `
+    <div class="bulk-footer-group-primary">
+      <button type="button" id="bulk_work_memo_temp_save_btn" onclick="saveBulkWorkMemoTemp_()" class="bulk-footer-btn bulk-footer-btn--info" style="width:100%; background:#00BCD4; color:#fff; border:none; border-radius:8px; padding:13px; font-weight:bold; font-size:14px; cursor:pointer;">💾 一時保存</button>
+      <button type="button" id="bulk_work_memo_save_btn" onclick="openBulkWorkMemoConfirmSave_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ チェックした作業を一括保存</button>
+    </div>`;
+
+  const reviewExtra = (isStepMode || drafts.length <= 1)
     ? 'bulk-work-memo-wide--review-1'
     : (drafts.length === 2 ? 'bulk-work-memo-wide--review-2' : '');
+  const resetScroll = !!opts.resetScroll;
   window.fillAppModalHtml_(`
     <div class="bulk-modal-shell bulk-modal-shell--review" onclick="event.stopPropagation()">
       <div class="bulk-modal-header">
         ${window.buildBulkWorkMemoModalHeaderHtml_('📋 一括入力の確認', `作業日 <b>${esc(ymd)}</b> ／ ${drafts.length}件。各行で<b>🚜作業／☕休憩</b>を切り替えられます。`)}
+        ${stepBarHtml}
       </div>
       <div id="bulk_work_memo_review_scroll" class="bulk-modal-scroll">
-        <div class="bulk-review-cards" data-card-count="${partitions.length}" style="margin-bottom:12px;">${cards}</div>
-        <div id="bulk_work_memo_time_gaps">${(() => { try { return window.buildBulkWorkMemoTimeGapsHtml_(drafts); } catch (e) { return ''; } })()}</div>
-        ${Object.keys(conflictByUid).length ? `<div class="bulk-review-conflict-banner" style="background:#ffebee; border:1px solid #ef9a9a; color:#c62828; border-radius:8px; padding:10px 12px; margin-bottom:4px; font-size:12px; line-height:1.45;">
+        <div class="bulk-review-cards" data-card-count="${cardCountAttr}" style="margin-bottom:12px;">${cards}</div>
+        ${showTimeGaps ? `<div id="bulk_work_memo_time_gaps">${(() => { try { return window.buildBulkWorkMemoTimeGapsHtml_(drafts); } catch (e) { return ''; } })()}</div>` : ''}
+        ${showConflictBanner ? `<div class="bulk-review-conflict-banner" style="background:#ffebee; border:1px solid #ef9a9a; color:#c62828; border-radius:8px; padding:10px 12px; margin-bottom:4px; font-size:12px; line-height:1.45;">
           <div style="font-weight:bold; margin-bottom:8px;">同じ時間に、すでにあなたの作業／休憩があります。時間を変えるか、既存を削除して上書きできます。</div>
           <button type="button" onclick="overwriteBulkWorkMemoConflicts_('')" style="width:100%; box-sizing:border-box; background:#C62828; color:#fff; border:none; border-radius:8px; padding:11px; font-size:13px; font-weight:bold; cursor:pointer;">🗑 重なっている既存をすべて削除して上書き</button>
         </div>` : ''}
@@ -62566,10 +62666,7 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
           <button type="button" onclick="redoBulkWorkMemoFromReview_()" class="bulk-footer-btn bulk-footer-btn--outline-warn" style="width:100%; background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">← メモをやり直す</button>
           <button type="button" onclick="closeBulkWorkMemoModal_()" class="bulk-footer-btn bulk-footer-btn--secondary" style="width:100%; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">閉じる</button>
         </div>
-        <div class="bulk-footer-group-primary">
-          <button type="button" id="bulk_work_memo_temp_save_btn" onclick="saveBulkWorkMemoTemp_()" class="bulk-footer-btn bulk-footer-btn--info" style="width:100%; background:#00BCD4; color:#fff; border:none; border-radius:8px; padding:13px; font-weight:bold; font-size:14px; cursor:pointer;">💾 一時保存</button>
-          <button type="button" id="bulk_work_memo_save_btn" onclick="openBulkWorkMemoConfirmSave_()" class="bulk-footer-btn bulk-footer-btn--primary" style="width:100%; background:#FF9800; color:#fff; border:none; border-radius:8px; padding:14px; font-weight:bold; font-size:15px; cursor:pointer;">✅ チェックした作業を一括保存</button>
-        </div>
+        ${primaryFooterHtml}
       </div>
     </div>`);
   modalEl.style.display = 'flex';
@@ -62583,7 +62680,9 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
     el.scrollTop = savedScroll || 0;
   };
   requestAnimationFrame(() => {
-    if (anchorId && anchorOffset != null) {
+    if (resetScroll) {
+      window.restoreBulkWorkMemoReviewScroll_(0);
+    } else if (anchorId && anchorOffset != null) {
       const anchor = document.getElementById(anchorId);
       const el = document.getElementById('bulk_work_memo_review_scroll');
       if (anchor && el) {
@@ -62602,13 +62701,26 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
       }
     });
     // keepScroll 時はカードへスクロールしない（時間合わせなど画面を動かしたくない操作向け）
-    if (scrollUid && !keepScroll) {
+    if (scrollUid && !keepScroll && !resetScroll) {
       const card = document.getElementById('bulk_card_' + scrollUid);
       if (card && typeof card.scrollIntoView === 'function') {
         try { card.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (e) { }
       }
     }
   });
+};
+
+window.goBulkWorkMemoStep_ = (index) => {
+  const drafts = window._bulkWorkMemoDrafts || [];
+  if (!drafts.length) return;
+  const clamped = Math.max(0, Math.min(drafts.length - 1, Number(index) || 0));
+  window._bulkWorkMemoStepIndex = clamped;
+  window.renderBulkWorkMemoReviewModal_({ stepIndex: clamped, resetScroll: true });
+};
+
+window.setBulkWorkMemoReviewMode_ = (mode) => {
+  window._bulkWorkMemoReviewMode = (mode === 'list') ? 'list' : 'step';
+  window.renderBulkWorkMemoReviewModal_({ resetScroll: true });
 };
 
 window.updateBulkWorkMemoDraftField_ = (uid, key, value) => {

@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000623',
+    date: '2026-12-20',
+    tags: ['Find Hub'],
+    message: 'Find: 絞込ボタン集約・アイコン設定・全体表示の引き・Worker簡素化'
+  },
+  {
     id: '1788600000622',
     date: '2026-12-19',
     tags: ['お知らせ・システム'],

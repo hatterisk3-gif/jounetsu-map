@@ -21,11 +21,19 @@
     unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1', ink: '#1E293B', border: '#475569' }
   };
 
+  var ICON_PRESETS = [
+    '🛻', '🚗', '🚚', '🚙', '🛵', '🚜', '🌾', '🧺', '🔧', '🪛', '🪚', '⛏️', '🧰', '✂️',
+    '📦', '🪣', '🧯', '⛽', '🔋', '💧', '📱', '🎒', '🔑', '🏠', '⭐', '❤️', '🔴', '🔵', '🟢', '🟡'
+  ];
+  var ICON_MAX_LEN = 16;
+  var FIT_MAX_ZOOM = 16;
+
   var state_ = {
     active: false,
     loading: false,
     loadedOnce: false,
     filterType: 'all',
+    filterMenuOpen: false,
     trackers: [],
     webhookConfig: {
       hasToken: false,
@@ -299,8 +307,18 @@
     return String(t.assetName || t.findDeviceName || t.findDeviceId || 'タグ').trim();
   }
 
-  function buildPinIcon_(assetType, stale, selected, battery) {
+  function getTrackerIcon_(t) {
+    var custom = t && t.icon ? String(t.icon).trim() : '';
+    return custom || getCategoryMeta_(t && t.assetType).emoji;
+  }
+
+  function isWorkerPage_() {
+    return !!document.querySelector('.fh-top-btn-worker');
+  }
+
+  function buildPinIcon_(assetType, stale, selected, battery, iconText) {
     var meta = getCategoryMeta_(assetType);
+    var pinEmoji = escHtml_(iconText || meta.emoji);
     var dotColor = stale ? '#f59e0b' : '#22c55e';
     var batt = getBatteryMeta_(battery);
     var pinPath = 'M28 5C17 5 8 13.8 8 24.5c0 13.5 17.2 28.5 18.9 30a1.7 1.7 0 0 0 2.2 0C30.8 53 48 38 48 24.5 48 13.8 39 5 28 5z';
@@ -324,7 +342,7 @@
       '<path d="' + pinPath + '" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6" stroke-linejoin="round"/>' +
       '<path d="' + pinPath + '" fill="' + meta.color + '" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>' +
       '<circle cx="28" cy="24" r="13.5" fill="#ffffff"/>' +
-      '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + meta.emoji + '</text>' +
+      '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + pinEmoji + '</text>' +
       '<circle cx="42" cy="11" r="5.5" fill="' + dotColor + '" stroke="#ffffff" stroke-width="2"/>' +
       battSvg +
       '</svg>';
@@ -364,7 +382,7 @@
       if (!t) return;
       var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
       var isSelected = state_.selectedId === t.id;
-      try { marker.setIcon(buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery)); } catch (e) {}
+      try { marker.setIcon(buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery, getTrackerIcon_(t))); } catch (e) {}
       try { marker.setLabel(buildMarkerLabel_(t, timeInfo, isSelected)); } catch (e) {}
       try { marker.setZIndex(isSelected ? 9000 : 8500); } catch (e) {}
     });
@@ -473,6 +491,11 @@
       bar.onclick = function (ev) { ev.stopPropagation(); };
       bar.ontouchstart = function (ev) { ev.stopPropagation(); };
       document.body.appendChild(bar);
+      document.addEventListener('click', function () {
+        if (!state_.filterMenuOpen) return;
+        state_.filterMenuOpen = false;
+        ensureMapBar_();
+      });
       bindBarPositionObservers_();
     }
 
@@ -496,6 +519,12 @@
       return '<button type="button" class="fh-chip' + activeCls + '" data-fh-filter="' + key + '">' +
         meta.emoji + ' ' + escHtml_(meta.label) + ' <span>(' + counts[key] + ')</span></button>';
     }).join('');
+    var curFilterMeta = getCategoryMeta_(state_.filterType);
+    var filterBtnLabel = state_.filterType === 'all'
+      ? '🔽 絞込'
+      : '🔽 ' + curFilterMeta.emoji + ' ' + escHtml_(curFilterMeta.label);
+    var isWorker = isWorkerPage_();
+    bar.classList.toggle('fh-bar-worker', isWorker);
 
     var cfg = state_.webhookConfig || {};
     var syncLabel = '手動';
@@ -512,20 +541,36 @@
 
     bar.innerHTML =
       '<div class="fh-bar-inner">' +
-        '<div class="fh-bar-chips">' + chipsHtml + '</div>' +
+        '<div class="fh-bar-filter">' +
+          '<button type="button" class="fh-bar-btn fh-bar-filter-btn' + (state_.filterType !== 'all' ? ' is-filtered' : '') +
+            (state_.filterMenuOpen ? ' is-open' : '') + '" id="fhBarFilterBtn" aria-haspopup="true" aria-expanded="' +
+            (state_.filterMenuOpen ? 'true' : 'false') + '" title="カテゴリで絞り込み">' +
+            filterBtnLabel + ' <span>(' + counts[state_.filterType] + ')</span>' +
+          '</button>' +
+          (state_.filterMenuOpen ? '<div class="fh-filter-menu" role="menu">' + chipsHtml + '</div>' : '') +
+        '</div>' +
         lowBattHtml +
         '<span class="fh-bar-sync-pill" title="最終自動同期">' + escHtml_(syncLabel) + '</span>' +
         '<div class="fh-bar-actions">' +
           '<button type="button" class="fh-bar-btn" id="fhBarFitBtn" title="表示中のタグ全体が収まるように移動">🎯 全体</button>' +
-          '<button type="button" class="fh-bar-btn" id="fhBarRefreshBtn" title="最新位置を再取得">🔄</button>' +
-          '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">' + manageBtnLabel + '</button>' +
+          (isWorker ? '' :
+            '<button type="button" class="fh-bar-btn" id="fhBarRefreshBtn" title="最新位置を再取得">🔄</button>' +
+            '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">' + manageBtnLabel + '</button>') +
           '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーをオフにする">✕</button>' +
         '</div>' +
       '</div>';
 
+    var filterBtn = document.getElementById('fhBarFilterBtn');
+    if (filterBtn) {
+      filterBtn.onclick = function () {
+        state_.filterMenuOpen = !state_.filterMenuOpen;
+        ensureMapBar_();
+      };
+    }
     bar.querySelectorAll('[data-fh-filter]').forEach(function (btn) {
       btn.onclick = function () {
         state_.filterType = btn.getAttribute('data-fh-filter') || 'all';
+        state_.filterMenuOpen = false;
         ensureMapBar_();
         renderMarkers_();
       };
@@ -575,7 +620,7 @@
       var p = state_.markers[0].getPosition();
       if (p) {
         map.panTo(p);
-        if ((map.getZoom() || 0) < 16) map.setZoom(17);
+        map.setZoom(FIT_MAX_ZOOM);
       }
       return;
     }
@@ -584,7 +629,11 @@
       var pos = m && typeof m.getPosition === 'function' ? m.getPosition() : null;
       if (pos) bounds.extend(pos);
     });
-    map.fitBounds(bounds, 60);
+    map.fitBounds(bounds, 90);
+    global.google.maps.event.addListenerOnce(map, 'idle', function () {
+      var z = map.getZoom();
+      if (typeof z === 'number') map.setZoom(Math.min(z - 1, FIT_MAX_ZOOM));
+    });
   }
 
   function showAccuracyCircle_(map, tracker) {
@@ -652,7 +701,7 @@
           '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
             meta.emoji + ' ' + escHtml_(meta.label) +
           '</span>' +
-          '<div class="fh-iw-name">' + escHtml_(title) + '</div>' +
+          '<div class="fh-iw-name">' + escHtml_(getTrackerIcon_(t) + ' ' + title) + '</div>' +
           (subText ? '<div class="fh-iw-sub">' + escHtml_(subText) + '</div>' : '') +
         '</div>' +
       '</div>' +
@@ -733,7 +782,7 @@
       var marker = new global.google.maps.Marker({
         position: { lat: Number(t.lat), lng: Number(t.lng) },
         map: map,
-        icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery),
+        icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery, getTrackerIcon_(t)),
         label: buildMarkerLabel_(t, timeInfo, isSelected),
         zIndex: isSelected ? 9000 : 8500
       });
@@ -1036,6 +1085,7 @@
         assetId: '',
         assetName: '',
         assetQuery: '',
+        icon: '',
         shareUrl: '',
         latText: '',
         batteryText: '',
@@ -1051,6 +1101,7 @@
       assetId: tracker.assetId || '',
       assetName: tracker.assetName || '',
       assetQuery: '',
+      icon: tracker.icon || '',
       shareUrl: tracker.shareUrl || '',
       latText: isValidCoords_(tracker.lat, tracker.lng)
         ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
@@ -1081,6 +1132,9 @@
         d.assetName = opt && opt.value ? (opt.getAttribute('data-name') || opt.textContent || '') : '';
       }
       d.assetQuery = val('fhFieldAssetQuery');
+      if (document.getElementById('fhFieldIcon')) {
+        d.icon = String(val('fhFieldIcon') || '').trim().slice(0, ICON_MAX_LEN);
+      }
       d.shareUrl = val('fhFieldShareUrl');
       d.latText = val('fhFieldCoords');
       d.batteryText = val('fhFieldBattery');
@@ -1146,6 +1200,27 @@
     var selectedAsset = findAssetRecord_(d.assetType, d.assetId);
     var canImportAssetCoords = selectedAsset && isValidCoords_(selectedAsset.lat, selectedAsset.lng);
 
+    var iconFieldHtml = '';
+    if (!isWorkerPage_()) {
+      var curIcon = String(d.icon || '');
+      var presetHtml =
+        '<button type="button" class="fh-icon-opt' + (curIcon ? '' : ' is-active') + '" data-fh-icon="" title="カテゴリの既定アイコンを使う">' +
+          escHtml_(getCategoryMeta_(d.assetType).emoji) + '<small>既定</small></button>' +
+        ICON_PRESETS.map(function (ic) {
+          return '<button type="button" class="fh-icon-opt' + (curIcon === ic ? ' is-active' : '') + '" data-fh-icon="' + escHtml_(ic) + '">' +
+            escHtml_(ic) + '</button>';
+        }).join('');
+      iconFieldHtml =
+        '<div class="fh-field">' +
+          '<label for="fhFieldIcon">地図アイコン（カテゴリとは別に設定・空欄でカテゴリ既定）</label>' +
+          '<div class="fh-icon-row">' +
+            '<span class="fh-icon-preview" id="fhIconPreview">' + escHtml_(curIcon || getCategoryMeta_(d.assetType).emoji) + '</span>' +
+            '<input id="fhFieldIcon" class="fh-input fh-icon-input" type="text" maxlength="' + ICON_MAX_LEN + '" placeholder="絵文字を入力 or 下から選択" value="' + escHtml_(curIcon) + '">' +
+          '</div>' +
+          '<div class="fh-icon-grid">' + presetHtml + '</div>' +
+        '</div>';
+    }
+
     return '<div class="fh-form-card">' +
       '<div class="fh-form-title">' +
         '<span>' + (isEdit ? '✏️ タグ設定・紐付けを編集' : '➕ 新しい Find タグを登録') + '</span>' +
@@ -1187,6 +1262,7 @@
               : '') +
           '</div>'
         : '') +
+      iconFieldHtml +
       '<div class="fh-field">' +
         '<label for="fhFieldCoords">位置座標（緯度, 経度 または Googleマップ共有URLをそのまま貼付）</label>' +
         '<input id="fhFieldCoords" class="fh-input" type="text" placeholder="例: 33.912345, 134.661234 または https://maps.google.com/..." value="' + escHtml_(d.latText) + '">' +
@@ -1259,7 +1335,7 @@
               '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
                 meta.emoji + ' ' + escHtml_(meta.label) +
               '</span>' +
-              '<span>' + escHtml_(title) + '</span>' +
+              '<span>' + escHtml_(getTrackerIcon_(t) + ' ' + title) + '</span>' +
               buildBatteryPillHtml_(t.battery) +
               (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '') +
             '</div>' +
@@ -1396,6 +1472,26 @@
       };
     }
 
+    var iconInput = document.getElementById('fhFieldIcon');
+    var iconPreview = document.getElementById('fhIconPreview');
+    var syncIconUi = function () {
+      var v = iconInput ? String(iconInput.value || '').trim() : '';
+      if (iconPreview) iconPreview.textContent = v || getCategoryMeta_(state_.formDraft && state_.formDraft.assetType).emoji;
+      document.querySelectorAll('.fh-icon-opt').forEach(function (b) {
+        b.classList.toggle('is-active', (b.getAttribute('data-fh-icon') || '') === v);
+      });
+    };
+    if (iconInput) {
+      iconInput.oninput = syncIconUi;
+    }
+    document.querySelectorAll('.fh-icon-opt').forEach(function (b) {
+      b.onclick = function () {
+        if (!iconInput) return;
+        iconInput.value = b.getAttribute('data-fh-icon') || '';
+        syncIconUi();
+      };
+    });
+
     var assetSel = document.getElementById('fhFieldAssetId');
     if (assetSel) {
       assetSel.onchange = function () {
@@ -1489,6 +1585,7 @@
         assetType: d.assetType || 'unlinked',
         assetId: d.assetType === 'unlinked' ? '' : String(d.assetId || '').trim(),
         assetName: d.assetType === 'unlinked' ? '' : String(d.assetName || '').trim(),
+        icon: String(d.icon || '').trim().slice(0, ICON_MAX_LEN),
         shareUrl: String(d.shareUrl || '').trim(),
         lat: coords ? coords.lat : null,
         lng: coords ? coords.lng : null,

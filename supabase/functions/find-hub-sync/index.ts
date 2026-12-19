@@ -51,6 +51,7 @@ interface TrackerItem {
   assetType: "vehicle" | "machine" | "tool" | "material" | "unlinked";
   assetId: string;
   assetName: string;
+  icon: string;
   shareUrl: string;
   lat: number | null;
   lng: number | null;
@@ -171,6 +172,7 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
     assetType: normalizeAssetType(r.assetType),
     assetId: cleanStr(r.assetId, 80),
     assetName: cleanStr(r.assetName, 120),
+    icon: cleanStr(r.icon, 16),
     shareUrl: cleanStr(r.shareUrl, 500),
     lat: valid ? lat : null,
     lng: valid ? lng : null,
@@ -564,6 +566,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         assetType: "unlinked",
         assetId: "",
         assetName: "",
+        icon: "",
         shareUrl: dev.shareUrl,
         lat: dev.lat,
         lng: dev.lng,
