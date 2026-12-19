@@ -2263,6 +2263,11 @@ function renderInitData(data, opts) {
   if (window.PassionMapNotifications) window.PassionMapNotifications.onInitData();
   pdlMachines = data.pdl.machines || [];
   window.pdlMachines = pdlMachines;
+  setTimeout(() => {
+    try {
+      if (typeof window.migrateLocalSymptomContentLinksToMaster_ === 'function') window.migrateLocalSymptomContentLinksToMaster_();
+    } catch (e) { console.warn('migrateLocalSymptomContentLinksToMaster_', e); }
+  }, 5000);
   pdlPesticides = data.pdl.pesticides || [];
   pdlSymptoms = data.pdl.symptoms || [];
   pdlNurseryLocations = data.pdl.nurseryLocations || [];
@@ -25954,13 +25959,24 @@ window.collectMachineSymptomContentLinks_ = (machine) => {
       });
     });
   };
+  const pushLinksObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    Object.keys(obj).forEach((sym) => {
+      (Array.isArray(obj[sym]) ? obj[sym] : []).forEach((c) => push(sym, c));
+    });
+  };
+  // マスタ（サーバー）に保存された紐づけ
+  if (typeof window.eachMaintFamilyAsset_ === 'function') {
+    window.eachMaintFamilyAsset_(machine, (m) => pushLinksObj(m && m.symptomContentLinks));
+  } else {
+    pushLinksObj(machine && machine.symptomContentLinks);
+  }
+  peers.forEach((m) => pushLinksObj(m && m.symptomContentLinks));
   const store = window.readMachineSymptomContentStore_();
   storeKeys.forEach((k) => {
     const saved = (store[k] && typeof store[k] === 'object') ? store[k] : null;
     if (!saved) return;
-    Object.keys(saved).forEach((sym) => {
-      (Array.isArray(saved[sym]) ? saved[sym] : []).forEach((c) => push(sym, c));
-    });
+    pushLinksObj(saved);
   });
   storeKeys.forEach((k) => {
     const mem = (window._machineContentBySymptom && window._machineContentBySymptom[k]) || null;
@@ -26046,6 +26062,133 @@ window.maintContentMatchesSymptom_ = (contentName, symptomName) => {
   return false;
 };
 
+/** 症状→整備内容の紐づけ（マスタ保存分）に変更を適用した新しいオブジェクトを返す */
+window.applySymptomContentLinksChange_ = (cur, change) => {
+  const links = {};
+  if (cur && typeof cur === 'object') {
+    Object.keys(cur).forEach((k) => {
+      const sym = String(k || '').trim();
+      const arr = (Array.isArray(cur[k]) ? cur[k] : []).map(v => String(v || '').trim())
+        .filter((v, i, a) => v && a.indexOf(v) === i);
+      if (sym && arr.length) links[sym] = arr;
+    });
+  }
+  const c = change || {};
+  const toList = (v) => (Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,、]/))
+    .map(s => String(s || '').trim()).filter(Boolean);
+  const dropEmpty = (s) => { if (!links[s] || !links[s].length) delete links[s]; };
+  if (c.deleteContent) {
+    const del = String(c.deleteContent).trim();
+    Object.keys(links).forEach((s) => { links[s] = links[s].filter(x => x !== del); dropEmpty(s); });
+  }
+  if (c.oldContent && c.newContent) {
+    const o = String(c.oldContent).trim();
+    const n = String(c.newContent).trim();
+    Object.keys(links).forEach((s) => {
+      links[s] = links[s].map(x => (x === o ? n : x)).filter((v, i, a) => v && a.indexOf(v) === i);
+      dropEmpty(s);
+    });
+  }
+  if (c.deleteSymptom) delete links[String(c.deleteSymptom).trim()];
+  if (c.oldSymptom && c.newSymptom) {
+    const o = String(c.oldSymptom).trim();
+    const n = String(c.newSymptom).trim();
+    if (links[o] && o !== n) {
+      links[n] = (links[n] || []).concat(links[o]).filter((v, i, a) => a.indexOf(v) === i);
+      delete links[o];
+    }
+  }
+  const syms = toList(c.symptoms);
+  const contents = toList(c.contents);
+  if (syms.length && contents.length) {
+    syms.forEach((s) => {
+      const list = links[s] || [];
+      contents.forEach((x) => { if (list.indexOf(x) < 0) list.push(x); });
+      links[s] = list;
+    });
+  }
+  return links;
+};
+
+/** 症状→整備内容の紐づけをマスタ（サーバー）へ保存し、端末内の同じ機種・車種のデータにも反映する */
+window.saveMachineSymptomContentLinks_ = (machine, change) => {
+  if (!machine || !change) return;
+  const kind = window.maintAssetKindOf_ ? window.maintAssetKindOf_(machine) : 'machine';
+  let target = machine;
+  if (kind === 'tool' && typeof window.getMachineCategoryPeers_ === 'function') {
+    const peers = window.getMachineCategoryPeers_(machine);
+    if (peers && peers[0]) target = peers[0];
+  }
+  const applyTo = (m) => {
+    if (!m) return;
+    m.symptomContentLinks = window.applySymptomContentLinksChange_(m.symptomContentLinks, change);
+  };
+  if (typeof window.eachMaintFamilyAsset_ === 'function') window.eachMaintFamilyAsset_(machine, applyTo);
+  else applyTo(machine);
+  try {
+    if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
+  } catch (e) { }
+  const params = Object.assign({
+    machineId: String(target.id || machine.id || '').trim(),
+    assetKind: kind,
+    machineType: kind === 'tool' ? '' : String(target.vehicleType || target.type || '').trim()
+  }, change);
+  if (!params.machineId && !params.machineType) return;
+  if (typeof callGAS !== 'function') return;
+  Promise.resolve()
+    .then(() => callGAS('saveMachineSymptomContentLinks', params))
+    .catch((e) => console.warn('saveMachineSymptomContentLinks failed', e));
+};
+
+/** 端末だけに残っている紐づけを、マスタへ一度だけ移す */
+window.migrateLocalSymptomContentLinksToMaster_ = () => {
+  const FLAG = 'jonetsu_maint_symptom_content_migrated_v1';
+  try {
+    if (localStorage.getItem(FLAG)) return;
+  } catch (e) { return; }
+  const store = window.readMachineSymptomContentStore_();
+  if (!store || !Object.keys(store).length) {
+    try { localStorage.setItem(FLAG, '1'); } catch (e) { }
+    return;
+  }
+  const lists = [];
+  if (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) lists.push(pdlMachines);
+  if (Array.isArray(window.pdlMobileVehicles)) lists.push(window.pdlMobileVehicles);
+  if (typeof pdlTools !== 'undefined' && Array.isArray(pdlTools)) lists.push(pdlTools);
+  // マスタ保存に対応したデータ（symptomContentLinks を持つ）を読み込めているときだけ移す
+  if (!lists.some(l => l.some(m => m && m.symptomContentLinks && typeof m.symptomContentLinks === 'object'))) return;
+  const doneFamilies = new Set();
+  lists.forEach((list) => {
+    list.forEach((m) => {
+      if (!m) return;
+      const keys = window.getMachineSymptomContentStoreKeys_(m);
+      const familyKey = keys[0] || String(m.id || '');
+      if (!familyKey || doneFamilies.has(familyKey)) return;
+      doneFamilies.add(familyKey);
+      const serverLinks = (m.symptomContentLinks && typeof m.symptomContentLinks === 'object') ? m.symptomContentLinks : {};
+      const bySym = {};
+      keys.forEach((k) => {
+        const saved = (store[k] && typeof store[k] === 'object') ? store[k] : null;
+        if (!saved) return;
+        Object.keys(saved).forEach((sym) => {
+          (Array.isArray(saved[sym]) ? saved[sym] : []).forEach((c) => {
+            const s = String(sym || '').trim();
+            const n = String(c || '').trim();
+            if (!s || !n) return;
+            if ((serverLinks[s] || []).indexOf(n) >= 0) return;
+            if (!bySym[s]) bySym[s] = [];
+            if (bySym[s].indexOf(n) < 0) bySym[s].push(n);
+          });
+        });
+      });
+      Object.keys(bySym).forEach((sym) => {
+        window.saveMachineSymptomContentLinks_(m, { symptoms: [sym], contents: bySym[sym] });
+      });
+    });
+  });
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { }
+};
+
 /** 選んだ整備内容を、そのときの症状に紐づける（カンマ・読点・配列の複数対応、同じ機械カテゴリで共通化） */
 window.rememberMachineSymptomContent_ = (machine, symptom, content) => {
   const keys = (typeof window.getMachineSymptomContentStoreKeys_ === 'function')
@@ -26079,6 +26222,14 @@ window.rememberMachineSymptomContent_ = (machine, symptom, content) => {
   });
 
   window.writeMachineSymptomContentStore_(store);
+
+  const serverLinks = (machine && machine.symptomContentLinks && typeof machine.symptomContentLinks === 'object')
+    ? machine.symptomContentLinks
+    : {};
+  const missing = symptoms.some(s => contents.some(c => (serverLinks[s] || []).indexOf(c) < 0));
+  if (missing && typeof window.saveMachineSymptomContentLinks_ === 'function') {
+    window.saveMachineSymptomContentLinks_(machine, { symptoms, contents });
+  }
 };
 
 /** 整備内容を、症状の紐づけ記憶から外す（削除後に候補へ戻さない、同じ機械カテゴリで共通化） */
@@ -26088,6 +26239,9 @@ window.forgetMachineSymptomContent_ = (machine, contentName) => {
     : [String(machine && machine.id || '').trim()].filter(Boolean);
   const name = String(contentName || '').trim();
   if (!keys.length || !name) return;
+  if (typeof window.saveMachineSymptomContentLinks_ === 'function') {
+    window.saveMachineSymptomContentLinks_(machine, { deleteContent: name });
+  }
   const dropBag = (bag) => {
     if (!bag || typeof bag !== 'object') return;
     Object.keys(bag).forEach((sym) => {
@@ -26116,6 +26270,9 @@ window.renameMachineSymptomContent_ = (machine, oldName, newName) => {
   const prev = String(oldName || '').trim();
   const next = String(newName || '').trim();
   if (!keys.length || !prev || !next || prev === next) return;
+  if (typeof window.saveMachineSymptomContentLinks_ === 'function') {
+    window.saveMachineSymptomContentLinks_(machine, { oldContent: prev, newContent: next });
+  }
   const renameBag = (bag) => {
     if (!bag || typeof bag !== 'object') return;
     Object.keys(bag).forEach((sym) => {
@@ -26141,11 +26298,11 @@ window.renameMachineSymptomContent_ = (machine, oldName, newName) => {
 };
 
 /**
- * 症状に応じた整備内容候補を返す（同じ機械カテゴリで共通化）。
+ * 症状で整備内容を絞る（同じ機械カテゴリで共通化）。
  * 症状が複数（カンマ・読点・配列）の場合はすべて集約して重複排除。
- * 1) その症状で過去に使った整備内容
+ * 1) その症状に紐づけた整備内容（マスタ保存分・過去の記録）
  * 2) 同じ機械カテゴリに登録済みで、症状名と対象が一致するもの（燃料ホース裂け → 燃料ホース交換）
- * 3) 上記以外でマスタに登録済みの整備内容（汎用的な修理内容も選択できるよう後ろに追加）
+ * 別対象（例: オイル交換）は出さない。
  */
 window.getMachineContentsForSymptom_ = (machine, symptomName, extraCurrent) => {
   const all = (typeof window.getMachineMaintenanceOptions_ === 'function')
@@ -26175,8 +26332,6 @@ window.getMachineContentsForSymptom_ = (machine, symptomName, extraCurrent) => {
         && window.maintContentMatchesSymptom_(name, symptom)) add(name, true);
     });
   });
-  // マスタ登録済みのその他整備内容も表示（症状との紐付けが無い汎用内容が消えないようにする）
-  all.forEach((name) => add(name, false));
   if (extraCurrent) {
     const extras = (Array.isArray(extraCurrent) ? extraCurrent : String(extraCurrent).split(/[,、]/))
       .map(s => String(s || '').trim()).filter(Boolean);
@@ -26378,6 +26533,8 @@ window.renameMachineMaintOptionLocal_ = (machine, kind, oldName, newName, opts) 
     if (typeof window.renameMachineSymptomContent_ === 'function') {
       window.renameMachineSymptomContent_(machine, oldName, newName);
     }
+  } else if (key === 'symptoms' && typeof window.saveMachineSymptomContentLinks_ === 'function') {
+    window.saveMachineSymptomContentLinks_(machine, { oldSymptom: oldName, newSymptom: newName });
   }
   try {
     if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
@@ -26404,6 +26561,8 @@ window.removeMachineMaintOptionLocal_ = (machine, kind, name, opts) => {
     if (typeof window.forgetMachineSymptomContent_ === 'function') {
       window.forgetMachineSymptomContent_(machine, name);
     }
+  } else if (key === 'symptoms' && typeof window.saveMachineSymptomContentLinks_ === 'function') {
+    window.saveMachineSymptomContentLinks_(machine, { deleteSymptom: name });
   }
   try {
     if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
@@ -60969,6 +61128,73 @@ window.setBulkInspItemMaint_ = (uid, inspType, itemKey, maintVal) => {
   const st = window.getBulkInspectionDraftState_(d, inspType);
   if (!st.items[itemKey]) st.items[itemKey] = { result: '/', maintAction: '', note: '' };
   st.items[itemKey].maintAction = String(maintVal || '');
+  if (String(inspType || '').trim() === '定期点検' && typeof window.rerenderBulkWorkMemoCardUi_ === 'function') {
+    window.rerenderBulkWorkMemoCardUi_(uid);
+  }
+};
+
+window.checkBulkPeriodicInspectionReady_ = (d) => {
+  if (!d || d.included === false) return { ok: true };
+  if (typeof window.bulkWorkMemoIsRestDraft_ === 'function' && window.bulkWorkMemoIsRestDraft_(d)) return { ok: true };
+  let showPeriodic = !!d._forceShowPeriodicInspection;
+  if (!showPeriodic) {
+    if (typeof window.calcSingleWorkUiFlags_ === 'function') {
+      const f = window.calcSingleWorkUiFlags_(d.workName, d.category || d.listFilterCategory, d);
+      if (f && f.showPeriodicInspection) showPeriodic = true;
+    } else if (String(d.workName || '').indexOf('定期点検') >= 0) {
+      showPeriodic = true;
+    }
+  }
+  if (!showPeriodic) return { ok: true };
+
+  const st = window.getBulkInspectionDraftState_(d, '定期点検');
+  const targetDate = String(
+    window._bulkWorkMemoDate
+    || document.getElementById('bulk_work_memo_date')?.value
+    || (typeof window.getBulkWorkMemoTodayYmd_ === 'function' ? window.getBulkWorkMemoTodayYmd_() : '')
+  ).trim().slice(0, 10);
+
+  if (!st.machineId) {
+    return {
+      ok: false,
+      message: '定期点検の機械・車両を選択し、各点検項目の整備内容を入力してください。'
+    };
+  }
+
+  if (Array.isArray(window._bulkInspectionRecordsCache) && targetDate) {
+    const existing = window._bulkInspectionRecordsCache.find(r => {
+      if (!r) return false;
+      const rawRType = String(r.inspectionType || '').trim();
+      const rType = (rawRType === '定期点検' || rawRType === '給油時点検') ? rawRType : '始動前点検';
+      return String(r.machineId || '') === String(st.machineId)
+        && String(r.date || '').slice(0, 10) === targetDate
+        && rType === '定期点検';
+    });
+    if (existing) return { ok: true };
+  }
+
+  const macs = window.listInspectionEquipment_();
+  const mac = macs.find(m => m && String(m.id) === String(st.machineId)) || window.resolveEquipmentObjForInspection_(st.machineId);
+  const items = window.getBulkInspItemsForMachine_(mac, '定期点検');
+  if (!items.length) return { ok: true };
+
+  const missingNames = [];
+  items.forEach((item, idx) => {
+    const ik = String(item.id || ('idx_' + idx));
+    const entry = st.items[ik] || {};
+    if (!String(entry.maintAction || '').trim()) {
+      missingNames.push(String(item.item || `項目${idx + 1}`).trim());
+    }
+  });
+  if (missingNames.length > 0) {
+    const preview = missingNames.slice(0, 3).join('、') + (missingNames.length > 3 ? ` 他${missingNames.length - 3}件` : '');
+    return {
+      ok: false,
+      missingNames: missingNames,
+      message: `定期点検に未入力の項目があります（${missingNames.length}件: ${preview}）。すべての項目で整備内容を選択してください。`
+    };
+  }
+  return { ok: true };
 };
 
 window.setBulkInspItemNote_ = (uid, inspType, itemKey, noteVal) => {
@@ -61002,15 +61228,36 @@ window.saveBulkWorkMemoInspection_ = async (uid, inspType) => {
     ? currentUser
     : (localStorage.getItem('passionMapUserName') || '');
 
+  const rawType = String(inspType || '').trim();
+  const normType = (rawType === '定期点検' || rawType === '給油時点検') ? rawType : '始動前点検';
+  const isPeriodic = normType === '定期点検';
+
   const items = window.getBulkInspItemsForMachine_(mac, inspType);
+  if (isPeriodic && items.length > 0) {
+    const missingNames = [];
+    items.forEach((item, idx) => {
+      const ik = String(item.id || ('idx_' + idx));
+      const entry = st.items[ik] || {};
+      if (!String(entry.maintAction || '').trim()) {
+        missingNames.push(String(item.item || `項目${idx + 1}`).trim());
+      }
+    });
+    if (missingNames.length > 0) {
+      const preview = missingNames.slice(0, 3).join('、') + (missingNames.length > 3 ? ` 他${missingNames.length - 3}件` : '');
+      customAlert(`未入力の項目があります（${missingNames.length}件: ${preview}）。すべての項目で整備内容を選択してください。`);
+      return;
+    }
+  }
+
   const details = [];
   let abnormalCount = 0;
   let maintCount = 0;
   items.forEach((item, idx) => {
     const ik = String(item.id || ('idx_' + idx));
     const entry = st.items[ik] || { result: '/', maintAction: '', note: '' };
-    const result = entry.result || '/';
-    const maintAction = String(entry.maintAction || '').trim();
+    const result = isPeriodic ? '☑' : (entry.result || '/');
+    const rawMaintAction = String(entry.maintAction || '').trim();
+    const maintAction = rawMaintAction === '__NONE__' ? '' : rawMaintAction;
     const note = String(entry.note || '').trim();
     if (result === '×') abnormalCount++;
     if (maintAction) maintCount++;
@@ -61033,8 +61280,6 @@ window.saveBulkWorkMemoInspection_ = async (uid, inspType) => {
     summary = `🔧 整備済(${maintCount}件)`;
   }
 
-  const rawType = String(inspType || '').trim();
-  const normType = (rawType === '定期点検' || rawType === '給油時点検') ? rawType : '始動前点検';
   let bulkMeterVal = (st.hourMeter !== '' && st.hourMeter != null && String(st.hourMeter).trim() !== '' && isFinite(Number(st.hourMeter)))
     ? Number(st.hourMeter)
     : '';
@@ -61234,10 +61479,15 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
         const editBtn = isInspAdmin
           ? `<button type="button" onclick="openBulkInspItemSetup_('${safeUid}', '${typeArg}')" style="background:#fff; color:#E65100; border:1px solid #FFB74D; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">⚙️ 項目を編集</button>`
           : '';
-        itemsHtml = `<div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        const allOkBtn = isPeriodic
+          ? ''
+          : `<button type="button" onclick="setBulkInspAllOk_('${safeUid}', '${typeArg}')" style="background:#2E7D32; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">✅ すべて異常なし</button>`;
+        itemsHtml = (editBtn || allOkBtn)
+          ? `<div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
           ${editBtn}
-          <button type="button" onclick="setBulkInspAllOk_('${safeUid}', '${typeArg}')" style="background:#2E7D32; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">✅ すべて異常なし</button>
-        </div>`;
+          ${allOkBtn}
+        </div>`
+          : '';
         itemsHtml += items.map((item, idx) => {
           const ik = String(item.id || ('idx_' + idx));
           const safeIk = ik.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -61246,15 +61496,30 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
           const btnStyle = (active, bg) => active
             ? `background:${bg}; color:#fff;`
             : `background:#f5f5f5; color:#666;`;
-          const maintOpts = [
-            ['', '整備: なし'],
-            ['×交換', '× 交換'],
-            ['A調整', 'A 調整'],
-            ['C清掃', 'C 清掃'],
-            ['T締付け', 'T 締付け'],
-            ['L給油(水)', 'L 給油（水）'],
-            ['△修理', '△ 修理']
-          ].map(([v, l]) => `<option value="${esc(v)}" ${entry.maintAction === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+          const maintChoiceList = isPeriodic
+            ? [
+              ['', '— 未入力（選択してください）'],
+              ['__NONE__', '整備: なし'],
+              ['×交換', '× 交換'],
+              ['A調整', 'A 調整'],
+              ['C清掃', 'C 清掃'],
+              ['T締付け', 'T 締付け'],
+              ['L給油(水)', 'L 給油（水）'],
+              ['△修理', '△ 修理']
+            ]
+            : [
+              ['', '整備: なし'],
+              ['×交換', '× 交換'],
+              ['A調整', 'A 調整'],
+              ['C清掃', 'C 清掃'],
+              ['T締付け', 'T 締付け'],
+              ['L給油(水)', 'L 給油（水）'],
+              ['△修理', '△ 修理']
+            ];
+          const curMaintVal = String(entry.maintAction || '');
+          const isPeriodicUnfilled = isPeriodic && !curMaintVal;
+          const maintOpts = maintChoiceList
+            .map(([v, l]) => `<option value="${esc(v)}" ${curMaintVal === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
           const isVeh = typeof window.isWorkerVehicleEquipment_ === 'function'
             ? window.isWorkerVehicleEquipment_(selectedMac, st.machineId)
             : false;
@@ -61295,12 +61560,12 @@ window.buildBulkWorkMemoInspectionHtml_ = (d, uid, inspType) => {
             ${item.note ? `<div style="font-size:10px; color:#777; margin-bottom:4px;">基準: ${esc(item.note)}</div>` : ''}
             ${lastInspHtml}
             <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-              <div style="display:inline-flex; border-radius:6px; overflow:hidden; border:1px solid #ccc;">
+              ${isPeriodic ? '' : `<div style="display:inline-flex; border-radius:6px; overflow:hidden; border:1px solid #ccc;">
                 <button type="button" onclick="setBulkInspItemResult_('${safeUid}', '${typeArg}', '${safeIk}', '/')" style="border:none; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer; ${btnStyle(curRes === '/', '#757575')}">／</button>
                 <button type="button" onclick="setBulkInspItemResult_('${safeUid}', '${typeArg}', '${safeIk}', '☑')" style="border:none; border-left:1px solid #ccc; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer; ${btnStyle(curRes === '☑', '#2e7d32')}">☑ 異常なし</button>
                 <button type="button" onclick="setBulkInspItemResult_('${safeUid}', '${typeArg}', '${safeIk}', '×')" style="border:none; border-left:1px solid #ccc; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer; ${btnStyle(curRes === '×', '#d32f2f')}">× 異常あり</button>
-              </div>
-              <select onchange="setBulkInspItemMaint_('${safeUid}', '${typeArg}', '${safeIk}', this.value)" style="flex:1; min-width:110px; padding:5px 6px; border:1px solid #ccc; border-radius:6px; font-size:11px; background:#fff;">${maintOpts}</select>
+              </div>`}
+              <select onchange="setBulkInspItemMaint_('${safeUid}', '${typeArg}', '${safeIk}', this.value)" style="flex:1; min-width:110px; padding:5px 6px; border:1px solid ${isPeriodicUnfilled ? '#ef9a9a' : '#ccc'}; border-radius:6px; font-size:11px; background:${isPeriodicUnfilled ? '#fff5f5' : '#fff'}; color:${isPeriodicUnfilled ? '#c62828' : '#333'};">${maintOpts}</select>
             </div>
             <input type="text" value="${esc(entry.note || '')}" oninput="setBulkInspItemNote_('${safeUid}', '${typeArg}', '${safeIk}', this.value)" placeholder="特記事項（任意）" style="width:100%; margin-top:5px; padding:4px 8px; border:1px solid #e0e0e0; border-radius:4px; font-size:11px; box-sizing:border-box;">
           </div>`;
@@ -62713,7 +62978,16 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
 window.goBulkWorkMemoStep_ = (index) => {
   const drafts = window._bulkWorkMemoDrafts || [];
   if (!drafts.length) return;
+  const currentIdx = Math.max(0, Math.min(drafts.length - 1, Number(window._bulkWorkMemoStepIndex) || 0));
   const clamped = Math.max(0, Math.min(drafts.length - 1, Number(index) || 0));
+  if (clamped > currentIdx && typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
+    const curDraft = drafts[currentIdx];
+    const periodicRes = window.checkBulkPeriodicInspectionReady_(curDraft);
+    if (periodicRes && !periodicRes.ok) {
+      if (typeof customAlert === 'function') customAlert(periodicRes.message);
+      return;
+    }
+  }
   window._bulkWorkMemoStepIndex = clamped;
   window.renderBulkWorkMemoReviewModal_({ stepIndex: clamped, resetScroll: true });
 };
@@ -64432,6 +64706,12 @@ window.validateBulkWorkMemoDraftsForSave_ = () => {
     if (typeof window.bulkWorkMemoHostIsFuel_ === 'function' && window.bulkWorkMemoHostIsFuel_(d)) {
       if (!String(d.fuelTargetId || '').trim()) {
         return fail('fuel', `${i + 1}件目：給油では車両か農機を選んでください。`);
+      }
+    }
+    if (typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
+      const periodicRes = window.checkBulkPeriodicInspectionReady_(d);
+      if (periodicRes && !periodicRes.ok) {
+        return fail('periodic_insp', `${i + 1}件目：${periodicRes.message}`);
       }
     }
     if (Array.isArray(d.concurrentWorks)) {

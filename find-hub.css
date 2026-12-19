@@ -113,7 +113,8 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   left: 50%;
   right: auto;
   transform: translateX(-50%);
-  width: min(760px, calc(100vw - 140px));
+  width: fit-content;
+  max-width: calc(100vw - 140px);
   margin: 0;
   z-index: 1750;
   display: none;
@@ -1033,13 +1034,17 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
 @media (max-width: 768px) {
   #findHubMapBar {
     left: 8px;
-    right: 64px;
+    right: auto;
     transform: none;
-    width: auto;
+    width: fit-content;
+    max-width: calc(100vw - 72px);
     padding: 5px 6px;
   }
   #findHubMapBar.fh-bar-worker {
-    right: 8px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px);
   }
 }
 

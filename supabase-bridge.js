@@ -2560,6 +2560,7 @@
       symptoms: symptoms,
       parts: parts,
       maintenanceContents: maintContents,
+      symptomContentLinks: (meta.symptomContentLinks && typeof meta.symptomContentLinks === 'object') ? meta.symptomContentLinks : {},
       status: String((r && r.status) || '使用可能').trim() || '使用可能',
       userName: String((r && r.registered_by) || '').trim(),
       purchaseDate: purchaseDate,
@@ -2610,6 +2611,7 @@
       symptoms: meta.rawSymptoms != null ? String(meta.rawSymptoms) : '',
       parts: meta.rawParts != null ? String(meta.rawParts) : '',
       maintenanceContents: meta.rawMaintContents != null ? String(meta.rawMaintContents) : '',
+      symptomContentLinks: (meta.symptomContentLinks && typeof meta.symptomContentLinks === 'object') ? meta.symptomContentLinks : {},
       location: String((r && r.location_name) || '').trim(),
       aliasName: String((meta && meta.aliasName) || '').trim(),
       signName: signName,
@@ -2635,7 +2637,8 @@
       signId: String((r && r.sign_id) || '').trim(),
       symptoms: meta.rawSymptoms != null ? String(meta.rawSymptoms) : '',
       parts: meta.rawParts != null ? String(meta.rawParts) : '',
-      maintenanceContents: meta.rawMaintContents != null ? String(meta.rawMaintContents) : ''
+      maintenanceContents: meta.rawMaintContents != null ? String(meta.rawMaintContents) : '',
+      symptomContentLinks: (meta.symptomContentLinks && typeof meta.symptomContentLinks === 'object') ? meta.symptomContentLinks : {}
     };
   }
 
@@ -13616,6 +13619,105 @@
       return updated;
     });
 
+    function normalizeSymptomContentLinksP5_(raw) {
+      var out = {};
+      if (!raw || typeof raw !== 'object') return out;
+      Object.keys(raw).forEach(function (k) {
+        var sym = String(k || '').trim();
+        if (!sym) return;
+        var arr = (Array.isArray(raw[k]) ? raw[k] : [])
+          .map(function (v) { return String(v || '').trim(); })
+          .filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+        if (arr.length) out[sym] = arr;
+      });
+      return out;
+    }
+
+    function applySymptomContentLinksMutationP5_(cur, params) {
+      var links = normalizeSymptomContentLinksP5_(cur);
+      var before = JSON.stringify(links);
+      var toList = function (v) {
+        return (Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,、]/))
+          .map(function (s) { return String(s || '').trim(); })
+          .filter(Boolean);
+      };
+      var eachSym = function (fn) { Object.keys(links).forEach(fn); };
+      var dropEmpty = function (sym) { if (!links[sym] || !links[sym].length) delete links[sym]; };
+      if (params.deleteContent) {
+        var del = String(params.deleteContent).trim();
+        eachSym(function (s) {
+          links[s] = links[s].filter(function (c) { return c !== del; });
+          dropEmpty(s);
+        });
+      }
+      if (params.oldContent && params.newContent) {
+        var oldC = String(params.oldContent).trim();
+        var newC = String(params.newContent).trim();
+        eachSym(function (s) {
+          links[s] = links[s].map(function (c) { return c === oldC ? newC : c; })
+            .filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+          dropEmpty(s);
+        });
+      }
+      if (params.deleteSymptom) delete links[String(params.deleteSymptom).trim()];
+      if (params.oldSymptom && params.newSymptom) {
+        var oldS = String(params.oldSymptom).trim();
+        var newS = String(params.newSymptom).trim();
+        if (links[oldS] && oldS !== newS) {
+          var merged = (links[newS] || []).concat(links[oldS]);
+          links[newS] = merged.filter(function (v, i, a) { return a.indexOf(v) === i; });
+          delete links[oldS];
+        }
+      }
+      var syms = toList(params.symptoms != null ? params.symptoms : params.symptom);
+      var contents = toList(params.contents != null ? params.contents : params.content);
+      if (syms.length && contents.length) {
+        syms.forEach(function (s) {
+          var list = links[s] || [];
+          contents.forEach(function (c) { if (list.indexOf(c) < 0) list.push(c); });
+          links[s] = list;
+        });
+      }
+      return { value: links, changed: JSON.stringify(links) !== before };
+    }
+
+    /** 症状→整備内容の紐づけを保存（農機は同じ機種、車両は同じ車種、道具はその1点に反映） */
+    registerAction('saveMachineSymptomContentLinks', async function (params) {
+      params = params || {};
+      var kind = maintAssetKindP5_(params);
+      var table = kind === 'vehicle' ? 'vehicles' : (kind === 'tool' ? 'tools' : 'machines');
+      var typeCol = kind === 'vehicle' ? 'vehicle_type' : (kind === 'tool' ? '' : 'machine_type');
+      var rawId = kind === 'vehicle'
+        ? stripVehicleMaintIdP5_(params.machineId || params.vehicleId)
+        : String(params.machineId || params.toolId || '').trim();
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_(table, 'org_id=eq.' + encodeURIComponent(orgId));
+      var targetType = typeCol ? String(params.machineType || params.vehicleType || '').trim() : '';
+      if (typeCol && !targetType && rawId) {
+        var hit = rows.find(function (r) { return String(r.legacy_id || r.id) === rawId; });
+        if (hit) targetType = String(hit[typeCol] || '').trim();
+      }
+      if (!rawId && !targetType) return { success: false, message: '対象が指定されていません' };
+      var updated = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var matchId = !!(rawId && String(r.legacy_id || r.id) === rawId);
+        var matchType = !!(typeCol && targetType && String(r[typeCol] || '').trim() === targetType);
+        if (!matchId && !matchType) continue;
+        var meta = (r.meta && typeof r.meta === 'object') ? Object.assign({}, r.meta) : {};
+        var applied = applySymptomContentLinksMutationP5_(meta.symptomContentLinks, params);
+        if (!applied.changed) continue;
+        meta.symptomContentLinks = applied.value;
+        await restFetch('rest/v1/' + table + '?id=eq.' + encodeURIComponent(r.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ meta: meta })
+        });
+        updated++;
+      }
+      return { success: true, updated: updated };
+    });
+
     registerAction('addMaintenanceContent', async function (params) {
       var name = String((params && (params.name || params.content)) || '').trim();
       if (!name) return { success: false, message: '整備内容を入力してください' };
@@ -17070,7 +17172,7 @@
       'machine_saveLocation', 'machine_saveMaintenance', 'machine_saveMaintenanceSetting', 'machine_saveFuel',
       'machine_saveInspection', 'machine_loadInspectionRecords',
       'addMachineToSign', 'editMachineInMaster', 'deleteMachineFromMaster', 'updateMachineLocations',
-      'addMachinePart', 'addMachineSymptom', 'addMachineMaintenanceContent', 'addMaintenanceContent',
+      'addMachinePart', 'addMachineSymptom', 'addMachineMaintenanceContent', 'addMaintenanceContent', 'saveMachineSymptomContentLinks',
       'saveRefuelRecord', 'getRefuelHistory', 'getMachineLastHourMeters',
       'vehicle_loadAll', 'vehicle_saveVehicle', 'vehicle_deleteVehicle', 'vehicle_saveLocation', 'vehicle_saveStatus',
       'vehicleReservation_list', 'vehicleReservation_save', 'vehicleReservation_delete',
