@@ -22574,7 +22574,7 @@
           department: String(m.department || '').trim(),
           location: String(m.location || '').trim(),
           role: String(m.role || '').trim(),
-          hireDate: normMemberYmdP5_(m.hire_date)
+          hireDate: shipAccYmd_(m.hire_date)
         };
       }).filter(function (m) { return m.name; });
 

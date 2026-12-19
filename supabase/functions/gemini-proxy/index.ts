@@ -70,6 +70,7 @@ function stripJsonFence(raw: string): string {
 }
 
 const DEFAULT_GEMINI_MODELS = [
+  "gemini-helium",
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.5-flash-lite",

@@ -90,10 +90,37 @@
   }
 
   function showGate(gateId) {
-    ['mgmtLoginGate', 'mgmtPasscodeGate', 'mgmtDeniedGate', 'mgmtAppShell'].forEach(function (id) {
+    ['mgmtStatusGate', 'mgmtLoginGate', 'mgmtPasscodeGate', 'mgmtDeniedGate', 'mgmtAppShell'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.style.display = (id === gateId) ? (id === 'mgmtAppShell' ? 'block' : 'flex') : 'none';
     });
+  }
+
+  function showStatusGate(mode, message) {
+    var badge = document.getElementById('mgmtStatusBadge');
+    var title = document.getElementById('mgmtStatusTitle');
+    var msg = document.getElementById('mgmtStatusMessage');
+    var actions = document.getElementById('mgmtStatusActions');
+    if (mode === 'error') {
+      if (badge) {
+        badge.textContent = 'LOAD ERROR';
+        badge.style.background = '#fee2e2';
+        badge.style.color = '#991b1b';
+      }
+      if (title) title.textContent = '経営ダッシュボードを開けませんでした';
+      if (msg) msg.textContent = message || 'データの読み込みに失敗しました。通信状況やログイン状態をご確認ください。';
+      if (actions) actions.style.display = 'flex';
+    } else {
+      if (badge) {
+        badge.textContent = 'LOADING';
+        badge.style.background = '';
+        badge.style.color = '';
+      }
+      if (title) title.textContent = '経営ダッシュボードを読み込み中...';
+      if (msg) msg.textContent = 'データを取得しています。しばらくお待ちください。';
+      if (actions) actions.style.display = 'none';
+    }
+    showGate('mgmtStatusGate');
   }
 
   function isLoggedIn() {
@@ -1139,6 +1166,9 @@
       showGate('mgmtLoginGate');
       return;
     }
+    if (!state.bundle) {
+      showStatusGate('loading');
+    }
     initSelectors();
     try {
       var res = await callApi('mgmt_getDashboardBundle', { year: state.year });
@@ -1170,7 +1200,11 @@
       showGate('mgmtAppShell');
       renderMain();
     } catch (e) {
-      toast(e.message || 'データの読み込みに失敗しました', true);
+      var errMsg = (e && e.message) || 'データの読み込みに失敗しました';
+      toast(errMsg, true);
+      if (!state.bundle) {
+        showStatusGate('error', errMsg);
+      }
     }
   }
 
@@ -1236,6 +1270,16 @@
     var switchBtn = document.getElementById('btnMgmtSwitchAccount');
     if (switchBtn) {
       switchBtn.onclick = function () {
+        showGate('mgmtLoginGate');
+      };
+    }
+
+    var retryBtn = document.getElementById('btnMgmtRetry');
+    if (retryBtn) retryBtn.onclick = loadDashboard;
+
+    var errSwitchBtn = document.getElementById('btnMgmtErrorSwitch');
+    if (errSwitchBtn) {
+      errSwitchBtn.onclick = function () {
         showGate('mgmtLoginGate');
       };
     }

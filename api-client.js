@@ -2274,8 +2274,8 @@
     prefetchGPhotosStatus_();
   }
 
-  if (global.PassionMapAndroidGallery && typeof document !== 'undefined' && !global.__pmAndroidPhotoPickerLoaded) {
-    global.__pmAndroidPhotoPickerLoaded = true;
+  if (window.PassionMapAndroidGallery && typeof document !== 'undefined' && !window.__pmAndroidPhotoPickerLoaded) {
+    window.__pmAndroidPhotoPickerLoaded = true;
     var pickerScript = document.createElement('script');
     pickerScript.src = 'android-photo-picker.js?v=1788600000622';
     pickerScript.defer = true;
