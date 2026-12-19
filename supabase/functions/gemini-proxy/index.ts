@@ -1122,21 +1122,163 @@ async function searchGroundedImages(
   return { images, imageSearch, model: usedModel };
 }
 
-async function handleSearchEquipmentImages(
-  apiKey: string,
-  models: string[],
-  params: Record<string, unknown>,
-) {
+function decodeHtmlEntities(str: string): string {
+  return String(str || "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function safeHostname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
+}
+
+interface RawWebImageCandidate {
+  url: string;
+  thumbUrl: string;
+  sourceUri: string;
+  title: string;
+  domain: string;
+}
+
+async function searchBingWebImages(query: string, limit: number): Promise<RawWebImageCandidate[]> {
+  const endpoint =
+    `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=0&count=${Math.min(Math.max(limit * 2, 16), 35)}&mmasync=1&mkt=ja-JP&setlang=ja-JP`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  try {
+    const res = await fetch(endpoint, {
+      signal: ctrl.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const results: RawWebImageCandidate[] = [];
+    const seen = new Set<string>();
+    const attrRegex = /\bm="(\{[^"]*?murl[^"]*?\})"/g;
+    let match: RegExpExecArray | null;
+    while ((match = attrRegex.exec(html)) !== null && results.length < limit) {
+      try {
+        const decoded = decodeHtmlEntities(match[1]);
+        const meta = JSON.parse(decoded) as Record<string, unknown>;
+        const murl = String(meta.murl || "").trim();
+        const turl = String(meta.turl || "").trim();
+        const purl = String(meta.purl || "").trim();
+        const title = String(meta.t || meta.desc || "").trim();
+        if (!/^https?:\/\//i.test(murl) || seen.has(murl)) continue;
+        const host = safeHostname(murl);
+        if (!host || isBlockedImageHost(host)) continue;
+        seen.add(murl);
+        results.push({
+          url: murl,
+          thumbUrl: /^https?:\/\//i.test(turl) ? turl : murl,
+          sourceUri: /^https?:\/\//i.test(purl) ? purl : "",
+          title: title.slice(0, 120),
+          domain: (safeHostname(purl) || host).slice(0, 80),
+        });
+      } catch {
+        // ignore malformed item
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchDuckDuckGoWebImages(query: string, limit: number): Promise<RawWebImageCandidate[]> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  const headers = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+  };
+  try {
+    const tokenRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(query)}&iax=images&ia=images`, {
+      signal: ctrl.signal,
+      headers,
+    });
+    if (!tokenRes.ok) return [];
+    const html = await tokenRes.text();
+    const vqdMatch = html.match(/vqd=["']?([0-9a-zA-Z_-]+)["']?/);
+    if (!vqdMatch || !vqdMatch[1]) return [];
+    const vqd = vqdMatch[1];
+
+    const apiUrl = `https://duckduckgo.com/i.js?l=jp-jp&o=json&q=${encodeURIComponent(query)}&vqd=${encodeURIComponent(vqd)}&f=,,,&p=1`;
+    const apiRes = await fetch(apiUrl, {
+      signal: ctrl.signal,
+      headers: { ...headers, "Accept": "application/json", "Referer": "https://duckduckgo.com/" },
+    });
+    if (!apiRes.ok) return [];
+    const json = await apiRes.json().catch(() => null) as { results?: Array<Record<string, unknown>> } | null;
+    const rawList = Array.isArray(json?.results) ? json.results : [];
+    const results: RawWebImageCandidate[] = [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+      if (results.length >= limit) break;
+      const imgUrl = String(item?.image || "").trim();
+      const thumbUrl = String(item?.thumbnail || "").trim();
+      const sourceUri = String(item?.url || "").trim();
+      const title = String(item?.title || "").trim();
+      if (!/^https?:\/\//i.test(imgUrl) || seen.has(imgUrl)) continue;
+      const host = safeHostname(imgUrl);
+      if (!host || isBlockedImageHost(host)) continue;
+      seen.add(imgUrl);
+      results.push({
+        url: imgUrl,
+        thumbUrl: /^https?:\/\//i.test(thumbUrl) ? thumbUrl : imgUrl,
+        sourceUri: /^https?:\/\//i.test(sourceUri) ? sourceUri : "",
+        title: title.slice(0, 120),
+        domain: (safeHostname(sourceUri) || host).slice(0, 80),
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleSearchEquipmentImages(params: Record<string, unknown>) {
   const query = String(params.query || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
   if (query.length < 2) throw new Error("型式または機種名を2文字以上入力してください");
-  const prompt = `
-農業機械または農業用車両の製品写真を、Googleの画像検索で探してください。
-検索語: ${query}
-機体そのものが写っている写真を優先し、図面だけ・人物だけ・無関係な商品は避けてください。
-説明文は不要です。
-`;
-  const found = await searchGroundedImages(apiKey, models, "searchEquipmentImages", prompt, 12);
-  return { query, images: found.images, imageSearch: found.imageSearch, model: found.model };
+  const limit = 16;
+
+  let provider = "bing";
+  let rawImages = await searchBingWebImages(query, limit);
+  if (!rawImages.length) {
+    provider = "duckduckgo";
+    rawImages = await searchDuckDuckGoWebImages(query, limit);
+  }
+
+  const exp = Date.now() + PRODUCT_IMAGE_TTL_MS;
+  const images = await Promise.all(
+    rawImages.map(async (im) => ({
+      url: im.url,
+      thumbUrl: im.thumbUrl,
+      sourceUri: im.sourceUri,
+      title: im.title,
+      domain: im.domain,
+      exp,
+      sig: await signProductImage(im.url, exp),
+      thumbSig: im.thumbUrl && im.thumbUrl !== im.url ? await signProductImage(im.thumbUrl, exp) : "",
+    })),
+  );
+
+  return { query, images, imageSearch: true, provider };
 }
 
 async function handleFetchProductImage(params: Record<string, unknown>) {
@@ -1354,6 +1496,22 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(req, { status: "error", message: "不正なJSONリクエストです" }, 400);
     }
 
+    const action = String((body as Record<string, unknown>).action || "").trim();
+    const rawParams = (body as Record<string, unknown>).params;
+    const params: Record<string, unknown> =
+      rawParams && typeof rawParams === "object"
+        ? (rawParams as Record<string, unknown>)
+        : {};
+
+    if (action === "searchEquipmentImages") {
+      const data = await handleSearchEquipmentImages(params);
+      return jsonResponse(req, { status: "success", data });
+    }
+    if (action === "fetchProductImage") {
+      const data = await handleFetchProductImage(params);
+      return jsonResponse(req, { status: "success", data });
+    }
+
     const apiKey = Deno.env.get("GEMINI_API_KEY")?.trim();
     if (!apiKey) {
       return jsonResponse(
@@ -1367,12 +1525,6 @@ Deno.serve(async (req: Request) => {
     }
 
     const models = resolveGeminiModels();
-    const action = String((body as Record<string, unknown>).action || "").trim();
-    const rawParams = (body as Record<string, unknown>).params;
-    const params: Record<string, unknown> =
-      rawParams && typeof rawParams === "object"
-        ? (rawParams as Record<string, unknown>)
-        : {};
 
     let data: unknown;
     switch (action) {
@@ -1390,12 +1542,6 @@ Deno.serve(async (req: Request) => {
         break;
       case "lookupProductByBarcode":
         data = await handleLookupProductByBarcode(apiKey, models, params);
-        break;
-      case "searchEquipmentImages":
-        data = await handleSearchEquipmentImages(apiKey, models, params);
-        break;
-      case "fetchProductImage":
-        data = await handleFetchProductImage(params);
         break;
       case "translateBatch":
         data = await handleTranslateBatch(apiKey, models, params, auth);

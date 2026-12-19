@@ -5005,7 +5005,14 @@
 
   const _originWeatherCache = {};
   const _originWeatherPending = {};
+  const _originWeatherFailedAt = {};
   const ORIGIN_WEATHER_TTL_MS = 30 * 60 * 1000;
+  const ORIGIN_WEATHER_RETRY_MS = 60 * 1000;
+
+  function isOriginWeatherCoolingDown_(pref) {
+    const failedAt = _originWeatherFailedAt[pref];
+    return !!(failedAt && (Date.now() - failedAt) < ORIGIN_WEATHER_RETRY_MS);
+  }
 
   function normalizePrefName_(raw) {
     return String(raw || '').replace(/[都道府県]$/, '').trim();
@@ -5097,6 +5104,9 @@
     if (_originWeatherPending[pref]) {
       return _originWeatherPending[pref];
     }
+    if (isOriginWeatherCoolingDown_(pref)) {
+      return { pref: pref, impactPct: 0, summary: `主産地(${pref}) 気象取得スキップ` };
+    }
 
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 5000) : null;
@@ -5151,9 +5161,11 @@
           : `主産地(${pref}) 平年並みの気象（0%）`;
         const data = { pref: pref, impactPct: impactPct, summary: summary, rain14: Math.round(rain14), minT: minT, maxT: maxT };
         _originWeatherCache[pref] = { at: Date.now(), data: data };
+        delete _originWeatherFailedAt[pref];
         return data;
       })
       .catch(function () {
+        _originWeatherFailedAt[pref] = Date.now();
         return { pref: pref, impactPct: 0, summary: `主産地(${pref}) 気象取得スキップ` };
       })
       .finally(function () {
@@ -5646,6 +5658,7 @@
     marketSelectedCrop: '',
     marketCtxByRegion: {},
     marketCtxPending: {},
+    marketCtxFailedAt: {},
     bundle: null,
     bundlePromise: null,
     bundleError: '',
@@ -5664,17 +5677,25 @@
     if (!force && _agriGrowthCareState.marketCtxPending[reg]) {
       return _agriGrowthCareState.marketCtxPending[reg];
     }
+    // 失敗直後は再描画→再取得の無限ループになるため、一定時間は再試行しない
+    const failedAt = _agriGrowthCareState.marketCtxFailedAt[reg];
+    if (!force && failedAt && (Date.now() - failedAt) < 60 * 1000) {
+      return null;
+    }
     if (typeof global.callGAS !== 'function') return null;
 
     _agriGrowthCareState.marketCtxPending[reg] = global.callGAS('getMarketForecastContext', { region: reg })
       .then(function (res) {
         if (res && res.success) {
           _agriGrowthCareState.marketCtxByRegion[reg] = { at: Date.now(), data: res };
+          delete _agriGrowthCareState.marketCtxFailedAt[reg];
           return res;
         }
+        _agriGrowthCareState.marketCtxFailedAt[reg] = Date.now();
         return null;
       })
       .catch(function () {
+        _agriGrowthCareState.marketCtxFailedAt[reg] = Date.now();
         return null;
       })
       .finally(function () {
@@ -5697,7 +5718,7 @@
     const prefs = [];
     (rankingItems || []).slice(0, 6).forEach(function (it) {
       (it.forecast && it.forecast.originsUsed || []).slice(0, 1).forEach(function (p) {
-        if (p && prefs.indexOf(p) < 0 && !_originWeatherCache[p] && !_originWeatherPending[p]) {
+        if (p && prefs.indexOf(p) < 0 && !_originWeatherCache[p] && !_originWeatherPending[p] && !isOriginWeatherCoolingDown_(p)) {
           prefs.push(p);
         }
       });

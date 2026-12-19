@@ -1734,6 +1734,13 @@
             <input type="text" id="maint_mst_number" value="${esc(m.machineNumber || '')}" placeholder="1" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
           </div>
         </div>
+        <div id="maint_mst_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(m.type || '')) ? 'block' : 'none'}; margin-bottom:8px;">
+          <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">🏭 メーカー（トラクター）</label>
+          <select id="maint_mst_maker" onchange="refreshMaintMasterLinkPicker_()" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
+            ${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(m.maker || '') : '<option value="">メーカーを選択...</option>'}
+          </select>
+          <div style="font-size:10px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
             <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">燃料</label>
@@ -1744,8 +1751,9 @@
           <div>
             <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">🔗 ヒッチ規格</label>
             <select id="maint_mst_hitch" onchange="refreshMaintMasterLinkPicker_()" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
-              <option value="">ヒッチなし / 指定なし</option>
-              ${hitchOptions.map(h => `<option value="${esc(h)}" ${h === hitchVal ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+              ${(window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function')
+                ? MachineTaxonomy.renderHitchTypeOptionsHtml(hitchOptions, hitchVal)
+                : '<option value="">ヒッチなし / 指定なし</option>' + hitchOptions.map(h => `<option value="${esc(h)}" ${h === hitchVal ? 'selected' : ''}>${esc(h)}</option>`).join('')}
             </select>
           </div>
           <div>
@@ -1835,10 +1843,25 @@
   }
 
   function refreshMaintMasterLinkPicker_(initialIds) {
+    const typeEl = document.getElementById('maint_mst_type');
+    const makerWrapEl = document.getElementById('maint_mst_maker_wrap');
+    const makerEl = document.getElementById('maint_mst_maker');
+    const hitchEl = document.getElementById('maint_mst_hitch');
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+      const baseHitchList = Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES) ? MachineTaxonomy.DEFAULT_HITCH_TYPES : [];
+      const customHitches = Array.isArray(window.pdlHitchTypes) ? window.pdlHitchTypes : [];
+      const fromMacHitches = getMachines_().map(x => String((x && (x.hitch || x.hitchType)) || '').trim()).filter(Boolean);
+      const hitchList = [...new Set(baseHitchList.concat(customHitches).concat(fromMacHitches))];
+      MachineTaxonomy.syncTractorMakerAndHitchUi({
+        typeEl: typeEl,
+        makerWrapEl: makerWrapEl,
+        makerEl: makerEl,
+        hitchEl: hitchEl,
+        hitchList: hitchList
+      });
+    }
     const wrap = document.getElementById('maint_mst_link_wrap');
     if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-    const typeEl = document.getElementById('maint_mst_type');
-    const hitchEl = document.getElementById('maint_mst_hitch');
     const selectedIds = (initialIds !== undefined)
       ? initialIds
       : MachineTaxonomy.collectLinkPickerIds(wrap, 'maint-mst-link-chk');
@@ -1966,6 +1989,7 @@
         const model2 = String((document.getElementById('maint_mst_model2') || {}).value || '').trim();
         const machineNumber = String((document.getElementById('maint_mst_number') || {}).value || '').trim();
         const fuel = String((document.getElementById('maint_mst_fuel') || {}).value || '').trim();
+        const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? String((document.getElementById('maint_mst_maker') || {}).value || '').trim() : '';
         const hitch = String((document.getElementById('maint_mst_hitch') || {}).value || '').trim();
         const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
           ? MachineTaxonomy.collectLinkPickerIds('maint_mst_link_wrap', 'maint-mst-link-chk')
@@ -1991,6 +2015,7 @@
           model2,
           machineNumber,
           fuel,
+          maker,
           hitch,
           targetMachineIds,
           status,

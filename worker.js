@@ -36787,6 +36787,11 @@ window.ensureMachineItemEditorModal = () => {
                     </select>
                   </div>
                 </div>
+                <div id="mie_maker_wrap" style="display:none;">
+                  <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🏭 メーカー（トラクター）</label>
+                  <select id="mie_maker" class="form-input" onchange="refreshMachineItemEditorLinkPicker_()" style="width:100%; box-sizing:border-box; margin-bottom:0;"></select>
+                  <div style="font-size:11px; color:#888; margin-top:4px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+                </div>
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🔗 ヒッチ規格</label>
                   <div style="display:flex; gap:4px;">
@@ -36919,15 +36924,9 @@ window.ensureMachineItemEditorModal = () => {
                 <button type="button" onclick="openMachineModelImageSearch_()" style="flex:1; min-width:120px; background:#EF6C00; color:#fff; border:none; border-radius:8px; padding:8px; font-size:12px; font-weight:bold; cursor:pointer;">🔍 ウェブから検索</button>
               </div>
               <button type="button" id="mie_clear_photo" onclick="clearMachineItemEditorPhoto()" style="display:none; width:100%; background:#fff; color:#c62828; border:1px solid #ef9a9a; border-radius:8px; padding:7px; font-size:12px; font-weight:bold; cursor:pointer; margin-bottom:8px;">写真をすべて外す</button>
-              <div id="mie_add_hint" style="font-size:11px; color:#666; line-height:1.45; margin-bottom:8px;">農機具と車両を混ぜて、何台でもリストに追加してからまとめて登録できます。</div>
-              <button type="button" id="mie_queue_btn" onclick="queueMachineItemFromEditor()" style="width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:8px; padding:10px; font-size:13px; font-weight:bold; cursor:pointer; margin-bottom:10px;">＋ リストに追加（続けて登録）</button>
-              <div id="mie_queue_wrap" style="display:none;">
-                <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">登録待ち <span id="mie_queue_count">0</span>件</div>
-                <div id="mie_queue_list" style="display:flex; flex-direction:column; gap:6px; max-height:160px; overflow-y:auto;"></div>
-              </div>
             </div>
             <div id="mie_footer" style="padding:10px 16px 14px; display:flex; gap:8px; flex-shrink:0; border-top:1px solid #eee;">
-              <button type="button" id="mie_save_btn" onclick="saveMachineItemEditorModal()" style="flex:2; background:#1976D2; color:#fff; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">まとめて登録する</button>
+              <button type="button" id="mie_save_btn" onclick="saveMachineItemEditorModal()" style="flex:2; background:#1976D2; color:#fff; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">登録する</button>
               <button type="button" id="mie_delete_btn" onclick="deleteMachineItemEditorModal()" style="display:none; flex:1; background:#E53935; color:#fff; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>
               <button type="button" onclick="closeMachineItemEditorModal()" style="flex:1; background:#eee; color:#333; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
             </div>
@@ -37178,19 +37177,26 @@ window.ensureMachineModelImageSearchModal_ = () => {
   modal.id = 'machineModelImageSearchModal';
   modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.62); z-index:27000; justify-content:center; align-items:center; padding:12px; box-sizing:border-box;';
   modal.innerHTML = `
-    <div style="width:100%; max-width:560px; max-height:90vh; background:#fff; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 32px rgba(0,0,0,0.35);">
+    <div style="width:100%; max-width:600px; max-height:90vh; background:#fff; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 32px rgba(0,0,0,0.35);">
       <div style="background:#EF6C00; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
         <div style="font-weight:bold; font-size:15px;">🔍 ウェブから写真を探す</div>
         <button type="button" id="mie_webimg_close" style="background:transparent; border:none; color:#fff; font-size:22px; cursor:pointer; line-height:1;">×</button>
       </div>
       <div style="padding:12px 14px 8px; border-bottom:1px solid #eee;">
-        <div style="font-size:12px; color:#666; line-height:1.45; margin-bottom:8px;">型式や機種名で製品写真を検索し、選んだ写真をこの登録に追加します。</div>
+        <div style="font-size:12px; color:#666; line-height:1.45; margin-bottom:8px;">型式や機種名で製品写真をウェブ検索し、選んだ写真（複数選択可）をこの登録に追加します。</div>
         <div style="display:flex; gap:8px;">
           <input type="search" id="mie_webimg_query" class="form-input" placeholder="例: クボタ SL54" style="flex:1; margin:0; font-size:14px;">
           <button type="button" id="mie_webimg_search" style="background:#EF6C00; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-weight:bold; cursor:pointer; white-space:nowrap;">検索</button>
         </div>
       </div>
-      <div id="mie_webimg_body" style="flex:1; overflow-y:auto; padding:12px 14px; background:#fafafa; min-height:160px;"></div>
+      <div id="mie_webimg_body" style="flex:1; overflow-y:auto; padding:12px 14px; background:#fafafa; min-height:180px;"></div>
+      <div id="mie_webimg_footer" style="display:none; padding:10px 14px; border-top:1px solid #e0e0e0; background:#fff; align-items:center; justify-content:space-between; gap:8px;">
+        <div id="mie_webimg_sel_info" style="font-size:12px; color:#555; font-weight:bold;">写真をタップして選択（複数可）</div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" id="mie_webimg_clear_sel" style="display:none; background:#f5f5f5; color:#555; border:1px solid #ddd; border-radius:8px; padding:7px 10px; font-size:12px; cursor:pointer;">解除</button>
+          <button type="button" id="mie_webimg_save" disabled style="background:#EF6C00; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:bold; cursor:pointer; opacity:0.5;">選択した写真を保存</button>
+        </div>
+      </div>
     </div>`;
   modal.addEventListener('click', (ev) => {
     if (ev.target === modal) window.closeMachineModelImageSearch_();
@@ -37198,6 +37204,11 @@ window.ensureMachineModelImageSearchModal_ = () => {
   document.body.appendChild(modal);
   modal.querySelector('#mie_webimg_close').addEventListener('click', () => window.closeMachineModelImageSearch_());
   modal.querySelector('#mie_webimg_search').addEventListener('click', () => window.runMachineModelImageSearch_());
+  modal.querySelector('#mie_webimg_save').addEventListener('click', () => window.saveSelectedMachineModelImages_());
+  modal.querySelector('#mie_webimg_clear_sel').addEventListener('click', () => {
+    window._machineModelImageSelectedSet = new Set();
+    window.syncMachineModelImageSelectionUi_();
+  });
   modal.querySelector('#mie_webimg_query').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') {
       ev.preventDefault();
@@ -37217,49 +37228,118 @@ window.openMachineModelImageSearch_ = () => {
   const input = document.getElementById('mie_webimg_query');
   const q = window.buildMachineModelImageQuery_();
   if (input) input.value = q;
+  window._machineModelImageSelectedSet = new Set();
   modal.style.display = 'flex';
   if (q) {
     window.runMachineModelImageSearch_();
   } else {
     const body = document.getElementById('mie_webimg_body');
+    const footer = document.getElementById('mie_webimg_footer');
+    if (footer) footer.style.display = 'none';
     if (body) body.innerHTML = '<div style="color:#666; font-size:13px; text-align:center; padding:28px 8px;">型式や機種名を入力して検索してください。</div>';
     if (input) input.focus();
   }
 };
 
+window.syncMachineModelImageSelectionUi_ = () => {
+  const selected = window._machineModelImageSelectedSet instanceof Set ? window._machineModelImageSelectedSet : new Set();
+  const body = document.getElementById('mie_webimg_body');
+  if (body) {
+    body.querySelectorAll('[data-webimg-pick]').forEach((card) => {
+      const idx = Number(card.getAttribute('data-webimg-pick'));
+      const isSel = selected.has(idx);
+      card.style.border = isSel ? '2px solid #EF6C00' : '1px solid #e0e0e0';
+      card.style.background = isSel ? '#FFF3E0' : '#fff';
+      const badge = card.querySelector('.webimg-check-badge');
+      if (badge) {
+        badge.style.background = isSel ? '#EF6C00' : 'rgba(0,0,0,0.35)';
+        badge.style.borderColor = isSel ? '#fff' : 'rgba(255,255,255,0.85)';
+        badge.textContent = isSel ? '✓' : '';
+      }
+    });
+  }
+  const count = selected.size;
+  const info = document.getElementById('mie_webimg_sel_info');
+  const clearBtn = document.getElementById('mie_webimg_clear_sel');
+  const saveBtn = document.getElementById('mie_webimg_save');
+  if (info) {
+    info.textContent = count > 0 ? `${count}枚選択中` : '写真をタップして選択（複数可）';
+    info.style.color = count > 0 ? '#E65100' : '#555';
+  }
+  if (clearBtn) clearBtn.style.display = count > 0 ? 'inline-block' : 'none';
+  if (saveBtn) {
+    saveBtn.disabled = count === 0;
+    saveBtn.style.opacity = count > 0 ? '1' : '0.5';
+    saveBtn.textContent = count > 0 ? `選択した${count}枚を保存` : '選択した写真を保存';
+  }
+};
+
 window.renderMachineModelImageResults_ = (images) => {
   const body = document.getElementById('mie_webimg_body');
+  const footer = document.getElementById('mie_webimg_footer');
   if (!body) return;
   const list = Array.isArray(images) ? images : [];
   window._machineModelImageSearchResults = list;
+  window._machineModelImageSelectedSet = new Set();
   if (!list.length) {
+    if (footer) footer.style.display = 'none';
     body.innerHTML = '<div style="color:#666; font-size:13px; text-align:center; padding:28px 8px;">写真が見つかりませんでした。検索語を変えて、もう一度検索してください。</div>';
     return;
   }
+  if (footer) footer.style.display = 'flex';
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  body.innerHTML = '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">' + list.map((im, idx) => {
+  body.innerHTML = '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(136px, 1fr)); gap:10px;">' + list.map((im, idx) => {
     const caption = im.title || im.domain || '写真';
-    return `<button type="button" data-webimg-pick="${idx}" style="background:#fff; border:1px solid #e0e0e0; border-radius:10px; padding:6px; cursor:pointer; text-align:left;">
-      <img src="${esc(im.url)}" alt="${esc(caption)}" referrerpolicy="no-referrer" style="width:100%; height:96px; object-fit:cover; border-radius:6px; background:#eee; display:block;">
-      <div style="font-size:10px; color:#666; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(caption)}</div>
-      <div style="margin-top:6px; background:#E65100; color:#fff; border-radius:6px; text-align:center; font-size:12px; font-weight:bold; padding:5px 0;">取り込む</div>
+    const previewUrl = im.thumbUrl || im.url;
+    return `<button type="button" data-webimg-pick="${idx}" style="position:relative; background:#fff; border:1px solid #e0e0e0; border-radius:10px; padding:6px; cursor:pointer; text-align:left; transition:border-color 0.12s, background 0.12s;">
+      <div style="position:relative;">
+        <img src="${esc(previewUrl)}" data-fallback-url="${esc(im.url)}" alt="${esc(caption)}" referrerpolicy="no-referrer" style="width:100%; height:102px; object-fit:cover; border-radius:6px; background:#eee; display:block;">
+        <span class="webimg-check-badge" style="position:absolute; top:6px; right:6px; width:24px; height:24px; border-radius:50%; background:rgba(0,0,0,0.35); border:2px solid rgba(255,255,255,0.85); color:#fff; font-size:14px; font-weight:bold; display:flex; align-items:center; justify-content:center; box-sizing:border-box;"></span>
+      </div>
+      <div style="font-size:10px; color:#666; margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(caption)}</div>
     </button>`;
   }).join('') + '</div>';
-  body.querySelectorAll('[data-webimg-pick]').forEach((btn) => {
-    btn.addEventListener('click', () => window.pickMachineModelImage_(Number(btn.getAttribute('data-webimg-pick')), btn));
+  body.querySelectorAll('img[data-fallback-url]').forEach((imgEl) => {
+    imgEl.addEventListener('error', () => {
+      const fb = imgEl.getAttribute('data-fallback-url') || '';
+      if (fb && imgEl.src !== fb && !imgEl.dataset.triedFallback) {
+        imgEl.dataset.triedFallback = '1';
+        imgEl.src = fb;
+      } else {
+        const card = imgEl.closest('[data-webimg-pick]');
+        if (card) card.style.display = 'none';
+      }
+    });
   });
+  body.querySelectorAll('[data-webimg-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-webimg-pick'));
+      if (!(window._machineModelImageSelectedSet instanceof Set)) {
+        window._machineModelImageSelectedSet = new Set();
+      }
+      if (window._machineModelImageSelectedSet.has(idx)) {
+        window._machineModelImageSelectedSet.delete(idx);
+      } else {
+        window._machineModelImageSelectedSet.add(idx);
+      }
+      window.syncMachineModelImageSelectionUi_();
+    });
+  });
+  window.syncMachineModelImageSelectionUi_();
 };
 
 window.runMachineModelImageSearch_ = async () => {
   const input = document.getElementById('mie_webimg_query');
   const body = document.getElementById('mie_webimg_body');
+  const footer = document.getElementById('mie_webimg_footer');
   const q = String((input && input.value) || '').trim();
   if (q.length < 2) {
     if (typeof customAlert === 'function') customAlert('型式または機種名を2文字以上入力してください');
     if (input) input.focus();
     return;
   }
-  if (body) body.innerHTML = '<div style="color:#E65100; font-size:13px; font-weight:bold; text-align:center; padding:28px 8px;">型式の写真を検索しています…<br><span style="font-weight:normal; color:#666;">10〜20秒ほどかかります</span></div>';
+  if (footer) footer.style.display = 'none';
+  if (body) body.innerHTML = '<div style="color:#E65100; font-size:13px; font-weight:bold; text-align:center; padding:28px 8px;">ウェブから写真を検索しています…</div>';
   try {
     if (typeof callGAS !== 'function') throw new Error('通信の準備ができていません。画面を再読み込みしてください');
     const res = await callGAS('searchEquipmentImages', { query: q });
@@ -37274,29 +37354,67 @@ window.runMachineModelImageSearch_ = async () => {
   }
 };
 
-window.pickMachineModelImage_ = async (idx, btn) => {
-  const im = (window._machineModelImageSearchResults || [])[idx];
-  if (!im) return;
-  const label = btn ? btn.querySelector('div:last-child') : null;
-  if (btn) btn.disabled = true;
-  if (label) label.textContent = '取り込み中...';
-  try {
-    if (typeof callGAS !== 'function') throw new Error('通信の準備ができていません');
-    const res = await callGAS('inventory_fetchImage', { url: im.url, exp: im.exp, sig: im.sig });
+window.fetchSingleWebImageAsFile_ = async (im, seq) => {
+  const tryFetch = async (url, exp, sig) => {
+    const res = await callGAS('inventory_fetchImage', { url, exp, sig });
     const dataUrl = res && res.dataUrl;
     if (!dataUrl) throw new Error('この写真は取り込めませんでした');
     const blob = await (await fetch(dataUrl)).blob();
-    const file = new File([blob], 'web_' + Date.now() + '.jpg', { type: blob.type || 'image/jpeg' });
-    await window.addMachineItemEditorPhotoFiles_([file]);
-    if (label) label.textContent = '取り込み済み';
+    return new File([blob], 'web_' + Date.now() + '_' + seq + '.jpg', { type: blob.type || 'image/jpeg' });
+  };
+  try {
+    return await tryFetch(im.url, im.exp, im.sig);
+  } catch (err) {
+    if (im.thumbUrl && im.thumbSig && im.thumbUrl !== im.url) {
+      return await tryFetch(im.thumbUrl, im.exp, im.thumbSig);
+    }
+    throw err;
+  }
+};
+
+window.saveSelectedMachineModelImages_ = async () => {
+  const selected = window._machineModelImageSelectedSet instanceof Set
+    ? Array.from(window._machineModelImageSelectedSet).sort((a, b) => a - b)
+    : [];
+  if (!selected.length) return;
+  const list = window._machineModelImageSearchResults || [];
+  const saveBtn = document.getElementById('mie_webimg_save');
+  const clearBtn = document.getElementById('mie_webimg_clear_sel');
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = `取り込み中... (0/${selected.length})`;
+  }
+  if (clearBtn) clearBtn.disabled = true;
+  try {
+    if (typeof callGAS !== 'function') throw new Error('通信の準備ができていません');
+    const files = [];
+    let failed = 0;
+    for (let i = 0; i < selected.length; i++) {
+      const im = list[selected[i]];
+      if (!im) continue;
+      if (saveBtn) saveBtn.textContent = `取り込み中... (${i + 1}/${selected.length})`;
+      try {
+        const file = await window.fetchSingleWebImageAsFile_(im, i);
+        files.push(file);
+      } catch (_e) {
+        failed += 1;
+      }
+    }
+    if (!files.length) {
+      throw new Error('選択した写真を取り込めませんでした。別の写真を選んでお試しください。');
+    }
+    await window.addMachineItemEditorPhotoFiles_(files);
+    window.closeMachineModelImageSearch_();
     if (typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast('📷 ウェブの写真を追加しました', 'ok');
+      const note = failed > 0 ? `（${failed}枚は取得失敗）` : '';
+      window.showRecordSyncToast(`📷 ${files.length}枚のウェブ写真を追加しました${note}`, 'ok');
     }
   } catch (e) {
-    if (btn) btn.disabled = false;
-    if (label) label.textContent = '取り込む';
-    const msg = (e && e.message) ? e.message : 'この写真は取り込めませんでした';
+    const msg = (e && e.message) ? e.message : '写真の取り込みに失敗しました';
     if (typeof customAlert === 'function') customAlert(msg);
+  } finally {
+    if (clearBtn) clearBtn.disabled = false;
+    window.syncMachineModelImageSelectionUi_();
   }
 };
 
@@ -37608,9 +37726,12 @@ window.refreshMachineItemEditorSelectOptions_ = () => {
   const hitchSel = document.getElementById('mie_hitch');
   if (hitchSel) {
     const keep = String(hitchSel.value || '');
-    hitchSel.innerHTML = '<option value="">ヒッチなし / 指定なし</option>' + window.getHitchTypeOptions_().map(h =>
-      `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`
-    ).join('');
+    const list = window.getHitchTypeOptions_();
+    hitchSel.innerHTML = (window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function')
+      ? MachineTaxonomy.renderHitchTypeOptionsHtml(list, keep)
+      : '<option value="">ヒッチなし / 指定なし</option>' + list.map(h =>
+          `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`
+        ).join('');
     if (keep && Array.from(hitchSel.options).some(o => o.value === keep)) hitchSel.value = keep;
   }
 };
@@ -38341,18 +38462,13 @@ window.syncMachineEditorAddModeUi = () => {
   const st = window._machineItemEditorState || {};
   const isAdd = st.mode !== 'edit';
   const kindRow = document.getElementById('mie_kind_row');
-  const queueBtn = document.getElementById('mie_queue_btn');
-  const hint = document.getElementById('mie_add_hint');
   const saveBtn = document.getElementById('mie_save_btn');
   const delBtn = document.getElementById('mie_delete_btn');
   const isAdmin = typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin();
   if (kindRow) kindRow.style.display = isAdd ? 'flex' : 'none';
-  if (queueBtn) queueBtn.style.display = isAdd ? 'block' : 'none';
-  if (hint) hint.style.display = isAdd ? 'block' : 'none';
-  if (saveBtn) saveBtn.textContent = isAdd ? 'まとめて登録する' : '保存する';
+  if (saveBtn) saveBtn.textContent = isAdd ? '登録する' : '保存する';
   if (delBtn) delBtn.style.display = (!isAdd && isAdmin && st.itemId) ? 'inline-block' : 'none';
   if (isAdd) window.setMachineItemEditorKind(st.kind || 'machine');
-  window.renderMachineItemEditorQueue();
 };
 
 window.openMachinePhotoEditorById = (machineId, kind) => {
@@ -38432,11 +38548,22 @@ window.openMachineItemEditorModal = (opts) => {
       window.renderMachineItemEditorWorkCategoryRows_(item.workCategory || item.workTypes || '');
     }
 window.refreshMachineItemEditorLinkPicker_ = (initialIds) => {
+  const typeEl = document.getElementById('mie_type');
+  const makerWrapEl = document.getElementById('mie_maker_wrap');
+  const makerEl = document.getElementById('mie_maker');
+  const hitchEl = document.getElementById('mie_hitch');
+  if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+    MachineTaxonomy.syncTractorMakerAndHitchUi({
+      typeEl: typeEl,
+      makerWrapEl: makerWrapEl,
+      makerEl: makerEl,
+      hitchEl: hitchEl,
+      hitchList: window.getHitchTypeOptions_()
+    });
+  }
   const wrap = document.getElementById('mie_compat_link_wrap');
   if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
   const st = window._machineItemEditorState || {};
-  const typeEl = document.getElementById('mie_type');
-  const hitchEl = document.getElementById('mie_hitch');
   const selectedIds = (initialIds !== undefined)
     ? initialIds
     : MachineTaxonomy.collectLinkPickerIds(wrap, 'mie-compat-link-chk');
@@ -38455,6 +38582,9 @@ window.refreshMachineItemEditorLinkPicker_ = (initialIds) => {
   });
 };
 
+    if (document.getElementById('mie_maker') && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
+      document.getElementById('mie_maker').innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml(item.maker || '');
+    }
     if (document.getElementById('mie_hitch')) {
       const hitchSel = document.getElementById('mie_hitch');
       const hv = String(item.hitch || '').trim();
@@ -38751,6 +38881,9 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
   const purchaseDate = entry.purchaseDate != null ? entry.purchaseDate : ((document.getElementById('mie_purchase_date') || {}).value || '');
   const machineNumber = entry.machineNumber || (document.getElementById('mie_number') || {}).value || '';
   const type = entry.type || (document.getElementById('mie_type') || {}).value || '';
+  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type))
+    ? (entry.maker != null ? entry.maker : ((document.getElementById('mie_maker') || {}).value || ''))
+    : '';
   const hitch = entry.hitch != null ? entry.hitch : ((document.getElementById('mie_hitch') || {}).value || '');
   const targetMachineIds = entry.targetMachineIds != null
     ? entry.targetMachineIds
@@ -38775,6 +38908,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     group: group,
     mainCategory: group,
     fuel: fuel,
+    maker: maker,
     model: model,
     model2: model2,
     purchaseDate: purchaseDate,
@@ -38956,32 +39090,24 @@ window.saveMachineItemEditorModal = async () => {
       return;
     }
 
-    const pending = Array.isArray(st.pending) ? st.pending.slice() : [];
-    if (window.isMachineItemEditorFieldsValid_(currentFields)) {
-      currentFields.displayLabel = window.getMachineItemEditorDisplayLabel_(currentFields);
-      pending.push(Object.assign({ photoBase64: st.photoBase64 || '', photoItems: (st.photoItems || []).slice() }, currentFields));
-    }
-    if (!pending.length) {
+    if (!window.isMachineItemEditorFieldsValid_(currentFields)) {
       if (typeof customAlert === 'function') {
         customAlert(kind === 'vehicle'
-          ? 'ナンバーがわからない場合は、呼称名か管理番号を入力するか、リストに追加してから登録してください'
-          : '③機械名、④番号、⑤型式のいずれかを入力するか、リストに追加してから登録してください');
+          ? 'ナンバーがわからない場合は、呼称名か管理番号を入力してください'
+          : '③機械名、④番号、⑤型式のいずれかを入力してください');
       }
       return;
     }
+    currentFields.displayLabel = window.getMachineItemEditorDisplayLabel_(currentFields);
+    const payload = Object.assign({ photoBase64: st.photoBase64 || '', photoItems: (st.photoItems || []).slice() }, currentFields);
 
     const saveBtn = document.getElementById('mie_save_btn');
     if (saveBtn) {
       saveBtn.disabled = true;
-      saveBtn.textContent = '登録中... 0/' + pending.length;
+      saveBtn.textContent = '登録中...';
     }
-    window.setMachineItemEditorLoading_(true, '登録中です... (1/' + pending.length + ')');
-    const results = [];
-    for (let i = 0; i < pending.length; i++) {
-      if (saveBtn) saveBtn.textContent = '登録中... ' + (i + 1) + '/' + pending.length;
-      window.setMachineItemEditorLoading_(true, '登録中です... (' + (i + 1) + '/' + pending.length + ')');
-      results.push(await window.persistOneMachineOrVehicle_(pending[i]));
-    }
+    window.setMachineItemEditorLoading_(true, '登録中です...');
+    const result = await window.persistOneMachineOrVehicle_(payload);
     try {
       if (typeof window.syncLivePdlIntoInitCache_ === 'function') window.syncLivePdlIntoInitCache_();
       else try { localStorage.removeItem('passionMapInitData'); } catch (eInitCache) { }
@@ -38989,11 +39115,9 @@ window.saveMachineItemEditorModal = async () => {
     } catch (e) { }
     window.setMachineItemEditorLoading_(false);
     window.closeMachineItemEditorModal({ force: true });
-    window.applySavedMachineItemsToWorkForm_(results);
-    if (typeof customAlert === 'function') customAlert('✅ ' + results.length + '件を登録しました');
-    results.forEach(r => {
-      if (typeof st.afterSave === 'function') st.afterSave(r.rec, r.optionId || r.id);
-    });
+    window.applySavedMachineItemsToWorkForm_([result]);
+    if (typeof customAlert === 'function') customAlert('✅ 登録しました');
+    if (typeof st.afterSave === 'function') st.afterSave(result.rec, result.optionId || result.id);
   } catch (e) {
     if (typeof customAlert === 'function') customAlert(e.message || '保存に失敗しました');
   } finally {
@@ -39001,7 +39125,7 @@ window.saveMachineItemEditorModal = async () => {
     const saveBtn = document.getElementById('mie_save_btn');
     if (saveBtn) {
       saveBtn.disabled = false;
-      saveBtn.textContent = (window._machineItemEditorState || {}).mode === 'edit' ? '保存する' : 'まとめて登録する';
+      saveBtn.textContent = (window._machineItemEditorState || {}).mode === 'edit' ? '保存する' : '登録する';
     }
   }
 };
@@ -48261,10 +48385,21 @@ window.renameMachineCategoryFromForm = window.renameMachineGroupFromForm;
 window.removeMachineCategoryFromForm = window.removeMachineGroupFromForm;
 
 window.refreshSignNewMachineLinkPicker_ = (initialIds) => {
+  const typeEl = document.getElementById('new_mac_type');
+  const makerWrapEl = document.getElementById('new_mac_maker_wrap');
+  const makerEl = document.getElementById('new_mac_maker');
+  const hitchEl = document.getElementById('new_mac_hitch');
+  if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+    MachineTaxonomy.syncTractorMakerAndHitchUi({
+      typeEl: typeEl,
+      makerWrapEl: makerWrapEl,
+      makerEl: makerEl,
+      hitchEl: hitchEl,
+      hitchList: window.getHitchTypeOptions_()
+    });
+  }
   const wrap = document.getElementById('new_mac_link_wrap');
   if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-  const typeEl = document.getElementById('new_mac_type');
-  const hitchEl = document.getElementById('new_mac_hitch');
   const selectedIds = (initialIds !== undefined)
     ? initialIds
     : MachineTaxonomy.collectLinkPickerIds(wrap, 'new-mac-link-chk');
@@ -48284,10 +48419,21 @@ window.refreshSignNewMachineLinkPicker_ = (initialIds) => {
 };
 
 window.refreshSignEditMachineLinkPicker_ = (initialIds) => {
+  const typeEl = document.getElementById('edit_mac_type');
+  const makerWrapEl = document.getElementById('edit_mac_maker_wrap');
+  const makerEl = document.getElementById('edit_mac_maker');
+  const hitchEl = document.getElementById('edit_mac_hitch');
+  if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+    MachineTaxonomy.syncTractorMakerAndHitchUi({
+      typeEl: typeEl,
+      makerWrapEl: makerWrapEl,
+      makerEl: makerEl,
+      hitchEl: hitchEl,
+      hitchList: window.getHitchTypeOptions_()
+    });
+  }
   const wrap = document.getElementById('edit_mac_link_wrap');
   if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-  const typeEl = document.getElementById('edit_mac_type');
-  const hitchEl = document.getElementById('edit_mac_hitch');
   const selectedIds = (initialIds !== undefined)
     ? initialIds
     : MachineTaxonomy.collectLinkPickerIds(wrap, 'edit-mac-link-chk');
@@ -48309,7 +48455,10 @@ window.refreshSignEditMachineLinkPicker_ = (initialIds) => {
 window.openNewMachineModal = (signId, signName) => {
   window.newMachinePendingFiles = [];
   const locOpts = '<option value="">拠点を選択...</option>' + (pdlLocations || []).map(l => `<option value="${String(l).replace(/"/g, '&quot;')}">${l}</option>`).join('');
-  const hitchOpts = '<option value="">ヒッチなし / 指定なし</option>' + window.getHitchTypeOptions_().map(h => `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`).join('');
+  const hitchListForNew = window.getHitchTypeOptions_();
+  const hitchOpts = (window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function')
+    ? MachineTaxonomy.renderHitchTypeOptionsHtml(hitchListForNew, '')
+    : '<option value="">ヒッチなし / 指定なし</option>' + hitchListForNew.map(h => `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`).join('');
 
   const html = `
            <div style="text-align:left;">
@@ -48365,6 +48514,11 @@ window.openNewMachineModal = (signId, signName) => {
                    <option value="電気200V">電気200V</option>
                  </select>
                </div>
+             </div>
+             <div id="new_mac_maker_wrap" style="display:none; margin-bottom:10px;">
+               <label class="form-label" style="font-size:11px; margin-bottom:2px;">🏭 メーカー（トラクター）</label>
+               <select id="new_mac_maker" class="form-input" onchange="refreshSignNewMachineLinkPicker_()" style="margin-bottom:0;">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml('') : '<option value="">メーカーを選択...</option>'}</select>
+               <div style="font-size:10px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
              </div>
              <div style="margin-bottom:10px;">
                <label class="form-label" style="font-size:11px; margin-bottom:2px;">🔗 ヒッチ規格</label>
@@ -48425,6 +48579,7 @@ window.execAddMachineToSign = async (signId, signName) => {
   const group = (document.getElementById('new_mac_group') || {}).value || '';
   const location = (document.getElementById('new_mac_location') || {}).value || '';
   const fuel = (document.getElementById('new_mac_fuel') || {}).value || '';
+  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? ((document.getElementById('new_mac_maker') || {}).value || '') : '';
   const hitch = (document.getElementById('new_mac_hitch') || {}).value || '';
   const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
     ? MachineTaxonomy.collectLinkPickerIds('new_mac_link_wrap', 'new-mac-link-chk')
@@ -48454,7 +48609,7 @@ window.execAddMachineToSign = async (signId, signName) => {
     for (let f of window.newMachinePendingFiles) { const b64 = await resizeImg(f); photos.push({ filename: f.name, base64: b64 }); }
 
     const newMac = await safeCallGAS('addMachineToSign', {
-      name, machineNumber: number, model, type, group, location, fuel, hitch, targetMachineIds, workCategory, purchaseDate, parts: "", photos, signId, signName, userName: currentUser
+      name, machineNumber: number, model, type, group, location, fuel, maker, hitch, targetMachineIds, workCategory, purchaseDate, parts: "", photos, signId, signName, userName: currentUser
     });
 
     const newId = (newMac && newMac.id) ? newMac.id : `MAC_${Date.now()}`;
@@ -48468,6 +48623,7 @@ window.execAddMachineToSign = async (signId, signName) => {
       group: (newMac && newMac.group) ? newMac.group : group,
       location: (newMac && newMac.location) ? newMac.location : location,
       fuel: (newMac && newMac.fuel) ? newMac.fuel : fuel,
+      maker: (newMac && newMac.maker) ? newMac.maker : maker,
       hitch: (newMac && newMac.hitch) ? newMac.hitch : hitch,
       targetMachineIds: (newMac && newMac.targetMachineIds) ? newMac.targetMachineIds : targetMachineIds,
       signName: (newMac && newMac.signName) ? newMac.signName : signName,
@@ -49314,10 +49470,12 @@ window.openEditMachineModal = (machineId, signId, opts) => {
   const curHitch = window.getMachineHitch_(m);
   const hitchList = window.getHitchTypeOptions_().slice();
   if (curHitch && !hitchList.includes(curHitch)) hitchList.push(curHitch);
-  const hitchOpts = '<option value="">ヒッチなし / 指定なし</option>' + hitchList.map(h => {
-    const sel = String(h) === curHitch ? 'selected' : '';
-    return `<option value="${String(h).replace(/"/g, '&quot;')}" ${sel}>${String(h).replace(/</g, '&lt;')}</option>`;
-  }).join('');
+  const hitchOpts = (window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function')
+    ? MachineTaxonomy.renderHitchTypeOptionsHtml(hitchList, curHitch)
+    : '<option value="">ヒッチなし / 指定なし</option>' + hitchList.map(h => {
+        const sel = String(h) === curHitch ? 'selected' : '';
+        return `<option value="${String(h).replace(/"/g, '&quot;')}" ${sel}>${String(h).replace(/</g, '&lt;')}</option>`;
+      }).join('');
 
   document.getElementById('modalBody').innerHTML = `
               <h3 style="margin-top:0; color:#1976D2; border-bottom:2px solid #1976D2; padding-bottom:8px;">✏️ 農機マスタの設定</h3>
@@ -49357,6 +49515,11 @@ window.openEditMachineModal = (machineId, signId, opts) => {
                   <div style="flex:1;"><label class="form-label">購入年月日</label><input type="date" id="edit_mac_date" class="form-input" value="${(m.purchaseDate || '').replace(/\//g, '-')}" style="margin-bottom:0;"></div>
                   <div style="flex:1;"><label class="form-label">燃料</label><select id="edit_mac_fuel" class="form-input" style="margin-bottom:0;">${fuelOpts}</select></div>
               </div>
+              <div id="edit_mac_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(m.type || '')) ? 'block' : 'none'}; margin-bottom:10px;">
+                <label class="form-label">🏭 メーカー（トラクター）</label>
+                <select id="edit_mac_maker" class="form-input" onchange="refreshSignEditMachineLinkPicker_()" style="margin-bottom:2px;">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(m.maker || '') : '<option value="">メーカーを選択...</option>'}</select>
+                <div style="font-size:10px; color:#888;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+              </div>
               <div style="margin-bottom:10px;">
                   <label class="form-label">🔗 ヒッチ規格</label>
                   <div style="display:flex; gap:4px;">
@@ -49391,6 +49554,7 @@ window.execEditMachine = async (machineId, signId) => {
   const group = (document.getElementById('edit_mac_group') || {}).value || '';
   const location = (document.getElementById('edit_mac_location') || {}).value || '';
   const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
+  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? ((document.getElementById('edit_mac_maker') || {}).value || '') : '';
   const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
   const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
     ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')
@@ -49406,13 +49570,13 @@ window.execEditMachine = async (machineId, signId) => {
   try {
     await callGAS('editMachineInMaster', {
       machineId: machineId, name: name, machineNumber: number, model: model,
-      type: type, group: group, location: location, fuel: fuel,
+      type: type, group: group, location: location, fuel: fuel, maker: maker,
       hitch: hitch, targetMachineIds: targetMachineIds,
       purchaseDate: date, workCategory: category
     });
     if (m) {
       m.name = name; m.machineNumber = number; m.model = model; m.purchaseDate = date; m.workCategory = category;
-      m.type = type; m.group = group; m.location = location; m.fuel = fuel;
+      m.type = type; m.group = group; m.location = location; m.fuel = fuel; m.maker = maker;
       m.hitch = hitch; m.targetMachineIds = targetMachineIds;
     }
     if (window.MachineTaxonomy && typeof MachineTaxonomy.syncBidirectionalLinksInList === 'function') {

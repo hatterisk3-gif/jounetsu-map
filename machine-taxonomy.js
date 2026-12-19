@@ -371,21 +371,200 @@
     return out;
   }
 
-  var DEFAULT_HITCH_TYPES = [
-    '3点リンク 0形',
-    '3点リンク 1形',
-    '3点リンク 2形',
-    '特殊3点リンク（ワンタッチ）',
-    '特殊3点リンクBヒッチ',
-    'Sヒッチ',
-    'Aヒッチ',
-    'Bヒッチ',
-    'Lヒッチ',
-    'オートヒッチ Aタイプ',
-    'オートヒッチ Bタイプ',
-    'スライドヒッチ',
-    '直装'
+  var HITCH_TYPE_GROUPS = [
+    {
+      id: 'kubota',
+      label: 'クボタ（Kubota）系',
+      matchRe: /クボタ|kubota/i,
+      items: [
+        { value: 'Bヒッチ', label: 'Bヒッチ（クボタ主流・中型〜大型ワンタッチ）' },
+        { value: '特殊3点リンクBヒッチ', label: '特殊3点リンクBヒッチ（クボタ 特殊3点B）' },
+        { value: 'Sヒッチ', label: 'Sヒッチ（小型ワンタッチ・日農工S）' },
+        { value: 'Lヒッチ', label: 'Lヒッチ（大型/大馬力・日農工L）' },
+        { value: 'クボタ W3P（ワンタッチ）', label: 'クボタ W3P（ワンタッチ）' }
+      ]
+    },
+    {
+      id: 'yanmar',
+      label: 'ヤンマー（YANMAR）系',
+      matchRe: /ヤンマー|yanmar/i,
+      items: [
+        { value: 'Aヒッチ', label: 'Aヒッチ（ヤンマー主流・A1/A2ワンタッチ）' },
+        { value: 'オートヒッチ Aタイプ', label: 'オートヒッチ Aタイプ（ヤンマー等）' },
+        { value: 'オートヒッチ Bタイプ', label: 'オートヒッチ Bタイプ' },
+        { value: 'ヤンマー 3P（特殊3点）', label: 'ヤンマー 3P（特殊3点）' }
+      ]
+    },
+    {
+      id: 'iseki',
+      label: 'イセキ（ISEKI）系',
+      matchRe: /イセキ|井関|iseki/i,
+      items: [
+        { value: 'イセキ Wヒッチ', label: 'イセキ Wヒッチ（ワンタッチ）' },
+        { value: 'イセキ 3P（特殊3点）', label: 'イセキ 3P（特殊3点）' }
+      ]
+    },
+    {
+      id: 'mitsubishi',
+      label: '三菱（MITSUBISHI）系',
+      matchRe: /三菱|mitsubishi/i,
+      items: [
+        { value: '三菱 3P（特殊3点）', label: '三菱 3P（特殊3点・ワンタッチ）' }
+      ]
+    },
+    {
+      id: 'common',
+      label: '全メーカー共通（JIS・海外メーカー含む）',
+      matchRe: null,
+      items: [
+        { value: '3点リンク 0形', label: '3点リンク 0形（共通・小型 〜20馬力目安）' },
+        { value: '3点リンク 1形', label: '3点リンク 1形（共通・中型 20〜45馬力目安）' },
+        { value: '3点リンク 2形', label: '3点リンク 2形（共通・大型 45馬力〜 / 輸入車）' },
+        { value: '特殊3点リンク（ワンタッチ）', label: '特殊3点リンク（ワンタッチ全般）' },
+        { value: 'スライドヒッチ', label: 'スライドヒッチ（左右移動タイプ）' },
+        { value: '直装', label: '直装（ヒッチなし・直接装着）' }
+      ]
+    }
   ];
+
+  var DEFAULT_HITCH_TYPES = [];
+  var HITCH_LABEL_MAP_ = {};
+  var HITCH_GROUP_MAP_ = {};
+  HITCH_TYPE_GROUPS.forEach(function (grp) {
+    grp.items.forEach(function (it) {
+      DEFAULT_HITCH_TYPES.push(it.value);
+      HITCH_LABEL_MAP_[it.value] = it.label;
+      HITCH_GROUP_MAP_[it.value] = grp.id;
+    });
+  });
+
+  var TRACTOR_MAKERS = [
+    { id: 'kubota', name: 'クボタ' },
+    { id: 'yanmar', name: 'ヤンマー' },
+    { id: 'iseki', name: 'イセキ' },
+    { id: 'mitsubishi', name: '三菱' },
+    { id: 'other', name: 'その他・海外メーカー' }
+  ];
+
+  function getMakerGroupId(makerName) {
+    var m = String(makerName || '').trim();
+    if (!m) return '';
+    if (/クボタ|kubota/i.test(m)) return 'kubota';
+    if (/ヤンマー|yanmar/i.test(m)) return 'yanmar';
+    if (/イセキ|井関|iseki/i.test(m)) return 'iseki';
+    if (/三菱|mitsubishi/i.test(m)) return 'mitsubishi';
+    if (/その他|海外|輸入|common/i.test(m)) return 'common';
+    return 'other';
+  }
+
+  function renderTractorMakerOptionsHtml(selectedMaker) {
+    var cur = String(selectedMaker || '').trim();
+    var html = '<option value="">メーカーを選択...</option>';
+    var found = !cur;
+    TRACTOR_MAKERS.forEach(function (m) {
+      var sel = cur === m.name ? ' selected' : '';
+      if (sel) found = true;
+      html += '<option value="' + escapeHtml_(m.name) + '"' + sel + '>' + escapeHtml_(m.name) + '</option>';
+    });
+    if (!found && cur) {
+      html += '<option value="' + escapeHtml_(cur) + '" selected>' + escapeHtml_(cur) + '</option>';
+    }
+    return html;
+  }
+
+  function renderHitchTypeOptionsHtml(hitchList, selectedValue, opts) {
+    opts = opts || {};
+    var cur = String(selectedValue || '').trim();
+    var makerFilter = String(opts.maker || opts.makerFilter || '').trim();
+    var makerGroupId = getMakerGroupId(makerFilter);
+    var emptyLabel = opts.emptyLabel != null ? String(opts.emptyLabel) : 'ヒッチなし / 指定なし';
+    var seen = {};
+    var allValues = [];
+    var addVal = function (v) {
+      var s = String(v || '').trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      allValues.push(s);
+    };
+    (Array.isArray(hitchList) && hitchList.length ? hitchList : DEFAULT_HITCH_TYPES).forEach(addVal);
+    if (cur) addVal(cur);
+
+    var buckets = {};
+    HITCH_TYPE_GROUPS.forEach(function (g) { buckets[g.id] = []; });
+    var otherBucket = [];
+
+    allValues.forEach(function (val) {
+      var gid = HITCH_GROUP_MAP_[val];
+      if (!gid) {
+        for (var i = 0; i < HITCH_TYPE_GROUPS.length; i++) {
+          if (HITCH_TYPE_GROUPS[i].matchRe && HITCH_TYPE_GROUPS[i].matchRe.test(val)) {
+            gid = HITCH_TYPE_GROUPS[i].id;
+            break;
+          }
+        }
+      }
+      var label = HITCH_LABEL_MAP_[val] || val;
+      var entry = { value: val, label: label };
+      if (gid && buckets[gid]) buckets[gid].push(entry);
+      else otherBucket.push(entry);
+    });
+
+    var allowedGroupIds = null;
+    if (makerGroupId) {
+      allowedGroupIds = {};
+      if (makerGroupId !== 'common' && makerGroupId !== 'other') {
+        allowedGroupIds[makerGroupId] = true;
+      }
+      allowedGroupIds['common'] = true;
+    }
+
+    var html = '<option value="">' + escapeHtml_(emptyLabel) + '</option>';
+    var renderedCur = !cur;
+    HITCH_TYPE_GROUPS.forEach(function (g) {
+      if (allowedGroupIds && !allowedGroupIds[g.id]) return;
+      var arr = buckets[g.id];
+      if (!arr || !arr.length) return;
+      html += '<optgroup label="' + escapeHtml_(g.label) + '">';
+      arr.forEach(function (it) {
+        var sel = cur === it.value ? ' selected' : '';
+        if (sel) renderedCur = true;
+        html += '<option value="' + escapeHtml_(it.value) + '"' + sel + '>' + escapeHtml_(it.label) + '</option>';
+      });
+      html += '</optgroup>';
+    });
+    if (otherBucket.length) {
+      html += '<optgroup label="その他・カスタム規格">';
+      otherBucket.forEach(function (it) {
+        var sel = cur === it.value ? ' selected' : '';
+        if (sel) renderedCur = true;
+        html += '<option value="' + escapeHtml_(it.value) + '"' + sel + '>' + escapeHtml_(it.label) + '</option>';
+      });
+      html += '</optgroup>';
+    }
+    if (!renderedCur && cur) {
+      html += '<optgroup label="現在の設定値（他メーカー）"><option value="' + escapeHtml_(cur) + '" selected>' + escapeHtml_(HITCH_LABEL_MAP_[cur] || cur) + '</option></optgroup>';
+    }
+    return html;
+  }
+
+  function syncTractorMakerAndHitchUi(opts) {
+    opts = opts || {};
+    var typeVal = opts.typeEl ? String(opts.typeEl.value || '').trim() : String(opts.type || '').trim();
+    var isTrac = isTractor(typeVal);
+    if (opts.makerWrapEl) {
+      opts.makerWrapEl.style.display = isTrac ? '' : 'none';
+    }
+    var makerVal = isTrac && opts.makerEl ? String(opts.makerEl.value || '').trim() : '';
+    if (opts.hitchEl) {
+      var curHitch = String(opts.hitchEl.value || '').trim();
+      var list = Array.isArray(opts.hitchList) ? opts.hitchList : DEFAULT_HITCH_TYPES;
+      opts.hitchEl.innerHTML = renderHitchTypeOptionsHtml(list, curHitch, { maker: makerVal });
+      if (curHitch && Array.from(opts.hitchEl.options).some(function (o) { return o.value === curHitch; })) {
+        opts.hitchEl.value = curHitch;
+      }
+    }
+    return { isTractor: isTrac, maker: makerVal };
+  }
 
   var ROTARY_ATTACHMENT_RE_ = /ロータリ|ハロー|プラウ|マルチャ|畝立|うね立|サブソイラ|ブロード|ライムソワ|マニア|スプレッダ|アタッチメント|作業機|掘取|堀取|培土|中耕|カルチ|フロントローダ|グレーダ|チゼル|スタブル|ブームスプレヤ/i;
 
@@ -861,7 +1040,13 @@
     MACHINE_MAIN_CATS: MACHINE_MAIN_CATS,
     VEHICLE_MAIN_CATS: VEHICLE_MAIN_CATS,
     DEFAULT_VEHICLE_TYPES: DEFAULT_VEHICLE_TYPES,
+    HITCH_TYPE_GROUPS: HITCH_TYPE_GROUPS,
+    TRACTOR_MAKERS: TRACTOR_MAKERS,
     DEFAULT_HITCH_TYPES: DEFAULT_HITCH_TYPES,
+    getMakerGroupId: getMakerGroupId,
+    renderTractorMakerOptionsHtml: renderTractorMakerOptionsHtml,
+    renderHitchTypeOptionsHtml: renderHitchTypeOptionsHtml,
+    syncTractorMakerAndHitchUi: syncTractorMakerAndHitchUi,
     normalizeMainCategory: normalizeMainCategory,
     getMainCategoryOptions: getMainCategoryOptions,
     getKindFromItem: getKindFromItem,

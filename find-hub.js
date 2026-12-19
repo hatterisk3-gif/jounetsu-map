@@ -30,6 +30,7 @@
 
   var state_ = {
     active: false,
+    barVisible: false,
     loading: false,
     loadedOnce: false,
     filterType: 'all',
@@ -709,10 +710,9 @@
       (t.memo ? '<div class="fh-iw-memo">📝 ' + escHtml_(t.memo) + '</div>' : '') +
       '<div class="fh-iw-actions">' +
         '<a class="fh-iw-btn fh-iw-btn-blue" href="' + escHtml_(gmapUrl) + '" target="_blank" rel="noopener">🗺️ 経路</a>' +
-        '<a class="fh-iw-btn" href="' + escHtml_(findUrl) + '" target="_blank" rel="noopener">📡 Find Hub</a>' +
-        '<button type="button" class="fh-iw-btn" data-fh-iw-act="gps" data-fh-id="' + escHtml_(t.id) + '">📍 現在地更新</button>' +
-        '<button type="button" class="fh-iw-btn" data-fh-iw-act="pick" data-fh-id="' + escHtml_(t.id) + '">👆 地図指定</button>' +
-        '<button type="button" class="fh-iw-btn fh-iw-btn-primary" data-fh-iw-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 編集・紐付け</button>' +
+        (isWorkerPage_() ? '' :
+          '<a class="fh-iw-btn" href="' + escHtml_(findUrl) + '" target="_blank" rel="noopener">📡 Find Hub</a>' +
+          '<button type="button" class="fh-iw-btn fh-iw-btn-primary" data-fh-iw-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 編集・紐付け</button>') +
       '</div>' +
     '</div>';
   }
@@ -826,8 +826,8 @@
 
       if (state_.active) {
         var bar = ensureMapBar_();
-        bar.style.display = 'block';
-        updateBarPosition_();
+        bar.style.display = state_.barVisible ? 'block' : 'none';
+        if (state_.barVisible) updateBarPosition_();
         renderMarkers_();
       } else {
         updateCountBadges_();
@@ -883,14 +883,38 @@
       return false;
     }
 
-    var next = typeof forceState === 'boolean' ? forceState : !state_.active;
+    var next;
+    var showBar;
+    if (typeof forceState === 'boolean') {
+      next = forceState;
+      showBar = next ? (opts.showBar !== false) : false;
+    } else if (state_.active && !state_.barVisible) {
+      // タグのみ表示中 → Findボタンでバーを表示
+      state_.barVisible = true;
+      var existingBar = ensureMapBar_();
+      existingBar.style.display = 'block';
+      updateBarPosition_();
+      updateCountBadges_();
+      return true;
+    } else if (state_.active) {
+      // タグ＋バー表示中 → Findボタンで両方非表示
+      next = false;
+      showBar = false;
+    } else {
+      // 非表示中 → Findボタンでタグ＋バー表示
+      next = true;
+      showBar = true;
+    }
+
     state_.active = next;
+    state_.barVisible = showBar;
     if (opts.persist !== false) {
       saveActivePref_(next);
     }
     updateCountBadges_();
 
     if (!next) {
+      state_.filterMenuOpen = false;
       stopPolling_();
       cancelMapPick_();
       clearMarkers_();
@@ -900,8 +924,8 @@
     }
 
     var mapBar = ensureMapBar_();
-    mapBar.style.display = 'block';
-    updateBarPosition_();
+    mapBar.style.display = state_.barVisible ? 'block' : 'none';
+    if (state_.barVisible) updateBarPosition_();
     startPolling_();
 
     if (!state_.loadedOnce) {
@@ -2014,7 +2038,7 @@
     if (!resolveMainGoogleMap_() || !hasActiveSession_()) return false;
     if (isLayerEnabledByDefault_()) {
       if (!state_.active) {
-        toggleScheduleFindHubLayer(true, { persist: false });
+        toggleScheduleFindHubLayer(true, { persist: false, showBar: false });
       } else if (!state_.loadedOnce) {
         refreshScheduleFindHub({ includeAssets: true, showToast: false });
       }
@@ -2037,6 +2061,7 @@
           cancelMapPick_();
           clearMarkers_();
           state_.active = false;
+          state_.barVisible = false;
           state_.loadedOnce = false;
           state_.trackers = [];
           var bar = document.getElementById('findHubMapBar');

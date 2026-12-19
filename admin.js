@@ -3495,11 +3495,22 @@ window.getAdminHitchTypeOptionsList_ = () => {
 
 window.refreshAdminMachineLinkPicker_ = (mode, initialIds) => {
     const isEdit = mode === 'edit';
+    const typeEl = document.getElementById(isEdit ? 'edit_mac_type' : 'add_mac_type');
+    const makerWrapEl = document.getElementById(isEdit ? 'edit_mac_maker_wrap' : 'add_mac_maker_wrap');
+    const makerEl = document.getElementById(isEdit ? 'edit_mac_maker' : 'add_mac_maker');
+    const hitchEl = document.getElementById(isEdit ? 'edit_mac_hitch' : 'add_mac_hitch');
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+        MachineTaxonomy.syncTractorMakerAndHitchUi({
+            typeEl: typeEl,
+            makerWrapEl: makerWrapEl,
+            makerEl: makerEl,
+            hitchEl: hitchEl,
+            hitchList: window.getAdminHitchTypeOptionsList_()
+        });
+    }
     const wrapId = isEdit ? 'edit_mac_link_wrap' : 'add_mac_link_wrap';
     const wrap = document.getElementById(wrapId);
     if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-    const typeEl = document.getElementById(isEdit ? 'edit_mac_type' : 'add_mac_type');
-    const hitchEl = document.getElementById(isEdit ? 'edit_mac_hitch' : 'add_mac_hitch');
     const idEl = isEdit ? document.getElementById('edit_mac_id') : null;
     const cls = isEdit ? 'edit-mac-link-chk' : 'add-mac-link-chk';
     const selectedIds = (initialIds !== undefined)
@@ -3526,6 +3537,9 @@ window.getAdminHitchTypeOptionsHtml_ = (selected) => {
     const cur = String(selected || '').trim();
     const list = window.getAdminHitchTypeOptionsList_();
     if (cur && list.indexOf(cur) < 0) list.push(cur);
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function') {
+        return MachineTaxonomy.renderHitchTypeOptionsHtml(list, cur);
+    }
     return '<option value="">ヒッチなし / 指定なし</option>' + list.map(h => {
         const safe = String(h).replace(/"/g, '&quot;');
         const sel = cur === h ? ' selected' : '';
@@ -5549,6 +5563,11 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                     <option value="電気100V">電気100V</option>
                     <option value="電気200V">電気200V</option>
                   </select>
+                </div>
+                <div id="add_mac_maker_wrap" style="display:none;">
+                  <label style="font-size:12px; font-weight:bold; color:#555;">🏭 メーカー（トラクター）</label>
+                  <select id="add_mac_maker" class="form-input" style="margin-bottom:0; padding:8px;" onchange="refreshAdminMachineLinkPicker_('add')">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml('') : '<option value="">メーカーを選択...</option>'}</select>
+                  <div style="font-size:11px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
                 </div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">🔗 ヒッチ規格</label>
                 <div style="display:flex; gap:5px; align-items:center;">
@@ -8420,6 +8439,11 @@ window.openEditMachineMaster = (encodedStr) => {
             <div style="font-size:11px; color:#888; margin:-6px 0 10px;">表示名は「機械カテゴリ（機種） 型式1 / 型式2」＋（同型式が2台以上のときだけ）①②…</div>
             <label class="form-label">燃料</label>
             <select id="edit_mac_fuel" class="form-input">${fuelOpts}</select>
+            <div id="edit_mac_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(v.type || '')) ? 'block' : 'none'}; margin-bottom:10px;">
+              <label class="form-label">🏭 メーカー（トラクター）</label>
+              <select id="edit_mac_maker" class="form-input" style="margin-bottom:2px;" onchange="refreshAdminMachineLinkPicker_('edit')">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(v.maker || '') : '<option value="">メーカーを選択...</option>'}</select>
+              <div style="font-size:11px; color:#888;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+            </div>
             <label class="form-label">🔗 ヒッチ規格</label>
             <div style="display:flex; gap:5px; align-items:center; margin-bottom:10px;">
               <select id="edit_mac_hitch" class="form-input" style="flex:1; margin-bottom:0;" onchange="refreshAdminMachineLinkPicker_('edit')">${window.getAdminHitchTypeOptionsHtml_(v.hitch || '')}</select>
@@ -8904,6 +8928,7 @@ window.execMaster = async (type, act, val) => {
                 }
                 const name = window.buildAdminMachineDisplayName_(macType, machineNumber, model, macType || model || machineNumber, group, null, model2);
                 const fuel = (document.getElementById('add_mac_fuel') || {}).value || '';
+                const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(macType)) ? ((document.getElementById('add_mac_maker') || {}).value || '') : '';
                 const hitch = (document.getElementById('add_mac_hitch') || {}).value || '';
                 const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
                     ? MachineTaxonomy.collectLinkPickerIds('add_mac_link_wrap', 'add-mac-link-chk')
@@ -8919,7 +8944,7 @@ window.execMaster = async (type, act, val) => {
                 if (!window.pdlMachines) window.pdlMachines = [];
                 window.pdlMachines.push({
                     id: tempId,
-                    name, machineNumber, workCategory, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds, purchaseDate,
+                    name, machineNumber, workCategory, model, model2, type: macType, group, location, fuel, maker, hitch, targetMachineIds, purchaseDate,
                     photo: photoB64 || '',
                     photo2: photo2B64 || '',
                     signName, signId,
@@ -8962,7 +8987,7 @@ window.execMaster = async (type, act, val) => {
                 persistAdminInitCache_();
                 renderMasterSection();
                 enqueueAdminSync_(() => callGAS('addMachineToSign', {
-                    name, machineNumber, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds, workCategory, purchaseDate,
+                    name, machineNumber, model, model2, type: macType, group, location, fuel, maker, hitch, targetMachineIds, workCategory, purchaseDate,
                     parts: "", photos,
                     photoBase64: photoB64, photoFilename: (name || 'machine').replace(/\s+/g, '_') + '.jpg',
                     photo2Base64: photo2B64, photo2Filename: (name || 'machine').replace(/\s+/g, '_') + '_plate.jpg',
@@ -9021,6 +9046,7 @@ window.execMaster = async (type, act, val) => {
                 }
                 const name = window.buildAdminMachineDisplayName_(macType, number, model, macType || model || number, group, machineId, model2);
                 const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
+                const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(macType)) ? ((document.getElementById('edit_mac_maker') || {}).value || '') : '';
                 const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
                 const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
                     ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')
@@ -9043,7 +9069,7 @@ window.execMaster = async (type, act, val) => {
                     ? MachineTaxonomy.getExplicitLinkedIds(m, window.pdlMachines || [])
                     : [];
                 if (m) {
-                    m.name = name; m.machineNumber = number; m.model = model; m.model2 = model2;
+                    m.name = name; m.machineNumber = number; m.model = model; m.model2 = model2; m.maker = maker;
                     m.type = macType; m.group = group; m.location = location; m.fuel = fuel; m.hitch = hitch;
                     m.targetMachineIds = targetMachineIds;
                     m.purchaseDate = date; m.workCategory = category;
@@ -9067,7 +9093,7 @@ window.execMaster = async (type, act, val) => {
                 renderMasterSection();
                 showAdminSyncToast('✅ 反映しました（同期中…）', 'ok');
                 enqueueAdminSync_(() => callGAS('editMachineInMaster', {
-                    machineId, name, machineNumber: number, model, model2, type: macType, group, location, fuel, hitch, targetMachineIds,
+                    machineId, name, machineNumber: number, model, model2, type: macType, group, location, fuel, maker, hitch, targetMachineIds,
                     purchaseDate: date, workCategory: category, signId, signName,
                     photos,
                     photoBase64: photoB64, photoFilename: (name || 'machine').replace(/\s+/g, '_') + '.jpg',

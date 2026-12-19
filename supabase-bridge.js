@@ -871,6 +871,34 @@
     return m ? String(m[1]).trim() : '';
   }
 
+  var MARKET_DEFAULT_NAMES_ = {
+    tokyo: '大田',
+    tokyo_toyosu: '豊洲',
+    osaka: '本場',
+    osaka_tobu: '東部',
+    hokkaido: '札幌',
+    miyagi: '仙台',
+    kanagawa: '横浜',
+    ishikawa: '金沢',
+    aichi: '名古屋',
+    kyoto: '京都',
+    hyogo: '神戸',
+    hiroshima: '広島',
+    kagawa: '高松',
+    fukuoka: '福岡',
+    fukuoka_kitakyushu: '北九州',
+    okinawa: '沖縄'
+  };
+
+  function resolveMarketRegionAndName_(params) {
+    params = params || {};
+    var region = String(params.region || 'tokyo').trim().toLowerCase() || 'tokyo';
+    var defaultMarket = MARKET_DEFAULT_NAMES_[region] || '大田';
+    if (region === 'osaka' && String(params.ichiba || 1) === '2') defaultMarket = '東部';
+    var market = String(params.market || defaultMarket).trim() || defaultMarket;
+    return { region: region, market: market };
+  }
+
   function registerPhase1Handlers() {
     var authActions = [
       'login',
@@ -1132,34 +1160,6 @@
         message: items.length ? '' : ('「' + nameRaw + '」の適用表はカタログにありません。')
       };
     });
-
-    var MARKET_DEFAULT_NAMES_ = {
-      tokyo: '大田',
-      tokyo_toyosu: '豊洲',
-      osaka: '本場',
-      osaka_tobu: '東部',
-      hokkaido: '札幌',
-      miyagi: '仙台',
-      kanagawa: '横浜',
-      ishikawa: '金沢',
-      aichi: '名古屋',
-      kyoto: '京都',
-      hyogo: '神戸',
-      hiroshima: '広島',
-      kagawa: '高松',
-      fukuoka: '福岡',
-      fukuoka_kitakyushu: '北九州',
-      okinawa: '沖縄'
-    };
-
-    function resolveMarketRegionAndName_(params) {
-      params = params || {};
-      var region = String(params.region || 'tokyo').trim().toLowerCase() || 'tokyo';
-      var defaultMarket = MARKET_DEFAULT_NAMES_[region] || '大田';
-      if (region === 'osaka' && String(params.ichiba || 1) === '2') defaultMarket = '東部';
-      var market = String(params.market || defaultMarket).trim() || defaultMarket;
-      return { region: region, market: market };
-    }
 
     function mapMarketRowToItem_(r, isTokyoLayout) {
       return {
@@ -2526,6 +2526,7 @@
     var workCategory = String((r && r.work_category) || '').trim();
     var fuel = String((r && r.fuel_type) || '').trim();
     var hitch = String((r && r.hitch_type) || '').trim();
+    var maker = String(meta.maker || '').trim();
     var signName = String((r && r.sign_name) || '').trim();
     var signId = String((r && r.sign_id) || '').trim();
     var photo = meta.photo != null ? String(meta.photo) : (photos[0] || '');
@@ -2551,6 +2552,7 @@
       workCategory: workCategory,
       fuel: fuel,
       hitch: hitch,
+      maker: maker,
       photo: photo,
       photo2: photo2,
       signName: signName,
@@ -12746,6 +12748,7 @@
         registered_by: String(p.userName != null ? p.userName : (existing.userName || '')),
         meta: Object.assign({}, (hitRow && hitRow.meta) || {}, {
           model2: model2,
+          maker: String(p.maker != null ? p.maker : (existing.maker || '')).trim(),
           photo: photo1,
           photo2: photo2,
           rawSymptoms: rawSymp,
@@ -13122,6 +13125,7 @@
         meta: {
           name: String(params.name || ''),
           model2: model2,
+          maker: String(params.maker || '').trim(),
           photo: photo1,
           photo2: photo2,
           rawSymptoms: String(params.symptoms || ''),
@@ -13211,6 +13215,7 @@
         maintenance_candidates: splitCsvTokensP5_(rawMaint),
         meta: Object.assign({}, (hitRow && hitRow.meta) || {}, {
           model2: model2,
+          maker: String(params.maker != null ? params.maker : (existing.maker || '')).trim(),
           photo: photo1,
           photo2: photo2,
           rawSymptoms: rawSymp,

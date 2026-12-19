@@ -749,6 +749,10 @@ function openMachineRegisterModal(editId) {
         document.getElementById('regPurchaseDate').value = formatDateInputValue(existing.purchaseDate);
         document.getElementById('regModel').value = existing.model || existing.modelType || '';
         document.getElementById('regFuel').value = existing.fuel || existing.fuelType || '';
+        const regMakerEl = document.getElementById('regMaker');
+        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
+            regMakerEl.innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml(existing.maker || '');
+        }
         setHitchSelectValue('regHitch', existing.hitch || '');
         const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
             ? MachineTaxonomy.getExplicitLinkedIds(existing, machines)
@@ -767,6 +771,10 @@ function openMachineRegisterModal(editId) {
         document.getElementById('regPurchaseDate').value = '';
         document.getElementById('regModel').value = '';
         document.getElementById('regFuel').value = '';
+        const regMakerEl = document.getElementById('regMaker');
+        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
+            regMakerEl.innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml('');
+        }
         setHitchSelectValue('regHitch', '');
         document.getElementById('photoPreview').innerHTML = '';
         // 新規登録時は選択された機械カテゴリの（既存台数 + 1）を自動補完
@@ -778,10 +786,21 @@ function openMachineRegisterModal(editId) {
 }
 
 function refreshMachineModalLinkPicker_(initialIds) {
+    const typeEl = document.getElementById('regMachineType');
+    const makerWrapEl = document.getElementById('regMakerWrap');
+    const makerEl = document.getElementById('regMaker');
+    const hitchEl = document.getElementById('regHitch');
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+        MachineTaxonomy.syncTractorMakerAndHitchUi({
+            typeEl: typeEl,
+            makerWrapEl: makerWrapEl,
+            makerEl: makerEl,
+            hitchEl: hitchEl,
+            hitchList: getHitchTypeList()
+        });
+    }
     const wrap = document.getElementById('regMachineLinkWrap');
     if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-    const typeEl = document.getElementById('regMachineType');
-    const hitchEl = document.getElementById('regHitch');
     const editEl = document.getElementById('regMachineEditId');
     const selectedIds = (initialIds !== undefined)
         ? initialIds
@@ -813,9 +832,14 @@ function updateHitchSelectOptions(selectId) {
     const sel = document.getElementById(selectId);
     if (!sel) return;
     const keep = String(sel.value || '');
-    sel.innerHTML = '<option value="">ヒッチなし / 指定なし</option>' + getHitchTypeList().map(h =>
-        `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`
-    ).join('');
+    const list = getHitchTypeList();
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.renderHitchTypeOptionsHtml === 'function') {
+        sel.innerHTML = MachineTaxonomy.renderHitchTypeOptionsHtml(list, keep);
+    } else {
+        sel.innerHTML = '<option value="">ヒッチなし / 指定なし</option>' + list.map(h =>
+            `<option value="${String(h).replace(/"/g, '&quot;')}">${String(h).replace(/</g, '&lt;')}</option>`
+        ).join('');
+    }
     if (keep && Array.from(sel.options).some(o => o.value === keep)) sel.value = keep;
 }
 
@@ -1086,6 +1110,7 @@ async function saveMachineRegistration() {
         model: model,
         type: typeName,
         fuel: document.getElementById('regFuel').value,
+        maker: (window.MachineTaxonomy && MachineTaxonomy.isTractor(typeName)) ? ((document.getElementById('regMaker') || {}).value || '') : '',
         hitch: (document.getElementById('regHitch') || {}).value || '',
         targetMachineIds: targetMachineIds,
         workCategory: collectRegWorkCategoryValue(),
