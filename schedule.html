@@ -15,7 +15,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000621">
+  <link rel="stylesheet" href="schedule.css?v=1788600000635">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -28,8 +28,10 @@
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
   <link rel="stylesheet" href="cultivation-multi.css?v=1788600000600">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000624">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000635">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
+  <link rel="stylesheet" href="notifications.css?v=1788600000635">
+  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000635">
   <script type="importmap">
     {
       "imports": {
@@ -73,6 +75,8 @@
         <div id="accountMenuDropdown" onclick="event.stopPropagation()">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             class="sched-account-item sched-account-item-me">👤 マイページ</button>
+          <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal('org_reminders');"
+            class="sched-account-item sched-account-item-notify">🔔 通知設定</button>
           <button type="button" id="btnReleaseNotes" class="sched-account-item sched-account-item-notes"
             onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報">🆕 更新情報<span
               data-release-notes-badge class="sched-account-badge" style="display:none;">0</span></button>
@@ -90,6 +94,9 @@
         style="display:none;">🌀 台風</button>
       <button id="btnWeather" class="sched-top-btn sched-top-btn-weather" onclick="openWeatherModal()"
         title="天気">☁️</button>
+      <button type="button" id="btnScheduleWeatherOps" class="sched-top-btn"
+        onclick="window.openScheduleWeatherAdvisorModal && openScheduleWeatherAdvisorModal()"
+        title="サマータイム検討・野菜保存判断通知" style="position:relative; color:#1B5E20; background:#F1F8E9; border:1px solid #81C784;">🌡️ 運用通知<span id="schedWeatherOpsBadge" class="sched-top-badge" style="display:none;">0</span></button>
       <button type="button" id="btnRainRadar" class="sched-top-btn" onclick="toggleMainMapRainRadar()"
         title="雨雲レーダー" style="color:#0277bd; background:#e1f5fe; border:1px solid #81d4fa;">🌧️ 雨雲</button>
       <button type="button" id="btnFindHub" class="sched-top-btn sched-top-btn-find" onclick="toggleScheduleFindHubLayer()"
@@ -98,13 +105,16 @@
         title="出勤暦">🗓️ 出勤暦</button>
       <button type="button" id="btnWorkAssignTop" class="sched-top-btn sched-top-btn-assign" onclick="openWorkAssignPlanner()"
         title="作業割振">🧑‍🌾 作業割振</button>
+      <button type="button" id="btnNotifyTop" class="sched-top-btn sched-top-btn-notify" onclick="if (window.openNotificationSettingsModal) openNotificationSettingsModal('org_reminders');"
+        title="通知設定・一斉通知">🔔 通知</button>
       <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新" aria-label="更新">🔄</button>
       <select id="trackingUserSelect" class="desktop-only" aria-hidden="true">
         <option value="ALL">全員</option>
       </select>
       <select id="trackingMode" class="desktop-only" aria-hidden="true">
-        <option value="path">線(Path)</option>
-        <option value="trip">アニメ(Trip)</option>
+        <option value="path">太線＋時刻ピン (Path+Pin)</option>
+        <option value="path_only">太線のみ (Path)</option>
+        <option value="trip">アニメ＋時刻ピン (Trip)</option>
       </select>
       <input type="date" id="trackingDate" class="desktop-only" aria-hidden="true">
       </div>
@@ -128,8 +138,9 @@
   <div id="fieldCultivationModeBanner"
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(0,150,136,0.95); color:white; padding:15px; border-radius:12px; z-index:5000; align-items:center; gap:10px; width: 90%; max-width: 350px; box-shadow:0 4px 15px rgba(0,0,0,0.3); flex-direction: column; justify-content: center; font-weight:bold; font-size:14px; text-align:center;">
     <div id="fieldCultivationModeMessage">🗺️ 栽培計画を立てる圃場をタップしてください</div>
+    <div id="fcFieldAlertSummary" style="display:none; width:100%; margin-top:4px;"></div>
     <button onclick="cancelFieldCultivationMode()"
-      style="width:100%; margin-top:10px; background:#666; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor: pointer;">キャンセル</button>
+      style="width:100%; margin-top:6px; background:#666; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor: pointer;">キャンセル</button>
   </div>
 
   <div id="map"></div>
@@ -464,6 +475,7 @@
         <div style="margin-bottom:8px;">
           <label style="font-size:11px;color:#555;">🚜 作業名 <span style="color:red;">*</span></label>
           <input type="text" id="addWorkName" placeholder="例: 防除、除草、定植"
+            oninput="if(typeof refreshAddWorkShippingDeadlineHint_==='function') refreshAddWorkShippingDeadlineHint_()"
             style="width:100%;padding:8px;border:1px solid #ccc;border-radius:6px;box-sizing:border-box;">
         </div>
         <div id="addWorkVendorWrap" style="display:none;margin-bottom:8px;">
@@ -482,6 +494,7 @@
           <div style="flex:1;">
             <label style="font-size:11px;color:#555;">🌱 作物名</label>
             <input type="text" id="addWorkCrop"
+              oninput="if(typeof refreshAddWorkShippingDeadlineHint_==='function') refreshAddWorkShippingDeadlineHint_()"
               style="width:100%;padding:8px;border:1px solid #ccc;border-radius:6px;box-sizing:border-box;">
           </div>
           <div style="flex:1;">
@@ -494,7 +507,7 @@
           <div style="flex:1;">
             <label style="font-size:11px;color:#555;">📅 予定日</label>
             <input type="date" id="addWorkSchedDate"
-              onchange="if(typeof refreshAddWorkVehiclePicker_==='function') refreshAddWorkVehiclePicker_()"
+              onchange="if(typeof refreshAddWorkVehiclePicker_==='function') refreshAddWorkVehiclePicker_(); if(typeof refreshAddWorkShippingDeadlineHint_==='function') refreshAddWorkShippingDeadlineHint_();"
               style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;box-sizing:border-box;">
           </div>
           <div style="flex:1;">
@@ -503,6 +516,7 @@
               style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;box-sizing:border-box;">
           </div>
         </div>
+        <div id="addWorkShippingDeadlineHint" class="sched-dl-hint" style="display:none;"></div>
         <div style="margin-bottom:12px;">
           <label style="font-size:11px;color:#555;">📝 枚数・時間 / 備考</label>
           <input type="text" id="addWorkHours" placeholder="例: 2h, 10枚"
@@ -995,6 +1009,7 @@
         </div>
         <div id="dpDateChips" class="dp-chips"></div>
         <div id="dpAttendBar" style="margin-top:8px;"></div>
+        <div id="dpDeadlineBar" style="margin-top:6px;"></div>
       </div>
       <div id="dpGrid" style="flex:1; overflow:auto; position:relative; background:#fafafa;"></div>
       <div id="dpEditor"
@@ -1099,6 +1114,107 @@
       font-size: 16px;
       font-weight: 800;
       cursor: pointer;
+    }
+
+    .dp-deadline-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      font-size: 11px;
+    }
+
+    .dp-dl-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #fff7ed;
+      border: 1px solid #fdba74;
+      border-left: 4px solid #e65100;
+      border-radius: 6px;
+      padding: 3px 7px;
+      color: #1e293b;
+      font-weight: 700;
+    }
+
+    .dp-dl-pill-btn {
+      background: #fff;
+      border: 1px solid #94a3b8;
+      color: #0f172a;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .dp-dl-pill-btn:hover {
+      background: #e2e8f0;
+    }
+
+    .dp-deadline-zone {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 0;
+      pointer-events: none;
+      border-left: 3px solid #e65100;
+      border-radius: 3px;
+    }
+
+    .dp-deadline-line {
+      position: absolute;
+      left: -4px;
+      right: 0;
+      border-top: 2px dashed #e65100;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .dp-deadline-tag {
+      position: absolute;
+      right: 2px;
+      top: -18px;
+      display: inline-flex;
+      flex-wrap: nowrap;
+      gap: 4px;
+      align-items: center;
+      max-width: calc(100% - 8px);
+      overflow: hidden;
+    }
+
+    .dp-deadline-tag-pill {
+      display: inline-block;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+    }
+
+    .dp-dl-warn {
+      background: #ffebee;
+      border: 1px solid #ef9a9a;
+      color: #b71c1c;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .dp-dl-quick-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin: 6px 0;
     }
 
     .dp-ed-title {
@@ -1380,8 +1496,9 @@
         <label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">🎨 描画スタイル</label>
         <select id="trackingModeMobile"
           style="width:100%; max-width:100%; box-sizing:border-box; padding: 10px; font-size:15px; border:1px solid #ccc; border-radius:5px; margin-bottom:10px;">
-          <option value="path">太線ハイライト (Path)</option>
-          <option value="trip">アニメーション移動 (Trip)</option>
+          <option value="path">太線＋時刻ピン (Path+Pin)</option>
+          <option value="path_only">太線のみ (Path)</option>
+          <option value="trip">アニメ＋時刻ピン (Trip)</option>
         </select>
 
         <label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">📅 日付</label>
@@ -1433,7 +1550,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000625';
+    const cacheBust = '1788600000635';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1556,9 +1673,11 @@
         markBootstrapFileLoaded('cultivation_modal.html');
       })
       .then(() => appendScript('weather-agri.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('weather-agri.js')))
+      .then(() => appendScript('weather-gear-advisor.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('location-pin.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('map-filter.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('map-print-guide.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('cultivation-alerts.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('schedule.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('schedule.js')))
       .then(() => appendScript('rain-radar.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('find-hub.js?v=' + cacheBust).catch(function () { }))
@@ -1572,6 +1691,7 @@
       .then(() => appendScript('attendance-calendar.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('attendance-calendar.js')))
       .then(() => appendScript('market.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('market.js')))
       .then(() => appendScript('release-notes.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('notifications.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('tracking.js?v=' + cacheBust).then(() => markBootstrapFileLoaded('tracking.js')))
       .then(() => appendScript('machine-taxonomy.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('maint-history.js?v=' + cacheBust).catch(function () { }))

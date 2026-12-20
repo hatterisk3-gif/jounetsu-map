@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.notifications-dispatch]
 verify_jwt = false
+
+[functions.find-hub-sync]
+verify_jwt = false

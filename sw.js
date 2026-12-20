@@ -247,7 +247,7 @@ self.addEventListener('push', function (event) {
     icon: String(payload.icon || '/icon.png'),
     badge: String(payload.badge || '/icon.png'),
     tag: String(payload.tag || 'passionmap-notice'),
-    renotify: true,
+    renotify: typeof payload.renotify === 'boolean' ? payload.renotify : true,
     data: Object.assign({ url: String(payload.url || '/worker.html?openNotice=weather') }, payload.data || {})
   };
   event.waitUntil(

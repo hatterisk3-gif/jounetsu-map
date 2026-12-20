@@ -171,20 +171,41 @@ function refreshChoiceButtons(selectId) {
                 } else {
                     tips.push('粒数未登録（✎で登録）');
                 }
-                const drIds = parseDiseaseResistanceList(varietyMeta && varietyMeta.diseaseResistance);
-                if (drIds.length) {
-                    const drNames = drIds.map(id => {
-                        const item = findDiseaseResistanceById_(id);
-                        return item ? (item.icon + ' ' + item.name) : id;
-                    }).join(' ');
-                    tips.push('耐病性: ' + drNames);
-                }
-                btn.title = tips.join(' ／ ');
+            const drIds = parseDiseaseResistanceList(varietyMeta && varietyMeta.diseaseResistance);
+            if (drIds.length) {
+                const drNames = drIds.map(id => {
+                    const item = findDiseaseResistanceById_(id);
+                    return item ? (item.icon + ' ' + item.name) : id;
+                }).join(' ');
+                tips.push('耐病性: ' + drNames);
             }
+            const varAlerts = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getVarietyAlerts === 'function')
+                ? window.PassionMapAlerts.getVarietyAlerts(cropForMeta, opt.value)
+                : [];
+            if (varAlerts.length) {
+                tips.push('⚠ 品種問題報告あり (' + varAlerts.length + '件): ' + (varAlerts[0].category || varAlerts[0].text || ''));
+            }
+            btn.title = tips.join(' ／ ');
+        }
 
             const label = document.createElement('span');
             label.textContent = isCpVarietyAdd ? '＋ 新規追加' : (opt.textContent || opt.value);
             btn.appendChild(label);
+
+            if (canManageVariety && window.PassionMapAlerts && typeof window.PassionMapAlerts.createVarietyBadgeEl === 'function') {
+                const alertBadge = window.PassionMapAlerts.createVarietyBadgeEl(cropForMeta, opt.value, { compact: true });
+                if (alertBadge) {
+                    const vSev = window.PassionMapAlerts.getMaxSeverity(window.PassionMapAlerts.getVarietyAlerts(cropForMeta, opt.value));
+                    if (!isActive && !alreadyAdded) {
+                        btn.style.borderColor = vSev === 'high' ? '#EF5350' : '#FFB74D';
+                        btn.style.borderWidth = '1.5px';
+                        if (hasMaker && hasGrain) {
+                            btn.style.background = vSev === 'high' ? '#FFF5F5' : '#FFFBF2';
+                        }
+                    }
+                    btn.appendChild(alertBadge);
+                }
+            }
 
             if (alreadyAdded) {
                 const done = document.createElement('span');
@@ -459,6 +480,9 @@ function refreshChoiceButtons(selectId) {
 
                 wrap.appendChild(sec);
             });
+        }
+        if (typeof refreshCpStep3VarietyAlertSummary_ === 'function') {
+            refreshCpStep3VarietyAlertSummary_();
         }
     } else {
         wrap.style.display = 'flex';
@@ -2325,6 +2349,10 @@ function applyCultivationMasterData() {
         onCpLocationChange();
         if (window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.onContextChanged();
         if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged();
+        if (cpMasterData && Array.isArray(cpMasterData.problemReports) && window.PassionMapAlerts && typeof window.PassionMapAlerts.setReports === 'function') {
+            window.PassionMapAlerts.setReports(cpMasterData.problemReports);
+        }
+        if (typeof refreshAllCpAlertBadges === 'function') refreshAllCpAlertBadges();
     }
 }
 
@@ -3370,7 +3398,14 @@ function buildCpVarietySelectHtml(plan) {
     const optionsHtml = opts.map(v => {
         const esc = escapeCpHtmlAttr(v);
         const sel = String(v) === cur ? ' selected' : '';
-        return `<option value="${esc}"${sel}>${esc}</option>`;
+        let prefix = '';
+        if (window.PassionMapAlerts && typeof window.PassionMapAlerts.getVarietyAlerts === 'function') {
+            const va = window.PassionMapAlerts.getVarietyAlerts(crop, v);
+            if (va.length) {
+                prefix = window.PassionMapAlerts.getMaxSeverity(va) === 'high' ? '🚨 ' : '⚠️ ';
+            }
+        }
+        return `<option value="${esc}"${sel}>${prefix}${esc}</option>`;
     }).join('');
     return `<div style="display:flex; align-items:center; gap:3px; min-width:0;">
       <select id="varietySelect_${plan.id}" title="品種を変更" onchange="changeCpPlanVariety('${plan.id}', this.value)" style="display:block; flex:1; min-width:0; height:18px; font-size:11px; padding:0 2px; border:1px solid #90CAF9; border-radius:3px; color:#0d47a1; background:#fff; font-weight:bold; box-sizing:border-box;">${placeholder}${optionsHtml}<option value="__custom__">＋手入力…</option></select>
@@ -3834,6 +3869,7 @@ function applyCpPlanVariety(planId, variety) {
 
     if (typeof refreshCpPlanVarietySelect === 'function') refreshCpPlanVarietySelect(planId);
     if (typeof refreshCpSeedProcureDisplay === 'function') refreshCpSeedProcureDisplay(planId);
+    if (typeof refreshCpCardAlerts_ === 'function') refreshCpCardAlerts_(planId);
     if (same) return;
     if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
     if (typeof refreshCpVarietyOrdinals === 'function') refreshCpVarietyOrdinals();
@@ -5136,9 +5172,12 @@ function renderCroptypePickModal() {
         const yearsLabel = formatCroptypeHistoryLabel(item.years, '未登録');
         const locationsLabel = formatCroptypeHistoryLabel(item.locations, '未登録');
         const fieldCondLabel = formatCroptypeHistoryLabel(item.fieldConditions, '未登録');
-        const matchBadge = entry.climateMatch
+                const matchBadge = entry.climateMatch
             ? '<span style="font-size:10px; color:#fff; background:#43A047; padding:1px 6px; border-radius:10px; margin-left:4px;">産地一致</span>'
             : '<span style="font-size:10px; color:#888; background:#eee; padding:1px 6px; border-radius:10px; margin-left:4px;">産地違い</span>';
+        const varAlertBadge = (window.PassionMapAlerts && typeof window.PassionMapAlerts.buildVarietyBadgeHtml === 'function')
+            ? window.PassionMapAlerts.buildVarietyBadgeHtml(item.crop || ctx.crop, item.variety || ctx.variety)
+            : '';
         const row = document.createElement('label');
         row.style.cssText = entry.climateMatch
             ? 'display:block; padding:10px; margin-bottom:8px; background:#fff; border:2px solid #FFB74D; border-radius:8px; cursor:pointer;'
@@ -5149,7 +5188,7 @@ function renderCroptypePickModal() {
               <div style="flex:1; min-width:0;">
                 <div style="font-size:14px; font-weight:bold; color:#333;">
                   ${escapeCpHtmlAttr(item.variety || ctx.variety)}
-                  ${matchBadge}
+                  ${matchBadge}${varAlertBadge}
                 </div>
                 <div style="margin-top:4px; font-size:12px; color:#555; line-height:1.5;">
                   <div><span style="color:#888;">作型</span>　<strong>${escapeCpHtmlAttr(croptypeLabel)}</strong></div>
@@ -5608,9 +5647,14 @@ function openCpQuickVarietyPicker(anchorEl) {
                 b.type = 'button';
                 const hasMaker = !!(meta && String(meta.maker || '').trim());
                 const hasGrain = hasRegisteredGrainCount_(meta && meta.grainCount);
+                const qAlerts = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getVarietyAlerts === 'function')
+                    ? window.PassionMapAlerts.getVarietyAlerts(crop, v)
+                    : [];
+                const qSev = qAlerts.length ? window.PassionMapAlerts.getMaxSeverity(qAlerts) : '';
                 let mark = v;
                 if (!hasMaker) mark += ' ⚠';
                 if (!hasGrain) mark += ' 粒';
+                if (qAlerts.length) mark += (qSev === 'high' ? ` 🚨${qAlerts.length}` : ` ⚠️${qAlerts.length}`);
                 b.textContent = mark;
                 const tips = [];
                 if (hasMaker) tips.push('メーカー: ' + String(meta.maker));
@@ -5621,12 +5665,19 @@ function openCpQuickVarietyPicker(anchorEl) {
                 } else {
                     tips.push('粒数未登録（追加後に✎で登録できます）');
                 }
+                if (qAlerts.length) {
+                    tips.push('品種問題報告 ' + qAlerts.length + '件: ' + (qAlerts[0].category || qAlerts[0].text || ''));
+                }
                 b.title = tips.join(' ／ ');
-                b.style.cssText = !hasMaker
-                    ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #ef9a9a; background:#fff8f8; color:#c62828; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
-                    : (!hasGrain
-                        ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #ce93d8; background:#faf5ff; color:#6a1b9a; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
-                        : 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #bbdefb; background:#e3f2fd; color:#0d47a1; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;');
+                b.style.cssText = qSev === 'high'
+                    ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1.5px solid #ef5350; background:#ffebee; color:#b71c1c; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
+                    : (qSev === 'warn'
+                        ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1.5px solid #ffb74d; background:#fff3e0; color:#e65100; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
+                        : (!hasMaker
+                            ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #ef9a9a; background:#fff8f8; color:#c62828; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
+                            : (!hasGrain
+                                ? 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #ce93d8; background:#faf5ff; color:#6a1b9a; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;'
+                                : 'display:block; width:100%; text-align:left; padding:6px 8px; margin:0 0 3px; border:1px solid #bbdefb; background:#e3f2fd; color:#0d47a1; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;')));
                 b.onclick = function () { addVarietyCardFromPick(v); };
                 sec.appendChild(b);
             });
@@ -5743,6 +5794,7 @@ function renderCpPlanRow(plan, options) {
               onclick="copyCpPlanRow('${plan.id}')"
               style="width:28px; height:18px; box-sizing:border-box; background:#fff; color:#1565C0; border:1px dashed #1976D2; border-radius:3px; cursor:pointer; font-size:12px; font-weight:bold; line-height:1; padding:0; flex-shrink:0;">＋</button>
         </div>
+        <div id="cpVarietyAlertBar_${plan.id}" style="display:none; margin-top:2px;"></div>
         <div id="cpTempCardWarn_${plan.id}" class="cp-temp-card-warn" style="display:none;"></div>
         <div id="cpCardDetails_${plan.id}" style="display:none; margin-top:3px; font-size:10px; flex-direction:column; gap:2px; background:#fff; padding:3px; border-radius:4px; border:1px solid #bbdefb; box-sizing:border-box;">
           <div id="cpSeedProcure_${plan.id}" style="font-size:9px; color:#bf360c; font-weight:bold; line-height:1.25;"></div>
@@ -5840,6 +5892,7 @@ function renderCpPlanRow(plan, options) {
     if (!opts.deferPostRender) {
         // 通常の1行追加時のみ即時反映。一括読込時は全行描画後に1回だけ行う。
         applyCpColumnHighlights();
+        if (typeof refreshCpCardAlerts_ === 'function') refreshCpCardAlerts_(plan.id);
         if (typeof updateVarietyCardFieldsDisplay === 'function') {
             updateVarietyCardFieldsDisplay(plan.id);
         }
@@ -5847,6 +5900,8 @@ function renderCpPlanRow(plan, options) {
         if (typeof updateCpSemiAutoHint === 'function') updateCpSemiAutoHint();
         if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
         scheduleSyncAllRowHeights(50);
+    } else if (typeof refreshCpCardAlerts_ === 'function') {
+        refreshCpCardAlerts_(plan.id);
     }
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
     if (typeof refreshCpVarietyOrdinals === 'function') refreshCpVarietyOrdinals();
@@ -11503,7 +11558,13 @@ function updateCpFieldAttachBanner() {
     }
     banner.style.display = 'flex';
     if (textEl) {
-        textEl.textContent = `📍 「${att.label || '圃場'}」を紐づけ予定（面積 ${att.areaA || '-'}a）。作型を追加すると反映されます。`;
+        const baseText = `📍 「${att.label || '圃場'}」を紐づけ予定（面積 ${att.areaA || '-'}a）。作型を追加すると反映されます。`;
+        let alertBadge = '';
+        if (window.PassionMapAlerts && Array.isArray(att.fieldIds) && att.fieldIds.length) {
+            const firstFid = String(att.fieldIds[0]).split('#')[0];
+            alertBadge = window.PassionMapAlerts.buildFieldBadgeHtml(firstFid, att.label || '');
+        }
+        textEl.innerHTML = escapeCpHtmlAttr(baseText) + alertBadge;
     }
     if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
 }
@@ -13029,7 +13090,7 @@ function renderRegisteredCroptypeList() {
               <div style="flex:1; min-width:160px;">
                 <div style="font-size:14px; font-weight:bold; color:#333;">
                   <span style="background:#FF9800; color:#fff; padding:1px 6px; border-radius:8px; font-size:11px; margin-right:4px;">${escapeCpHtmlAttr(item.crop)}</span>
-                  ${escapeCpHtmlAttr(item.variety)}${climateText}
+                  ${escapeCpHtmlAttr(item.variety)}${climateText}${window.PassionMapAlerts ? window.PassionMapAlerts.buildVarietyBadgeHtml(item.crop, item.variety) : ''}
                 </div>
                 <div style="margin-top:4px;">${filesText}${makerText}${grainText}${charText}</div>
               </div>
@@ -14399,8 +14460,40 @@ function updateVarietyCardFieldsDisplay(planId) {
     }
 
     const namesEl = document.getElementById('selectedFieldNames_' + planId);
+    let hasAnyFieldAlert = false;
+    let fieldAlertHigh = false;
     if (namesEl) {
-        namesEl.innerText = selectedNames.length > 0 ? selectedNames.join(', ') : '未選択';
+        if (selectedNames.length > 0 && Array.isArray(plan.fieldIds)) {
+            const partsHtml = plan.fieldIds.map(id => {
+                let info;
+                if (typeof window.resolveFieldSelectionInfo === 'function') {
+                    info = window.resolveFieldSelectionInfo(id);
+                } else {
+                    const p = window.loadedPolygons ? window.loadedPolygons[id] : null;
+                    info = { fieldId: String(id).split('#')[0], name: p ? p.name : String(id) };
+                }
+                const fp = window.loadedPolygons ? window.loadedPolygons[info.fieldId] : null;
+                let badge = '';
+                if (window.PassionMapAlerts) {
+                    const fa = window.PassionMapAlerts.getFieldAlerts(info.fieldId, fp ? fp.name : info.name);
+                    if (fa.length) {
+                        hasAnyFieldAlert = true;
+                        if (window.PassionMapAlerts.getMaxSeverity(fa) === 'high') fieldAlertHigh = true;
+                        badge = window.PassionMapAlerts.buildFieldBadgeHtml(info.fieldId, fp ? fp.name : info.name, { compact: true });
+                    }
+                }
+                return escapeCpHtmlAttr(info.name || '') + badge;
+            });
+            namesEl.innerHTML = partsHtml.join(', ');
+        } else {
+            namesEl.innerText = '未選択';
+        }
+    }
+    const detailsBtn = document.getElementById('cpCardDetailsBtn_' + planId);
+    if (detailsBtn) {
+        const isOpen = (document.getElementById('cpCardDetails_' + planId) || {}).style?.display === 'flex';
+        const baseLbl = isOpen ? '詳細▴' : '詳細';
+        detailsBtn.textContent = hasAnyFieldAlert ? (baseLbl + (fieldAlertHigh ? ' 🚨' : ' ⚠️')) : baseLbl;
     }
 
     if (!window.cpBulkPlanLoadInProgress) {
@@ -17044,7 +17137,7 @@ function buildCpSimpleCropGanttHtml(plannedCroptypes, crop) {
         html += `<td style="padding:4px 6px; font-size:10px; font-weight:bold; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-right:1px solid #cbd5e1;" title="${escCpSimple(type.name)}（品種: ${escCpSimple(type.variety)}）">`;
         html += `<div style="overflow:hidden; text-overflow:ellipsis; line-height:1.2;">`;
         html += `  <div style="color:#0f172a; font-weight:bold;">${escCpSimple(type.name)}</div>`;
-        html += `  <div style="font-size:9px; color:#6a1b9a;">品種: <b>${escCpSimple(type.variety)}</b></div>`;
+        html += `  <div style="font-size:9px; color:#6a1b9a;">品種: <b>${escCpSimple(type.variety)}</b>${window.PassionMapAlerts ? window.PassionMapAlerts.buildVarietyBadgeHtml(crop, type.variety, { compact: true }) : ''}</div>`;
         html += `</div>`;
         html += `</td>`;
 
@@ -17172,7 +17265,7 @@ function renderCpSimpleCropCardHtml_(crop, cropRes, isLastSimulated) {
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
                   <div style="min-width:0; flex:1;">
                     <div style="font-size:13px; font-weight:bold; color:${isAdopted ? '#4a148c' : '#1e293b'}; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escCpSimple(cand.variety)}">
-                      ${escCpSimple(cand.variety)}
+                      ${escCpSimple(cand.variety)}${window.PassionMapAlerts ? window.PassionMapAlerts.buildVarietyBadgeHtml(crop, cand.variety, { compact: true }) : ''}
                     </div>
                     <div style="font-size:11px; color:#64748b; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escCpSimple(cand.name)}">
                       ${escCpSimple(cand.name)}
@@ -17204,7 +17297,7 @@ function renderCpSimpleCropCardHtml_(crop, cropRes, isLastSimulated) {
                 <div style="display:flex; align-items:center; gap:8px;">
                   <span style="background:#8e24aa; color:#fff; font-size:10px; font-weight:bold; padding:2px 6px; border-radius:4px;">作型 ${idx + 1}</span>
                   <span style="font-size:13px; font-weight:bold; color:#1e293b;">${escCpSimple(type.name)}</span>
-                  <span style="font-size:12px; background:#f3e5f5; color:#7b1fa2; border:1px solid #ce93d8; font-weight:bold; padding:2px 8px; border-radius:12px;">推奨品種: <b>${escCpSimple(type.variety)}</b></span>
+                  <span style="font-size:12px; background:#f3e5f5; color:#7b1fa2; border:1px solid #ce93d8; font-weight:bold; padding:2px 8px; border-radius:12px;">推奨品種: <b>${escCpSimple(type.variety)}</b>${window.PassionMapAlerts ? window.PassionMapAlerts.buildVarietyBadgeHtml(crop, type.variety) : ''}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px;">
                   <span style="font-size:12px; font-weight:bold; color:#e65100;">
@@ -18071,4 +18164,108 @@ window.selectCultivationMode = selectCultivationMode;
 window.getCpMasterData_ = () => cpMasterData;
 window.getCpPlans_ = () => cpPlans;
 window.CP_CROP_DEFAULT_BENCHMARKS = CROP_DEFAULT_BENCHMARKS;
+
+/** Step 3：選択中作物で問題報告のある品種サマリーバー更新 */
+function refreshCpStep3VarietyAlertSummary_() {
+    const el = document.getElementById('cpStep3VarietyAlertSummary');
+    if (!el) return;
+    if (!window.PassionMapAlerts) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+    }
+    const crop = (typeof getCpVal === 'function' ? getCpVal('cpCrop') : '') || '';
+    const alerts = window.PassionMapAlerts.getVarietyAlertsByCrop(crop);
+    if (!alerts.length) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+    }
+    const varieties = Array.from(new Set(alerts.map(a => a.varietyName).filter(Boolean)));
+    const highCount = alerts.filter(a => a.severity === 'high').length;
+    const isHigh = highCount > 0;
+    const bg = isHigh ? '#FFEBEE' : '#FFF3E0';
+    const bd = isHigh ? '#EF5350' : '#FFB74D';
+    const fg = isHigh ? '#C62828' : '#E65100';
+    const ic = isHigh ? '🚨' : '⚠️';
+    const safeCrop = String(crop).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    el.style.display = 'flex';
+    el.style.cssText = `display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:6px; background:${bg}; border:1px solid ${bd}; color:${fg}; font-size:11.5px; font-weight:bold; margin-top:6px;`;
+    el.innerHTML =
+        `<span>${ic} 問題報告のある品種: ${varieties.length}品種（計${alerts.length}件${highCount ? '／重大' + highCount : ''}）</span>` +
+        `<button type="button" onclick="window.PassionMapAlerts.openCropVarietyAlertsModal('${safeCrop}')" style="padding:3px 9px; background:${fg}; color:#fff; border:none; border-radius:5px; font-size:11px; font-weight:bold; cursor:pointer;">一覧を見る</button>`;
+}
+window.refreshCpStep3VarietyAlertSummary_ = refreshCpStep3VarietyAlertSummary_;
+
+/** Step 4：個別計画カードの品種問題アラートバー更新 */
+function refreshCpCardAlerts_(planId) {
+    const bar = document.getElementById('cpVarietyAlertBar_' + planId);
+    if (!bar) return;
+    const plan = (Array.isArray(cpPlans) ? cpPlans : []).find(p => p && String(p.id) === String(planId));
+    if (!plan || !plan.variety || !window.PassionMapAlerts) {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+        return;
+    }
+    const alerts = window.PassionMapAlerts.getVarietyAlerts(plan.crop, plan.variety);
+    if (!alerts.length) {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+        return;
+    }
+    const sev = window.PassionMapAlerts.getMaxSeverity(alerts);
+    const isHigh = sev === 'high';
+    const bg = isHigh ? '#FFEBEE' : '#FFF3E0';
+    const bd = isHigh ? '#EF5350' : '#FFB74D';
+    const fg = isHigh ? '#C62828' : '#E65100';
+    const ic = isHigh ? '🚨' : '⚠️';
+    const topRaw = String(alerts[0].category || alerts[0].text || '問題あり').trim();
+    const topShort = topRaw.length > 14 ? (topRaw.slice(0, 14) + '…') : topRaw;
+    const safeCrop = String(plan.crop || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeVar = String(plan.variety || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    bar.style.display = 'block';
+    bar.innerHTML = `<button type="button" onclick="window.PassionMapAlerts.openVarietyModal('${safeCrop}','${safeVar}')" title="タップで品種アラートの詳細を確認・管理" style="width:100%; text-align:left; padding:2px 5px; border-radius:4px; border:1px solid ${bd}; background:${bg}; color:${fg}; font-size:9px; font-weight:bold; cursor:pointer; line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; box-sizing:border-box;">${ic} 品種問題 ${alerts.length}件: ${escapeCpHtmlAttr(topShort)} ▸</button>`;
+    if (!window.cpBulkPlanLoadInProgress && typeof scheduleSyncAllRowHeights === 'function') {
+        scheduleSyncAllRowHeights(40);
+    }
+}
+window.refreshCpCardAlerts_ = refreshCpCardAlerts_;
+
+/** 栽培計画の全アラート表示（Step 3・カード・圃場名・紐づけバナー）を一括再描画 */
+function refreshAllCpAlertBadges() {
+    try {
+        if (typeof refreshChoiceButtons === 'function') refreshChoiceButtons('cpVariety');
+    } catch (e) {}
+    try { refreshCpStep3VarietyAlertSummary_(); } catch (e) {}
+    (Array.isArray(cpPlans) ? cpPlans : []).forEach(plan => {
+        if (!plan || !plan.id) return;
+        try {
+            if (typeof refreshCpPlanVarietySelect === 'function') refreshCpPlanVarietySelect(plan.id);
+        } catch (e) {}
+        try { refreshCpCardAlerts_(plan.id); } catch (e) {}
+        try {
+            if (typeof updateVarietyCardFieldsDisplay === 'function') updateVarietyCardFieldsDisplay(plan.id);
+        } catch (e) {}
+    });
+    try {
+        if (typeof updateCpFieldAttachBanner === 'function') updateCpFieldAttachBanner();
+    } catch (e) {}
+}
+window.refreshAllCpAlertBadges = refreshAllCpAlertBadges;
+
+if (window.PassionMapAlerts && typeof window.PassionMapAlerts.registerRefreshCallback === 'function') {
+    window.PassionMapAlerts.registerRefreshCallback(() => {
+        refreshAllCpAlertBadges();
+        if (typeof window.highlightSelectedFieldsOnMap === 'function' && window.isMapSelectingField) {
+            window.highlightSelectedFieldsOnMap();
+        }
+        if (typeof window.updateFieldSelectionBanner === 'function' && window.isMapSelectingField) {
+            window.updateFieldSelectionBanner();
+        }
+        if (typeof window.updateMapVisuals === 'function' && !window.isMapSelectingField && !window.isFieldCultivationMode && !window.isMultiCropMapPicking) {
+            window.updateMapVisuals();
+        }
+    });
+}
+
 

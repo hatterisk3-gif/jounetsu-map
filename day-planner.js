@@ -162,7 +162,12 @@
     }
     window.dpRenderDateChips();
     window.dpRenderAttendBar();
+    window.dpRenderDeadlineBar();
     await window.dpLoadAttendance();
+    if (window.PassionMapShippingDeadlines && typeof window.PassionMapShippingDeadlines.ensureLoaded === 'function') {
+      await window.PassionMapShippingDeadlines.ensureLoaded(false);
+    }
+    window.dpRenderDeadlineBar();
     await window.dpLoadOptions();
     await window.dpLoad();
   };
@@ -177,6 +182,7 @@
       dateEl.value = window._dayPlan.date;
     }
     window.dpRenderDateChips();
+    window.dpRenderDeadlineBar();
     window.dpLoadAttendance();
     window.dpLoad();
   };
@@ -236,6 +242,63 @@
     window.dpRenderGrid();
   };
 
+  function dpGetDeadlinesForDate(ymd) {
+    if (!window.PassionMapShippingDeadlines || typeof window.PassionMapShippingDeadlines.getForDate !== 'function') {
+      return [];
+    }
+    return window.PassionMapShippingDeadlines.getForDate(ymd || window._dayPlan.date);
+  }
+
+  function dpHexToRgba(hex, alpha) {
+    const h = String(hex || '#e65100').replace('#', '');
+    if (!/^[0-9a-fA-F]{6}$/.test(h)) return 'rgba(230,81,0,' + alpha + ')';
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+  }
+
+  window.dpRenderDeadlineBar = function () {
+    const bar = document.getElementById('dpDeadlineBar');
+    if (!bar) return;
+    const list = dpGetDeadlinesForDate(window._dayPlan.date);
+    if (!list.length) {
+      bar.innerHTML = '<div class="dp-deadline-bar"><span style="color:#78909c;">この日の出荷締切なし</span>' +
+        '<button type="button" class="dp-dl-pill-btn" onclick="window.PassionMapShippingDeadlines && window.PassionMapShippingDeadlines.openSettings()">⚙️ 締切設定</button></div>';
+      return;
+    }
+    bar.innerHTML = '<div class="dp-deadline-bar">' +
+      list.map(function (d, i) {
+        return '<span class="dp-dl-pill" style="border-left-color:' + esc(d.color) + ';">' +
+          '🚚 <b style="color:' + esc(d.color) + ';">' + esc(d.deadlineTime) + '</b> ' +
+          esc(d.shortLabel) +
+          (d.prepMinutes > 0 ? (' <span style="color:#64748b;font-weight:600;">(準備' + esc(d.prepStartTime) + '〜)</span>') : '') +
+          ' <button type="button" class="dp-dl-pill-btn" onclick="dpPlaceForDeadline(' + i + ')">＋逆算配置</button>' +
+        '</span>';
+      }).join('') +
+      '<button type="button" class="dp-dl-pill-btn" onclick="window.PassionMapShippingDeadlines && window.PassionMapShippingDeadlines.openSettings()">⚙️ 締切設定</button>' +
+    '</div>';
+  };
+
+  window.dpPlaceForDeadline = function (idx) {
+    const list = dpGetDeadlinesForDate(window._dayPlan.date);
+    const d = list[idx];
+    if (!d) return;
+    const dur = d.prepMinutes > 0 ? d.prepMinutes : 30;
+    const startMins = Math.max(DP_START, d.deadlineMins - dur);
+    const endMins = Math.max(startMins + 15, d.deadlineMins);
+    const label = d.cropName || d.destination || '出荷';
+    const note = [d.destination, d.cropName, d.deadlineTime + '締切', d.note].filter(Boolean).join(' / ');
+    window.dpOpenEditor({
+      startTime: hm(startMins),
+      endTime: hm(endMins),
+      durationMins: endMins - startMins,
+      workName: '出荷準備（' + label + '）',
+      note: note,
+      category: '出荷/配送'
+    });
+  };
+
   window.dpRenderGrid = function () {
     const wrap = document.getElementById('dpGrid');
     if (!wrap) return;
@@ -245,11 +308,43 @@
       const top = (m - DP_START) * PX_PER_MIN;
       hours += '<div class="dp-hour" style="top:' + top + 'px;"><span>' + hm(m) + '</span></div>';
     }
+
+    const dls = dpGetDeadlinesForDate(window._dayPlan.date);
+    const zonesHtml = dls.filter(function (d) { return d.prepMinutes > 0 && d.deadlineMins > DP_START && d.prepStartMins < DP_END; }).map(function (d) {
+      const s = Math.max(DP_START, d.prepStartMins);
+      const e = Math.min(DP_END, d.deadlineMins);
+      const top = (s - DP_START) * PX_PER_MIN;
+      const h = Math.max(6, (e - s) * PX_PER_MIN);
+      return '<div class="dp-deadline-zone" style="top:' + top + 'px;height:' + h + 'px;background:' + dpHexToRgba(d.color, 0.11) + ';border-left-color:' + esc(d.color) + ';"></div>';
+    }).join('');
+
+    const groupedByTime = {};
+    dls.forEach(function (d) {
+      if (d.deadlineMins < DP_START || d.deadlineMins > DP_END) return;
+      if (!groupedByTime[d.deadlineTime]) groupedByTime[d.deadlineTime] = { mins: d.deadlineMins, items: [] };
+      groupedByTime[d.deadlineTime].items.push(d);
+    });
+    const sortedGroups = Object.keys(groupedByTime).map(function (k) { return groupedByTime[k]; }).sort(function (a, b) { return a.mins - b.mins; });
+    let lastLabelMins = -999;
+    const linesHtml = sortedGroups.map(function (grp) {
+      const top = (grp.mins - DP_START) * PX_PER_MIN;
+      const lineColor = grp.items[0].color || '#e65100';
+      const shiftDown = (grp.mins - lastLabelMins) < 20;
+      lastLabelMins = grp.mins;
+      const tagTop = shiftDown ? 2 : -18;
+      const pills = grp.items.map(function (d) {
+        return '<span class="dp-deadline-tag-pill" style="background:' + esc(d.color) + ';">🚩 ' + esc(d.deadlineTime) + ' ' + esc(d.shortLabel) + '</span>';
+      }).join('');
+      return '<div class="dp-deadline-line" style="top:' + top + 'px;border-top-color:' + esc(lineColor) + ';">' +
+        '<div class="dp-deadline-tag" style="top:' + tagTop + 'px;">' + pills + '</div>' +
+      '</div>';
+    }).join('');
+
     const blocks = (window._dayPlan.items || []).map(window.dpBlockHtml).join('');
     wrap.innerHTML =
       '<div class="dp-canvas" id="dpCanvas" style="height:' + height + 'px;">' +
         '<div class="dp-hours">' + hours + '</div>' +
-        '<div class="dp-lane" id="dpLane">' + blocks + '</div>' +
+        '<div class="dp-lane" id="dpLane">' + zonesHtml + blocks + linesHtml + '</div>' +
       '</div>';
     const canvas = document.getElementById('dpCanvas');
     if (canvas) {
@@ -485,30 +580,43 @@
     const catOpts = cats.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join('');
     window._dayPlan.pickedSchedule = null;
     box.style.display = 'block';
+    const dls = dpGetDeadlinesForDate(window._dayPlan.date);
+    const dlQuickHtml = dls.length
+      ? '<div class="dp-dl-quick-row">' + dls.map(function (d, i) {
+          return '<button type="button" class="dp-dl-pill-btn" style="border-left:3px solid ' + esc(d.color) + ';" onclick="dpFitEditorToDeadline(' + i + ')">🚩 ' + esc(d.deadlineTime) + ' ' + esc(d.shortLabel) + 'に合わせる</button>';
+        }).join('') + '</div>'
+      : '';
     box.innerHTML =
       '<div class="dp-ed-title">予定ブロック</div>' +
+      dlQuickHtml +
       '<label>作業一覧から選ぶ</label>' +
       '<input id="dpSchedFilter" placeholder="作業名・圃場・作物で絞り込み" oninput="dpRenderSchedulePicker()">' +
       '<div id="dpSchedList" class="dp-sched-list"></div>' +
       '<label>作業名（マスタ / 手入力）</label>' +
       '<select id="dpWorkSelect" onchange="dpOnWorkSelect()">' + workOpts + '</select>' +
-      '<input id="dpWorkName" placeholder="作業名を入力">' +
+      '<input id="dpWorkName" placeholder="作業名を入力" value="' + esc(preset.workName || '') + '">' +
       '<label>カテゴリ</label>' +
       '<select id="dpCategory">' + catOpts + '</select>' +
       '<label>場所・備考</label>' +
-      '<input id="dpNote" placeholder="圃場名など">' +
+      '<input id="dpNote" placeholder="圃場名など" value="' + esc(preset.note || '') + '">' +
       '<div class="dp-ed-row"><div><label>開始</label><input id="dpStart" value="' + esc(preset.startTime || '08:00') + '"></div>' +
       '<div><label>終了</label><input id="dpEnd" value="' + esc(preset.endTime || '09:00') + '"></div></div>' +
+      '<div id="dpDeadlineWarn" style="display:none;"></div>' +
       '<div id="dpEstimateBox" class="dp-est">作業一覧か作業名を選ぶと推定時間を出します</div>' +
       '<label>手入力（分）</label>' +
-      '<input type="number" id="dpManualMins" min="15" step="5" placeholder="例: 90">' +
+      '<input type="number" id="dpManualMins" min="15" step="5" placeholder="例: 90" value="' + esc(preset.workName && preset.durationMins ? preset.durationMins : '') + '">' +
       '<div class="dp-ed-actions">' +
         '<button type="button" class="dp-btn ok" onclick="dpSaveBlock(true)">推定を承認して配置</button>' +
         '<button type="button" class="dp-btn" onclick="dpSaveBlock(false)">手入力で配置</button>' +
         '<button type="button" class="dp-btn ghost" onclick="dpCloseEditor()">キャンセル</button>' +
       '</div>';
+    if (preset.category) {
+      const catEl = document.getElementById('dpCategory');
+      if (catEl) catEl.value = preset.category;
+    }
     window._dayPlan.draft = preset;
     window.dpRenderSchedulePicker();
+    window.dpCheckDeadlineConflict();
     if (!dpGetScheduleItems().length && typeof callGAS === 'function') {
       callGAS('getScheduleData').then(function (data) {
         if (!data) return;
@@ -516,6 +624,62 @@
         window.dpRenderSchedulePicker();
       }).catch(function () {});
     }
+  };
+
+  window.dpFitEditorToDeadline = function (idx) {
+    const list = dpGetDeadlinesForDate(window._dayPlan.date);
+    const d = list[idx];
+    if (!d) return;
+    const manEl = document.getElementById('dpManualMins');
+    const dur = (manEl && parseInt(manEl.value, 10)) || (d.prepMinutes > 0 ? d.prepMinutes : 30);
+    const startMins = Math.max(DP_START, d.deadlineMins - dur);
+    const sEl = document.getElementById('dpStart');
+    const eEl = document.getElementById('dpEnd');
+    if (sEl) sEl.value = hm(startMins);
+    if (eEl) eEl.value = hm(Math.max(startMins + 15, d.deadlineMins));
+    if (manEl) manEl.value = String(Math.max(15, d.deadlineMins - startMins));
+    const nEl = document.getElementById('dpWorkName');
+    if (nEl && !nEl.value.trim()) nEl.value = '出荷準備（' + (d.cropName || d.destination || '出荷') + '）';
+    window.dpCheckDeadlineConflict();
+  };
+
+  window.dpCheckDeadlineConflict = function () {
+    const warnEl = document.getElementById('dpDeadlineWarn');
+    if (!warnEl) return;
+    if (!window.PassionMapShippingDeadlines || typeof window.PassionMapShippingDeadlines.matchTask !== 'function') {
+      warnEl.style.display = 'none';
+      return;
+    }
+    const name = (document.getElementById('dpWorkName')?.value || '').trim();
+    const note = (document.getElementById('dpNote')?.value || '').trim();
+    const startStr = (document.getElementById('dpStart')?.value || '').trim();
+    const endStr = (document.getElementById('dpEnd')?.value || '').trim();
+    const manMins = parseInt(document.getElementById('dpManualMins')?.value, 10) || 0;
+    const startMins = toMins(startStr);
+    const endMins = endStr ? toMins(endStr) : (startMins + (manMins || 30));
+    const effectiveEnd = Math.max(endMins, manMins > 0 ? (startMins + manMins) : endMins);
+
+    const matched = window.PassionMapShippingDeadlines.matchTask({
+      workName: name,
+      notes: note,
+      cropName: (window._dayPlan.pickedSchedule && window._dayPlan.pickedSchedule.cropName) || ''
+    }, window._dayPlan.date);
+    const over = matched.filter(function (d) { return effectiveEnd > d.deadlineMins; });
+    if (!over.length) {
+      warnEl.style.display = 'none';
+      warnEl.innerHTML = '';
+      return;
+    }
+    const allForDate = dpGetDeadlinesForDate(window._dayPlan.date);
+    warnEl.style.display = 'block';
+    warnEl.innerHTML = over.map(function (d) {
+      const idx = allForDate.findIndex(function (x) { return x.id === d.id; });
+      const fitStart = hm(Math.max(DP_START, d.deadlineMins - (d.prepMinutes > 0 ? d.prepMinutes : 30)));
+      return '<div class="dp-dl-warn">' +
+        '<span>⚠️ 「' + esc(d.shortLabel) + '」の出荷締切(<b>' + esc(d.deadlineTime) + '</b>)を超過します</span>' +
+        (idx >= 0 ? '<button type="button" class="dp-dl-pill-btn" onclick="dpFitEditorToDeadline(' + idx + ')">' + esc(fitStart) + '〜' + esc(d.deadlineTime) + 'に合わせる</button>' : '') +
+      '</div>';
+    }).join('');
   };
 
   window.dpCloseEditor = function () {
@@ -558,6 +722,7 @@
     } catch (e) {
       box.textContent = '推定を取得できませんでした。手入力してください';
     }
+    window.dpCheckDeadlineConflict();
   };
 
   window.dpDeleteBlock = async function (id) {
@@ -616,9 +781,22 @@
   };
 
   document.addEventListener('input', function (e) {
-    if (e.target && e.target.id === 'dpWorkName') {
+    if (!e.target) return;
+    if (e.target.id === 'dpWorkName') {
       clearTimeout(window._dpEstTimer);
       window._dpEstTimer = setTimeout(window.dpRefreshEstimate, 400);
+    }
+    if (e.target.id === 'dpWorkName' || e.target.id === 'dpNote' || e.target.id === 'dpStart' || e.target.id === 'dpEnd' || e.target.id === 'dpManualMins') {
+      window.dpCheckDeadlineConflict();
+    }
+  });
+
+  window.addEventListener('passionmap:shipping-deadlines-updated', function () {
+    const modal = document.getElementById('dayPlannerModal');
+    if (modal && modal.style.display === 'flex') {
+      window.dpRenderDeadlineBar();
+      window.dpRenderGrid();
+      window.dpCheckDeadlineConflict();
     }
   });
 })();

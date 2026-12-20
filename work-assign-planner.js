@@ -256,6 +256,11 @@
       </button>`;
     }).join('') + '</div>';
 
+    // 現在の出荷締切（最新ヘルパー優先、なければ getWorkAssignData レスポンス）
+    var sdList = (window.PassionMapShippingDeadlines && typeof window.PassionMapShippingDeadlines.getAll === 'function' && window.PassionMapShippingDeadlines.getAll().length)
+      ? window.PassionMapShippingDeadlines.getAll()
+      : (Array.isArray(data.shippingDeadlines) ? data.shippingDeadlines : []);
+
     // 当日解析
     var analysis = e ? e.analyzeDayPlan({
       dateYmd: state.date,
@@ -263,8 +268,29 @@
       plan: plan || {},
       tasks: tasks,
       config: config,
-      ctx: ctx
-    }) : { hours: [], alerts: [], capacityHours: 0, demandHours: 0, onDutyCount: 0, minStaff: 0 };
+      ctx: ctx,
+      shippingDeadlines: sdList
+    }) : { hours: [], alerts: [], capacityHours: 0, demandHours: 0, onDutyCount: 0, minStaff: 0, shippingDeadlines: [], overrunCells: {} };
+    var dayDeadlines = Array.isArray(analysis.shippingDeadlines) ? analysis.shippingDeadlines : [];
+    var overrunCells = analysis.overrunCells || {};
+
+    // 出荷締切ストリップ
+    var dlStripHtml = dayDeadlines.length
+      ? '<div class="wa-dl-strip">' +
+          '<span class="wa-dl-strip-title">🚚 本日の出荷締切</span>' +
+          dayDeadlines.map(function (dl) {
+            var stCls = dl.overrunCount > 0 ? ' is-over' : (dl.assignedCount > 0 ? ' is-ok' : ' is-warn');
+            var stTxt = dl.overrunCount > 0 ? ('⚠️ 超過' + dl.overrunCount + '件') : (dl.assignedCount > 0 ? ('✅ ' + dl.assignedSummary) : '⚠️ 未割当');
+            return '<div class="wa-dl-card' + stCls + '" style="border-left-color:' + esc(dl.color) + ';">' +
+              '<span class="wa-dl-time" style="color:' + esc(dl.color) + ';">' + esc(dl.deadlineTime) + '</span>' +
+              '<span class="wa-dl-label">' + esc(dl.shortLabel) + '</span>' +
+              (dl.prepMinutes > 0 ? '<span class="wa-dl-prep">準備' + esc(dl.prepStartTime) + '〜</span>' : '') +
+              '<span class="wa-dl-status">' + esc(stTxt) + '</span>' +
+            '</div>';
+          }).join('') +
+          '<button type="button" class="att-btn att-btn-sm att-btn-ghost" onclick="window.PassionMapShippingDeadlines && window.PassionMapShippingDeadlines.openSettings()">⚙️ 締切設定</button>' +
+        '</div>'
+      : '';
 
     // 4. アラートパネル
     var alerts = analysis.alerts || [];
@@ -308,8 +334,20 @@
 
     var hourHeadersHtml = hoursList.map(function (hr) {
       var h = hr.h;
+      var hStart = h * 60;
+      var hEnd = (h + 1) * 60;
       var brCls = hr.isBreakWindow ? ' wa-hour-break' : '';
-      return `<th class="wa-hour-th${brCls}"><div>${pad2(h)}:00</div><div class="wa-hour-sub">〜${pad2(h + 1)}:00</div></th>`;
+      var dlEndingHere = dayDeadlines.filter(function (dl) {
+        return (dl.deadlineMins === hEnd) || (dl.deadlineMins > hStart && dl.deadlineMins < hEnd);
+      });
+      var inPrep = dayDeadlines.some(function (dl) {
+        return dl.prepMinutes > 0 && hStart < dl.deadlineMins && hEnd > dl.prepStartMins;
+      });
+      var dlCls = (dlEndingHere.length ? ' wa-hour-dl-end' : '') + (inPrep ? ' wa-hour-dl-prep' : '');
+      var dlBadges = dlEndingHere.map(function (dl) {
+        return '<div class="wa-hour-dl-badge" style="background:' + esc(dl.color) + ';" title="' + esc(dl.displayLabel + ' ' + dl.deadlineTime + '締切') + '">🚩 ' + esc(dl.deadlineTime) + '締切</div>';
+      }).join('');
+      return `<th class="wa-hour-th${brCls}${dlCls}"><div>${pad2(h)}:00</div><div class="wa-hour-sub">〜${pad2(h + 1)}:00</div>${dlBadges}</th>`;
     }).join('');
 
     var memberRowsHtml = onDuty.map(function (od) {
@@ -345,17 +383,23 @@
         }
 
         var lockIcon = cell.locked ? ' 🔒' : '';
+        var cellOverList = overrunCells[uid + ':' + hk] || [];
+        var overCls = cellOverList.length ? ' wa-slot-dl-over' : '';
+        var overTag = cellOverList.length
+          ? `<div class="wa-slot-dl-tag">⚠️ 締切超過(${esc(cellOverList[0].deadlineTime)})</div>`
+          : '';
         var detailPreview = cell.detail ? `<div class="wa-slot-detail">${esc(cell.detail)}</div>` : '';
         var fieldLine = [cell.field, cell.crop].filter(Boolean).join(' / ');
         var cardHtml = `
           <div class="wa-slot-title">${esc(cell.title || '作業')}${lockIcon}</div>
           ${fieldLine ? `<div class="wa-slot-sub">${esc(fieldLine)}</div>` : ''}
+          ${overTag}
           ${detailPreview}
         `;
         if (adminFlag) {
-          return `<td><button type="button" class="wa-slot${cell.locked ? ' locked' : ''}${selCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">${cardHtml}</button></td>`;
+          return `<td><button type="button" class="wa-slot${cell.locked ? ' locked' : ''}${selCls}${overCls}" onclick="waSelectSlot('${esc(uid)}', ${h})">${cardHtml}</button></td>`;
         }
-        return `<td><div class="wa-slot readonly${cell.locked ? ' locked' : ''}">${cardHtml}</div></td>`;
+        return `<td><div class="wa-slot readonly${cell.locked ? ' locked' : ''}${overCls}">${cardHtml}</div></td>`;
       }).join('');
 
       return `<tr class="${isMe ? 'wa-me-row' : ''}">
@@ -396,7 +440,7 @@
       </div>
     `;
 
-    var slotEditorHtml = (adminFlag && state.editingSlot) ? renderSlotEditor(tasks, config) : '';
+    var slotEditorHtml = (adminFlag && state.editingSlot) ? renderSlotEditor(tasks, config, dayDeadlines, overrunCells) : '';
 
     var offChipsHtml = offDuty.length
       ? `<div class="wa-off-list"><span style="font-weight:bold;color:#475569;font-size:12px;">休み・対象外（${offDuty.length}人）：</span>` +
@@ -409,7 +453,7 @@
     var candidates = e ? e.selectCandidateTasks(tasks, state.date, config, (plan && plan.taskOverrides) || {}, 7) : [];
     var taskPanelHtml = renderCandidateTasksPanel(candidates, tasks, plan, adminFlag);
 
-    body.innerHTML = navHtml + toolbarHtml + forecastHtml + alertsHtml +
+    body.innerHTML = navHtml + toolbarHtml + forecastHtml + dlStripHtml + alertsHtml +
       staffHoursEditorHtml + gridHtml + slotEditorHtml + offChipsHtml + taskPanelHtml +
       '<div class="att-actions"><button type="button" class="att-btn att-btn-close" onclick="closeWorkAssignPlanner()">閉じる</button></div>';
   }
@@ -439,15 +483,31 @@
     `;
   }
 
-  function renderSlotEditor(tasks, config) {
+  function renderSlotEditor(tasks, config, dayDeadlines, overrunCells) {
     var sel = state.editingSlot;
     if (!sel) return '';
+    dayDeadlines = Array.isArray(dayDeadlines) ? dayDeadlines : [];
+    overrunCells = overrunCells || {};
     var data = state.data || {};
     var staffObj = (data.staff || []).filter(function (s) { return s.userId === sel.uid; })[0];
     var staffName = (staffObj && staffObj.userName) || sel.uid;
     var hk = pad2(sel.h);
     var plan = state.planDraft || {};
     var cell = (plan.slots && plan.slots[sel.uid] && plan.slots[sel.uid][hk]) || null;
+    var overList = overrunCells[sel.uid + ':' + hk] || [];
+    var overWarnHtml = overList.length
+      ? '<div class="wa-slot-dl-warn-box">⚠️ この時間枠（' + pad2(sel.h) + ':00〜' + pad2(sel.h + 1) + ':00）は「' + esc(overList[0].displayLabel) + '」の出荷締切(' + esc(overList[0].deadlineTime) + ')を超過しています。</div>'
+      : '';
+    var dlPresetsHtml = dayDeadlines.length
+      ? '<div class="wa-dl-preset-row"><span style="font-size:11px;font-weight:bold;color:#475569;">🚚 締切から入力:</span>' +
+          dayDeadlines.map(function (dl, i) {
+            var isLate = (sel.h + 1) * 60 > dl.deadlineMins;
+            return '<button type="button" class="wa-dl-preset-btn' + (isLate ? ' is-late' : '') + '" style="border-left:3px solid ' + esc(dl.color) + ';" onclick="waApplyDeadlinePreset(' + i + ')">' +
+              esc(dl.deadlineTime + ' ' + dl.shortLabel + (isLate ? ' (超過)' : '')) +
+            '</button>';
+          }).join('') +
+        '</div>'
+      : '';
 
     var e = eng();
     var cands = e ? e.selectCandidateTasks(tasks, state.date, config, plan.taskOverrides || {}, 14) : [];
@@ -463,6 +523,8 @@
           <strong>✏️ ${esc(staffName)} — ${pad2(sel.h)}:00〜${pad2(sel.h + 1)}:00 の作業内容</strong>
           <button type="button" class="att-btn att-btn-sm att-btn-ghost" onclick="waCloseSlotEditor()">閉じる</button>
         </div>
+        ${overWarnHtml}
+        ${dlPresetsHtml}
         <div class="wa-editor-grid">
           <label class="wa-editor-field">予定作業から選ぶ
             <select id="waSlotTaskSelect" onchange="waOnPickTaskPreset(this.value)">${optionsHtml}</select>
@@ -682,6 +744,41 @@
     state.editingSlot = null;
     renderWorkAssignBody();
   };
+
+  window.waApplyDeadlinePreset = function (idx) {
+    var data = state.data || {};
+    var e = eng();
+    var sdList = (window.PassionMapShippingDeadlines && typeof window.PassionMapShippingDeadlines.getAll === 'function' && window.PassionMapShippingDeadlines.getAll().length)
+      ? window.PassionMapShippingDeadlines.getAll()
+      : (Array.isArray(data.shippingDeadlines) ? data.shippingDeadlines : []);
+    var analysis = e ? e.analyzeDayPlan({
+      dateYmd: state.date,
+      staff: data.staff || [],
+      plan: state.planDraft || {},
+      tasks: data.tasks || [],
+      config: data.config || {},
+      ctx: buildCtx(data),
+      shippingDeadlines: sdList
+    }) : { shippingDeadlines: [] };
+    var dl = (analysis.shippingDeadlines || [])[idx];
+    if (!dl) return;
+    var titleEl = document.getElementById('waSlotTitle');
+    var fieldEl = document.getElementById('waSlotField');
+    var detailEl = document.getElementById('waSlotDetail');
+    if (titleEl) titleEl.value = '出荷準備（' + (dl.cropName || dl.destination || '出荷') + '）';
+    if (fieldEl) fieldEl.value = [dl.destination, dl.cropName].filter(Boolean).join(' / ');
+    if (detailEl) detailEl.value = [dl.deadlineTime + '締切', dl.note].filter(Boolean).join(' ／ ');
+  };
+
+  window.addEventListener('passionmap:shipping-deadlines-updated', function () {
+    var modal = document.getElementById('workAssignModal');
+    if (modal && modal.style.display === 'flex' && state.data) {
+      if (window.PassionMapShippingDeadlines && typeof window.PassionMapShippingDeadlines.getAll === 'function') {
+        state.data.shippingDeadlines = window.PassionMapShippingDeadlines.getAll();
+      }
+      renderWorkAssignBody();
+    }
+  });
 
   window.waOnPickTaskPreset = function (taskId) {
     if (!taskId) return;

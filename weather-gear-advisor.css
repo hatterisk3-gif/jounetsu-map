@@ -1,0 +1,731 @@
+/* ==========================================================================
+   情熱MAP 天候・作業連動 服装・装備 & 運用通知モジュール (weather-gear-advisor.css)
+   ========================================================================== */
+
+/* 作業画面・スケジュール画面のフローティングバナー */
+.wga-banner-stack {
+  position: fixed;
+  top: max(158px, calc(env(safe-area-inset-top, 0px) + 150px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5150;
+  width: min(94vw, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.wga-banner {
+  position: relative;
+  width: 100%;
+  pointer-events: auto;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 2px solid #0288d1;
+  background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 100%);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+}
+
+.wga-banner.is-cold {
+  border-color: #1976d2;
+  background: linear-gradient(135deg, #e3f2fd 0%, #ffffff 100%);
+}
+
+.wga-banner.is-rain {
+  border-color: #0288d1;
+  background: linear-gradient(135deg, #e1f5fe 0%, #ffffff 100%);
+}
+
+.wga-banner.is-heat {
+  border-color: #ef6c00;
+  background: linear-gradient(135deg, #fff3e0 0%, #ffffff 100%);
+}
+
+.wga-banner.is-ops {
+  border-color: #2e7d32;
+  background: linear-gradient(135deg, #f1f8e9 0%, #ffffff 100%);
+}
+
+.wga-banner.is-ops-summer {
+  border-color: #e65100;
+  background: linear-gradient(135deg, #fff8e1 0%, #fff3e0 100%);
+}
+
+.wga-banner-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.wga-banner-icon {
+  font-size: 22px;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+
+.wga-banner-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.wga-banner-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.35;
+}
+
+.wga-banner-detail {
+  font-size: 11px;
+  color: #334155;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.wga-banner-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.wga-banner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+}
+
+.wga-banner-chip.is-cold {
+  background: #e3f2fd;
+  color: #0d47a1;
+  border-color: #90caf9;
+}
+
+.wga-banner-chip.is-rain {
+  background: #e1f5fe;
+  color: #01579b;
+  border-color: #81d4fa;
+}
+
+.wga-banner-chip.is-heat {
+  background: #fff3e0;
+  color: #bf360c;
+  border-color: #ffcc80;
+}
+
+.wga-banner-chip.is-work {
+  background: #e8f5e9;
+  color: #1b5e20;
+  border-color: #a5d6a7;
+}
+
+.wga-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wga-banner-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.wga-banner-btn.is-primary {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #ffffff;
+}
+
+.wga-banner-btn.is-heat {
+  background: #ef6c00;
+  border-color: #ef6c00;
+  color: #ffffff;
+}
+
+.wga-banner-btn.is-ops {
+  background: #2e7d32;
+  border-color: #2e7d32;
+  color: #ffffff;
+}
+
+.wga-banner-close {
+  border: none;
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* モード中はバナーを隠す */
+body.ridge-measuring-mode .wga-banner-stack,
+body.bulk-work-memo-map-picking .wga-banner-stack,
+html.in-app-gmap-open .wga-banner-stack,
+html.mp-studio-open .wga-banner-stack {
+  display: none !important;
+}
+
+/* モーダル共通 */
+.wga-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 16500;
+  background: rgba(15, 23, 42, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+}
+
+.wga-modal-dialog {
+  background: #f8fafc;
+  width: 100%;
+  max-width: 720px;
+  max-height: 92vh;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #1e293b;
+}
+
+.wga-modal-dialog.is-narrow {
+  max-width: 600px;
+}
+
+.wga-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.wga-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.wga-modal-subtitle {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.wga-modal-close {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wga-modal-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 16px 0;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.wga-modal-tab {
+  border: 1px solid #cbd5e1;
+  border-bottom: none;
+  background: #f1f5f9;
+  color: #475569;
+  padding: 8px 12px;
+  border-radius: 10px 10px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wga-modal-tab.is-active {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: #cbd5e1;
+  position: relative;
+  top: 1px;
+  padding-bottom: 9px;
+}
+
+.wga-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wga-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.wga-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.wga-card-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wga-weather-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wga-weather-emoji {
+  font-size: 32px;
+  line-height: 1;
+}
+
+.wga-weather-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.wga-stat-pill {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-weight: 700;
+}
+
+.wga-stat-pill.is-hot {
+  background: #ffebee;
+  color: #c62828;
+  border-color: #ffcdd2;
+}
+
+.wga-stat-pill.is-cold {
+  background: #e3f2fd;
+  color: #1565c0;
+  border-color: #bbdefb;
+}
+
+.wga-stat-pill.is-rain {
+  background: #e1f5fe;
+  color: #0277bd;
+  border-color: #81d4fa;
+}
+
+.wga-alert-box {
+  border-radius: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid #0288d1;
+  background: #f0f9ff;
+  margin-bottom: 8px;
+}
+
+.wga-alert-box:last-child {
+  margin-bottom: 0;
+}
+
+.wga-alert-box.is-cold {
+  background: #e3f2fd;
+  border-left-color: #1565c0;
+}
+
+.wga-alert-box.is-rain {
+  background: #e1f5fe;
+  border-left-color: #0288d1;
+}
+
+.wga-alert-box.is-heat {
+  background: #fff3e0;
+  border-left-color: #e65100;
+}
+
+.wga-alert-box.is-frost {
+  background: #ede7f6;
+  border-left-color: #4527a0;
+}
+
+.wga-alert-box.is-dry {
+  background: #fff8e1;
+  border-left-color: #f57f17;
+}
+
+.wga-alert-box.is-ok {
+  background: #e8f5e9;
+  border-left-color: #2e7d32;
+}
+
+.wga-alert-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.wga-alert-msg {
+  font-size: 12px;
+  color: #334155;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+.wga-task-card {
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #2e7d32;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  margin-bottom: 8px;
+}
+
+.wga-task-card.is-other {
+  border-left-color: #94a3b8;
+  background: #ffffff;
+}
+
+.wga-task-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wga-task-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.wga-task-meta {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wga-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wga-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.wga-check-row.is-checked {
+  background: #f1f5f9;
+  opacity: 0.72;
+}
+
+.wga-check-row.is-checked .wga-check-label {
+  text-decoration: line-through;
+}
+
+.wga-check-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.wga-check-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.wga-reason-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.wga-reason-tag.is-cold { background: #dbeafe; color: #1e40af; }
+.wga-reason-tag.is-rain { background: #e0f2fe; color: #0369a1; }
+.wga-reason-tag.is-heat { background: #ffedd5; color: #9a3412; }
+.wga-reason-tag.is-work { background: #dcfce7; color: #166534; }
+
+.wga-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wga-btn.is-primary {
+  background: #2e7d32;
+  border-color: #2e7d32;
+  color: #ffffff;
+}
+
+.wga-btn.is-blue {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #ffffff;
+}
+
+.wga-btn.is-orange {
+  background: #e65100;
+  border-color: #e65100;
+  color: #ffffff;
+}
+
+.wga-btn.is-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+/* サマータイム 7日タイムライン */
+.wga-timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 6px;
+}
+
+.wga-timeline-day {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 6px;
+  text-align: center;
+  background: #f8fafc;
+}
+
+.wga-timeline-day.is-summer {
+  border-color: #ef6c00;
+  background: #fff3e0;
+}
+
+.wga-timeline-day.is-today {
+  box-shadow: inset 0 0 0 2px #1565c0;
+}
+
+/* 野菜保存テーブル */
+.wga-storage-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.wga-storage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 520px;
+}
+
+.wga-storage-table th {
+  background: #f1f5f9;
+  color: #334155;
+  text-align: left;
+  padding: 8px 8px;
+  border-bottom: 1px solid #cbd5e1;
+  font-weight: 800;
+}
+
+.wga-storage-table td {
+  padding: 8px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.wga-storage-table tr.is-active-crop td {
+  background: #f1f8e9;
+}
+
+/* 作業マスタ 服装・装備エディタ部品 */
+.wga-gear-editor {
+  border: 1px solid #c8e6c9;
+  background: #f9fbe7;
+  border-radius: 8px;
+  padding: 10px;
+  margin: 8px 0;
+}
+
+.wga-gear-editor-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #2e7d32;
+  margin-bottom: 6px;
+}
+
+.wga-gear-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.wga-gear-chip {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 999px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.wga-gear-chip.is-selected {
+  background: #2e7d32;
+  border-color: #1b5e20;
+  color: #ffffff;
+}
+
+.wga-gear-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  background: #ffffff;
+  color: #1e293b;
+}
+
+.wga-master-gear-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.wga-master-gear-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e8f5e9;
+  color: #1b5e20;
+  border: 1px solid #a5d6a7;
+}
+
+/* 設定モーダルフォーム */
+.wga-setting-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.wga-setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.wga-setting-field input[type="number"],
+.wga-setting-field input[type="text"] {
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.wga-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .wga-banner-stack {
+    top: max(142px, calc(env(safe-area-inset-top, 0px) + 132px));
+    width: calc(100vw - 16px);
+  }
+  .wga-modal-dialog {
+    max-height: 94vh;
+  }
+}

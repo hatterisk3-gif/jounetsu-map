@@ -5510,6 +5510,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 <input type="text" id="add_work_aliases" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: 畝戻し, すき込み (カンマ区切り)">
                 <div style="font-size:11px; color:#666; margin-top:-4px;">※地域ごとの呼称や表記ゆれを登録すると、同じ作業として連動します。</div>
                 ${buildWorkRecordUiFlagsHtml_('add_work', inferWorkRecordUiFlags_('', (pdlWorkCategories && pdlWorkCategories[0]) || '圃場作業'))}
+                ${(window.PassionMapWeatherGear && window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml) ? window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml('add_work', [], '') : ''}
                 <label style="font-size:12px; font-weight:bold; color:#555;">対象作物（複数選択可）</label>
                 ${buildWorkCropsCheckboxesHtml('add_work', ['__common__'])}
                 ${buildPerCropDetailWorksEditorHtml('add_work', ['__common__'], {})}
@@ -5737,6 +5738,9 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 const aliasStr = String(v.aliasNames || (Array.isArray(v.aliases) ? v.aliases.join(', ') : '')).trim();
                 const aliasBadge = aliasStr ? `<span style="font-size:11px; background:#fff3e0; color:#e65100; padding:2px 6px; border-radius:4px; margin-left:4px; font-weight:bold;">🏷️ 別名: ${aliasStr}</span>` : '';
                 subInfo = `<span style="font-size:11px; background:#d0e4f5; color:#0b5394; padding:2px 6px; border-radius:4px; margin-left:6px;">${v.category || '圃場作業'}</span> <span style="font-size:11px; background:#e8f5e9; color:#2e7d32; padding:2px 6px; border-radius:4px; margin-left:4px;">🌱 ${cropsDisp}</span>${aliasBadge}`;
+                if (window.PassionMapWeatherGear && window.PassionMapWeatherGear.renderWorkMasterGearBadgesHtml) {
+                    subInfo += window.PassionMapWeatherGear.renderWorkMasterGearBadgesHtml(v);
+                }
                 if (v.cropDetails && Object.keys(v.cropDetails).length > 0) {
                     let detailsPreview = Object.keys(v.cropDetails).map(cKey => {
                         const label = cKey === '__common__' ? '共通' : cKey;
@@ -8165,6 +8169,8 @@ window.openWorkMasterEditModal = (v) => {
 
         ${buildWorkRecordUiFlagsHtml_('edit_work', resolveWorkRecordUiFlags_(v))}
 
+        ${(window.PassionMapWeatherGear && window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml) ? window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml('edit_work', v.requiredGear || [], v.gearNote || '') : ''}
+
         <div style="margin-bottom:16px; background:#fafafa; border:1px solid #eee; border-radius:8px; padding:12px;">
           ${buildWorkCropsCheckboxesHtml('edit_work', selectedCrops)}
         </div>
@@ -8221,6 +8227,7 @@ window.openEditWorkMasterLegacy = (encodedStr) => {
             <input type="text" id="edit_work_aliases" class="form-input" value="${safeAliases}" placeholder="例: 畝戻し, すき込み (カンマ区切り)">
             <div style="font-size:11px; color:#666; margin-top:-4px; margin-bottom:8px;">※地域ごとの呼称や表記ゆれを登録すると、同じ作業として連動します。</div>
             ${buildWorkRecordUiFlagsHtml_('edit_work', resolveWorkRecordUiFlags_(v))}
+            ${(window.PassionMapWeatherGear && window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml) ? window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml('edit_work', v.requiredGear || [], v.gearNote || '') : ''}
             <label class="form-label">対象作物（複数選択可）</label>
             ${buildWorkCropsCheckboxesHtml('edit_work', selectedCrops)}
             ${buildPerCropDetailWorksEditorHtml('edit_work', selectedCrops, v.cropDetails || { detailWorks: v.detailWorks })}
@@ -9329,6 +9336,7 @@ window.execMaster = async (type, act, val) => {
             const aliasNames = (document.getElementById('add_work_aliases')?.value || '').trim();
             const perCropData = collectPerCropDetailWorks('add_work');
             const uiFlags = collectWorkRecordUiFlagsFromForm_('add_work');
+            const gearData = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.collectWorkMasterGearFromForm) ? window.PassionMapWeatherGear.collectWorkMasterGearFromForm('add_work') : {};
             value = {
                 name: name,
                 category: document.getElementById('add_work_category').value,
@@ -9337,7 +9345,8 @@ window.execMaster = async (type, act, val) => {
                 cropName: perCropData.cropName,
                 cropDetails: perCropData.cropDetails,
                 detailWorks: perCropData.detailWorks,
-                ...uiFlags
+                ...uiFlags,
+                ...gearData
             };
             if (pdlWorkMaster.some(w => String(w.name || "").trim() === name)) {
                 if (!await customConfirm(`作業名「${name}」は既に登録されています。\n\n既存の内容と、いまの設定を1件に統合して登録しますか？\n（作業名は「${name}」の1つになります）`)) return;
@@ -9369,6 +9378,7 @@ window.execMaster = async (type, act, val) => {
             const aliasNames = (document.getElementById('edit_work_aliases')?.value || '').trim();
             const perCropData = collectPerCropDetailWorks('edit_work');
             const uiFlags = collectWorkRecordUiFlagsFromForm_('edit_work');
+            const gearData = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.collectWorkMasterGearFromForm) ? window.PassionMapWeatherGear.collectWorkMasterGearFromForm('edit_work') : {};
             value = {
                 originalName: originalName,
                 name: newName,
@@ -9380,7 +9390,8 @@ window.execMaster = async (type, act, val) => {
                     cropName: perCropData.cropName,
                     cropDetails: perCropData.cropDetails,
                     detailWorks: perCropData.detailWorks,
-                    ...uiFlags
+                    ...uiFlags,
+                    ...gearData
                 }
             };
             if (newName !== String(originalName || "").trim() && pdlWorkMaster.some(w => String(w.name || "").trim() === newName)) {
@@ -17599,7 +17610,13 @@ window.syncTrackingUI = function () {
         if (typeof window.plotClockInMarker === 'function') {
             window.plotClockInMarker(clockInState, false);
         }
-        if (navigator.geolocation && window.passionWatchId === null) {
+        if (typeof window.startMovementTracking_ === 'function') {
+            window.startMovementTracking_();
+        } else if (
+            !(typeof window.hasNativeBgTrackingBridge_ === 'function' && window.hasNativeBgTrackingBridge_()) &&
+            navigator.geolocation &&
+            window.passionWatchId === null
+        ) {
             window.passionWatchId = navigator.geolocation.watchPosition((p) => {
                 const now = Date.now();
                 if (now - window.passionLastTime < 10000) return;

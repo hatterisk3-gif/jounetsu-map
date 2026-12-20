@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
 import { createR2PresignedPutUrl, deleteR2Object } from "../_shared/r2-signer.ts";
+import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 
 const ALLOWED_CATEGORIES = new Set([
   "field_photos",
@@ -110,7 +111,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const op = String(body.op || "presign");
-    const membership = pickMembership(
+    const membership = await resolveTargetOrgMembership(
+      ctx.supabaseAdmin,
       ctx.memberships,
       typeof body.orgId === "string" ? body.orgId.trim() : undefined,
     );

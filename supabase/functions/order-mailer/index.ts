@@ -15,6 +15,7 @@
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
+import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 
 const SETTINGS_KEY = "inventory_settings";
 const DAY_MS = 86400000;
@@ -713,7 +714,8 @@ Deno.serve(async (req: Request) => {
     const rawParams = (body as Record<string, unknown>).params;
     const params: Record<string, unknown> =
       rawParams && typeof rawParams === "object" ? (rawParams as Record<string, unknown>) : {};
-    const membership = pickMembership(
+    const membership = await resolveTargetOrgMembership(
+      caller.admin,
       caller.memberships,
       typeof params.orgId === "string" ? params.orgId.trim() : "",
     );

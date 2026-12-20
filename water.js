@@ -1948,34 +1948,38 @@ function toggleIdForm() {
             return;
         }, { enableHighAccuracy: true });
         
-        // 移動トラッキングを開始
-        trackingWatchId = navigator.geolocation.watchPosition((p) => {
-            const now = Date.now();
-            // 10秒に1回程度の頻度に制限（GASの呼び出し過多を防ぐ）
-            if (now - lastTrackingTime < 10000) return;
-            lastTrackingTime = now;
+        // 移動トラッキングを開始（tracking.js / APKネイティブ側で一元管理）
+        if (typeof window.startMovementTracking_ === 'function') {
+            window.startMovementTracking_();
+        } else if (!(typeof window.hasNativeBgTrackingBridge_ === 'function' && window.hasNativeBgTrackingBridge_())) {
+            trackingWatchId = navigator.geolocation.watchPosition((p) => {
+                const now = Date.now();
+                // 10秒に1回程度の頻度に制限（GASの呼び出し過多を防ぐ）
+                if (now - lastTrackingTime < 10000) return;
+                lastTrackingTime = now;
 
-            const lat = p.coords.latitude;
-            const lng = p.coords.longitude;
-            
-            // GASへ送信
-            if (typeof currentUser !== 'undefined' && currentUser) {
-                if(typeof callGAS !== 'undefined') {
-                    callGAS('saveTrackingData', {
-                        userName: currentUser,
-                        lat: lat,
-                        lng: lng,
-                        type: '移動'
-                    }).catch(e => console.warn("トラッキング送信エラー", e));
+                const lat = p.coords.latitude;
+                const lng = p.coords.longitude;
+                
+                // GASへ送信
+                if (typeof currentUser !== 'undefined' && currentUser) {
+                    if(typeof callGAS !== 'undefined') {
+                        callGAS('saveTrackingData', {
+                            userName: currentUser,
+                            lat: lat,
+                            lng: lng,
+                            type: '移動'
+                        }).catch(e => console.warn("トラッキング送信エラー", e));
+                    }
                 }
-            }
-        }, (err) => {
-            console.warn("GPSエラー: ", err);
-        }, {
-            enableHighAccuracy: true,
-            timeout: 10000,
-            maximumAge: 0
-        });
+            }, (err) => {
+                console.warn("GPSエラー: ", err);
+            }, {
+                enableHighAccuracy: true,
+                timeout: 10000,
+                maximumAge: 0
+            });
+        }
     }
 };
 

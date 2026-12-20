@@ -3140,3 +3140,68 @@ body.map-selecting-mode #clockOutNudgeBanner {
   border-radius: 8px;
   padding: 8px;
 }
+
+/* 出荷締切インジケーター（マイ・スケジュール） */
+.ps-dl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.ps-dl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-left: 3px solid #e65100;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: #1e293b;
+}
+
+.ps-dl-chip.is-btn {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.ps-dl-chip.is-btn:hover {
+  background: #ffedd5;
+}
+
+.ps-dl-cfg-btn {
+  background: #fff;
+  border: 1px solid #94a3b8;
+  color: #0f172a;
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ps-gantt-dl-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed #e65100;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ps-dl-warn {
+  background: #ffebee;
+  border: 1px solid #ef9a9a;
+  color: #b71c1c;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}

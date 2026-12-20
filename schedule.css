@@ -316,6 +316,18 @@ html.mp-studio-open .schedule-map-weather-hud {
   border: 1px solid #ce93d8;
 }
 
+.sched-account-item-notify {
+  background: #e1f5fe;
+  color: #0277bd;
+  border: 1px solid #81d4fa;
+}
+
+.sched-top-btn-notify {
+  background: #e1f5fe;
+  color: #0277bd;
+  border: 1px solid #81d4fa;
+}
+
 .sched-account-item-notes {
   background: #e0f2f1;
   color: #00695c;
@@ -2864,6 +2876,149 @@ th {
     min-width: 110px;
     font-size: 11px;
   }
+}
+
+/* 出荷締切インジケーター（作業割振・作業追加） */
+.wa-dl-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.wa-dl-strip-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #c2410c;
+  margin-right: 4px;
+}
+
+.wa-dl-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #e65100;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.wa-dl-card.is-over {
+  background: #ffebee;
+  border-color: #ef9a9a;
+}
+
+.wa-dl-card.is-warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.wa-dl-time {
+  font-weight: 900;
+}
+
+.wa-dl-label {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.wa-dl-prep {
+  color: #64748b;
+}
+
+.wa-dl-status {
+  font-weight: 800;
+  color: #334155;
+}
+
+.wa-grid thead th.wa-hour-dl-prep {
+  background: #fff7ed;
+}
+
+.wa-grid thead th.wa-hour-dl-end {
+  border-right: 3px dashed #e65100;
+}
+
+.wa-hour-dl-badge {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.wa-slot.wa-slot-dl-over {
+  border: 2px solid #dc2626 !important;
+  background: #fff1f2 !important;
+}
+
+.wa-slot-dl-tag {
+  display: inline-block;
+  background: #dc2626;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-top: 2px;
+}
+
+.wa-slot-dl-warn-box {
+  background: #ffebee;
+  border: 1px solid #ef9a9a;
+  color: #b71c1c;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.wa-dl-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.wa-dl-preset-btn {
+  appearance: none;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.wa-dl-preset-btn:hover {
+  background: #fff7ed;
+}
+
+.wa-dl-preset-btn.is-late {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.sched-dl-hint {
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
 }
 
 /* 育苗記録 ステップウィザード（スマホ向け） */

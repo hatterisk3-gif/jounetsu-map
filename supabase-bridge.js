@@ -74,6 +74,7 @@
   function setSession(session) {
     memorySession_ = session || null;
     cachedOrgId_ = '';
+    cachedGlobalDev_ = null;
     invalidateInitDataCacheP2_();
     try {
       if (session) {
@@ -294,6 +295,24 @@
     }
   }
 
+  function normalizeWorkGearList_(raw) {
+    var src = [];
+    if (Array.isArray(raw)) {
+      src = raw;
+    } else if (raw != null && raw !== '') {
+      src = String(raw).split(/[,、\n\/／]+/);
+    }
+    var seen = {};
+    var out = [];
+    src.forEach(function (v) {
+      var s = String(v == null ? '' : v).trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      out.push(s);
+    });
+    return out;
+  }
+
   var AUTO_ACTIVITY_SKIP_ = {
     login: true,
     signup: true,
@@ -302,6 +321,8 @@
     refreshSession: true,
     logout: true,
     saveTrackingData: true,
+    saveTrackingDataBatch: true,
+    issueBgTrackingToken: true,
     saveWorkRecordTimeHint: true,
     recordUserActivity: true,
     getMyActivityHistory: true,
@@ -489,13 +510,52 @@
     }
   }
 
+  var refreshSessionPromise_ = null;
+
+  function normalizeExpiresAtMs_(expiresAt) {
+    var num = Number(expiresAt);
+    if (!isFinite(num) || num <= 0) return 0;
+    return num < 1e12 ? num * 1000 : num;
+  }
+
+  function isSessionExpiringSoon_(sess, bufferSec) {
+    if (!sess || !sess.access_token) return true;
+    var expMs = normalizeExpiresAtMs_(sess.expires_at);
+    if (!expMs) return false;
+    var buf = (bufferSec == null ? 120 : Number(bufferSec)) || 0;
+    return Date.now() + buf * 1000 >= expMs;
+  }
+
+  function mergeSessionMetadata_(prevSess, nextSess) {
+    var merged = Object.assign({}, nextSess || {});
+    if (prevSess && typeof prevSess === 'object') {
+      ['loginId', 'orgId', 'orgSlug', 'orgName', 'homeOrgId', 'homeOrgSlug', 'homeOrgName', 'rawRole', 'canSwitchOrg', 'isCrossOrg', 'memberId', 'user'].forEach(function (key) {
+        if (prevSess[key] != null && merged[key] == null) {
+          merged[key] = prevSess[key];
+        }
+      });
+    }
+    return merged;
+  }
+
+  function hasSession() {
+    var s = getSession();
+    return !!(s && (s.access_token || s.refresh_token));
+  }
+
   async function ensureAutoLoginSession_(force) {
     var creds = readLocalGasCredentials_();
     if (!force) {
       var curSess = getSession();
       if (curSess && curSess.access_token) {
         if (!creds || !curSess.loginId || curSess.loginId === creds.userId) {
-          return String(curSess.access_token);
+          if (curSess.refresh_token && isSessionExpiringSoon_(curSess, 60)) {
+            var refreshedTok = await refreshSession();
+            if (refreshedTok) return refreshedTok;
+            if (!creds) return String(curSess.access_token);
+          } else {
+            return String(curSess.access_token);
+          }
         }
       }
     }
@@ -525,14 +585,26 @@
         var json = await res.json().catch(function () { return null; });
         var sess = json && json.status === 'success' && json.data && json.data.success && json.data.supabaseSession;
         if (sess && sess.access_token) {
+          var dAuto = json.data || {};
           var sessToSave = Object.assign({}, sess, {
-            loginId: (json.data && json.data.userId) || creds.userId,
-            orgId: (json.data && json.data.orgId) || '',
-            orgSlug: (json.data && json.data.orgSlug) || creds.orgId || '',
-            orgName: (json.data && json.data.orgName) || '',
-            memberId: (json.data && json.data.memberId) || ''
+            loginId: dAuto.userId || creds.userId,
+            orgId: dAuto.orgId || '',
+            orgSlug: dAuto.orgSlug || creds.orgId || '',
+            orgName: dAuto.orgName || '',
+            homeOrgId: dAuto.homeOrgId || '',
+            homeOrgSlug: dAuto.homeOrgSlug || '',
+            homeOrgName: dAuto.homeOrgName || '',
+            rawRole: dAuto.rawRole || '',
+            canSwitchOrg: dAuto.canSwitchOrg === true || dAuto.rawRole === 'developer',
+            isCrossOrg: dAuto.isCrossOrg === true,
+            memberId: dAuto.memberId || ''
           });
           setSession(sessToSave);
+          try {
+            if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function' && (dAuto.homeOrgId || dAuto.homeOrgSlug)) {
+              global.PassionMapOrg.setHomeOrg(dAuto.homeOrgSlug || '', dAuto.homeOrgId || '', dAuto.homeOrgName || '');
+            }
+          } catch (eAutoHome) {}
           return String(sessToSave.access_token);
         }
       } catch (e) {}
@@ -546,36 +618,119 @@
     }
   }
 
-  async function refreshSession() {
-    var s = getSession();
-    if (!s || !s.refresh_token) return null;
-    var baseUrl = String(config_.supabaseUrl || '').replace(/\/+$/, '');
-    var anonKey = String(config_.supabaseAnonKey || '').trim();
-    if (!baseUrl || !anonKey) return null;
-    try {
-      var res = await fetch(baseUrl + '/functions/v1/auth-gateway', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: anonKey
-        },
-        body: JSON.stringify({
-          action: 'refreshSession',
-          params: { refreshToken: s.refresh_token }
-        })
-      });
-      var json = await res.json().catch(function () { return null; });
-      var sess = json && json.status === 'success' && json.data && json.data.success && json.data.supabaseSession;
-      if (sess && sess.access_token) {
-        var sessToSave = Object.assign({}, sess);
-        if (s.loginId && !sessToSave.loginId) {
-          sessToSave.loginId = s.loginId;
-        }
-        setSession(sessToSave);
-        return String(sessToSave.access_token);
+  async function refreshSessionDetailed_() {
+    if (refreshSessionPromise_) return await refreshSessionPromise_;
+    refreshSessionPromise_ = (async function () {
+      var s = getSession();
+      if (!s || !s.refresh_token) {
+        return { ok: false, reason: 'no_session', message: 'リフレッシュトークンがありません' };
       }
-    } catch (e) {}
-    return null;
+      var baseUrl = String(config_.supabaseUrl || '').replace(/\/+$/, '');
+      var anonKey = String(config_.supabaseAnonKey || '').trim();
+      if (!baseUrl || !anonKey) {
+        return { ok: false, reason: 'network_error', message: 'Supabase 接続設定が未設定です' };
+      }
+      try {
+        var res = await fetch(baseUrl + '/functions/v1/auth-gateway', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: anonKey
+          },
+          body: JSON.stringify({
+            action: 'refreshSession',
+            params: { refreshToken: s.refresh_token }
+          })
+        });
+        var json = await res.json().catch(function () { return null; });
+        var sess = json && json.status === 'success' && json.data && json.data.success && json.data.supabaseSession;
+        if (sess && sess.access_token) {
+          var sessToSave = mergeSessionMetadata_(s, sess);
+          setSession(sessToSave);
+          return {
+            ok: true,
+            accessToken: String(sessToSave.access_token),
+            session: sessToSave,
+            refreshed: true
+          };
+        }
+        if (
+          res.status === 400 ||
+          res.status === 401 ||
+          res.status === 403 ||
+          (json && json.status === 'success' && json.data && json.data.success === false)
+        ) {
+          return {
+            ok: false,
+            reason: 'invalid_session',
+            message: (json && json.data && json.data.message) || (json && json.message) || 'セッションの有効期限が切れました'
+          };
+        }
+        return {
+          ok: false,
+          reason: 'network_error',
+          message: (json && (json.message || json.error)) || ('認証サーバー応答エラー (' + res.status + ')')
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          reason: 'network_error',
+          message: (e && e.message) ? String(e.message) : '通信エラーが発生しました'
+        };
+      }
+    })();
+
+    try {
+      return await refreshSessionPromise_;
+    } finally {
+      refreshSessionPromise_ = null;
+    }
+  }
+
+  async function refreshSession() {
+    var r = await refreshSessionDetailed_();
+    return (r && r.ok && r.accessToken) ? r.accessToken : null;
+  }
+
+  async function restoreSession(opts) {
+    opts = opts || {};
+    var s = getSession();
+    if (!s || (!s.access_token && !s.refresh_token)) {
+      return { ok: false, reason: 'no_session' };
+    }
+    if (!opts.forceRefresh && s.access_token && !isSessionExpiringSoon_(s, 120)) {
+      return {
+        ok: true,
+        accessToken: String(s.access_token),
+        session: s,
+        refreshed: false
+      };
+    }
+    if (s.refresh_token) {
+      var r = await refreshSessionDetailed_();
+      if (r && r.ok) return r;
+      if (r && r.reason === 'invalid_session') {
+        if (opts.clearOnInvalid !== false) clearSession();
+        return r;
+      }
+      return Object.assign({}, r || { ok: false, reason: 'network_error' }, {
+        hasStoredToken: !!s.access_token
+      });
+    }
+    if (isSessionExpiringSoon_(s, 0)) {
+      if (opts.clearOnInvalid !== false) clearSession();
+      return {
+        ok: false,
+        reason: 'invalid_session',
+        message: 'セッションの有効期限が切れました'
+      };
+    }
+    return {
+      ok: true,
+      accessToken: String(s.access_token),
+      session: s,
+      refreshed: false
+    };
   }
 
   async function restFetch(path, opts) {
@@ -678,12 +833,22 @@
       if (d.orgId) sessToSave.orgId = String(d.orgId);
       if (d.orgSlug) sessToSave.orgSlug = String(d.orgSlug);
       if (d.orgName) sessToSave.orgName = String(d.orgName);
+      if (d.homeOrgId) sessToSave.homeOrgId = String(d.homeOrgId);
+      if (d.homeOrgSlug) sessToSave.homeOrgSlug = String(d.homeOrgSlug);
+      if (d.homeOrgName) sessToSave.homeOrgName = String(d.homeOrgName);
+      if (d.rawRole) sessToSave.rawRole = String(d.rawRole);
+      if (d.canSwitchOrg != null) sessToSave.canSwitchOrg = !!d.canSwitchOrg;
+      else if (d.rawRole === 'developer') sessToSave.canSwitchOrg = true;
+      if (d.isCrossOrg != null) sessToSave.isCrossOrg = !!d.isCrossOrg;
       if (d.memberId) sessToSave.memberId = String(d.memberId);
       setSession(sessToSave);
       try {
         if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
           var isAdminRole = String(d.role || '') === '管理者' || d.rawRole === 'owner' || d.rawRole === 'admin' || d.rawRole === 'developer';
           global.PassionMapOrg.setCurrentOrg(d.orgSlug || '', d.orgId || '', d.orgName || '', isAdminRole);
+        }
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function' && (d.homeOrgId || d.homeOrgSlug)) {
+          global.PassionMapOrg.setHomeOrg(d.homeOrgSlug || '', d.homeOrgId || '', d.homeOrgName || '');
         }
       } catch (eOrg) {}
     }
@@ -915,11 +1080,31 @@
       'changeId',
       'listUsersForAdmin',
       'adminAddUser',
-      'updateUserRole'
+      'updateUserRole',
+      'listAccessibleOrganizations',
+      'switchOrganization'
     ];
+    var orgScopedAuthActions = {
+      listOrgInvites: true,
+      createOrgInvite: true,
+      revokeOrgInvite: true,
+      listUsersForAdmin: true,
+      adminAddUser: true,
+      updateUserRole: true
+    };
     authActions.forEach(function (act) {
-      registerAction(act, function (params) {
-        return callAuthGateway(act, params);
+      registerAction(act, async function (params) {
+        var nextParams = Object.assign({}, params || {});
+        if (orgScopedAuthActions[act] && !String(nextParams.orgId || '').trim()) {
+          try {
+            nextParams.orgId = await resolveCurrentOrgId_();
+          } catch (eOrgId) {
+            if (global.PassionMapOrg && typeof global.PassionMapOrg.getCurrentOrgSlug === 'function') {
+              nextParams.orgId = global.PassionMapOrg.getCurrentOrgSlug();
+            }
+          }
+        }
+        return callAuthGateway(act, nextParams);
       });
     });
 
@@ -2082,20 +2267,73 @@
   // Phase 2: 圃場・看板・畝・登記・記録・マスタ・R2写真 Supabase ハンドラ群
   // ========================================================================
   var cachedOrgId_ = '';
+  var cachedGlobalDev_ = null;
+  var UUID_RE_BRIDGE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   async function resolveCurrentOrgId_() {
     if (config_.orgId) return String(config_.orgId);
     var sess = getSession();
-    if (sess && sess.orgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(sess.orgId))) {
+    if (sess && sess.orgId && UUID_RE_BRIDGE_.test(String(sess.orgId))) {
       return String(sess.orgId);
     }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        var lsUuid = String(localStorage.getItem('passionMapOrgUuid') || '').trim();
+        if (lsUuid && UUID_RE_BRIDGE_.test(lsUuid)) {
+          return lsUuid;
+        }
+      }
+    } catch (eLs) {}
     if (cachedOrgId_) return cachedOrgId_;
-    var rows = await restFetch('rest/v1/organizations?select=id&is_active=eq.true&limit=1');
+    try {
+      var slug = '';
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.getCurrentOrgSlug === 'function') {
+        slug = String(global.PassionMapOrg.getCurrentOrgSlug() || '').trim();
+      } else if (typeof localStorage !== 'undefined') {
+        slug = String(localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || '').trim();
+      }
+      if (slug) {
+        var bySlug = await restFetch('rest/v1/organizations?select=id&slug=eq.' + encodeURIComponent(slug) + '&is_active=eq.true&limit=1');
+        if (Array.isArray(bySlug) && bySlug.length && bySlug[0].id) {
+          cachedOrgId_ = String(bySlug[0].id);
+          return cachedOrgId_;
+        }
+      }
+    } catch (eSlug) {}
+    var rows = await restFetch('rest/v1/organizations?select=id&is_active=eq.true&order=created_at.asc&limit=1');
     if (Array.isArray(rows) && rows.length && rows[0].id) {
       cachedOrgId_ = String(rows[0].id);
       return cachedOrgId_;
     }
     throw new Error('有効な組織IDを解決できません');
+  }
+
+  async function getGlobalDeveloperMember_() {
+    var uid = String(getCurrentAuthUserId_() || '').trim();
+    if (!uid) return null;
+    if (cachedGlobalDev_ && cachedGlobalDev_.uid === uid) {
+      return cachedGlobalDev_.member;
+    }
+    try {
+      var rows = await restFetch(
+        'rest/v1/org_members?auth_user_id=eq.' + encodeURIComponent(uid) +
+        '&role=eq.developer&is_active=eq.true&select=id,org_id,auth_user_id,login_id,display_name,role,department,location&limit=1'
+      );
+      var member = (Array.isArray(rows) && rows[0]) ? rows[0] : null;
+      cachedGlobalDev_ = { uid: uid, member: member };
+      return member;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function isCurrentUserGlobalDeveloper_() {
+    var sess = getSession();
+    if (sess && String(sess.rawRole || '').toLowerCase() === 'developer') {
+      return true;
+    }
+    var m = await getGlobalDeveloperMember_();
+    return !!m;
   }
 
   async function restSelectAll_(table, baseQuery) {
@@ -2111,6 +2349,156 @@
       offset += pageSize;
     }
     return all;
+  }
+
+  function normReportYmd_(val) {
+    if (!val && val !== 0) return '';
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      var j = new Date(val.getTime() + 9 * 3600 * 1000);
+      return j.getUTCFullYear() + '-' + ('0' + (j.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + j.getUTCDate()).slice(-2);
+    }
+    var s = String(val).trim().replace(/\//g, '-');
+    var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) {
+      return m[1] + '-' + ('0' + Number(m[2])).slice(-2) + '-' + ('0' + Number(m[3])).slice(-2);
+    }
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) return normReportYmd_(d);
+    return '';
+  }
+
+  function stripReportWorkNamePrefix_(wn) {
+    var s = String(wn || '').replace(/^⚠️問題対応:\s*/, '').replace(/^⚠️問題対応:/, '').trim();
+    s = s.replace(/^【(?:圃場・品種|品種|圃場)(?::[^】]*)?】\s*/, '').trim();
+    return s;
+  }
+
+  function parseReportWorkNameTag_(wn) {
+    var raw = String(wn || '').replace(/^⚠️問題対応:\s*/, '').replace(/^⚠️問題対応:/, '').trim();
+    var m = raw.match(/^【(圃場・品種|品種|圃場)(?::([^】]*))?】\s*/);
+    if (!m) return { tagType: '', cropName: '', varietyName: '', body: raw };
+    var tagLabel = m[1];
+    var cv = String(m[2] || '').trim();
+    var cropName = '';
+    var varietyName = '';
+    if (cv) {
+      var slashIdx = cv.indexOf('/');
+      if (slashIdx >= 0) {
+        cropName = cv.slice(0, slashIdx).trim();
+        varietyName = cv.slice(slashIdx + 1).trim();
+      } else {
+        varietyName = cv;
+      }
+    }
+    var tagType = tagLabel === '圃場・品種' ? 'both' : (tagLabel === '品種' ? 'variety' : 'field');
+    return { tagType: tagType, cropName: cropName, varietyName: varietyName, body: raw.slice(m[0].length).trim() };
+  }
+
+  function buildFieldLookupMaps_(fieldRows) {
+    var legacyByUuid = {};
+    var nameByUuid = {};
+    var entityByUuid = {};
+    (fieldRows || []).forEach(function (f) {
+      if (!f || !f.id) return;
+      legacyByUuid[f.id] = f.legacy_id || f.id;
+      nameByUuid[f.id] = f.name || '';
+      entityByUuid[f.id] = f.entity_type || '';
+    });
+    return { legacyByUuid: legacyByUuid, nameByUuid: nameByUuid, entityByUuid: entityByUuid };
+  }
+
+  function normalizeProblemReportRow_(sr, fieldLegacyByUuid, fieldNameByUuid, fieldEntityByUuid) {
+    sr = sr || {};
+    var pObj = (sr.payload && typeof sr.payload === 'object') ? sr.payload : {};
+    var wn = String(sr.work_name || '');
+    var tagInfo = parseReportWorkNameTag_(wn);
+    var legacyMap = fieldLegacyByUuid || {};
+    var nameMap = fieldNameByUuid || {};
+    var entityMap = fieldEntityByUuid || {};
+    var polyId = String(pObj.placeId || (sr.field_id && legacyMap[sr.field_id]) || sr.field_id || '').trim();
+    var fieldEntity = (sr.field_id && entityMap[sr.field_id]) || '';
+    var isField = fieldEntity ? (fieldEntity === 'field') : true;
+    var explicitType = String(pObj.reportType || '').trim();
+    var resolvedType = '';
+    if (explicitType === 'field' || explicitType === 'variety' || explicitType === 'both' || explicitType === 'other') {
+      resolvedType = explicitType;
+    } else if (tagInfo.tagType) {
+      resolvedType = tagInfo.tagType;
+    } else if (isField && polyId) {
+      resolvedType = 'legacy_field';
+    } else {
+      resolvedType = 'other';
+    }
+    var cropName = String(pObj.cropName || sr.crop_name || tagInfo.cropName || '').trim();
+    var varietyName = String(pObj.varietyName || tagInfo.varietyName || '').trim();
+    var cleanText = String(pObj.text || tagInfo.body || stripReportWorkNamePrefix_(wn) || '').trim();
+    var isCompleted = !!sr.is_completed;
+    var alertActive;
+    if (typeof pObj.alertActive === 'boolean') {
+      alertActive = pObj.alertActive;
+    } else if (resolvedType === 'field' || resolvedType === 'variety' || resolvedType === 'both') {
+      alertActive = true;
+    } else if (resolvedType === 'legacy_field') {
+      alertActive = !isCompleted;
+    } else {
+      alertActive = false;
+    }
+    var category = String(pObj.category || '').trim();
+    var detail = String(pObj.detail || '').trim();
+    if (!category && cleanText) {
+      var parts = cleanText.split(' / ');
+      category = parts[0].trim();
+      if (!detail && parts.length > 1) detail = parts.slice(1).join(' / ').trim();
+    }
+    return {
+      id: String(sr.id || ''),
+      legacyId: String(sr.legacy_id || ''),
+      fieldId: polyId,
+      fieldName: String(sr.field_name || (sr.field_id && nameMap[sr.field_id]) || '').trim(),
+      isField: isField,
+      reportType: resolvedType,
+      cropName: cropName,
+      varietyName: varietyName,
+      category: category,
+      detail: detail,
+      text: cleanText,
+      severity: pObj.severity === 'high' ? 'high' : 'warn',
+      alertActive: alertActive,
+      isCompleted: isCompleted,
+      reportedDate: normReportYmd_(sr.planned_date || pObj.reportedAt || sr.created_at),
+      createdAt: String(sr.created_at || ''),
+      author: String(sr.owner_name || pObj.rawPerson || '').trim(),
+      photos: Array.isArray(sr.photos) ? sr.photos : [],
+      resolvedAt: String(pObj.resolvedAt || ''),
+      resolvedBy: String(pObj.resolvedBy || ''),
+      resolveNote: String(pObj.resolveNote || '')
+    };
+  }
+
+  async function readProblemReportsForOrg_(orgId, fieldMapsOptional) {
+    var encOrg = encodeURIComponent(orgId);
+    var tasks = [
+      restSelectAll_(
+        'work_schedules',
+        'org_id=eq.' + encOrg +
+        '&schedule_kind=eq.work&work_name=ilike.*%E5%95%8F%E9%A1%8C%E5%AF%BE%E5%BF%9C*' +
+        '&select=id,legacy_id,field_id,field_name,crop_name,work_name,planned_date,owner_name,is_completed,photos,payload,created_at' +
+        '&order=created_at.desc'
+      ).catch(function () { return []; })
+    ];
+    if (!fieldMapsOptional) {
+      tasks.push(
+        restSelectAll_('fields', 'org_id=eq.' + encOrg + '&select=id,legacy_id,name,entity_type').catch(function () { return []; })
+      );
+    }
+    var res = await Promise.all(tasks);
+    var rows = res[0] || [];
+    var maps = fieldMapsOptional || buildFieldLookupMaps_(res[1] || []);
+    return rows.filter(function (sr) {
+      return String((sr && sr.work_name) || '').indexOf('⚠️問題対応:') >= 0;
+    }).map(function (sr) {
+      return normalizeProblemReportRow_(sr, maps.legacyByUuid, maps.nameByUuid, maps.entityByUuid);
+    });
   }
 
   function parseJsonMaybe_(v, fallback) {
@@ -3889,7 +4277,7 @@
           restSelectAll_('vehicles', 'org_id=eq.' + encOrg + '&order=created_at.asc'),
           restSelectAll_('tools', 'org_id=eq.' + encOrg + '&order=created_at.asc'),
           restSelectAll_('materials', 'org_id=eq.' + encOrg + '&order=created_at.asc'),
-          restSelectAll_('work_schedules', 'org_id=eq.' + encOrg + '&schedule_kind=eq.work&work_name=ilike.*%E5%95%8F%E9%A1%8C%E5%AF%BE%E5%BF%9C*&select=work_name,payload,field_id'),
+          restSelectAll_('work_schedules', 'org_id=eq.' + encOrg + '&schedule_kind=eq.work&work_name=ilike.*%E5%95%8F%E9%A1%8C%E5%AF%BE%E5%BF%9C*&select=id,legacy_id,field_id,field_name,crop_name,work_name,planned_date,owner_name,is_completed,photos,payload,created_at&order=created_at.desc').catch(function () { return []; }),
           restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.user_profile_prefs&limit=1').catch(function () { return []; }),
           restSelectAll_(
             'work_schedules',
@@ -4009,7 +4397,9 @@
           showPeriodicInspection: d.showPeriodicInspection != null ? d.showPeriodicInspection : null,
           showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
           showMember: d.showMember != null ? d.showMember : null,
-          showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null
+          showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null,
+          requiredGear: normalizeWorkGearList_(d.requiredGear),
+          gearNote: String(d.gearNote || '').trim()
         });
       });
 
@@ -4087,13 +4477,17 @@
       var vehicles = vehicleRows.map(mapVehicleRowToObj_);
 
       var pastReports = {};
+      var problemReports = [];
+      var initFieldMaps = buildFieldLookupMaps_(fieldRows);
       if (!light) {
         reportSchedRows.forEach(function (sr) {
           var wn = String(sr.work_name || '');
-          var pObj = (sr.payload && typeof sr.payload === 'object') ? sr.payload : {};
-          var polyId = String(pObj.placeId || (sr.field_id && fieldLegacyByUuid[sr.field_id]) || sr.field_id || '').trim();
-          if (wn.indexOf('⚠️問題対応:') >= 0 && polyId) {
-            var reason = wn.replace('⚠️問題対応: ', '').replace('⚠️問題対応:', '').trim();
+          if (wn.indexOf('⚠️問題対応:') < 0) return;
+          var norm = normalizeProblemReportRow_(sr, initFieldMaps.legacyByUuid, initFieldMaps.nameByUuid, initFieldMaps.entityByUuid);
+          problemReports.push(norm);
+          var polyId = norm.fieldId;
+          if (polyId) {
+            var reason = norm.category || stripReportWorkNamePrefix_(wn);
             if (reason.indexOf(' / ') >= 0) reason = reason.split(' / ')[0].trim();
             if (!pastReports[polyId]) pastReports[polyId] = [];
             if (reason && pastReports[polyId].indexOf(reason) < 0) pastReports[polyId].push(reason);
@@ -4343,6 +4737,7 @@
           cropCultSettings: cropCultSettings,
           inspections: inspections,
           pastReports: pastReports,
+          problemReports: problemReports,
           deliveryDestinations: deliveryDestinations,
           vehicles: vehicles,
           cultivationRecords: cultFieldData.records,
@@ -5121,6 +5516,18 @@
           .filter(function (it) { return !!(it && (!todayYmd || it.dateYmd >= todayYmd)); })
       );
 
+      var schedFieldMaps = buildFieldLookupMaps_(fieldRows);
+      var problemReports = schedRows.filter(function (sr) {
+        return sr && sr.schedule_kind === 'work' && String(sr.work_name || '').indexOf('⚠️問題対応:') >= 0;
+      }).map(function (sr) {
+        return normalizeProblemReportRow_(sr, schedFieldMaps.legacyByUuid, schedFieldMaps.nameByUuid, schedFieldMaps.entityByUuid);
+      }).sort(function (a, b) {
+        var da = String(b.reportedDate || b.createdAt || '');
+        var db = String(a.reportedDate || a.createdAt || '');
+        if (da !== db) return da < db ? -1 : 1;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+
       return {
         polygons: polygons,
         activeSchedules: activeSchedules,
@@ -5129,7 +5536,8 @@
         workCategories: workCategories,
         departments: departments,
         vehicles: vehicles,
-        vehicleReservations: vehicleReservations
+        vehicleReservations: vehicleReservations,
+        problemReports: problemReports
       };
     });
 
@@ -7545,7 +7953,8 @@
         getSettingValue_(orgId, 'shift_config', null),
         getSettingValue_(orgId, 'work_assign_' + dateYmd, null),
         restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave'),
-        restSelectAll_('work_schedules', 'org_id=eq.' + encodeURIComponent(orgId) + '&schedule_kind=eq.work&is_completed=eq.false')
+        restSelectAll_('work_schedules', 'org_id=eq.' + encodeURIComponent(orgId) + '&schedule_kind=eq.work&is_completed=eq.false'),
+        getSettingValue_(orgId, 'shipping_deadlines', null)
       ];
       var ymPromises = yms.map(function (ym) {
         return getSettingValue_(orgId, 'shift_plan_' + ym, null);
@@ -7556,10 +7965,11 @@
       var rawPlan = results[1];
       var allLeaveRows = results[2] || [];
       var schedRows = results[3] || [];
+      var rawShipDeadlines = results[4];
 
       var shiftPlansByYm = {};
       for (var yi = 0; yi < yms.length; yi++) {
-        var sp = results[4 + yi];
+        var sp = results[5 + yi];
         if (sp && (isAdmin || sp.status === 'published')) {
           shiftPlansByYm[yms[yi]] = sp;
         }
@@ -7609,6 +8019,10 @@
 
       var visiblePlan = (rawPlan && (isAdmin || rawPlan.status === 'published')) ? rawPlan : null;
 
+      var shippingDeadlinesRaw = (rawShipDeadlines && Array.isArray(rawShipDeadlines.items))
+        ? rawShipDeadlines.items
+        : (Array.isArray(rawShipDeadlines) ? rawShipDeadlines : []);
+
       return {
         success: true,
         date: dateYmd,
@@ -7618,7 +8032,10 @@
         tasks: tasks,
         leaves: leaves,
         shiftPlansByYm: shiftPlansByYm,
-        plan: visiblePlan
+        plan: visiblePlan,
+        shippingDeadlines: (typeof shipDeadlineNormalizeList_ === 'function')
+          ? shipDeadlineNormalizeList_(shippingDeadlinesRaw)
+          : shippingDeadlinesRaw
       };
     });
 
@@ -7694,6 +8111,12 @@
       }
       var orgId = await resolveCurrentOrgId_();
       var recordedAt = params.time ? new Date(params.time).toISOString() : new Date().toISOString();
+      var metaObj = { type: '移動' };
+      if (params.mode) metaObj.mode = String(params.mode) === 'stay' ? 'stay' : 'moving';
+      if (params.accuracy != null && params.accuracy !== '' && !isNaN(Number(params.accuracy))) {
+        metaObj.accuracy = Math.round(Number(params.accuracy) * 10) / 10;
+      }
+      if (params.source) metaObj.source = String(params.source);
       await restFetch('rest/v1/tracking_logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -7703,10 +8126,100 @@
           lat: lat,
           lng: lng,
           recorded_at: recordedAt,
-          meta: { type: '移動' }
+          meta: metaObj
         })
       });
       return 'success';
+    });
+
+    registerAction('issueBgTrackingToken', async function (params) {
+      params = params || {};
+      var baseUrl = String(config_.supabaseUrl || '').replace(/\/+$/, '');
+      var anonKey = String(config_.supabaseAnonKey || '').trim();
+      if (!baseUrl || !anonKey) {
+        return { ok: false, error: 'missing_supabase_config' };
+      }
+      var sessRes = await restoreSession({ clearOnInvalid: false });
+      var token = (sessRes && sessRes.ok && sessRes.accessToken) ? String(sessRes.accessToken) : getAccessToken();
+      if (!token) {
+        return { ok: false, error: 'no_auth_token' };
+      }
+      var orgId = await resolveCurrentOrgId_();
+      try {
+        var res = await fetch(baseUrl + '/functions/v1/tracking-ingest', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: anonKey,
+            Authorization: 'Bearer ' + token
+          },
+          body: JSON.stringify({
+            action: 'issueToken',
+            orgId: orgId,
+            userName: String(params.userName || '').trim()
+          })
+        });
+        var json = await res.json().catch(function () { return null; });
+        if (res.ok && json && json.ok && json.token) {
+          return {
+            ok: true,
+            token: String(json.token),
+            orgId: String(json.orgId || orgId || ''),
+            memberId: String(json.memberId || ''),
+            userName: String(json.userName || params.userName || ''),
+            expiresAt: Number(json.expiresAt) || 0
+          };
+        }
+        return { ok: false, error: (json && json.error) || ('http_' + res.status) };
+      } catch (e) {
+        return { ok: false, error: (e && e.message) || 'network_error' };
+      }
+    });
+
+    registerAction('saveTrackingDataBatch', async function (params) {
+      params = params || {};
+      var rawPoints = Array.isArray(params.points) ? params.points : [];
+      if (rawPoints.length === 0) {
+        return { ok: true, inserted: 0 };
+      }
+      var orgId = await resolveCurrentOrgId_();
+      var defaultUser = String(params.userName || '').trim();
+      var rows = [];
+      for (var i = 0; i < rawPoints.length && rows.length < 200; i++) {
+        var p = rawPoints[i];
+        if (!p || typeof p !== 'object') continue;
+        var lat = parseFloat(p.lat);
+        var lng = parseFloat(p.lng);
+        if (isNaN(lat) || isNaN(lng) || lat < 20.0 || lat > 46.0 || lng < 122.0 || lng > 154.0) continue;
+        var acc = (p.accuracy != null && p.accuracy !== '' && !isNaN(Number(p.accuracy))) ? Number(p.accuracy) : null;
+        if (acc !== null && acc > 150) continue;
+        var recMs = p.recordedAt != null ? Number(p.recordedAt) : (p.time != null ? Date.parse(String(p.time)) : Date.now());
+        if (isNaN(recMs) || recMs <= 0) recMs = Date.now();
+        var recIso = new Date(recMs).toISOString();
+        rows.push({
+          org_id: orgId,
+          user_name: String(p.userName || defaultUser || ''),
+          lat: lat,
+          lng: lng,
+          recorded_at: recIso,
+          meta: {
+            type: '移動',
+            mode: String(p.mode || 'moving') === 'stay' ? 'stay' : 'moving',
+            accuracy: acc !== null ? Math.round(acc * 10) / 10 : null,
+            source: String(p.source || 'android_bg'),
+            clientPointId: String(p.id || p.clientPointId || '')
+          }
+        });
+      }
+      if (rows.length === 0) {
+        return { ok: true, inserted: 0 };
+      }
+      await restFetch('rest/v1/tracking_logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify(rows)
+      });
+      return { ok: true, inserted: rows.length };
     });
 
     registerAction('getTrackingData', async function (params) {
@@ -7751,7 +8264,17 @@
         if (filterUser && !userMatch_(row.user_name, filterUser)) return false;
         return true;
       }).map(function (row) {
-        return { type: '移動', time: row.recorded_at, userName: row.user_name, lat: row.lat, lng: row.lng };
+        var meta = row.meta || {};
+        return {
+          type: '移動',
+          time: row.recorded_at,
+          userName: row.user_name,
+          lat: row.lat,
+          lng: row.lng,
+          mode: meta.mode || '',
+          accuracy: (meta.accuracy != null && meta.accuracy !== '' && !isNaN(Number(meta.accuracy))) ? Number(meta.accuracy) : null,
+          source: meta.source || ''
+        };
       });
       return { trackingData: trackData, allUsers: allUsers };
     });
@@ -7851,6 +8374,289 @@
         updatedAt: formatJstNowParts_().fullSlash
       }, (params && params.userName) || '');
       return { success: true, message: '服装設定を保存しました' };
+    });
+
+    function normalizeWeatherAdvisorSettings_(raw) {
+      var src = (raw && typeof raw === 'object') ? raw : {};
+      var toNum = function (v, fallback) {
+        var n = Number(v);
+        return (v !== '' && v !== null && v !== undefined && isFinite(n)) ? n : fallback;
+      };
+      var toBool = function (v, fallback) {
+        return typeof v === 'boolean' ? v : fallback;
+      };
+      var toGear = function (v, fallbackArr) {
+        if (Array.isArray(v)) {
+          var arr = normalizeWorkGearList_(v);
+          return arr.length ? arr : fallbackArr.slice();
+        }
+        if (typeof v === 'string' && v.trim()) {
+          var arrS = normalizeWorkGearList_(v);
+          return arrS.length ? arrS : fallbackArr.slice();
+        }
+        return fallbackArr.slice();
+      };
+      return {
+        enabled: toBool(src.enabled, true),
+        coldAlertEnabled: toBool(src.coldAlertEnabled, true),
+        coldTempMaxC: toNum(src.coldTempMaxC, 10),
+        coldGearItems: toGear(src.coldGearItems, ['防寒着', '防寒手袋']),
+        rainAlertEnabled: toBool(src.rainAlertEnabled, true),
+        rainMinMm: Math.max(0, toNum(src.rainMinMm, 1.0)),
+        rainMinProbPct: Math.max(0, Math.min(100, toNum(src.rainMinProbPct, 50))),
+        rainGearItems: toGear(src.rainGearItems, ['雨具（カッパ）', '長靴']),
+        coolingVestEnabled: toBool(src.coolingVestEnabled, true),
+        coolingVestTempMinC: toNum(src.coolingVestTempMinC, 28),
+        coolingVestGearItems: toGear(src.coolingVestGearItems, ['空調服', '帽子', 'タオル・水分']),
+        summerTimeEnabled: toBool(src.summerTimeEnabled, true),
+        summerTimeTempMinC: toNum(src.summerTimeTempMinC, 30),
+        summerTimeLookaheadDays: Math.max(1, Math.min(7, Math.round(toNum(src.summerTimeLookaheadDays, 3)))),
+        storageAlertEnabled: toBool(src.storageAlertEnabled, true),
+        storageFrostTempC: toNum(src.storageFrostTempC, 2),
+        storageChillTempC: toNum(src.storageChillTempC, 10),
+        storageHeatTempC: toNum(src.storageHeatTempC, 25),
+        storageHighHumidityPct: Math.max(30, Math.min(100, toNum(src.storageHighHumidityPct, 80))),
+        storageDryHumidityPct: Math.max(10, Math.min(80, toNum(src.storageDryHumidityPct, 45))),
+        updatedAt: String(src.updatedAt || ''),
+        updatedBy: String(src.updatedBy || '')
+      };
+    }
+
+    registerAction('getWeatherAdvisorSettings', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var val = await getSettingValue_(orgId, 'weather_advisor_settings', null);
+      return { success: true, settings: val ? normalizeWeatherAdvisorSettings_(val) : null };
+    });
+
+    registerAction('saveWeatherAdvisorSettings', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var saved = normalizeWeatherAdvisorSettings_(params.settings || params);
+      saved.updatedAt = formatJstNowParts_().fullSlash;
+      saved.updatedBy = String(params.userName || '');
+      await upsertSettingValue_(orgId, 'weather_advisor_settings', saved, saved.updatedBy);
+      return { success: true, settings: saved, message: '気象・服装通知の基準を保存しました' };
+    });
+
+    function extractAssignTasksForMember_(plan, member, targetYmd, isAdminUser) {
+      var out = [];
+      if (!plan || typeof plan !== 'object') return out;
+      if (!isAdminUser && plan.status !== 'published') return out;
+      var slotsMap = plan.slots && typeof plan.slots === 'object' ? plan.slots : {};
+      var uid = String((member && member.login_id) || '');
+      var uName = String((member && member.display_name) || '');
+      var memberSlots = slotsMap[uid] || slotsMap[uName] || null;
+      if (!memberSlots || typeof memberSlots !== 'object') return out;
+      var hours = Object.keys(memberSlots).map(function (h) { return parseInt(h, 10); }).filter(function (h) { return !isNaN(h); }).sort(function (a, b) { return a - b; });
+      var current = null;
+      hours.forEach(function (h) {
+        var cell = memberSlots[h] != null ? memberSlots[h] : memberSlots[String(h)];
+        if (!cell || typeof cell !== 'object') return;
+        var wName = String(cell.workName || cell.task || cell.title || '').trim();
+        if (!wName) return;
+        var fName = String(cell.fieldName || '').trim();
+        var cName = String(cell.cropName || '').trim();
+        var note = String(cell.memo || cell.note || '').trim();
+        var key = wName + '||' + fName + '||' + cName;
+        var padH = function (n) { return (n < 10 ? '0' : '') + n + ':00'; };
+        if (current && current._key === key && current._endH === h) {
+          current._endH = h + 1;
+          current.endTime = padH(h + 1);
+          if (note && current.note.indexOf(note) < 0) current.note = current.note ? (current.note + ' / ' + note) : note;
+        } else {
+          if (current) { delete current._key; delete current._endH; out.push(current); }
+          current = {
+            _key: key,
+            _endH: h + 1,
+            date: targetYmd,
+            workName: wName,
+            cropName: cName,
+            fieldName: fName,
+            startTime: padH(h),
+            endTime: padH(h + 1),
+            source: 'assign',
+            isMine: true,
+            dept: String(cell.dept || cell.department || ''),
+            note: note
+          };
+        }
+      });
+      if (current) { delete current._key; delete current._endH; out.push(current); }
+      return out;
+    }
+
+    registerAction('getWorkerNextDayPrep', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var jstToday = formatJstNowParts_().ymd;
+      var todayYmd = normYmdStr_(params.todayYmd) || jstToday;
+      var tomorrowYmd = normYmdStr_(params.tomorrowYmd) || addDaysYmdUtc_(todayYmd, 1);
+      var encOrg = encodeURIComponent(orgId);
+
+      var fetched = await Promise.all([
+        restSelectAll_('work_schedules', 'org_id=eq.' + encOrg + '&schedule_kind=eq.work&is_completed=eq.false'),
+        restSelectAll_('work_schedules', 'org_id=eq.' + encOrg + '&schedule_kind=eq.daily&planned_date=gte.' + encodeURIComponent(todayYmd) + '&planned_date=lte.' + encodeURIComponent(tomorrowYmd)),
+        getSettingValue_(orgId, 'work_assign_' + todayYmd, null),
+        getSettingValue_(orgId, 'work_assign_' + tomorrowYmd, null),
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.work&is_active=eq.true&order=sort_order.asc'),
+        getSettingValue_(orgId, 'weather_advisor_settings', null),
+        loadMembers_(orgId)
+      ]);
+
+      var workSchedRows = fetched[0] || [];
+      var dailyRows = fetched[1] || [];
+      var assignToday = fetched[2] || null;
+      var assignTomorrow = fetched[3] || null;
+      var masterRows = fetched[4] || [];
+      var rawSettings = fetched[5] || null;
+      var members = fetched[6] || [];
+
+      var sess = getSession() || {};
+      var authUid = String(getCurrentAuthUserId_() || '').trim();
+      var reqUserId = String(params.userId || sess.loginId || '').trim();
+      var reqUserName = String(params.userName || sess.displayName || '').trim();
+      var me = null;
+      members.forEach(function (m) {
+        if (me) return;
+        if (authUid && m.auth_user_id === authUid) me = m;
+        else if (reqUserId && m.login_id === reqUserId) me = m;
+        else if (reqUserName && m.display_name === reqUserName) me = m;
+      });
+      if (!me && (reqUserId || reqUserName)) {
+        me = findMemberInList_(members, reqUserId, reqUserName);
+      }
+      var myLoginId = String((me && me.login_id) || reqUserId || '').trim();
+      var myName = String((me && me.display_name) || reqUserName || '').trim();
+      var myDept = String((me && me.department) || '').trim();
+      var myLoginLc = myLoginId.toLowerCase();
+      var myNameLc = myName.toLowerCase();
+      var isGlobalDev = false;
+      try { isGlobalDev = await isCurrentUserGlobalDeveloper_(); } catch (eDev) {}
+      var isAdminUser = isGlobalDev || (me ? isAdminRole_(me.role) : false);
+
+      var workMasterGear = masterRows.filter(function (m) {
+        return m && m.name && String(m.name).indexOf('work_extra_') !== 0;
+      }).map(function (m) {
+        var d = (m.data && typeof m.data === 'object') ? m.data : {};
+        var aliasStr = String(d.aliasNames || d.similarWorks || '').trim();
+        var aliases = Array.isArray(d.aliases)
+          ? d.aliases
+          : (aliasStr ? aliasStr.split(/[,、\n]/).map(function (s) { return s.trim(); }).filter(Boolean) : []);
+        return {
+          name: String(m.name || '').trim(),
+          category: String(d.category || ''),
+          department: String(d.department || d.dept || ''),
+          aliases: aliases,
+          requiredGear: normalizeWorkGearList_(d.requiredGear),
+          gearNote: String(d.gearNote || '').trim()
+        };
+      });
+
+      var buildDayTasks = function (targetYmd, assignPlan) {
+        var tasks = extractAssignTasksForMember_(assignPlan, me || { login_id: myLoginId, display_name: myName }, targetYmd, isAdminUser);
+        var seen = {};
+        tasks.forEach(function (t) {
+          seen[(t.workName + '|' + t.fieldName + '|' + t.startTime).toLowerCase()] = true;
+        });
+
+        dailyRows.forEach(function (r) {
+          var pDate = normYmdStr_(r.planned_date);
+          if (pDate !== targetYmd) return;
+          var p = r.payload || {};
+          var rowUid = String(p.userId || '').trim().toLowerCase();
+          var rowOwner = String(r.owner_name || p.userName || '').trim().toLowerCase();
+          var isMine = (myLoginLc && rowUid === myLoginLc) || (myNameLc && rowOwner === myNameLc);
+          if (!isMine) return;
+          var wName = String(r.work_name || '').trim();
+          if (!wName) return;
+          var noteStr = String(p.note || '').trim();
+          var fName = String(r.field_name || (noteStr.split('/')[0] || '')).trim();
+          var sTime = String(r.start_time || '').trim();
+          var k = (wName + '|' + fName + '|' + sTime).toLowerCase();
+          if (seen[k]) return;
+          seen[k] = true;
+          tasks.push({
+            date: targetYmd,
+            workName: wName,
+            cropName: String(r.crop_name || '').trim(),
+            fieldName: fName,
+            startTime: sTime,
+            endTime: String(r.end_time || '').trim(),
+            source: 'daily',
+            isMine: true,
+            dept: String(r.department || '').trim(),
+            note: noteStr
+          });
+        });
+
+        workSchedRows.forEach(function (r) {
+          var sYmd = normYmdStr_(r.planned_date);
+          var dYmd = normYmdStr_(r.due_date);
+          var matchDate = (sYmd === targetYmd) || (!sYmd && dYmd === targetYmd);
+          if (!matchDate) return;
+          var wName = String(r.work_name || '').trim();
+          if (!wName) return;
+          var p = r.payload || {};
+          var dept = String(r.department || '').trim();
+          var assignedArr = Array.isArray(r.assigned_users) ? r.assigned_users : [];
+          var taskUsersArr = Array.isArray(p.taskUsers) ? p.taskUsers : [];
+          var personStr = String(p.person || '').trim();
+          var tokens = [];
+          assignedArr.forEach(function (u) {
+            if (typeof u === 'string') tokens.push(u);
+            else if (u && typeof u === 'object') tokens.push(u.userId || '', u.userName || '', u.name || '');
+          });
+          taskUsersArr.forEach(function (u) {
+            if (typeof u === 'string') tokens.push(u);
+            else if (u && typeof u === 'object') tokens.push(u.userId || '', u.userName || '', u.name || '');
+          });
+          if (personStr) personStr.split(/[,、\s]+/).forEach(function (t) { if (t) tokens.push(t); });
+          var nonEmptyTokens = tokens.map(function (t) { return String(t || '').trim().toLowerCase(); }).filter(Boolean);
+          var isMine = nonEmptyTokens.some(function (t) {
+            return (myNameLc && (t === myNameLc || t.indexOf(myNameLc) >= 0)) ||
+              (myLoginLc && (t === myLoginLc || t.indexOf(myLoginLc) >= 0));
+          });
+          var sameDeptOrUnassigned = (!myDept || !dept || dept === myDept || nonEmptyTokens.length === 0);
+          if (!isMine && !sameDeptOrUnassigned) return;
+          var fName = String(r.field_name || '').trim();
+          var sTime = String(r.start_time || '').trim();
+          var k = (wName + '|' + fName + '|' + sTime).toLowerCase();
+          if (seen[k]) return;
+          seen[k] = true;
+          tasks.push({
+            date: targetYmd,
+            workName: wName,
+            cropName: String(r.crop_name || '').trim(),
+            fieldName: fName,
+            startTime: sTime,
+            endTime: String(r.end_time || '').trim(),
+            source: 'schedule',
+            isMine: isMine,
+            dept: dept,
+            note: String(p.notes || p.hours || '').trim()
+          });
+        });
+
+        tasks.sort(function (a, b) {
+          if (a.isMine !== b.isMine) return a.isMine ? -1 : 1;
+          return String(a.startTime || '99:99').localeCompare(String(b.startTime || '99:99')) ||
+            String(a.workName || '').localeCompare(String(b.workName || ''), 'ja');
+        });
+        return tasks;
+      };
+
+      return {
+        success: true,
+        todayYmd: todayYmd,
+        tomorrowYmd: tomorrowYmd,
+        isAdmin: isAdminUser,
+        userName: myName,
+        department: myDept,
+        todayTasks: buildDayTasks(todayYmd, assignToday),
+        tomorrowTasks: buildDayTasks(tomorrowYmd, assignTomorrow),
+        workMasterGear: workMasterGear,
+        settings: rawSettings ? normalizeWeatherAdvisorSettings_(rawSettings) : null
+      };
     });
 
     function normalizeFertRates_(raw) {
@@ -7991,8 +8797,8 @@
       'updateStaffHireDate', 'getAttendanceStaffList',
       'getShiftMonthData', 'saveShiftConfig', 'saveShiftPlan', 'publishShiftPlan',
       'getWorkAssignData', 'saveWorkAssignPlan',
-      'saveTrackingData', 'getTrackingData', 'saveTempWorkRecord', 'getTempWorkRecord', 'clearTempWorkRecord',
-      'getClothingRules', 'saveClothingRules', 'getFertilizerRateSettings', 'saveFertilizerRateSettings',
+      'saveTrackingData', 'saveTrackingDataBatch', 'issueBgTrackingToken', 'getTrackingData', 'saveTempWorkRecord', 'getTempWorkRecord', 'clearTempWorkRecord',
+      'getClothingRules', 'saveClothingRules', 'getWeatherAdvisorSettings', 'saveWeatherAdvisorSettings', 'getWorkerNextDayPrep', 'getFertilizerRateSettings', 'saveFertilizerRateSettings',
       'getOpsIndex', 'saveOpsRoute', 'deleteOpsRoute'
     ];
   }
@@ -10431,7 +11237,14 @@
         restSelectAll_('cultivation_presets', 'org_id=eq.' + encodeURIComponent(orgId) + '&order=created_at.asc'),
         restSelectAll_('fields', 'org_id=eq.' + encodeURIComponent(orgId) + '&select=id,legacy_id,entity_type,name,location_name,area_sqm,field_condition,soil_type,coords,sign_functions,meta'),
         restSelectAll_('org_masters', 'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=in.(location,crop,field_setting,viewpoint)&is_active=eq.true&order=sort_order.asc'),
-        readCroptypeList_(orgId)
+        readCroptypeList_(orgId),
+        restSelectAll_(
+          'work_schedules',
+          'org_id=eq.' + encodeURIComponent(orgId) +
+          '&schedule_kind=eq.work&work_name=ilike.*%E5%95%8F%E9%A1%8C%E5%AF%BE%E5%BF%9C*' +
+          '&select=id,legacy_id,field_id,field_name,crop_name,work_name,planned_date,owner_name,is_completed,photos,payload,created_at' +
+          '&order=created_at.desc'
+        ).catch(function () { return []; })
       ]);
       var master = { crops: {}, cropSpecs: {}, holes: [], rows: [], pSpace: [], rSpace: [], yields: [], areas: [], fields: [], yieldPerSeedling: [], itemsPerPack: [], presets: {} };
       master.fields = fetched[1].filter(function (f) {
@@ -10571,6 +11384,12 @@
         if (!ct.crop) return;
         if (!master.crops[ct.crop]) master.crops[ct.crop] = [];
         if (ct.variety && master.crops[ct.crop].indexOf(ct.variety) < 0) master.crops[ct.crop].push(ct.variety);
+      });
+      var cmFieldMaps = buildFieldLookupMaps_(fetched[1]);
+      master.problemReports = (fetched[4] || []).filter(function (sr) {
+        return String((sr && sr.work_name) || '').indexOf('⚠️問題対応:') >= 0;
+      }).map(function (sr) {
+        return normalizeProblemReportRow_(sr, cmFieldMaps.legacyByUuid, cmFieldMaps.nameByUuid, cmFieldMaps.entityByUuid);
       });
       return master;
     });
@@ -12485,13 +13304,15 @@
         'org_id=eq.' + encodeURIComponent(orgId) + '&is_active=eq.true&select=display_name,login_id,role'
       );
       var uk = uname.replace(/\s+/g, '');
-      return members.some(function (m) {
+      var hit = members.some(function (m) {
         var dn = String(m.display_name || '').trim();
         var lid = String(m.login_id || '').trim();
         if (dn !== uname && lid !== uname && dn.replace(/\s+/g, '') !== uk) return false;
         var r = String(m.role || '').toLowerCase();
         return r === 'admin' || r === 'owner' || r === 'developer';
       });
+      if (hit) return true;
+      return await isCurrentUserGlobalDeveloper_();
     }
 
     async function uploadOnePhotoP5_(photoObjOrStr, category, linkedTable, linkedRecordId) {
@@ -15224,30 +16045,162 @@
       }
       var parts = formatJstNowParts_();
       var field = params.id ? await findFieldByAnyId_(orgId, params.id) : null;
+      var rawType = String(params.reportType || '').trim();
+      var reportType = (rawType === 'field' || rawType === 'variety' || rawType === 'both' || rawType === 'other') ? rawType : (field && field.entity_type === 'field' ? 'field' : 'other');
+      var cropName = String(params.cropName || '').trim();
+      var varietyName = String(params.varietyName || '').trim();
+      var category = String(params.category || '').trim();
+      var detail = String(params.detail || '').trim();
+      var rawText = String(params.text || '').trim();
+      if (!rawText) {
+        rawText = (category && detail) ? (category + ' / ' + detail) : (category || detail);
+      }
+      var severity = params.severity === 'high' ? 'high' : 'warn';
+      var alertActive = (reportType === 'field' || reportType === 'variety' || reportType === 'both');
+      var cvTag = (cropName ? (cropName + '/') : '') + varietyName;
+      var workNamePrefix = '⚠️問題対応: ';
+      if (reportType === 'variety') {
+        workNamePrefix += '【品種' + (cvTag ? ':' + cvTag : '') + '】';
+      } else if (reportType === 'both') {
+        workNamePrefix += '【圃場・品種' + (cvTag ? ':' + cvTag : '') + '】';
+      } else if (reportType === 'field') {
+        workNamePrefix += '【圃場】';
+      }
       var reportPayload = {
-        placeId: String(params.id || ''), rawHours: '', rawPerson: String(params.author || ''),
-        rawPlanDate: parts.dateSlash, rawDueDate: parts.dateSlash
+        placeId: String(params.id || ''),
+        rawHours: '',
+        rawPerson: String(params.author || ''),
+        rawPlanDate: parts.dateSlash,
+        rawDueDate: parts.dateSlash,
+        reportType: reportType,
+        cropName: cropName,
+        varietyName: varietyName,
+        category: category,
+        detail: detail,
+        text: rawText,
+        severity: severity,
+        alertActive: alertActive,
+        reportedAt: parts.dateDash,
+        resolvedAt: '',
+        resolvedBy: '',
+        resolveNote: ''
       };
       if (Array.isArray(params.photoFingerprints) && params.photoFingerprints.length) {
         reportPayload.photoFingerprints = attachUrlsToPhotoFingerprints_(params.photoFingerprints, urls, null);
       }
-      await restFetch('rest/v1/work_schedules', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({
-          org_id: orgId, schedule_kind: 'work',
-          legacy_id: 'rpt_' + Date.now() + '_' + genUuid_().slice(0, 6),
-          field_id: (field && field.id) || null,
-          field_name: String(params.name || ''), department: '運営', crop_name: '',
-          work_name: '⚠️問題対応: ' + String(params.text || ''),
-          planned_date: parts.dateDash, due_date: parts.dateDash,
-          assigned_users: params.author ? [String(params.author)] : [],
-          owner_name: String(params.author || ''), is_completed: false,
-          photos: urls,
-          payload: reportPayload
-        })
+      var insertBody = {
+        org_id: orgId,
+        schedule_kind: 'work',
+        legacy_id: 'rpt_' + Date.now() + '_' + genUuid_().slice(0, 6),
+        field_id: (field && field.id) || null,
+        field_name: String(params.name || (field && field.name) || ''),
+        department: '運営',
+        crop_name: cropName,
+        work_name: workNamePrefix + rawText,
+        planned_date: parts.dateDash,
+        due_date: parts.dateDash,
+        assigned_users: params.author ? [String(params.author)] : [],
+        owner_name: String(params.author || ''),
+        is_completed: false,
+        photos: urls,
+        payload: reportPayload
+      };
+      var inserted = await restFetch('rest/v1/work_schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify(insertBody)
       });
-      await writeLogP5_(orgId, params.author, '問題報告', params.name, '内容: ' + String(params.text || ''));
-      return true;
+      var row = Array.isArray(inserted) ? inserted[0] : (inserted || insertBody);
+      var fMaps = field ? buildFieldLookupMaps_([field]) : { legacyByUuid: {}, nameByUuid: {}, entityByUuid: {} };
+      var normalized = normalizeProblemReportRow_(row, fMaps.legacyByUuid, fMaps.nameByUuid, fMaps.entityByUuid);
+      var logDetail = '種別: ' + reportType +
+        (cropName ? ' / 作物: ' + cropName : '') +
+        (varietyName ? ' / 品種: ' + varietyName : '') +
+        ' / 内容: ' + rawText;
+      await writeLogP5_(orgId, params.author, '問題報告', insertBody.field_name || varietyName || cropName || '報告', logDetail);
+      return { ok: true, id: normalized.id, report: normalized };
+    });
+
+    registerAction('getProblemReports', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      return await readProblemReportsForOrg_(orgId);
+    });
+
+    registerAction('updateProblemReportAlert', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('報告IDが指定されていません');
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var encId = encodeURIComponent(id);
+      var rows = await restFetch('rest/v1/work_schedules?org_id=eq.' + encOrg + '&id=eq.' + encId + '&limit=1');
+      if (!Array.isArray(rows) || !rows.length) {
+        throw new Error('対象の問題報告が見つかりません');
+      }
+      var row = rows[0];
+      var nextActive = !!params.alertActive;
+      var parts = formatJstNowParts_();
+      var userName = String(params.userName || '').trim();
+      var resolveNote = String(params.resolveNote || '').trim();
+      var nextPayload = Object.assign({}, (row.payload && typeof row.payload === 'object') ? row.payload : {});
+      nextPayload.alertActive = nextActive;
+      if (nextActive) {
+        nextPayload.resolvedAt = '';
+        nextPayload.resolvedBy = '';
+        nextPayload.resolveNote = '';
+      } else {
+        nextPayload.resolvedAt = parts.dateDash;
+        nextPayload.resolvedBy = userName;
+        nextPayload.resolveNote = resolveNote;
+      }
+      var patched = await restFetch('rest/v1/work_schedules?org_id=eq.' + encOrg + '&id=eq.' + encId, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify({ payload: nextPayload })
+      });
+      var updatedRow = (Array.isArray(patched) && patched[0]) ? patched[0] : Object.assign({}, row, { payload: nextPayload });
+      var fieldList = [];
+      if (updatedRow.field_id) {
+        fieldList = await restFetch('rest/v1/fields?id=eq.' + encodeURIComponent(updatedRow.field_id) + '&select=id,legacy_id,name,entity_type&limit=1').catch(function () { return []; });
+      }
+      var fMaps = buildFieldLookupMaps_(fieldList);
+      var normalized = normalizeProblemReportRow_(updatedRow, fMaps.legacyByUuid, fMaps.nameByUuid, fMaps.entityByUuid);
+      await writeLogP5_(
+        orgId,
+        userName,
+        nextActive ? '問題アラート再表示' : '問題アラート解消',
+        normalized.fieldName || normalized.varietyName || '問題報告',
+        'ID: ' + id + (resolveNote ? ' / メモ: ' + resolveNote : '')
+      );
+      return { ok: true, report: normalized };
+    });
+
+    registerAction('getReportVarietyOptions', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var res = await Promise.all([
+        restSelectAll_('cultivation_presets', 'org_id=eq.' + encOrg + '&select=crop_name,variety_name').catch(function () { return []; }),
+        restSelectAll_('croptype_db', 'org_id=eq.' + encOrg + '&select=crop_name,variety_name').catch(function () { return []; }),
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.crop&is_active=eq.true&select=name').catch(function () { return []; })
+      ]);
+      var cropSet = {};
+      var map = {};
+      var addPair = function (crop, variety) {
+        var c = String(crop || '').trim();
+        var v = String(variety || '').trim();
+        if (!c) return;
+        cropSet[c] = true;
+        if (!map[c]) map[c] = [];
+        if (v && map[c].indexOf(v) < 0) map[c].push(v);
+      };
+      (res[2] || []).forEach(function (m) { if (m && m.name) cropSet[String(m.name).trim()] = true; });
+      (res[0] || []).forEach(function (r) { if (r) addPair(r.crop_name, r.variety_name); });
+      (res[1] || []).forEach(function (r) { if (r) addPair(r.crop_name, r.variety_name); });
+      var crops = Object.keys(cropSet).sort(function (a, b) { return a.localeCompare(b, 'ja'); });
+      Object.keys(map).forEach(function (c) {
+        map[c].sort(function (a, b) { return a.localeCompare(b, 'ja'); });
+      });
+      return { crops: crops, varietiesByCrop: map };
     });
 
     async function readProdMgmtCategoriesP5_(orgId) {
@@ -15771,6 +16724,21 @@
           }) || null;
         }
       }
+      var isCrossOrgProfile = false;
+      var homeOrgInfo = null;
+      if (!hit) {
+        var globalDevHit = await getGlobalDeveloperMember_();
+        if (globalDevHit) {
+          hit = globalDevHit;
+          isCrossOrgProfile = String(globalDevHit.org_id || '') !== String(orgId || '');
+          if (globalDevHit.org_id) {
+            var homeRows = await restFetch(
+              'rest/v1/organizations?id=eq.' + encodeURIComponent(globalDevHit.org_id) + '&select=id,slug,name&limit=1'
+            ).catch(function () { return []; });
+            homeOrgInfo = (Array.isArray(homeRows) && homeRows[0]) ? homeRows[0] : null;
+          }
+        }
+      }
       if (!hit) {
         return { success: false, message: 'メンバー情報が見つかりません' };
       }
@@ -15779,6 +16747,10 @@
       ).catch(function () { return []; });
       var orgInfo = (Array.isArray(orgRows) && orgRows[0]) ? orgRows[0] : null;
       var rawRole = normalizeDbRoleP5_(hit.role);
+      var isDevProfile = rawRole === 'developer';
+      if (isDevProfile && !homeOrgInfo && orgInfo && !isCrossOrgProfile) {
+        homeOrgInfo = orgInfo;
+      }
       return {
         success: true,
         userId: String(hit.login_id || '').trim(),
@@ -15789,7 +16761,12 @@
         dept: String(hit.department || '').trim(),
         orgId: orgInfo ? String(orgInfo.id || orgId) : orgId,
         orgSlug: orgInfo ? String(orgInfo.slug || '').trim() : '',
-        orgName: orgInfo ? String(orgInfo.name || '').trim() : ''
+        orgName: orgInfo ? String(orgInfo.name || '').trim() : '',
+        homeOrgId: homeOrgInfo ? String(homeOrgInfo.id || '') : (isDevProfile ? String(hit.org_id || orgId) : ''),
+        homeOrgSlug: homeOrgInfo ? String(homeOrgInfo.slug || '').trim() : '',
+        homeOrgName: homeOrgInfo ? String(homeOrgInfo.name || '').trim() : '',
+        isCrossOrg: isCrossOrgProfile,
+        canSwitchOrg: isDevProfile
       };
     });
 
@@ -15936,6 +16913,7 @@
       if (password) {
         await ensureAutoLoginSession_(false);
         var addRes = await callAuthGateway('adminAddUser', {
+          orgId: orgId,
           userId: loginId,
           password: password,
           userName: userName,
@@ -16505,7 +17483,9 @@
         showPeriodicInspection: d.showPeriodicInspection != null ? d.showPeriodicInspection : null,
         showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
         showMember: d.showMember != null ? d.showMember : null,
-        showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null
+        showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null,
+        requiredGear: normalizeWorkGearList_(d.requiredGear),
+        gearNote: String(d.gearNote || '').trim()
       };
     }
 
@@ -16524,6 +17504,16 @@
         aliases: aliasStr ? aliasStr.split(/[,、\n]/).map(function (s) { return s.trim(); }).filter(Boolean) : []
       });
       if (Object.prototype.hasOwnProperty.call(val, 'cropDetails')) next.cropDetails = val.cropDetails || null;
+      if (Object.prototype.hasOwnProperty.call(val, 'requiredGear')) {
+        next.requiredGear = normalizeWorkGearList_(val.requiredGear);
+      } else {
+        next.requiredGear = normalizeWorkGearList_(existingData.requiredGear);
+      }
+      if (Object.prototype.hasOwnProperty.call(val, 'gearNote')) {
+        next.gearNote = String(val.gearNote == null ? '' : val.gearNote).trim();
+      } else {
+        next.gearNote = String(existingData.gearNote || '').trim();
+      }
       ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
         if (Object.prototype.hasOwnProperty.call(val, fk)) {
           next[fk] = val[fk] === true ? true : (val[fk] === false ? false : null);
@@ -16963,10 +17953,14 @@
             if (vals.indexOf(true) >= 0) return true;
             return vals.length ? vals[0] : null;
           };
+          var mergedGear = normalizeWorkGearList_([].concat(kObj.requiredGear || [], (oObj && oObj.requiredGear) || [], normalizeWorkGearList_(incM.requiredGear)));
+          var gearNoteParts = [kObj.gearNote, oObj && oObj.gearNote, incM.gearNote].map(function (s) { return String(s || '').trim(); }).filter(Boolean);
+          var mergedGearNote = Array.from(new Set(gearNoteParts)).join(' ／ ');
           var nextW = Object.assign({}, keepRow.data || {}, {
             category: String(incM.category || (oObj && oObj.category) || kObj.category || '').trim(),
             cropName: mergedCrops.join(','), crops: mergedCrops, cropDetails: mergedCropDetails, detailWorks: mergedDetail,
             aliasNames: mergedAliases.join(', '), similarWorks: mergedAliases.join(', '), aliases: mergedAliases,
+            requiredGear: mergedGear, gearNote: mergedGearNote,
             showMachine: orFlag(kObj.showMachine, oObj && oObj.showMachine, incM.showMachine),
             showMaterial: orFlag(kObj.showMaterial, oObj && oObj.showMaterial, incM.showMaterial),
             showPesticide: orFlag(kObj.showPesticide, oObj && oObj.showPesticide, incM.showPesticide),
@@ -17192,6 +18186,7 @@
       'addFieldCondition', 'editFieldCondition', 'deleteFieldCondition',
       'addClimateMaster', 'editClimateMaster', 'deleteClimateMaster',
       'addCrop', 'deleteCrop', 'mergeFields', 'splitField', 'updateSignLink', 'saveReport',
+      'getProblemReports', 'updateProblemReportAlert', 'getReportVarietyOptions',
       'resetAllManureStatus', 'getProdMgmtCategories', 'saveProdMgmtCategories',
       'getWorkDeptSettings', 'updateWorkDeptSettings', 'saveDepartmentMaster', 'updateUserDepts', 'updateUserLocations',
       'listMembersForMaster', 'createMemberForMaster', 'updateMemberForMaster', 'deleteMemberForMaster',
@@ -18357,15 +19352,17 @@
       }
     } catch (e) {}
     var uname = String(userName || '').trim();
-    if (!uname) return false;
+    if (!uname) return await isCurrentUserGlobalDeveloper_();
     var uk = uname.replace(/\s+/g, '');
     var members = await restSelectAll_('org_members', 'org_id=eq.' + encodeURIComponent(orgId) + '&is_active=eq.true&select=display_name,login_id,role');
-    return members.some(function (m) {
+    var hit = members.some(function (m) {
       var dn = String(m.display_name || '').trim();
       var lid = String(m.login_id || '').trim();
       if (dn !== uname && lid !== uname && dn.replace(/\s+/g, '') !== uk) return false;
       return isAdminRole(m);
     });
+    if (hit) return true;
+    return await isCurrentUserGlobalDeveloper_();
   }
 
   async function invPatchMetaWhere_(orgId, metaKey, metaValue, patchFn, exceptRowId) {
@@ -19239,6 +20236,7 @@
   // ========================================================================
   function registerNotificationHandlers_() {
     var NOTIF_SETTINGS_KEY_ = 'notification_settings';
+    var NOTIF_PERSONAL_PREFIX_ = 'notification_personal:';
 
     function notifDefaultRainRule_() {
       return {
@@ -19279,11 +20277,181 @@
       };
     }
 
+    function notifDefaultPersonalSettings_() {
+      return {
+        soundEnabled: true,
+        browserNotifEnabled: true,
+        muteOrgReminders: false,
+        reminders: []
+      };
+    }
+
+    function notifNormalizeHHMM_(raw, fallback) {
+      var m = String(raw == null ? '' : raw).trim().match(/^(\d{1,2}):(\d{1,2})$/);
+      if (!m) return fallback || '11:00';
+      var h = Number(m[1]);
+      var min = Number(m[2]);
+      if (!isFinite(h) || h < 0 || h > 23 || !isFinite(min) || min < 0 || min > 59) return fallback || '11:00';
+      return (h < 10 ? '0' : '') + Math.floor(h) + ':' + (min < 10 ? '0' : '') + Math.floor(min);
+    }
+
+    function notifSanitizeReminderId_(raw) {
+      var s = String(raw == null ? '' : raw).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      if (s) return s;
+      return 'rem_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    }
+
+    function notifNormalizeReminder_(raw, includeRecipients) {
+      if (!raw || typeof raw !== 'object') return null;
+      var chan = (raw.channels && typeof raw.channels === 'object') ? raw.channels : {};
+      var catRaw = String(raw.category || 'shipping').trim();
+      var category = (catRaw === 'shipping' || catRaw === 'work' || catRaw === 'meeting' || catRaw === 'other') ? catRaw : 'shipping';
+      var rawOffsets = Array.isArray(raw.offsetsMinutes) ? raw.offsetsMinutes : [30];
+      var offMap = {};
+      var offsets = [];
+      rawOffsets.forEach(function (x) {
+        var n = Math.round(Number(x));
+        if (!isFinite(n) || n < 0 || n > 180 || offMap[n]) return;
+        offMap[n] = true;
+        offsets.push(n);
+      });
+      offsets.sort(function (a, b) { return b - a; });
+      if (offsets.length > 6) offsets = offsets.slice(0, 6);
+      if (!offsets.length) offsets = [30];
+
+      var rawDows = Array.isArray(raw.daysOfWeek) ? raw.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+      var dowMap = {};
+      var dows = [];
+      rawDows.forEach(function (x) {
+        var n = Math.round(Number(x));
+        if (!isFinite(n) || n < 0 || n > 6 || dowMap[n]) return;
+        dowMap[n] = true;
+        dows.push(n);
+      });
+      dows.sort(function (a, b) { return a - b; });
+      if (!dows.length) dows = [0, 1, 2, 3, 4, 5, 6];
+
+      var rem = {
+        id: notifSanitizeReminderId_(raw.id),
+        title: String(raw.title || 'リマインダー').trim().slice(0, 60) || 'リマインダー',
+        message: String(raw.message || '').replace(/\r\n/g, '\n').trim().slice(0, 240),
+        category: category,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+        targetTime: notifNormalizeHHMM_(raw.targetTime, '11:00'),
+        offsetsMinutes: offsets,
+        daysOfWeek: dows,
+        channels: {
+          inApp: typeof chan.inApp === 'boolean' ? chan.inApp : true,
+          email: typeof chan.email === 'boolean' ? chan.email : false,
+          webPush: typeof chan.webPush === 'boolean' ? chan.webPush : true
+        },
+        sound: typeof raw.sound === 'boolean' ? raw.sound : true
+      };
+      if (includeRecipients) {
+        var rcpt = (raw.recipients && typeof raw.recipients === 'object') ? raw.recipients : {};
+        rem.recipients = {
+          mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
+          memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.slice() : [],
+          extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.slice() : []
+        };
+      }
+      return rem;
+    }
+
+    function notifNormalizePersonalSettings_(raw) {
+      var def = notifDefaultPersonalSettings_();
+      if (!raw || typeof raw !== 'object') return def;
+      var rawList = Array.isArray(raw.reminders) ? raw.reminders : [];
+      var seen = {};
+      var reminders = [];
+      for (var i = 0; i < rawList.length && reminders.length < 20; i++) {
+        var norm = notifNormalizeReminder_(rawList[i], false);
+        if (!norm || seen[norm.id]) continue;
+        seen[norm.id] = true;
+        reminders.push(norm);
+      }
+      return {
+        soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : def.soundEnabled,
+        browserNotifEnabled: typeof raw.browserNotifEnabled === 'boolean' ? raw.browserNotifEnabled : def.browserNotifEnabled,
+        muteOrgReminders: Boolean(raw.muteOrgReminders),
+        reminders: reminders
+      };
+    }
+
+    function notifDefaultMarketSurgeRule_() {
+      return {
+        key: 'market_price_surge',
+        name: '相場値上がり予測アラート',
+        description: '天候（主産地リスク）と市場データ（価格推移・入荷量・季節指数）から、直近で値上がりしそうな作物を通知します',
+        enabled: false,
+        condition: {
+          crops: ['キャベツ', 'トマト', 'きゅうり', 'レタス', 'ブロッコリー'],
+          marketRegion: 'auto',
+          minRisePct: 10,
+          requireWeatherFactor: false,
+          cooldownHours: 24
+        },
+        schedule: {
+          times: ['10:00'],
+          daysOfWeek: [0, 1, 2, 3, 4, 5, 6]
+        },
+        channels: { inApp: true, email: true, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeMarketSurgeRule_(raw) {
+      var fb = notifDefaultMarketSurgeRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      var crops;
+      if (Array.isArray(cond.crops)) {
+        var seen = {};
+        crops = [];
+        cond.crops.forEach(function (c) {
+          var s = String(c == null ? '' : c).trim().slice(0, 40);
+          if (!s || seen[s] || crops.length >= 30) return;
+          seen[s] = true;
+          crops.push(s);
+        });
+      } else {
+        crops = fb.condition.crops.slice();
+      }
+      var validCd = [0, 12, 24, 48, 72];
+      var cdNum = Number(cond.cooldownHours);
+      var cooldownHours = validCd.indexOf(cdNum) >= 0 ? cdNum : fb.condition.cooldownHours;
+      var minRiseNum = Number(cond.minRisePct);
+      var minRisePct = isFinite(minRiseNum) ? Math.round(notifClamp_(minRiseNum, 3, 50)) : fb.condition.minRisePct;
+      var regionStr = String(cond.marketRegion || 'auto').trim().toLowerCase() || 'auto';
+      return {
+        key: 'market_price_surge',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          crops: crops,
+          marketRegion: regionStr,
+          minRisePct: minRisePct,
+          requireWeatherFactor: typeof cond.requireWeatherFactor === 'boolean' ? cond.requireWeatherFactor : fb.condition.requireWeatherFactor,
+          cooldownHours: cooldownHours
+        },
+        schedule: {
+          times: (Array.isArray(sched.times) && sched.times.length) ? sched.times.slice() : fb.schedule.times.slice(),
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
     function notifDefaultSettings_() {
       return {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
         emailSenderName: '情熱MAP 通知',
-        rules: [notifDefaultRainRule_(), notifDefaultHouseVentRule_()],
+        rules: [notifDefaultRainRule_(), notifDefaultHouseVentRule_(), notifDefaultMarketSurgeRule_()],
+        reminders: [],
         futureChannels: { lineEnabled: false, webhookUrl: '' }
       };
     }
@@ -19413,7 +20581,18 @@
       var rawRules = Array.isArray(obj.rules) ? obj.rules : [];
       var rainRaw = rawRules.find(function (x) { return x && x.key === 'rain_tomorrow'; }) || rawRules[0] || null;
       var hvRaw = rawRules.find(function (x) { return x && x.key === 'house_ventilation'; }) || null;
+      var msRaw = rawRules.find(function (x) { return x && x.key === 'market_price_surge'; }) || null;
       var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
+
+      var rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
+      var seenRem = {};
+      var reminders = [];
+      for (var ri = 0; ri < rawReminders.length && reminders.length < 30; ri++) {
+        var remNorm = notifNormalizeReminder_(rawReminders[ri], true);
+        if (!remNorm || seenRem[remNorm.id]) continue;
+        seenRem[remNorm.id] = true;
+        reminders.push(remNorm);
+      }
 
       return {
         location: {
@@ -19424,7 +20603,8 @@
           lng: (loc.lng != null && loc.lng !== '' && isFinite(Number(loc.lng))) ? Number(loc.lng) : null
         },
         emailSenderName: String(obj.emailSenderName || def.emailSenderName),
-        rules: [notifNormalizeRainRule_(rainRaw), notifNormalizeHouseVentRule_(hvRaw)],
+        rules: [notifNormalizeRainRule_(rainRaw), notifNormalizeHouseVentRule_(hvRaw), notifNormalizeMarketSurgeRule_(msRaw)],
+        reminders: reminders,
         futureChannels: {
           lineEnabled: !!fut.lineEnabled,
           webhookUrl: String(fut.webhookUrl || '')
@@ -19448,14 +20628,37 @@
           restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(NOTIF_SETTINGS_KEY_) + '&limit=1').catch(function () { return []; }),
           restFetch('rest/v1/org_members?org_id=eq.' + encOrg + '&is_active=eq.true&select=id,auth_user_id,login_id,display_name,role,email,department,location&order=display_name.asc').catch(function () { return []; }),
           restFetch('rest/v1/fields?org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,coords&order=name.asc&limit=500').catch(function () { return []; }),
-          restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20').catch(function () { return []; })
+          restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20').catch(function () { return []; }),
+          restFetch('rest/v1/croptype_db?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+          restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+          restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.market_display_settings&limit=1').catch(function () { return []; })
         ]);
         var org = (Array.isArray(fetched[0]) && fetched[0][0]) ? fetched[0][0] : { id: orgId, name: '', slug: '' };
         var rawVal = (Array.isArray(fetched[1]) && fetched[1][0]) ? fetched[1][0].value : null;
         var settings = notifNormalizeSettings_(rawVal);
         var rawMembers = Array.isArray(fetched[2]) ? fetched[2] : [];
         var rawFields = Array.isArray(fetched[3]) ? fetched[3] : [];
-        var deliveries = Array.isArray(fetched[4]) ? fetched[4] : [];
+        var rawDeliveries = Array.isArray(fetched[4]) ? fetched[4] : [];
+        var rawCtCrops = Array.isArray(fetched[5]) ? fetched[5] : [];
+        var rawCpCrops = Array.isArray(fetched[6]) ? fetched[6] : [];
+        var rawMktDisp = (Array.isArray(fetched[7]) && fetched[7][0] && fetched[7][0].value) ? fetched[7][0].value : null;
+
+        var farmCropMap = {};
+        rawCtCrops.concat(rawCpCrops).forEach(function (row) {
+          var cn = String((row && row.crop_name) || '').trim();
+          if (cn) farmCropMap[cn] = true;
+        });
+        var farmCrops = Object.keys(farmCropMap).sort(function (a, b) { return a.localeCompare(b, 'ja'); }).slice(0, 60);
+
+        var defMktKey = (rawMktDisp && typeof rawMktDisp.defaultMarket === 'string' && rawMktDisp.defaultMarket.trim())
+          ? rawMktDisp.defaultMarket.trim().toLowerCase()
+          : 'tokyo';
+        var defMktRes = resolveMarketRegionAndName_({ region: defMktKey });
+        var orgDefaultMarket = {
+          region: defMktRes.region,
+          marketName: defMktRes.market,
+          label: defMktRes.market
+        };
 
         var currentRow = null;
         rawMembers.forEach(function (m) {
@@ -19464,6 +20667,27 @@
           else if (sess.memberId && m.id === sess.memberId) currentRow = m;
           else if (sess.loginId && m.login_id === sess.loginId) currentRow = m;
         });
+
+        var myMemberTarget = currentRow ? ('member:' + currentRow.id) : '';
+        var deliveries = rawDeliveries.filter(function (d) {
+          var t = String((d && d.recipient_target) || '');
+          if (t.indexOf('member:') === 0 && (!myMemberTarget || t !== myMemberTarget)) return false;
+          return true;
+        });
+
+        var personalSettings = notifDefaultPersonalSettings_();
+        if (currentRow && currentRow.id) {
+          try {
+            var pRows = await restFetch(
+              'rest/v1/org_settings?org_id=eq.' + encOrg +
+              '&setting_key=eq.' + encodeURIComponent(NOTIF_PERSONAL_PREFIX_ + currentRow.id) +
+              '&limit=1'
+            );
+            if (Array.isArray(pRows) && pRows[0] && pRows[0].value) {
+              personalSettings = notifNormalizePersonalSettings_(pRows[0].value);
+            }
+          } catch (pErr) { }
+        }
 
         var fieldOptions = [];
         rawFields.forEach(function (f) {
@@ -19497,7 +20721,8 @@
         }
 
         var roleStr = currentRow ? String(currentRow.role || '') : '';
-        var isAdm = roleStr === 'developer' || roleStr === 'owner' || roleStr === 'admin' ||
+        var isGlobalDev = await isCurrentUserGlobalDeveloper_();
+        var isAdm = isGlobalDev || roleStr === 'developer' || roleStr === 'owner' || roleStr === 'admin' ||
           (typeof localStorage !== 'undefined' && localStorage.getItem('passionMapUserRole') === '管理者');
 
         return {
@@ -19513,8 +20738,11 @@
           } : null,
           hasSavedSettings: Boolean(rawVal),
           settings: settings,
+          personalSettings: personalSettings,
           resolvedLocation: resolvedLoc,
           fields: fieldOptions,
+          farmCrops: farmCrops,
+          orgDefaultMarket: orgDefaultMarket,
           members: rawMembers.map(function (m) {
             return {
               id: m.id,
@@ -19565,6 +20793,56 @@
       }
     });
 
+    registerAction('notifications_savePersonalConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var normalized = notifNormalizePersonalSettings_(params.personalSettings || params);
+      try {
+        return await callEdgeFunction_('notifications-dispatch', {
+          action: 'savePersonalConfig',
+          params: { orgId: orgId, personalSettings: normalized, userName: String(params.userName || '') }
+        });
+      } catch (edgeErr) {
+        var encOrg = encodeURIComponent(orgId);
+        var authUid = String(getCurrentAuthUserId_() || '').trim();
+        var sess = getSession() || {};
+        var memberId = String(params.memberId || sess.memberId || '').trim();
+        if (!memberId) {
+          var memRows = await restFetch(
+            'rest/v1/org_members?org_id=eq.' + encOrg + '&is_active=eq.true&select=id,auth_user_id,login_id'
+          ).catch(function () { return []; });
+          if (Array.isArray(memRows)) {
+            memRows.forEach(function (m) {
+              if (memberId) return;
+              if (authUid && m.auth_user_id === authUid) memberId = m.id;
+              else if (sess.loginId && m.login_id === sess.loginId) memberId = m.id;
+            });
+          }
+        }
+        if (!memberId) throw new Error('メンバー情報を特定できませんでした');
+        await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({
+            org_id: orgId,
+            setting_key: NOTIF_PERSONAL_PREFIX_ + memberId,
+            value: normalized,
+            updated_by: String(params.userName || '')
+          })
+        });
+        return { personalSettings: normalized, fallbackSaved: true };
+      }
+    });
+
+    registerAction('notifications_sendBroadcast', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'sendBroadcast',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
     registerAction('notifications_registerPush', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
@@ -19610,6 +20888,194 @@
       } catch (e) {
         return [];
       }
+    });
+
+    // ========================================================================
+    // 出荷締め切り時間管理（org_settings.shipping_deadlines）
+    // ========================================================================
+    var SHIPPING_DEADLINES_KEY_ = 'shipping_deadlines';
+    var SD_COLORS_ = ['#e65100', '#d32f2f', '#1565c0', '#2e7d32', '#6a1b9a', '#00838f', '#ad1457', '#f57f17'];
+
+    function shipDeadlineNormalizeOne_(raw, idx) {
+      if (!raw || typeof raw !== 'object') return null;
+      var chan = (raw.channels && typeof raw.channels === 'object') ? raw.channels : {};
+      var rcpt = (raw.recipients && typeof raw.recipients === 'object') ? raw.recipients : {};
+
+      var rawOffsets = Array.isArray(raw.offsetsMinutes) ? raw.offsetsMinutes : [60, 30, 15];
+      var offMap = {};
+      var offsets = [];
+      rawOffsets.forEach(function (x) {
+        var n = Math.round(Number(x));
+        if (!isFinite(n) || n < 0 || n > 240 || offMap[n]) return;
+        offMap[n] = true;
+        offsets.push(n);
+      });
+      offsets.sort(function (a, b) { return b - a; });
+      if (offsets.length > 6) offsets = offsets.slice(0, 6);
+      if (!offsets.length) offsets = [30];
+
+      var rawDows = Array.isArray(raw.daysOfWeek) ? raw.daysOfWeek : [1, 2, 3, 4, 5, 6];
+      var dowMap = {};
+      var dows = [];
+      rawDows.forEach(function (x) {
+        var n = Math.round(Number(x));
+        if (!isFinite(n) || n < 0 || n > 6 || dowMap[n]) return;
+        dowMap[n] = true;
+        dows.push(n);
+      });
+      dows.sort(function (a, b) { return a - b; });
+      if (!dows.length) dows = [0, 1, 2, 3, 4, 5, 6];
+
+      var prepRaw = Number(raw.prepMinutes);
+      var prepMinutes = isFinite(prepRaw) ? Math.max(0, Math.min(360, Math.round(prepRaw))) : 60;
+
+      var colorRaw = String(raw.color || '').trim().toLowerCase();
+      var color = /^#[0-9a-f]{6}$/.test(colorRaw) ? colorRaw : SD_COLORS_[(idx || 0) % SD_COLORS_.length];
+
+      var idRaw = String(raw.id == null ? '' : raw.id).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      var id = idRaw || ('sd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+
+      return {
+        id: id,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+        cropName: String(raw.cropName || '').trim().slice(0, 60),
+        destination: String(raw.destination || '').trim().slice(0, 80),
+        deadlineTime: notifNormalizeHHMM_(raw.deadlineTime, '14:00'),
+        prepMinutes: prepMinutes,
+        daysOfWeek: dows,
+        color: color,
+        note: String(raw.note || '').replace(/\r\n/g, '\n').trim().slice(0, 200),
+        notifyEnabled: typeof raw.notifyEnabled === 'boolean' ? raw.notifyEnabled : true,
+        offsetsMinutes: offsets,
+        channels: {
+          inApp: typeof chan.inApp === 'boolean' ? chan.inApp : true,
+          email: typeof chan.email === 'boolean' ? chan.email : false,
+          webPush: typeof chan.webPush === 'boolean' ? chan.webPush : true
+        },
+        sound: typeof raw.sound === 'boolean' ? raw.sound : true,
+        recipients: {
+          mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
+          memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.map(String).filter(Boolean).slice(0, 200) : [],
+          extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.map(String).filter(Boolean).slice(0, 50) : []
+        }
+      };
+    }
+
+    function shipDeadlineNormalizeList_(raw) {
+      var arr = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []);
+      var seen = {};
+      var out = [];
+      for (var i = 0; i < arr.length && out.length < 60; i++) {
+        var norm = shipDeadlineNormalizeOne_(arr[i], i);
+        if (!norm || seen[norm.id]) continue;
+        seen[norm.id] = true;
+        out.push(norm);
+      }
+      return out;
+    }
+    window.shipDeadlineNormalizeList_ = shipDeadlineNormalizeList_;
+
+    registerAction('shipDeadline_getConfig', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var fetched = await Promise.all([
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(SHIPPING_DEADLINES_KEY_) + '&select=value,updated_at,updated_by&limit=1').catch(function () { return []; }),
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=in.(crop,delivery_destination)&is_active=eq.true&select=master_type,name,data&order=sort_order.asc').catch(function () { return []; }),
+        restFetch('rest/v1/croptype_db?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+        restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.config') + '&select=value&limit=1').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.partner.*') + '&select=setting_key,value').catch(function () { return []; })
+      ]);
+
+      var sdRow = (Array.isArray(fetched[0]) && fetched[0][0]) ? fetched[0][0] : null;
+      var items = sdRow && sdRow.value ? shipDeadlineNormalizeList_(sdRow.value) : [];
+
+      var cropMap = {};
+      var destMap = {};
+      function addCrop(v) {
+        var s = String(v || '').trim();
+        if (s && s.length <= 60) cropMap[s] = true;
+      }
+      function addDest(v) {
+        var s = String(v || '').trim();
+        if (s && s.length <= 80) destMap[s] = true;
+      }
+
+      (fetched[1] || []).forEach(function (m) {
+        if (!m) return;
+        if (m.master_type === 'crop') addCrop(m.name);
+        else if (m.master_type === 'delivery_destination') addDest((m.data && m.data.name) || m.name);
+      });
+      (fetched[2] || []).forEach(function (r) { if (r) addCrop(r.crop_name); });
+      (fetched[3] || []).forEach(function (r) { if (r) addCrop(r.crop_name); });
+
+      var shipMstCfg = (Array.isArray(fetched[4]) && fetched[4][0] && fetched[4][0].value) ? fetched[4][0].value : null;
+      if (shipMstCfg && typeof shipMstCfg === 'object') {
+        if (shipMstCfg.rules && typeof shipMstCfg.rules === 'object') {
+          if (Array.isArray(shipMstCfg.rules.allocationCrops)) {
+            shipMstCfg.rules.allocationCrops.forEach(addCrop);
+          }
+          addDest(shipMstCfg.rules.defaultMarketName);
+        }
+        if (Array.isArray(shipMstCfg.prices)) {
+          shipMstCfg.prices.forEach(function (p) { if (p) addCrop(p.cropKey); });
+        }
+        if (Array.isArray(shipMstCfg.stores)) {
+          shipMstCfg.stores.forEach(function (s) { if (s) addDest(s.marketName); });
+        }
+      }
+
+      (fetched[5] || []).forEach(function (r) {
+        if (r && r.value && typeof r.value === 'object') addDest(r.value.name);
+      });
+
+      return {
+        items: items,
+        cropCandidates: Object.keys(cropMap).sort(function (a, b) { return a.localeCompare(b, 'ja'); }).slice(0, 120),
+        destinationCandidates: Object.keys(destMap).sort(function (a, b) { return a.localeCompare(b, 'ja'); }).slice(0, 120),
+        updatedAt: (sdRow && sdRow.updated_at) || '',
+        updatedBy: (sdRow && sdRow.updated_by) || ''
+      };
+    });
+
+    registerAction('shipDeadline_saveConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim().slice(0, 60);
+      var rawItems = Array.isArray(params.items)
+        ? params.items
+        : (Array.isArray(params.deadlines) ? params.deadlines : []);
+      var items = shipDeadlineNormalizeList_(rawItems);
+      var nowIso = new Date().toISOString();
+      var value = {
+        version: 1,
+        items: items,
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
+
+      await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          setting_key: SHIPPING_DEADLINES_KEY_,
+          value: value,
+          updated_by: userName
+        })
+      });
+
+      try {
+        var enabledCnt = items.filter(function (x) { return x.enabled; }).length;
+        await invWriteAudit_(orgId, userName, '出荷締切設定更新', '登録' + items.length + '件 / 有効' + enabledCnt + '件', '');
+      } catch (auditErr) {}
+
+      return {
+        success: true,
+        items: items,
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
     });
   }
 
@@ -22003,7 +23469,9 @@
 
     registerAction('shipAcc_sukitokuSaveCredentials', async function (params) {
       params = params || {};
+      var orgId = await resolveCurrentOrgId_();
       return await callEdgeFunction_('sukitoku-sync', {
+        orgId: orgId,
         action: 'saveCredentials',
         loginId: String(params.loginId || '').trim(),
         password: String(params.password || ''),
@@ -22012,12 +23480,15 @@
     });
 
     registerAction('shipAcc_sukitokuClearCredentials', async function () {
-      return await callEdgeFunction_('sukitoku-sync', { action: 'clearCredentials' });
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('sukitoku-sync', { orgId: orgId, action: 'clearCredentials' });
     });
 
     registerAction('shipAcc_sukitokuSync', async function (params) {
       params = params || {};
+      var orgId = await resolveCurrentOrgId_();
       return await callEdgeFunction_('sukitoku-sync', {
+        orgId: orgId,
         action: 'sync',
         ym: String(params.ym || ''),
         dateFrom: String(params.dateFrom || ''),
@@ -24373,7 +25844,59 @@
     var FIND_HUB_TRACKERS_KEY_ = 'find_hub_trackers';
     var FIND_HUB_WEBHOOK_KEY_ = 'find_hub_webhook_config';
     var FIND_HUB_MAX_ITEMS_ = 200;
+    var FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_ = 5;
+    var FIND_HUB_DEFAULT_HIST_MIN_DIST_M_ = 25;
+    var FIND_HUB_MAX_FUTURE_SKEW_MS_ = 10 * 60 * 1000;
     var FIND_HUB_UUID_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    function fhClampHistInterval_(raw) {
+      var n = Number(raw);
+      if (!isFinite(n)) return FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_;
+      return Math.max(1, Math.min(60, Math.round(n)));
+    }
+
+    function fhClampHistMinDist_(raw) {
+      var n = Number(raw);
+      if (!isFinite(n)) return FIND_HUB_DEFAULT_HIST_MIN_DIST_M_;
+      return Math.max(0, Math.min(500, Math.round(n)));
+    }
+
+    function fhCalcDistanceM_(lat1, lng1, lat2, lng2) {
+      var R = 6371000;
+      var toRad = Math.PI / 180;
+      var dLat = (lat2 - lat1) * toRad;
+      var dLng = (lng2 - lng1) * toRad;
+      var a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function fhClampRecordedAt_(isoStr, nowIso) {
+      var nowMs = Date.parse(nowIso);
+      var parsedMs = isoStr ? Date.parse(isoStr) : NaN;
+      if (!isFinite(parsedMs) || parsedMs > nowMs + FIND_HUB_MAX_FUTURE_SKEW_MS_) {
+        return { iso: nowIso, ms: nowMs };
+      }
+      return { iso: new Date(parsedMs).toISOString(), ms: parsedMs };
+    }
+
+    function fhTodayJstYmd_() {
+      var jst = new Date(Date.now() + 9 * 3600 * 1000);
+      return jst.getUTCFullYear() + '-' +
+        String(jst.getUTCMonth() + 1).padStart(2, '0') + '-' +
+        String(jst.getUTCDate()).padStart(2, '0');
+    }
+
+    function fhAddDaysYmd_(ymd, delta) {
+      var m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return fhTodayJstYmd_();
+      var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + delta));
+      return dt.getUTCFullYear() + '-' +
+        String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' +
+        String(dt.getUTCDate()).padStart(2, '0');
+    }
 
     function fhStr_(v, maxLen) {
       return String(v == null ? '' : v).trim().slice(0, maxLen);
@@ -24408,6 +25931,9 @@
       var valid = fhValidCoords_(lat, lng);
       var acc = fhNum_(raw.accuracy);
       var batt = fhNum_(raw.battery);
+      var lhLat = fhNum_(raw.lastHistoryLat);
+      var lhLng = fhNum_(raw.lastHistoryLng);
+      var lhValid = fhValidCoords_(lhLat, lhLng);
       return {
         id: id,
         findDeviceId: fhStr_(raw.findDeviceId, 120),
@@ -24424,6 +25950,9 @@
         semanticLocation: fhStr_(raw.semanticLocation, 120),
         lastSeenAt: fhStr_(raw.lastSeenAt, 60),
         lastSyncedAt: fhStr_(raw.lastSyncedAt, 60),
+        lastHistoryLat: lhValid ? lhLat : null,
+        lastHistoryLng: lhValid ? lhLng : null,
+        lastHistoryAt: fhStr_(raw.lastHistoryAt, 60),
         source: fhStr_(raw.source, 40),
         memo: fhStr_(raw.memo, 500),
         enabled: raw.enabled !== false,
@@ -24472,8 +26001,55 @@
         webhookEnabled: v.webhookEnabled === true,
         lastWebhookAt: fhStr_(v.lastWebhookAt, 60),
         lastWebhookSource: fhStr_(v.lastWebhookSource, 60),
-        lastWebhookCount: Math.max(0, Math.floor(Number(v.lastWebhookCount) || 0))
+        lastWebhookCount: Math.max(0, Math.floor(Number(v.lastWebhookCount) || 0)),
+        historyEnabled: v.historyEnabled !== false,
+        historyIntervalMinutes: fhClampHistInterval_(v.historyIntervalMinutes),
+        historyMinDistanceM: fhClampHistMinDist_(v.historyMinDistanceM)
       };
+    }
+
+    async function fhRecordManualHistoryBestEffort_(orgId, item, prevItem, meta, nowIso) {
+      if (!meta || meta.historyEnabled === false) return null;
+      if (!item || !fhValidCoords_(item.lat, item.lng)) return null;
+      var rec = fhClampRecordedAt_(item.lastSeenAt || nowIso, nowIso);
+      var prev = prevItem || null;
+      if (prev && fhValidCoords_(prev.lastHistoryLat, prev.lastHistoryLng) && prev.lastHistoryAt) {
+        var prevMs = Date.parse(prev.lastHistoryAt);
+        if (isFinite(prevMs)) {
+          if (rec.ms <= prevMs) return null;
+          var distM = fhCalcDistanceM_(prev.lastHistoryLat, prev.lastHistoryLng, item.lat, item.lng);
+          var minManualDist = Math.min(fhClampHistMinDist_(meta.historyMinDistanceM), 5);
+          if (distM < minManualDist) return null;
+        }
+      }
+      try {
+        await restFetch('rest/v1/find_hub_location_history?on_conflict=org_id,tracker_id,recorded_at', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=ignore-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            org_id: orgId,
+            tracker_id: item.id,
+            find_device_id: item.findDeviceId || '',
+            tracker_name: item.assetName || item.findDeviceName || item.findDeviceId || item.id,
+            asset_type: item.assetType || 'unlinked',
+            asset_id: item.assetId || '',
+            lat: item.lat,
+            lng: item.lng,
+            accuracy: item.accuracy,
+            battery: item.battery,
+            semantic_location: item.semanticLocation || '',
+            source: item.source || 'manual',
+            recorded_at: rec.iso,
+            synced_at: nowIso
+          })
+        });
+        return { lat: item.lat, lng: item.lng, recordedAt: rec.iso };
+      } catch (e) {
+        return null;
+      }
     }
 
     async function findHubSyncAssetCoords_(orgId, assetType, assetId, lat, lng) {
@@ -24609,17 +26185,20 @@
           'rest/v1/org_members?org_id=eq.' + encodeURIComponent(orgId) +
           '&is_active=eq.true&select=auth_user_id,login_id,display_name,role'
         );
-        if (!Array.isArray(rows) || !rows.length) return false;
-        return rows.some(function (m) {
-          if (!m) return false;
-          var role = String(m.role || '').trim().toLowerCase();
-          if (role !== 'developer' && role !== 'owner' && role !== 'admin') return false;
-          if (authUserId && String(m.auth_user_id || '').trim() === authUserId) return true;
-          if (loginId && String(m.login_id || '').trim() === loginId) return true;
-          var dn = String(m.display_name || '').trim();
-          if (actorName && (dn === actorName || (actorKey && dn.replace(/\s+/g, '') === actorKey))) return true;
-          return false;
-        });
+        if (Array.isArray(rows) && rows.length) {
+          var foundAdm = rows.some(function (m) {
+            if (!m) return false;
+            var role = String(m.role || '').trim().toLowerCase();
+            if (role !== 'developer' && role !== 'owner' && role !== 'admin') return false;
+            if (authUserId && String(m.auth_user_id || '').trim() === authUserId) return true;
+            if (loginId && String(m.login_id || '').trim() === loginId) return true;
+            var dn = String(m.display_name || '').trim();
+            if (actorName && (dn === actorName || (actorKey && dn.replace(/\s+/g, '') === actorKey))) return true;
+            return false;
+          });
+          if (foundAdm) return true;
+        }
+        return await isCurrentUserGlobalDeveloper_();
       } catch (e) {
         return false;
       }
@@ -24698,11 +26277,24 @@
         semanticLocation: src.semanticLocation !== undefined ? src.semanticLocation : prev.semanticLocation,
         lastSeenAt: fhStr_(src.lastSeenAt, 60) || (coordsChanged ? nowIso : (prev.lastSeenAt || (hasValid ? nowIso : ''))),
         lastSyncedAt: coordsChanged ? nowIso : (fhStr_(src.lastSyncedAt, 60) || prev.lastSyncedAt || nowIso),
+        lastHistoryLat: prev.lastHistoryLat,
+        lastHistoryLng: prev.lastHistoryLng,
+        lastHistoryAt: prev.lastHistoryAt,
         source: fhStr_(src.source, 40) || (coordsChanged ? 'manual' : (prev.source || 'manual')),
         memo: src.memo !== undefined ? src.memo : prev.memo,
         enabled: src.enabled !== undefined ? (src.enabled !== false) : (prev.enabled !== false),
         updatedBy: userName
       });
+
+      if (hasValid && (coordsChanged || !prev.lastHistoryAt)) {
+        var saveMeta = await findHubReadWebhookMeta_(orgId).catch(function () { return null; });
+        var histAnchor = await fhRecordManualHistoryBestEffort_(orgId, cleaned, prev, saveMeta, nowIso);
+        if (histAnchor) {
+          cleaned.lastHistoryLat = histAnchor.lat;
+          cleaned.lastHistoryLng = histAnchor.lng;
+          cleaned.lastHistoryAt = histAnchor.recordedAt;
+        }
+      }
 
       if (idx >= 0) items[idx] = cleaned;
       else items.unshift(cleaned);
@@ -24736,6 +26328,7 @@
       var items = await findHubReadTrackers_(orgId);
       var nowIso = new Date().toISOString();
 
+      var metaForHist = await findHubReadWebhookMeta_(orgId).catch(function () { return null; });
       var updates = Array.isArray(params.updates) ? params.updates : [params];
       var lastUpdated = null;
       for (var u = 0; u < updates.length; u++) {
@@ -24766,9 +26359,21 @@
           memo: upd.memo !== undefined ? upd.memo : prev.memo,
           lastSeenAt: fhStr_(upd.lastSeenAt, 60) || nowIso,
           lastSyncedAt: nowIso,
+          lastHistoryLat: prev.lastHistoryLat,
+          lastHistoryLng: prev.lastHistoryLng,
+          lastHistoryAt: prev.lastHistoryAt,
           source: fhStr_(upd.source, 40) || 'manual',
           updatedBy: userName
         }));
+        var locChanged = (lat !== prev.lat || lng !== prev.lng) || !prev.lastHistoryAt;
+        if (locChanged) {
+          var updAnchor = await fhRecordManualHistoryBestEffort_(orgId, next, prev, metaForHist, nowIso);
+          if (updAnchor) {
+            next.lastHistoryLat = updAnchor.lat;
+            next.lastHistoryLng = updAnchor.lng;
+            next.lastHistoryAt = updAnchor.recordedAt;
+          }
+        }
         items[idx] = next;
         lastUpdated = next;
         await findHubSyncAssetCoords_(orgId, next.assetType, next.assetId, lat, lng);
@@ -24801,6 +26406,95 @@
       } catch (err) {
         throw fhWrapEdgeError_(err, 'Webhook設定の更新に失敗しました');
       }
+    });
+
+    registerAction('findHub_setHistorySettings', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      try {
+        return await callEdgeFunction_('find-hub-sync', {
+          action: 'setHistorySettings',
+          params: {
+            orgId: orgId,
+            historyEnabled: params.historyEnabled !== false,
+            historyIntervalMinutes: fhClampHistInterval_(params.historyIntervalMinutes),
+            historyMinDistanceM: fhClampHistMinDist_(params.historyMinDistanceM)
+          }
+        });
+      } catch (err) {
+        throw fhWrapEdgeError_(err, '位置履歴設定の更新に失敗しました');
+      }
+    });
+
+    registerAction('findHub_getLocationHistory', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var trackerId = fhStr_(params.trackerId, 60);
+      if (trackerId === 'ALL' || trackerId === 'all') trackerId = '';
+      var rawDate = fhStr_(params.targetDate, 10).replace(/\//g, '-');
+      var targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fhTodayJstYmd_();
+      var days = Math.max(1, Math.min(31, Math.round(Number(params.days) || 1)));
+      var limit = Math.max(1, Math.min(3000, Math.round(Number(params.limit) || 2000)));
+      var startDate = fhAddDaysYmd_(targetDate, -(days - 1));
+      var fromIso = new Date(startDate + 'T00:00:00+09:00').toISOString();
+      var toIso = new Date(targetDate + 'T23:59:59.999+09:00').toISOString();
+
+      var q = 'org_id=eq.' + encodeURIComponent(orgId) +
+        '&recorded_at=gte.' + encodeURIComponent(fromIso) +
+        '&recorded_at=lte.' + encodeURIComponent(toIso);
+      if (trackerId) {
+        q += '&tracker_id=eq.' + encodeURIComponent(trackerId);
+      }
+      q += '&select=id,tracker_id,find_device_id,tracker_name,asset_type,asset_id,lat,lng,accuracy,battery,semantic_location,source,recorded_at,synced_at&order=recorded_at.asc';
+
+      var rows = [];
+      try {
+        var offset = 0;
+        while (rows.length < limit) {
+          var pageSize = Math.min(1000, limit - rows.length);
+          var batch = await restFetch(
+            'rest/v1/find_hub_location_history?' + q + '&limit=' + pageSize + '&offset=' + offset
+          );
+          if (!Array.isArray(batch) || !batch.length) break;
+          rows = rows.concat(batch);
+          if (batch.length < pageSize) break;
+          offset += pageSize;
+        }
+      } catch (err) {
+        var msg = String((err && err.message) || err || '');
+        if (/404|42P01|PGRST205|find_hub_location_history/i.test(msg)) {
+          throw new Error('位置履歴テーブル（0016_find_hub_location_history.sql）がまだ適用されていません');
+        }
+        throw err;
+      }
+
+      var points = (Array.isArray(rows) ? rows : []).map(function (r) {
+        return {
+          id: r.id,
+          trackerId: fhStr_(r.tracker_id, 60),
+          findDeviceId: fhStr_(r.find_device_id, 120),
+          trackerName: fhStr_(r.tracker_name, 120),
+          assetType: fhNormAssetType_(r.asset_type),
+          assetId: fhStr_(r.asset_id, 80),
+          lat: Number(r.lat),
+          lng: Number(r.lng),
+          accuracy: r.accuracy != null ? Number(r.accuracy) : null,
+          battery: r.battery != null ? Number(r.battery) : null,
+          semanticLocation: fhStr_(r.semantic_location, 120),
+          source: fhStr_(r.source, 40),
+          recordedAt: fhStr_(r.recorded_at, 60),
+          syncedAt: fhStr_(r.synced_at, 60)
+        };
+      }).filter(function (p) {
+        return fhValidCoords_(p.lat, p.lng) && !!p.recordedAt;
+      });
+
+      return {
+        points: points,
+        startDate: startDate,
+        targetDate: targetDate,
+        days: days
+      };
     });
   }
 
@@ -25750,6 +27444,10 @@
       mimeType = rawBlob.type || 'image/webp';
     }
 
+    var resolvedOrgId = String(opts.orgId || '').trim();
+    if (!resolvedOrgId) {
+      try { resolvedOrgId = await resolveCurrentOrgId_(); } catch (eR2Org) {}
+    }
     var presignEndpoint = baseUrl + '/functions/v1/r2-presign';
     var commonHeaders = {
       'Content-Type': 'application/json',
@@ -25759,7 +27457,7 @@
 
     var presignBody = JSON.stringify({
       op: 'presign',
-      orgId: opts.orgId || undefined,
+      orgId: resolvedOrgId || undefined,
       category: opts.category || 'other',
       contentType: mimeType,
       sizeBytes: uploadBlob.size,
@@ -25809,7 +27507,7 @@
       headers: commonHeaders,
       body: JSON.stringify({
         op: 'confirm',
-        orgId: opts.orgId || undefined,
+        orgId: resolvedOrgId || undefined,
         assetId: presignJson.assetId,
         r2Key: presignJson.r2Key,
         linkedTable: opts.linkedTable || undefined,
@@ -25848,9 +27546,13 @@
     if (!baseUrl || !anonKey || !token) {
       throw new Error('Supabase の接続設定またはセッションが不足しています');
     }
+    var resolvedDelOrgId = String(opts.orgId || '').trim();
+    if (!resolvedDelOrgId) {
+      try { resolvedDelOrgId = await resolveCurrentOrgId_(); } catch (eR2DelOrg) {}
+    }
     var delBody = JSON.stringify({
       op: 'delete',
-      orgId: opts.orgId || undefined,
+      orgId: resolvedDelOrgId || undefined,
       assetId: opts.assetId || undefined,
       r2Key: opts.r2Key || undefined
     });
@@ -26016,15 +27718,318 @@
     return translateTexts_(params);
   });
 
+  async function listAccessibleOrganizations_() {
+    await ensureAutoLoginSession_(false);
+    return await callAuthGateway('listAccessibleOrganizations', {});
+  }
+
+  function getOrgContext_() {
+    var sess = getSession() || {};
+    var home = (global.PassionMapOrg && typeof global.PassionMapOrg.getHomeOrg === 'function')
+      ? global.PassionMapOrg.getHomeOrg()
+      : { id: '', slug: '', name: '' };
+    var curId = '';
+    var curSlug = '';
+    var curName = '';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        curId = String(localStorage.getItem('passionMapOrgUuid') || sess.orgId || '').trim();
+        curSlug = String(localStorage.getItem('passionMapOrgId') || sess.orgSlug || '').trim();
+        curName = String(localStorage.getItem('passionMapOrgName') || sess.orgName || '').trim();
+      }
+    } catch (e) {}
+    var homeId = String(home.id || sess.homeOrgId || '').trim();
+    var homeSlug = String(home.slug || sess.homeOrgSlug || '').trim();
+    var homeName = String(home.name || sess.homeOrgName || '').trim();
+    var isCross = (homeId && curId) ? (homeId !== curId) : ((homeSlug && curSlug) ? (homeSlug !== curSlug) : !!sess.isCrossOrg);
+    return {
+      orgId: curId,
+      orgSlug: curSlug,
+      orgName: curName,
+      homeOrgId: homeId,
+      homeOrgSlug: homeSlug,
+      homeOrgName: homeName,
+      isCrossOrg: isCross,
+      canSwitchOrg: sess.canSwitchOrg === true || String(sess.rawRole || '').toLowerCase() === 'developer'
+    };
+  }
+
+  async function switchOrganization_(targetOrgIdOrSlug) {
+    var target = String(targetOrgIdOrSlug || '').trim();
+    if (!target) {
+      return { success: false, message: '切替先のカンパニーが指定されていません' };
+    }
+    await ensureAutoLoginSession_(false);
+    var res = await callAuthGateway('switchOrganization', { targetOrgId: target });
+    if (!res || res.success === false) {
+      return res || { success: false, message: 'カンパニー切替に失敗しました' };
+    }
+    var curSess = getSession() || {};
+    var nextSess = Object.assign({}, curSess, {
+      orgId: String(res.orgId || ''),
+      orgSlug: String(res.orgSlug || ''),
+      orgName: String(res.orgName || ''),
+      homeOrgId: String(res.homeOrgId || curSess.homeOrgId || ''),
+      homeOrgSlug: String(res.homeOrgSlug || curSess.homeOrgSlug || ''),
+      homeOrgName: String(res.homeOrgName || curSess.homeOrgName || ''),
+      isCrossOrg: !!res.isCrossOrg,
+      canSwitchOrg: res.canSwitchOrg !== false
+    });
+    cachedOrgId_ = String(res.orgId || '');
+    setSession(nextSess);
+    cachedOrgId_ = String(res.orgId || '');
+    try {
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+        global.PassionMapOrg.setCurrentOrg(res.orgSlug || '', res.orgId || '', res.orgName || '', true);
+      }
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function' && (res.homeOrgId || res.homeOrgSlug)) {
+        global.PassionMapOrg.setHomeOrg(res.homeOrgSlug || '', res.homeOrgId || '', res.homeOrgName || '');
+      }
+      if (typeof localStorage !== 'undefined' && res.spreadsheetId) {
+        localStorage.setItem('spreadsheetId', String(res.spreadsheetId));
+      }
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.clearTenantCaches === 'function') {
+        global.PassionMapOrg.clearTenantCaches();
+      }
+    } catch (eSync) {}
+    try {
+      if (typeof window !== 'undefined' && window.location && window.history && typeof window.history.replaceState === 'function') {
+        var u = new URL(window.location.href);
+        if (u.searchParams.has('org') && res.orgSlug) {
+          u.searchParams.set('org', String(res.orgSlug));
+          window.history.replaceState({}, document.title, u.toString());
+        }
+      }
+    } catch (eUrl) {}
+    return res;
+  }
+
+  function isDeveloperUiEligible_() {
+    try {
+      var rawRole = '';
+      if (typeof localStorage !== 'undefined') {
+        rawRole = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase();
+      }
+      if (rawRole === 'developer') return true;
+      var sess = getSession();
+      if (sess && String(sess.rawRole || '').trim().toLowerCase() === 'developer') return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function initDeveloperOrgSwitcherUi_() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (document.getElementById('devOrgSwitcherBox')) return;
+    if (document.getElementById('pmDevOrgSwitcherRoot')) return;
+    if (!isDeveloperUiEligible_()) return;
+
+    var escHtml = function (s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    };
+
+    var styleId = 'pmDevOrgSwitcherStyle';
+    if (!document.getElementById(styleId)) {
+      var st = document.createElement('style');
+      st.id = styleId;
+      st.textContent =
+        '#pmDevOrgSwitcherRoot{position:fixed;bottom:12px;left:12px;z-index:9500;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Hiragino Kaku Gothic ProN",sans-serif;font-size:12px;}' +
+        '#pmDevOrgSwitcherBtn{display:inline-flex;align-items:center;gap:5px;max-width:210px;padding:6px 10px;border-radius:999px;border:1px solid rgba(179,136,255,0.65);background:rgba(36,18,56,0.9);color:#f3e5f5;font-size:11px;font-weight:bold;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,0.4);backdrop-filter:blur(6px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+        '#pmDevOrgSwitcherBtn.is-cross{border-color:#ffb300;background:linear-gradient(135deg,rgba(74,20,140,0.95),rgba(130,68,0,0.92));color:#fff8e1;}' +
+        '#pmDevOrgSwitcherBtn span.pm-dev-label{overflow:hidden;text-overflow:ellipsis;}' +
+        '#pmDevOrgSwitcherPanel{display:none;position:fixed;bottom:52px;left:12px;width:min(320px,calc(100vw - 24px));max-height:min(420px,calc(100vh - 80px));background:#1b1526;color:#f3e5f5;border:1px solid #9c27b0;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,0.55);overflow:hidden;flex-direction:column;}' +
+        '#pmDevOrgSwitcherPanel.is-open{display:flex;}' +
+        '.pm-dev-org-head{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;background:#2a1b3d;border-bottom:1px solid rgba(179,136,255,0.28);font-weight:bold;font-size:12px;}' +
+        '.pm-dev-org-close{background:none;border:none;color:#ce93d8;font-size:16px;cursor:pointer;padding:0 4px;line-height:1;}' +
+        '.pm-dev-org-tools{padding:8px 10px;display:flex;gap:6px;border-bottom:1px solid rgba(255,255,255,0.08);}' +
+        '.pm-dev-org-search{flex:1;min-width:0;padding:6px 8px;border-radius:6px;border:1px solid #6a1b9a;background:#120d1a;color:#fff;font-size:12px;}' +
+        '.pm-dev-org-home-btn{padding:6px 8px;border-radius:6px;border:1px solid #ffb300;background:rgba(255,179,0,0.16);color:#ffe082;font-size:11px;font-weight:bold;cursor:pointer;white-space:nowrap;}' +
+        '.pm-dev-org-list{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px;max-height:290px;}' +
+        '.pm-dev-org-item{width:100%;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:#251c33;color:#f3e5f5;cursor:pointer;display:flex;flex-direction:column;gap:2px;}' +
+        '.pm-dev-org-item:hover{background:#34254a;border-color:#ba68c8;}' +
+        '.pm-dev-org-item.is-current{border-color:#ffb300;background:rgba(255,179,0,0.15);}' +
+        '.pm-dev-org-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:bold;font-size:12px;}' +
+        '.pm-dev-org-item-meta{font-size:10px;color:#b39ddb;display:flex;gap:6px;flex-wrap:wrap;}' +
+        '.pm-dev-org-badge{display:inline-block;padding:1px 5px;border-radius:999px;font-size:9px;font-weight:bold;background:#4a148c;color:#f3e5f5;}' +
+        '.pm-dev-org-badge.is-cur{background:#ffb300;color:#1b1526;}' +
+        '.pm-dev-org-badge.is-home{background:#2e7d32;color:#e8f5e9;}' +
+        '.pm-dev-org-msg{padding:10px;text-align:center;color:#b39ddb;font-size:11px;}';
+      document.head.appendChild(st);
+    }
+
+    var root = document.createElement('div');
+    root.id = 'pmDevOrgSwitcherRoot';
+    root.innerHTML =
+      '<button type="button" id="pmDevOrgSwitcherBtn" title="開発者用: カンパニー横断切替">' +
+        '<span>🛠️</span><span class="pm-dev-label"></span><span>▾</span>' +
+      '</button>' +
+      '<div id="pmDevOrgSwitcherPanel" role="dialog" aria-label="カンパニー横断切替">' +
+        '<div class="pm-dev-org-head">' +
+          '<span>🏢 カンパニー横断切替</span>' +
+          '<button type="button" class="pm-dev-org-close" id="pmDevOrgCloseBtn" aria-label="閉じる">✕</button>' +
+        '</div>' +
+        '<div class="pm-dev-org-tools">' +
+          '<input type="search" id="pmDevOrgSearch" class="pm-dev-org-search" placeholder="カンパニー名・コード検索">' +
+          '<button type="button" id="pmDevOrgHomeBtn" class="pm-dev-org-home-btn" style="display:none;">🏠 ホーム</button>' +
+        '</div>' +
+        '<div id="pmDevOrgList" class="pm-dev-org-list"></div>' +
+      '</div>';
+    document.body.appendChild(root);
+
+    var btn = document.getElementById('pmDevOrgSwitcherBtn');
+    var labelEl = btn ? btn.querySelector('.pm-dev-label') : null;
+    var panel = document.getElementById('pmDevOrgSwitcherPanel');
+    var closeBtn = document.getElementById('pmDevOrgCloseBtn');
+    var searchInp = document.getElementById('pmDevOrgSearch');
+    var homeBtn = document.getElementById('pmDevOrgHomeBtn');
+    var listEl = document.getElementById('pmDevOrgList');
+    var cachedOrgs = [];
+    var homeOrgId = '';
+    var switching = false;
+
+    function updateButtonLabel_() {
+      var ctx = getOrgContext_();
+      var name = ctx.orgName || ctx.orgSlug || 'カンパニー';
+      if (btn) btn.classList.toggle('is-cross', !!ctx.isCrossOrg);
+      if (labelEl) labelEl.textContent = ctx.isCrossOrg ? ('横断中: ' + name) : name;
+      if (homeBtn) homeBtn.style.display = (ctx.isCrossOrg && (homeOrgId || ctx.homeOrgId)) ? 'inline-block' : 'none';
+    }
+
+    function renderOrgList_() {
+      if (!listEl) return;
+      var q = String(searchInp ? searchInp.value : '').trim().toLowerCase();
+      var ctx = getOrgContext_();
+      var filtered = cachedOrgs.filter(function (o) {
+        if (!q) return true;
+        return String(o.name || '').toLowerCase().indexOf(q) >= 0 ||
+          String(o.slug || '').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!filtered.length) {
+        listEl.innerHTML = '<div class="pm-dev-org-msg">該当するカンパニーがありません</div>';
+        return;
+      }
+      listEl.innerHTML = filtered.map(function (o) {
+        var isCur = (ctx.orgId && o.id === ctx.orgId) || (!ctx.orgId && ctx.orgSlug && o.slug === ctx.orgSlug);
+        var badges = '';
+        if (isCur) badges += '<span class="pm-dev-org-badge is-cur">現在</span> ';
+        if (o.isHome) badges += '<span class="pm-dev-org-badge is-home">ホーム</span>';
+        var memberTxt = (o.memberCount != null) ? (o.memberCount + '人') : '';
+        return '<button type="button" class="pm-dev-org-item' + (isCur ? ' is-current' : '') + '" data-org-id="' + escHtml(o.id) + '">' +
+          '<div class="pm-dev-org-item-top"><span>' + escHtml(o.name || o.slug) + '</span><span>' + badges + '</span></div>' +
+          '<div class="pm-dev-org-item-meta"><span>code: ' + escHtml(o.slug) + '</span>' + (memberTxt ? '<span>' + escHtml(memberTxt) + '</span>' : '') + '</div>' +
+        '</button>';
+      }).join('');
+      listEl.querySelectorAll('.pm-dev-org-item').forEach(function (el) {
+        el.addEventListener('click', async function () {
+          if (switching) return;
+          var targetId = el.getAttribute('data-org-id');
+          if (!targetId) return;
+          var curCtx = getOrgContext_();
+          if (curCtx.orgId && targetId === curCtx.orgId) {
+            if (panel) panel.classList.remove('is-open');
+            return;
+          }
+          switching = true;
+          listEl.innerHTML = '<div class="pm-dev-org-msg">カンパニーを切り替えています...</div>';
+          try {
+            var sw = await switchOrganization_(targetId);
+            if (!sw || sw.success === false) {
+              listEl.innerHTML = '<div class="pm-dev-org-msg" style="color:#ef9a9a;">' + escHtml((sw && sw.message) || '切替に失敗しました') + '</div>';
+              switching = false;
+              return;
+            }
+            window.location.reload();
+          } catch (err) {
+            listEl.innerHTML = '<div class="pm-dev-org-msg" style="color:#ef9a9a;">' + escHtml((err && err.message) || String(err)) + '</div>';
+            switching = false;
+          }
+        });
+      });
+    }
+
+    async function loadOrgs_() {
+      if (!listEl) return;
+      listEl.innerHTML = '<div class="pm-dev-org-msg">読み込み中...</div>';
+      try {
+        var res = await listAccessibleOrganizations_();
+        if (!res || res.success === false) {
+          listEl.innerHTML = '<div class="pm-dev-org-msg" style="color:#ef9a9a;">' + escHtml((res && res.message) || '一覧の取得に失敗しました') + '</div>';
+          return;
+        }
+        cachedOrgs = Array.isArray(res.organizations) ? res.organizations : [];
+        homeOrgId = String(res.homeOrgId || '');
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function' && (res.homeOrgId || res.homeOrgSlug)) {
+          global.PassionMapOrg.setHomeOrg(res.homeOrgSlug || '', res.homeOrgId || '', res.homeOrgName || '');
+        }
+        updateButtonLabel_();
+        renderOrgList_();
+      } catch (err) {
+        listEl.innerHTML = '<div class="pm-dev-org-msg" style="color:#ef9a9a;">' + escHtml((err && err.message) || String(err)) + '</div>';
+      }
+    }
+
+    if (btn && panel) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var nextOpen = !panel.classList.contains('is-open');
+        panel.classList.toggle('is-open', nextOpen);
+        if (nextOpen) {
+          loadOrgs_();
+          if (searchInp) setTimeout(function () { try { searchInp.focus(); } catch (ef) {} }, 30);
+        }
+      });
+    }
+    if (closeBtn && panel) {
+      closeBtn.addEventListener('click', function () { panel.classList.remove('is-open'); });
+    }
+    if (searchInp) {
+      searchInp.addEventListener('input', renderOrgList_);
+    }
+    if (homeBtn) {
+      homeBtn.addEventListener('click', async function () {
+        if (switching) return;
+        var ctx = getOrgContext_();
+        var hid = homeOrgId || ctx.homeOrgId;
+        if (!hid) return;
+        switching = true;
+        if (listEl) listEl.innerHTML = '<div class="pm-dev-org-msg">ホームカンパニーへ戻っています...</div>';
+        try {
+          var sw = await switchOrganization_(hid);
+          if (sw && sw.success !== false) {
+            window.location.reload();
+            return;
+          }
+          switching = false;
+        } catch (err) {
+          switching = false;
+        }
+      });
+    }
+    document.addEventListener('click', function (e) {
+      if (panel && panel.classList.contains('is-open') && !root.contains(e.target)) {
+        panel.classList.remove('is-open');
+      }
+    });
+    updateButtonLabel_();
+  }
+
   global.PassionMapSupabaseBridge = {
     configure: configure,
     getConfig: getConfig,
     setSession: setSession,
     getSession: getSession,
+    hasSession: hasSession,
+    restoreSession: restoreSession,
     clearSession: clearSession,
     getAccessToken: getAccessToken,
     getCurrentAuthUserId: getCurrentAuthUserId_,
     getCurrentOrgId: function () { return resolveCurrentOrgId_(); },
+    getOrgContext: getOrgContext_,
+    listAccessibleOrganizations: listAccessibleOrganizations_,
+    switchOrganization: switchOrganization_,
     getUserLanguagePreference: getUserLanguagePreference_,
     saveUserLanguagePreference: saveUserLanguagePreference_,
     translateTexts: translateTexts_,
@@ -26062,6 +28067,7 @@
 
   if (typeof window !== 'undefined' && typeof setTimeout === 'function') {
     setTimeout(function () {
+      try { initDeveloperOrgSwitcherUi_(); } catch (eSw) {}
       try {
         var actor = resolveCurrentActorName_();
         if (!actor) return;

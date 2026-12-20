@@ -745,6 +745,7 @@
       '        <div class="cm-field">',
       '          <label>品種名（任意）</label>',
       '          <input type="text" id="cmEditVariety" class="cm-input" placeholder="例: 金系201号">',
+      '          <div id="cmEditVarietyAlert" style="display:none; margin-top:4px;"></div>',
       '        </div>',
       '        <div class="cm-field">',
       '          <label>科目</label>',
@@ -1080,7 +1081,14 @@
 
     var fieldInfo = document.getElementById('cmFieldOriginText');
     if (fieldInfo) {
-      fieldInfo.textContent = state.plan.fieldName ? ('連携圃場: ' + state.plan.fieldName) : '';
+      if (state.plan.fieldName) {
+        var fBadge = (global.PassionMapAlerts && typeof global.PassionMapAlerts.buildFieldBadgeHtml === 'function')
+          ? global.PassionMapAlerts.buildFieldBadgeHtml(state.plan.fieldId, state.plan.fieldName)
+          : '';
+        fieldInfo.innerHTML = '連携圃場: ' + esc(state.plan.fieldName) + fBadge;
+      } else {
+        fieldInfo.textContent = '';
+      }
     }
 
     var groups = groupRowsByRidge(state.plan.rows);
@@ -1206,6 +1214,9 @@
         });
 
         var cropTitle = (r.variety ? (r.crop + '（' + r.variety + '）') : r.crop) + (warnMsg ? ('\n⚠️ ' + warnMsg) : '');
+        var varAlertBadge = (global.PassionMapAlerts && r.variety && typeof global.PassionMapAlerts.buildVarietyBadgeHtml === 'function')
+          ? global.PassionMapAlerts.buildVarietyBadgeHtml(r.crop, r.variety, { compact: true })
+          : '';
 
         bodyHtml += '<tr class="' + trCls.join(' ') + '" data-row-idx="' + rowIdx + '">' +
           ridgeCell +
@@ -1213,6 +1224,7 @@
           '  <span class="cm-crop-label">' +
           (warnMsg ? '<span class="cm-warn-dot" title="' + esc(warnMsg) + '">⚠️</span>' : '') +
           '<span class="cm-crop-name">' + esc(r.crop || '(未設定)') + '</span>' +
+          varAlertBadge +
           '  </span>' +
           '</td>' +
           '<td class="cm-col-family" data-edit-row="' + rowIdx + '" style="background:' + famSt.bg + '; color:' + famSt.fg + ';">' + esc(r.family || '') + '</td>' +
@@ -1533,7 +1545,45 @@
     setNearestPeriodSelect('cmEditHarvestEnd', r.harvestEnd);
 
     renderEditAnnotationsList(r.annotations || []);
+    updateCmEditVarietyAlert_();
+    var cmVarInp = document.getElementById('cmEditVariety');
+    if (cmVarInp && !cmVarInp.dataset.alertBound) {
+      cmVarInp.dataset.alertBound = '1';
+      cmVarInp.addEventListener('input', updateCmEditVarietyAlert_);
+    }
+    var cmCropInp = document.getElementById('cmEditCrop');
+    if (cmCropInp && !cmCropInp.dataset.alertBound) {
+      cmCropInp.dataset.alertBound = '1';
+      cmCropInp.addEventListener('input', updateCmEditVarietyAlert_);
+    }
     document.getElementById('cmRowEditModal').style.display = 'flex';
+  }
+
+  function updateCmEditVarietyAlert_() {
+    var box = document.getElementById('cmEditVarietyAlert');
+    if (!box) return;
+    if (!global.PassionMapAlerts) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    var crop = String((document.getElementById('cmEditCrop') || {}).value || '').trim();
+    var variety = String((document.getElementById('cmEditVariety') || {}).value || '').trim();
+    var alerts = variety ? global.PassionMapAlerts.getVarietyAlerts(crop, variety) : [];
+    if (!alerts.length) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    var sev = global.PassionMapAlerts.getMaxSeverity(alerts);
+    var isHigh = sev === 'high';
+    var bg = isHigh ? '#FFEBEE' : '#FFF3E0';
+    var bd = isHigh ? '#EF5350' : '#FFB74D';
+    var fg = isHigh ? '#C62828' : '#E65100';
+    var ic = isHigh ? '🚨' : '⚠️';
+    box.style.display = 'block';
+    box.innerHTML = '<div style="padding:5px 8px;border-radius:6px;background:' + bg + ';border:1px solid ' + bd + ';color:' + fg + ';font-size:11px;font-weight:bold;display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+      '<span>' + ic + ' 品種問題 ' + alerts.length + '件: ' + esc(alerts[0].category || alerts[0].text || '') + '</span>' +
+      '<button type="button" id="cmEditVarietyAlertBtn" style="padding:2px 7px;background:' + fg + ';color:#fff;border:none;border-radius:4px;font-size:10px;font-weight:bold;cursor:pointer;">詳細</button>' +
+      '</div>';
+    var btn = document.getElementById('cmEditVarietyAlertBtn');
+    if (btn) btn.onclick = function () { global.PassionMapAlerts.openVarietyModal(crop, variety); };
   }
 
   function closeRowEditModal() {
@@ -1960,6 +2010,9 @@
     try {
       if (typeof global.infoWindow !== 'undefined' && global.infoWindow) global.infoWindow.close();
     } catch (e) {}
+    if (global.PassionMapAlerts && typeof global.PassionMapAlerts.applyFieldAlertOverlaysOnMap === 'function') {
+      global.PassionMapAlerts.applyFieldAlertOverlaysOnMap();
+    }
   }
 
   function cancelMapFieldPickForMultiCrop() {
@@ -1968,6 +2021,9 @@
     if (banner) banner.style.display = 'none';
     var modal = document.getElementById('cmPlanModal');
     if (modal) modal.style.display = 'flex';
+    if (typeof global.updateMapVisuals === 'function') {
+      global.updateMapVisuals();
+    }
   }
 
   async function handleMultiCropMapFieldClick(p) {
@@ -1988,6 +2044,7 @@
       var modal = document.getElementById('cmPlanModal');
       if (modal) modal.style.display = 'flex';
       replacePlanWithCadRidges_(p, items);
+      if (typeof global.updateMapVisuals === 'function') global.updateMapVisuals();
       return;
     }
 

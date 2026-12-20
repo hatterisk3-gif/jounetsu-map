@@ -77,6 +77,39 @@
 .pm-weather-banner.is-vent-pre-close .pm-weather-banner-btn.is-primary { background: #00897b; border-color: #00897b; color: #ffffff; }
 .pm-weather-banner.is-vent-pre-close .pm-weather-banner-close { background: rgba(0, 105, 92, 0.1); color: #00695c; }
 
+.pm-weather-banner.is-reminder-shipping {
+  background: linear-gradient(135deg, #fff3e0 0%, #ffffff 100%);
+  border-color: #fb8c00;
+  box-shadow: 0 8px 24px rgba(239, 108, 0, 0.25);
+  color: #4e2600;
+}
+.pm-weather-banner.is-reminder-shipping .pm-weather-banner-title { color: #e65100; }
+.pm-weather-banner.is-reminder-shipping .pm-weather-banner-btn { border-color: #ffcc80; color: #e65100; }
+.pm-weather-banner.is-reminder-shipping .pm-weather-banner-btn.is-primary { background: #ef6c00; border-color: #ef6c00; color: #ffffff; }
+.pm-weather-banner.is-reminder-shipping .pm-weather-banner-close { background: rgba(230, 81, 0, 0.1); color: #e65100; }
+
+.pm-weather-banner.is-reminder-general {
+  background: linear-gradient(135deg, #e0f2f1 0%, #ffffff 100%);
+  border-color: #00897b;
+  box-shadow: 0 8px 24px rgba(0, 137, 123, 0.22);
+  color: #004d40;
+}
+.pm-weather-banner.is-reminder-general .pm-weather-banner-title { color: #00695c; }
+.pm-weather-banner.is-reminder-general .pm-weather-banner-btn { border-color: #80cbc4; color: #00695c; }
+.pm-weather-banner.is-reminder-general .pm-weather-banner-btn.is-primary { background: #00897b; border-color: #00897b; color: #ffffff; }
+.pm-weather-banner.is-reminder-general .pm-weather-banner-close { background: rgba(0, 105, 92, 0.1); color: #00695c; }
+
+.pm-weather-banner.is-broadcast {
+  background: linear-gradient(135deg, #f3e5f5 0%, #ffffff 100%);
+  border-color: #8e24aa;
+  box-shadow: 0 8px 24px rgba(142, 36, 170, 0.26);
+  color: #4a148c;
+}
+.pm-weather-banner.is-broadcast .pm-weather-banner-title { color: #6a1b9a; }
+.pm-weather-banner.is-broadcast .pm-weather-banner-btn { border-color: #ce93d8; color: #6a1b9a; }
+.pm-weather-banner.is-broadcast .pm-weather-banner-btn.is-primary { background: #8e24aa; border-color: #8e24aa; color: #ffffff; }
+.pm-weather-banner.is-broadcast .pm-weather-banner-close { background: rgba(106, 27, 154, 0.1); color: #6a1b9a; }
+
 .pm-weather-banner-row {
   display: flex;
   align-items: flex-start;
@@ -239,25 +272,89 @@
 }
 
 .pm-notify-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .pm-notify-tab {
+  flex: 1 1 120px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 9px 10px;
   border: 2px solid #cbd5e1;
   border-radius: 10px;
   background: #ffffff;
   color: #334155;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.pm-notify-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.pm-notify-rem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-notify-rem-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.pm-notify-rem-card.is-disabled {
+  opacity: 0.72;
+  background: #f1f5f9;
+}
+
+.pm-notify-rem-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.pm-notify-fire-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.pm-notify-fire-pill {
+  background: #fff3e0;
+  color: #e65100;
+  border: 1px solid #ffcc80;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pm-notify-btn.is-sm {
+  padding: 5px 9px;
+  font-size: 12px;
 }
 
 .pm-notify-tab.is-active {
@@ -561,6 +658,261 @@
     border-radius: 14px 14px 0 0;
   }
   .pm-notify-field-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 相場値上がり予測アラート バナー・UI */
+.pm-weather-banner.is-market-surge {
+  background: linear-gradient(135deg, #ffebee 0%, #fff3e0 65%, #ffffff 100%);
+  border-color: #d84315;
+  box-shadow: 0 8px 24px rgba(198, 40, 40, 0.24);
+  color: #4e1100;
+}
+.pm-weather-banner.is-market-surge .pm-weather-banner-title { color: #c62828; }
+.pm-weather-banner.is-market-surge .pm-weather-banner-btn { border-color: #ffab91; color: #bf360c; }
+.pm-weather-banner.is-market-surge .pm-weather-banner-btn.is-primary { background: #c62828; border-color: #c62828; color: #ffffff; }
+.pm-weather-banner.is-market-surge .pm-weather-banner-close { background: rgba(198, 40, 40, 0.1); color: #c62828; }
+
+.pm-ms-crop-chips {
+  gap: 6px;
+}
+
+.pm-ms-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pm-ms-custom-row .pm-notify-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 9px;
+}
+
+.pm-ms-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  margin-top: 4px;
+}
+
+.pm-ms-result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: #1e293b;
+}
+
+.pm-ms-result-table th {
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 800;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #cbd5e1;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pm-ms-result-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: middle;
+}
+
+.pm-ms-result-table tr:last-child td {
+  border-bottom: none;
+}
+
+.pm-ms-badge-high {
+  display: inline-block;
+  background: #ffebee;
+  color: #c62828;
+  border: 1px solid #ef9a9a;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.pm-ms-badge-up {
+  display: inline-block;
+  background: #fff3e0;
+  color: #e65100;
+  border: 1px solid #ffcc80;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.pm-ms-badge-flat {
+  display: inline-block;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* 出荷締め切り時間管理タブ */
+.pm-sd-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-sd-summary-chip {
+  flex: 1 1 160px;
+  min-width: 150px;
+  max-width: 260px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #e65100;
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+
+.pm-sd-summary-chip.is-prep {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.pm-sd-summary-chip.is-passed {
+  opacity: 0.6;
+  background: #f8fafc;
+}
+
+.pm-sd-summary-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pm-sd-summary-time {
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.pm-sd-summary-cd {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.pm-sd-summary-chip.is-prep .pm-sd-summary-cd {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.pm-sd-summary-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-sd-summary-prep {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 1px;
+}
+
+.pm-sd-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.pm-sd-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 126px;
+  gap: 8px;
+}
+
+.pm-sd-cand-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.pm-sd-cand-chip {
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pm-sd-cand-chip:hover {
+  background: #e2e8f0;
+}
+
+.pm-sd-cand-chip.is-active {
+  background: #e65100;
+  border-color: #e65100;
+  color: #fff;
+}
+
+.pm-sd-prep-preview {
+  color: #c2410c;
+  font-weight: 800;
+}
+
+.pm-sd-color-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.pm-sd-swatch-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.pm-sd-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.pm-sd-swatch.is-active {
+  border-color: #0f172a;
+  box-shadow: 0 0 0 2px #fff inset;
+  transform: scale(1.1);
+}
+
+@media (max-width: 640px) {
+  .pm-sd-field-grid {
     grid-template-columns: 1fr;
   }
 }

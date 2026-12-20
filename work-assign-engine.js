@@ -470,6 +470,74 @@
     };
   }
 
+  function normalizeTextKey(s) {
+    return String(s == null ? '' : s)
+      .trim()
+      .toLowerCase()
+      .replace(/[\u30a1-\u30f6]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) - 0x60);
+      })
+      .replace(/[ー－\-_\s　]/g, '');
+  }
+
+  var SD_SHIPPING_KW_RE = /出荷|荷造|袋詰|梱包|ラベル|積込|納品|配送|集荷|選別|調整|パッキング/;
+  var SD_HARVEST_KW_RE = /収穫/;
+
+  function resolveDayDeadlines(dateYmd, rawDeadlines) {
+    var list = Array.isArray(rawDeadlines) ? rawDeadlines : [];
+    var wd = weekdayOfYmd(dateYmd);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      if (!d || d.enabled === false) continue;
+      var dows = Array.isArray(d.daysOfWeek) ? d.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+      if (wd >= 0 && dows.indexOf(wd) < 0) continue;
+      var dm = hmToMin(d.deadlineTime || '14:00');
+      if (dm == null) dm = 14 * 60;
+      var prep = Math.max(0, Math.min(360, parseInt(d.prepMinutes, 10) || 0));
+      var prepStart = Math.max(0, dm - prep);
+      var cropName = String(d.cropName || '').trim();
+      var destination = String(d.destination || '').trim();
+      out.push({
+        id: String(d.id || ('sd_' + i)),
+        cropName: cropName,
+        destination: destination,
+        deadlineTime: pad2(Math.floor(dm / 60)) + ':' + pad2(dm % 60),
+        deadlineMins: dm,
+        prepMinutes: prep,
+        prepStartMins: prepStart,
+        prepStartTime: pad2(Math.floor(prepStart / 60)) + ':' + pad2(prepStart % 60),
+        color: String(d.color || '#e65100'),
+        note: String(d.note || ''),
+        displayLabel: (cropName || destination) ? ((cropName || '全作物') + ' → ' + (destination || '全出荷先')) : '出荷締切',
+        shortLabel: (cropName && destination) ? (cropName + '→' + destination) : (cropName || destination || '出荷締切')
+      });
+    }
+    out.sort(function (a, b) { return a.deadlineMins - b.deadlineMins; });
+    return out;
+  }
+
+  function cellMatchesDeadline(cell, dl) {
+    if (!cell || !dl) return false;
+    var rawAll = [cell.title, cell.crop, cell.field, cell.detail].join(' ');
+    if (!rawAll.trim()) return false;
+    var normAll = normalizeTextKey(rawAll);
+    var normCrop = normalizeTextKey(cell.crop || '');
+    var itemCropKey = normalizeTextKey(dl.cropName);
+    var itemDestKey = normalizeTextKey(dl.destination);
+    var isShipKw = SD_SHIPPING_KW_RE.test(rawAll);
+    var isHarvestKw = SD_HARVEST_KW_RE.test(rawAll);
+    var destMatch = Boolean(itemDestKey && normAll.indexOf(itemDestKey) >= 0);
+    if (itemCropKey) {
+      var cropMatch = (normCrop && (normCrop.indexOf(itemCropKey) >= 0 || itemCropKey.indexOf(normCrop) >= 0)) ||
+        normAll.indexOf(itemCropKey) >= 0;
+      if (!cropMatch) return false;
+      return isShipKw || isHarvestKw || destMatch;
+    }
+    if (itemDestKey && destMatch) return true;
+    return isShipKw;
+  }
+
   function analyzeDayPlan(opts) {
     opts = opts || {};
     var dateYmd = String(opts.dateYmd || '').trim();
@@ -586,6 +654,59 @@
       }
     }
 
+    var dayDeadlines = resolveDayDeadlines(dateYmd, opts.shippingDeadlines);
+    var overrunCells = {};
+    var deadlineSummaries = [];
+    for (var dli = 0; dli < dayDeadlines.length; dli++) {
+      var dl = dayDeadlines[dli];
+      var beforeCount = 0;
+      var overCount = 0;
+      var assignedStaff = [];
+      for (var oi = 0; oi < onDuty.length; oi++) {
+        var oMem = onDuty[oi];
+        var oUid = oMem.userId;
+        var rowSlots = slotsObj[oUid] || {};
+        var slotKeys = Object.keys(rowSlots);
+        for (var ski = 0; ski < slotKeys.length; ski++) {
+          var hkStr = slotKeys[ski];
+          var hNum = parseInt(hkStr, 10);
+          var cell = rowSlots[hkStr];
+          if (!cell || !cellMatchesDeadline(cell, dl)) continue;
+          var cellStart = hNum * 60;
+          var cellEnd = (hNum + 1) * 60;
+          if (cellEnd > dl.deadlineMins) {
+            overCount++;
+            var cellKey = oUid + ':' + pad2(hNum);
+            if (!overrunCells[cellKey]) overrunCells[cellKey] = [];
+            overrunCells[cellKey].push(dl);
+            alerts.push({
+              level: 'danger',
+              text: '🚚 締切超過: ' + (oMem.userName || oUid) + ' ' + pad2(hNum) + ':00〜' + pad2(hNum + 1) + ':00「' + (cell.title || '作業') + '」は「' + dl.shortLabel + '」締切(' + dl.deadlineTime + ')を超過しています'
+            });
+          } else {
+            beforeCount++;
+            if (assignedStaff.indexOf(oMem.userName || oUid) < 0) {
+              assignedStaff.push(oMem.userName || oUid);
+            }
+          }
+          if (cellStart < dl.deadlineMins && cellEnd <= dl.deadlineMins) {
+            // 締切前に割り当て済み
+          }
+        }
+      }
+      if (beforeCount === 0) {
+        alerts.push({
+          level: 'warn',
+          text: '🚚 未割当: 本日 ' + dl.deadlineTime + ' 締切「' + dl.displayLabel + '」の準備・出荷枠が締切前にまだありません'
+        });
+      }
+      deadlineSummaries.push(Object.assign({}, dl, {
+        assignedCount: beforeCount,
+        overrunCount: overCount,
+        assignedSummary: assignedStaff.length ? (assignedStaff.slice(0, 2).join('・') + (assignedStaff.length > 2 ? ' 他' : '') + ' (' + beforeCount + 'h)') : '未割当'
+      }));
+    }
+
     return {
       hours: hours,
       alerts: alerts,
@@ -593,7 +714,9 @@
       minStaff: minStaff,
       capacityHours: capacityHours,
       demandHours: demandHours,
-      dayRule: dayRule
+      dayRule: dayRule,
+      shippingDeadlines: deadlineSummaries,
+      overrunCells: overrunCells
     };
   }
 

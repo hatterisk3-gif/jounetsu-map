@@ -18,21 +18,32 @@
     // 保存済みセッションがあるときは、CSS読込前からログイン画面を隠さない（チラつき防止）
     (function () {
       try {
-        if (localStorage.getItem('passionMapUserId') && localStorage.getItem('passionMapUserPw')) {
+        var uid = localStorage.getItem('passionMapUserId');
+        var hasPw = !!localStorage.getItem('passionMapUserPw');
+        var hasSb = false;
+        if (!hasPw && uid) {
+          var rawSess = localStorage.getItem('passionMapSupabaseSession');
+          if (rawSess) {
+            var parsedSess = JSON.parse(rawSess);
+            hasSb = !!(parsedSess && (parsedSess.access_token || parsedSess.refresh_token));
+          }
+        }
+        if (uid && (hasPw || hasSb)) {
           document.documentElement.classList.add('worker-has-session');
         }
       } catch (e) { }
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000623">
+  <link rel="stylesheet" href="worker.css?v=1788600000635">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
   <link rel="stylesheet" href="inventory.css?v=1788600000530">
-  <link rel="stylesheet" href="notifications.css?v=1788600000609">
+  <link rel="stylesheet" href="notifications.css?v=1788600000635">
+  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000635">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000624">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000635">
   <style>
     @keyframes workerBootSpin {
       to {
@@ -810,6 +821,13 @@
         style="display:none;">
         <span class="worker-top-chip-emoji">🌀</span><span class="worker-top-chip-label">台風</span>
       </button>
+      <button type="button" id="btnWeatherGearPrep" class="map-action-btn"
+        onclick="window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
+        title="服装・装備＆明日の作業準備" style="position:relative; color:#01579B; background:#E1F5FE; border:2px solid #0288D1;">
+        <span class="worker-top-chip-emoji">🧥</span><span class="worker-top-chip-label">装備</span><span
+          id="weatherGearBadge"
+          style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
+      </button>
       <button type="button" id="btnActivityNotice" class="map-action-btn" onclick="openWorkerActivityNoticeModal_()"
         title="お知らせ" style="position:relative; color:#5E35B1; background:#EDE7F6; border:2px solid #7E57C2;">
         <span class="worker-top-chip-emoji">🔔</span><span class="worker-top-chip-label">お知らせ</span><span
@@ -889,17 +907,19 @@
       </div>
       <div id="psGanttAddDayFields">
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">日付</label>
-        <input type="date" id="psGanttAddDate"
+        <input type="date" id="psGanttAddDate" onchange="refreshPsGanttAddDeadlines_()"
           style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:10px;">
+        <div id="psGanttAddDeadlines" class="ps-dl-bar" style="display:none; margin-bottom:10px;"></div>
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">開始時刻</label>
-        <input type="time" id="psGanttAddStartTime" value="09:00"
+        <input type="time" id="psGanttAddStartTime" value="09:00" oninput="refreshPsGanttAddDeadlineWarn_()"
           style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:10px;">
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">所要時間（分）</label>
-        <input type="number" id="psGanttAddDuration" value="30" min="15" step="15"
+        <input type="number" id="psGanttAddDuration" value="30" min="15" step="15" oninput="refreshPsGanttAddDeadlineWarn_()"
           style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:10px;">
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">作業名</label>
-        <input type="text" id="psGanttAddWorkName" placeholder="例：圃場点検"
+        <input type="text" id="psGanttAddWorkName" placeholder="例：圃場点検" oninput="refreshPsGanttAddDeadlineWarn_()"
           style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:10px;">
+        <div id="psGanttAddDeadlineWarn" class="ps-dl-warn" style="display:none; margin-bottom:10px;"></div>
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">カテゴリ</label>
         <select id="psGanttAddCategory"
           style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:10px;"></select>
@@ -948,22 +968,23 @@
   <script src="map-loading.js?v=1788600000621"></script>
   <script src="machine-taxonomy.js?v=1788600000625"></script>
   <script src="weather-agri.js?v=1788600000625"></script>
-  <script src="api-client.js?v=1788600000622"></script>
+  <script src="api-client.js?v=1788600000635"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000625"></script>
+  <script src="supabase-bridge.js?v=1788600000635"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000621"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000625"></script>
+  <script src="worker.js?v=1788600000635"></script>
   <script src="rain-radar.js?v=1788600000571"></script>
-  <script src="find-hub.js?v=1788600000625"></script>
+  <script src="find-hub.js?v=1788600000635"></script>
   <script src="inventory.js?v=1788600000586"></script>
-  <script src="notifications.js?v=1788600000609"></script>
+  <script src="notifications.js?v=1788600000635"></script>
+  <script src="weather-gear-advisor.js?v=1788600000635"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000625"></script>
-  <script src="release-notes.js?v=1788600000625"></script>
-  <script src="tracking.js?v=1788600000621"></script>
+  <script src="release-notes.js?v=1788600000635"></script>
+  <script src="tracking.js?v=1788600000635"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {
@@ -990,7 +1011,17 @@
         if (login && !window._workerLoginSucceeded && !window._workerLoginInFlight) {
           var hasSession = false;
           try {
-            hasSession = !!(localStorage.getItem('passionMapUserId') && localStorage.getItem('passionMapUserPw'));
+            var uid = localStorage.getItem('passionMapUserId');
+            var hasPw = !!localStorage.getItem('passionMapUserPw');
+            var hasSb = false;
+            if (!hasPw && uid) {
+              var rawSess = localStorage.getItem('passionMapSupabaseSession');
+              if (rawSess) {
+                var parsedSess = JSON.parse(rawSess);
+                hasSb = !!(parsedSess && (parsedSess.access_token || parsedSess.refresh_token));
+              }
+            }
+            hasSession = !!(uid && (hasPw || hasSb));
           } catch (e2) { }
           if (!hasSession) {
             document.documentElement.classList.remove('worker-has-session');

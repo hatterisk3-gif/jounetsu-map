@@ -9,27 +9,254 @@
 
   const RAIN_CACHE_TTL_MS = 15 * 60 * 1000;
   const HV_CACHE_TTL_MS = 15 * 60 * 1000;
+  const MARKET_SURGE_CACHE_TTL_MS = 30 * 60 * 1000;
   const TIME_SLOTS = [
     '06:00', '07:00', '08:00', '09:00', '10:00', '11:00',
     '12:00', '13:00', '14:00', '15:00', '16:00', '17:00',
     '18:00', '19:00', '20:00', '21:00', '22:00'
   ];
   const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+  const OFFSET_PRESETS = [0, 5, 10, 15, 30, 45, 60, 90, 120];
+  const DEADLINE_OFFSET_PRESETS = [0, 15, 30, 45, 60, 90, 120, 180];
+  const DEADLINE_PREP_PRESETS = [0, 30, 45, 60, 90, 120, 180];
+  const DEADLINE_COLOR_PRESETS = ['#e65100', '#d32f2f', '#1565c0', '#2e7d32', '#6a1b9a', '#00838f', '#ad1457', '#f57f17'];
+  const SD_SHIPPING_KW_RE = /出荷|荷造|袋詰|梱包|ラベル|積込|納品|配送|集荷|選別|調整|パッキング/;
+  const SD_HARVEST_KW_RE = /収穫/;
+  const REMINDER_CATEGORIES = [
+    { key: 'shipping', label: '出荷前', icon: '🚚' },
+    { key: 'work', label: '作業', icon: '🚜' },
+    { key: 'meeting', label: '朝礼・連絡', icon: '📢' },
+    { key: 'other', label: 'その他', icon: '⏰' }
+  ];
+  const MAJOR_MARKET_CROPS = [
+    'キャベツ', 'はくさい', 'だいこん', 'ブロッコリー', 'レタス', 'ほうれん草',
+    'こまつな', 'にんじん', 'ねぎ', 'たまねぎ', 'じゃがいも', 'トマト',
+    'きゅうり', 'なす', 'ピーマン', 'かぼちゃ', 'スイートコーン', 'えだまめ'
+  ];
+  const MARKET_REGION_OPTIONS = [
+    { key: 'auto', label: '自動（農園の既定市場）' },
+    { key: 'tokyo', label: '東京・大田' },
+    { key: 'tokyo_toyosu', label: '東京・豊洲' },
+    { key: 'osaka', label: '大阪・本場' },
+    { key: 'osaka_tobu', label: '大阪・東部' },
+    { key: 'hokkaido', label: '北海道・札幌' },
+    { key: 'miyagi', label: '宮城・仙台' },
+    { key: 'kanagawa', label: '神奈川・横浜' },
+    { key: 'ishikawa', label: '石川・金沢' },
+    { key: 'aichi', label: '愛知・名古屋' },
+    { key: 'kyoto', label: '京都' },
+    { key: 'hyogo', label: '兵庫・神戸' },
+    { key: 'hiroshima', label: '広島' },
+    { key: 'kagawa', label: '香川・高松' },
+    { key: 'fukuoka', label: '福岡' },
+    { key: 'fukuoka_kitakyushu', label: '北九州' },
+    { key: 'okinawa', label: '沖縄' }
+  ];
+  const VALID_TAB_KEYS = ['personal_reminders', 'org_reminders', 'shipping_deadlines', 'broadcast', 'rain_tomorrow', 'house_ventilation', 'market_price_surge'];
+
+  function getDefaultRuleKey() {
+    try {
+      const p = String((window.location && window.location.pathname) || '').toLowerCase();
+      if (p.indexOf('worker') >= 0) return 'personal_reminders';
+    } catch (e) {}
+    return 'org_reminders';
+  }
+
+  function buildDefaultPersonalSettings() {
+    return {
+      soundEnabled: true,
+      browserNotifEnabled: true,
+      muteOrgReminders: false,
+      reminders: []
+    };
+  }
+
+  function buildDefaultBroadcastDraft() {
+    return {
+      title: '',
+      body: '',
+      category: 'shipping',
+      channels: { inApp: true, email: false, webPush: true },
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+  }
+
+  function reminderCategoryMeta(cat) {
+    const hit = REMINDER_CATEGORIES.find(function (c) { return c.key === cat; });
+    return hit || REMINDER_CATEGORIES[3];
+  }
+
+  function newReminderId() {
+    return 'rem_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function normalizeHHMMClient(raw, fallback) {
+    const m = String(raw == null ? '' : raw).trim().match(/^(\d{1,2}):(\d{1,2})$/);
+    if (!m) return fallback || '11:00';
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (!isFinite(h) || h < 0 || h > 23 || !isFinite(min) || min < 0 || min > 59) return fallback || '11:00';
+    return pad2(Math.floor(h)) + ':' + pad2(Math.floor(min));
+  }
+
+  function computeFireTimesPreview(targetTime, offsets) {
+    const norm = normalizeHHMMClient(targetTime, '11:00');
+    const parts = norm.split(':');
+    const baseMin = Number(parts[0]) * 60 + Number(parts[1]);
+    const list = (Array.isArray(offsets) ? offsets : [30]).slice().sort(function (a, b) { return b - a; });
+    return list.map(function (off) {
+      const n = Math.max(0, Math.min(180, Math.round(Number(off) || 0)));
+      const raw = baseMin - n;
+      const wrapped = ((raw % 1440) + 1440) % 1440;
+      const hhmm = pad2(Math.floor(wrapped / 60)) + ':' + pad2(wrapped % 60);
+      return (raw < 0 ? '前日 ' : '') + hhmm + (n === 0 ? '（ちょうど）' : '（' + n + '分前）');
+    });
+  }
+
+  function ensureDraftReminders(settings) {
+    if (!settings || typeof settings !== 'object') return;
+    if (!Array.isArray(settings.reminders)) settings.reminders = [];
+  }
+
+  function ensurePersonalDraft(ps) {
+    if (!ps || typeof ps !== 'object') return buildDefaultPersonalSettings();
+    if (typeof ps.soundEnabled !== 'boolean') ps.soundEnabled = true;
+    if (typeof ps.browserNotifEnabled !== 'boolean') ps.browserNotifEnabled = true;
+    if (typeof ps.muteOrgReminders !== 'boolean') ps.muteOrgReminders = false;
+    if (!Array.isArray(ps.reminders)) ps.reminders = [];
+    return ps;
+  }
+
+  function buildReminderPreset(presetKey, includeRecipients) {
+    let base;
+    if (presetKey === 'shipping') {
+      base = {
+        id: newReminderId(),
+        title: '出荷準備',
+        message: '出荷の荷造り・積込・ラベル確認をお願いします。',
+        category: 'shipping',
+        enabled: true,
+        targetTime: '11:00',
+        offsetsMinutes: [30, 15],
+        daysOfWeek: [1, 2, 3, 4, 5, 6],
+        channels: { inApp: true, email: false, webPush: true },
+        sound: true
+      };
+    } else if (presetKey === 'morning') {
+      base = {
+        id: newReminderId(),
+        title: '朝礼・作業開始',
+        message: '本日の作業分担と安全確認を行います。',
+        category: 'meeting',
+        enabled: true,
+        targetTime: '08:00',
+        offsetsMinutes: [10],
+        daysOfWeek: [1, 2, 3, 4, 5, 6],
+        channels: { inApp: true, email: false, webPush: true },
+        sound: true
+      };
+    } else if (presetKey === 'watering') {
+      base = {
+        id: newReminderId(),
+        title: '灌水・ハウス見回り',
+        message: 'ハウスの温度・換気状態と灌水状況を確認してください。',
+        category: 'work',
+        enabled: true,
+        targetTime: '15:00',
+        offsetsMinutes: [15],
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        channels: { inApp: true, email: false, webPush: true },
+        sound: true
+      };
+    } else {
+      base = {
+        id: newReminderId(),
+        title: 'リマインダー',
+        message: '',
+        category: 'other',
+        enabled: true,
+        targetTime: '10:00',
+        offsetsMinutes: [15],
+        daysOfWeek: [1, 2, 3, 4, 5, 6],
+        channels: { inApp: true, email: false, webPush: true },
+        sound: true
+      };
+    }
+    if (includeRecipients) {
+      base.recipients = { mode: 'all', memberIds: [], extraEmails: [] };
+    }
+    return base;
+  }
+
+  let _audioCtx = null;
+  function unlockAudioContextOnce() {
+    const unlock = function () {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!_audioCtx) _audioCtx = new Ctx();
+        if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function () {});
+      } catch (e) {}
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+  }
+
+  function playNotificationChime(kind) {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!_audioCtx) _audioCtx = new Ctx();
+      if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function () {});
+      const ctx = _audioCtx;
+      const now = ctx.currentTime;
+      const notes = (kind === 'shipping' || kind === 'broadcast')
+        ? [523.25, 659.25, 783.99]
+        : [587.33, 880.0];
+      notes.forEach(function (freq, idx) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = (kind === 'shipping' || kind === 'broadcast') ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.3);
+      });
+    } catch (e) {}
+  }
 
   const state = {
     config: null,
     draft: null,
-    activeRuleKey: 'rain_tomorrow',
+    personalDraft: buildDefaultPersonalSettings(),
+    broadcastDraft: buildDefaultBroadcastDraft(),
+    activeRuleKey: getDefaultRuleKey(),
     memberSearch: '',
+    customCropInput: '',
     loading: false,
     saving: false,
+    savingPersonal: false,
     busyAction: '',
     statusBox: null,
     localPushSubscribed: false,
     localPushEndpoint: '',
     initTriggered: false,
     deepLinkHandled: false,
-    hvPollTimer: null
+    hvPollTimer: null,
+    reminderTickTimer: null,
+    deliveryPollTimer: null,
+    shippingDeadlines: [],
+    shippingDeadlinesDraft: [],
+    sdCropCandidates: [],
+    sdDestCandidates: [],
+    sdFilterQuery: '',
+    sdLoaded: false,
+    sdLoadingPromise: null,
+    savingDeadlines: false
   };
 
   function buildDefaultRainRule() {
@@ -71,6 +298,25 @@
     };
   }
 
+  function buildDefaultMarketSurgeRule() {
+    return {
+      key: 'market_price_surge',
+      name: '相場値上がり予測アラート',
+      description: '天候（主産地リスク）と市場データ（価格推移・入荷量・季節指数）から、直近で値上がりしそうな作物を通知します',
+      enabled: false,
+      condition: {
+        crops: ['キャベツ', 'トマト', 'きゅうり', 'レタス', 'ブロッコリー'],
+        marketRegion: 'auto',
+        minRisePct: 10,
+        requireWeatherFactor: false,
+        cooldownHours: 24
+      },
+      schedule: { times: ['10:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+      channels: { inApp: true, email: true, webPush: true },
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+  }
+
   function ensureDraftRules(settings) {
     if (!settings || typeof settings !== 'object') return;
     if (!Array.isArray(settings.rules)) settings.rules = [];
@@ -80,13 +326,18 @@
     if (!settings.rules.some(function (r) { return r && r.key === 'house_ventilation'; })) {
       settings.rules.push(buildDefaultHouseVentRule());
     }
+    if (!settings.rules.some(function (r) { return r && r.key === 'market_price_surge'; })) {
+      settings.rules.push(buildDefaultMarketSurgeRule());
+    }
   }
 
   function getRuleByKey(settings, key) {
     const rules = (settings && Array.isArray(settings.rules)) ? settings.rules : [];
     const hit = rules.find(function (r) { return r && r.key === key; });
     if (hit) return hit;
-    return key === 'house_ventilation' ? buildDefaultHouseVentRule() : buildDefaultRainRule();
+    if (key === 'house_ventilation') return buildDefaultHouseVentRule();
+    if (key === 'market_price_surge') return buildDefaultMarketSurgeRule();
+    return buildDefaultRainRule();
   }
 
   function getActiveDraftRule() {
@@ -154,7 +405,7 @@
     try {
       if (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getSession === 'function') {
         const s = global.PassionMapSupabaseBridge.getSession();
-        if (s && s.accessToken) return true;
+        if (s && (s.access_token || s.accessToken || s.refresh_token)) return true;
       }
       return Boolean(localStorage.getItem('passionMapUserId') && localStorage.getItem('passionMapUserPw'));
     } catch (e) {
@@ -640,6 +891,12 @@
     cleanupBannerStackIfEmpty();
   }
 
+  function removeMarketSurgeBanner() {
+    const existing = document.getElementById('pmMarketSurgeBanner');
+    if (existing) existing.remove();
+    cleanupBannerStackIfEmpty();
+  }
+
   function showWeatherAlertBanner(info) {
     removeWeatherAlertBanner();
     const stack = ensureBannerStack();
@@ -767,10 +1024,475 @@
     });
   }
 
-  function syncRecentInAppDeliveries(cfg) {
+  function pushMarketSurgeNoticeToActivityFeed(info) {
+    if (typeof global.pushMarketSurgeActivityNotice_ === 'function') {
+      global.pushMarketSurgeActivityNotice_(info);
+      return;
+    }
+    if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
+      global.pushWeatherAlertActivityNotice_({
+        id: info.id || ('market_surge_' + (info.targetDate || getJstYmd(0))),
+        savedAt: info.savedAt,
+        workDate: info.targetDate,
+        icon: '📈',
+        title: info.title,
+        locationLabel: info.marketLabel || '',
+        preview: info.preview
+      });
+    }
+  }
+
+  function showMarketSurgeBanner(info) {
+    removeMarketSurgeBanner();
+    const stack = ensureBannerStack();
+    if (!stack) return;
+
+    const banner = document.createElement('div');
+    banner.id = 'pmMarketSurgeBanner';
+    banner.className = 'pm-weather-banner is-market-surge';
+    banner.setAttribute('role', 'status');
+
+    const detailParts = [];
+    if (info.detailLine) detailParts.push(info.detailLine);
+    else if (info.preview) detailParts.push(info.preview);
+    if (info.marketLabel) detailParts.push('市場: ' + info.marketLabel);
+
+    banner.innerHTML =
+      '<div class="pm-weather-banner-row">' +
+      '  <div class="pm-weather-banner-icon">📈</div>' +
+      '  <div class="pm-weather-banner-body">' +
+      '    <div class="pm-weather-banner-title">' + esc(info.title || '相場値上がり予測アラート') + '</div>' +
+      (detailParts.length ? '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' : '') +
+      '    <div class="pm-weather-banner-actions">' +
+      '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-ms-open-market>📊 市況を見る</button>' +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-ms-settings>⚙️ 通知設定</button>' +
+      '    </div>' +
+      '  </div>' +
+      '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる" title="今日は閉じる">×</button>' +
+      '</div>';
+
+    banner.querySelector('[data-pm-ms-open-market]').addEventListener('click', function () {
+      if (global.MarketInfo && typeof global.MarketInfo.open === 'function') {
+        global.MarketInfo.open(info.marketRegion || undefined);
+      } else {
+        openNotificationSettingsModal('market_price_surge');
+      }
+    });
+    banner.querySelector('[data-pm-ms-settings]').addEventListener('click', function () {
+      openNotificationSettingsModal('market_price_surge');
+    });
+    banner.querySelector('.pm-weather-banner-close').addEventListener('click', function () {
+      try {
+        if (info.dismissKey) localStorage.setItem('pmMarketSurgeDismissed:' + info.dismissKey, '1');
+      } catch (e) {}
+      removeMarketSurgeBanner();
+    });
+
+    stack.appendChild(banner);
+  }
+
+  function pushReminderNoticeToActivityFeed(info) {
+    if (typeof global.pushReminderActivityNotice_ === 'function') {
+      global.pushReminderActivityNotice_(info);
+      return;
+    }
+    if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
+      global.pushWeatherAlertActivityNotice_({
+        id: info.id,
+        savedAt: info.savedAt,
+        workDate: info.workDate,
+        title: info.title,
+        preview: info.preview,
+        locationLabel: ''
+      });
+    }
+  }
+
+  function showReminderBanner(info) {
+    const stack = ensureBannerStack();
+    if (!stack) return;
+    const bannerId = 'pmRemBanner_' + String(info.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');
+    const existing = document.getElementById(bannerId);
+    if (existing) existing.remove();
+
+    const cat = info.category || 'other';
+    const isBroadcast = info.kind === 'broadcast';
+    const meta = reminderCategoryMeta(cat);
+    const icon = isBroadcast ? '📣' : meta.icon;
+    const variantCls = isBroadcast ? 'is-broadcast'
+      : (cat === 'shipping' ? 'is-reminder-shipping' : 'is-reminder-general');
+
+    const banner = document.createElement('div');
+    banner.id = bannerId;
+    banner.className = 'pm-weather-banner ' + variantCls;
+    banner.setAttribute('role', 'alert');
+
+    const detailParts = [];
+    if (info.message) detailParts.push(info.message);
+    if (info.targetTime) detailParts.push('基準時刻 ' + info.targetTime);
+    if (info.sourceLabel) detailParts.push(info.sourceLabel);
+
+    banner.innerHTML =
+      '<div class="pm-weather-banner-row">' +
+      '  <div class="pm-weather-banner-icon">' + icon + '</div>' +
+      '  <div class="pm-weather-banner-body">' +
+      '    <div class="pm-weather-banner-title">' + esc(info.title || 'リマインダー') + '</div>' +
+      (detailParts.length ? '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' : '') +
+      '    <div class="pm-weather-banner-actions">' +
+      '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-rem-settings>⚙️ 通知設定</button>' +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-rem-dismiss>OK</button>' +
+      '    </div>' +
+      '  </div>' +
+      '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる">×</button>' +
+      '</div>';
+
+    const dismiss = function () {
+      banner.remove();
+      cleanupBannerStackIfEmpty();
+    };
+    banner.querySelector('[data-pm-rem-settings]').addEventListener('click', function () {
+      openNotificationSettingsModal(info.isPersonal ? 'personal_reminders' : 'org_reminders');
+      dismiss();
+    });
+    banner.querySelector('[data-pm-rem-dismiss]').addEventListener('click', dismiss);
+    banner.querySelector('.pm-weather-banner-close').addEventListener('click', dismiss);
+    stack.appendChild(banner);
+  }
+
+  async function showBrowserNotificationDeduped(opts) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const title = String(opts.title || '情熱MAP 通知');
+    const body = String(opts.body || '');
+    const tag = String(opts.tag || ('pm-rem-' + Date.now()));
+    const url = String(opts.url || '/worker.html?openNotice=reminder');
+    try {
+      const reg = await getActiveSwRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body: body,
+          icon: '/icon.png',
+          badge: '/icon.png',
+          tag: tag,
+          renotify: Boolean(opts.renotify),
+          data: { url: url }
+        });
+        return;
+      }
+    } catch (e) {}
+    try {
+      new Notification(title, { body: body, icon: '/icon.png', tag: tag });
+    } catch (e2) {}
+  }
+
+  function isReminderRuleKey(ruleKey) {
+    const k = String(ruleKey || '');
+    return k === 'broadcast' || k.indexOf('reminder:') === 0 || k.indexOf('personal_reminder:') === 0 || k.indexOf('shipping_deadline:') === 0;
+  }
+
+  // ========================================================================
+  // 出荷締め切り時間管理 共通ヘルパー（window.PassionMapShippingDeadlines）
+  // ========================================================================
+  function sdNormalizeTextKey(s) {
+    return String(s == null ? '' : s)
+      .trim()
+      .toLowerCase()
+      .replace(/[\u30a1-\u30f6]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) - 0x60);
+      })
+      .replace(/[ー－\-_\s　]/g, '');
+  }
+
+  function sdTimeToMins(hhmm) {
+    const norm = normalizeHHMMClient(hhmm, '14:00');
+    const p = norm.split(':');
+    return Number(p[0]) * 60 + Number(p[1]);
+  }
+
+  function sdMinsToTime(mins) {
+    const wrapped = ((Math.round(Number(mins) || 0) % 1440) + 1440) % 1440;
+    return pad2(Math.floor(wrapped / 60)) + ':' + pad2(wrapped % 60);
+  }
+
+  function sdWeekdayOfYmd(ymd) {
+    const m = String(ymd || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!m) return getJstNowInfo().dayOfWeek;
+    return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+  }
+
+  function sdNewId() {
+    return 'sd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function sdNormalizeItem(raw, idx) {
+    if (!raw || typeof raw !== 'object') return null;
+    const chan = (raw.channels && typeof raw.channels === 'object') ? raw.channels : {};
+    const rcpt = (raw.recipients && typeof raw.recipients === 'object') ? raw.recipients : {};
+    const rawOffsets = Array.isArray(raw.offsetsMinutes) ? raw.offsetsMinutes : [60, 30, 15];
+    const offMap = {};
+    const offsets = [];
+    rawOffsets.forEach(function (x) {
+      const n = Math.round(Number(x));
+      if (!isFinite(n) || n < 0 || n > 240 || offMap[n]) return;
+      offMap[n] = true;
+      offsets.push(n);
+    });
+    offsets.sort(function (a, b) { return b - a; });
+    if (offsets.length > 6) offsets.length = 6;
+    if (!offsets.length) offsets.push(30);
+
+    const rawDows = Array.isArray(raw.daysOfWeek) ? raw.daysOfWeek : [1, 2, 3, 4, 5, 6];
+    const dowMap = {};
+    const dows = [];
+    rawDows.forEach(function (x) {
+      const n = Math.round(Number(x));
+      if (!isFinite(n) || n < 0 || n > 6 || dowMap[n]) return;
+      dowMap[n] = true;
+      dows.push(n);
+    });
+    dows.sort(function (a, b) { return a - b; });
+    if (!dows.length) dows.push(0, 1, 2, 3, 4, 5, 6);
+
+    const prepRaw = Number(raw.prepMinutes);
+    const prepMinutes = isFinite(prepRaw) ? Math.max(0, Math.min(360, Math.round(prepRaw))) : 60;
+    const colorRaw = String(raw.color || '').trim().toLowerCase();
+    const color = /^#[0-9a-f]{6}$/.test(colorRaw) ? colorRaw : DEADLINE_COLOR_PRESETS[(idx || 0) % DEADLINE_COLOR_PRESETS.length];
+    const idRaw = String(raw.id == null ? '' : raw.id).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+
+    return {
+      id: idRaw || sdNewId(),
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+      cropName: String(raw.cropName || '').trim().slice(0, 60),
+      destination: String(raw.destination || '').trim().slice(0, 80),
+      deadlineTime: normalizeHHMMClient(raw.deadlineTime, '14:00'),
+      prepMinutes: prepMinutes,
+      daysOfWeek: dows,
+      color: color,
+      note: String(raw.note || '').replace(/\r\n/g, '\n').trim().slice(0, 200),
+      notifyEnabled: typeof raw.notifyEnabled === 'boolean' ? raw.notifyEnabled : true,
+      offsetsMinutes: offsets,
+      channels: {
+        inApp: typeof chan.inApp === 'boolean' ? chan.inApp : true,
+        email: typeof chan.email === 'boolean' ? chan.email : false,
+        webPush: typeof chan.webPush === 'boolean' ? chan.webPush : true
+      },
+      sound: typeof raw.sound === 'boolean' ? raw.sound : true,
+      recipients: {
+        mode: (rcpt.mode === 'admins' || rcpt.mode === 'selected') ? rcpt.mode : 'all',
+        memberIds: Array.isArray(rcpt.memberIds) ? rcpt.memberIds.map(String).filter(Boolean).slice(0, 200) : [],
+        extraEmails: Array.isArray(rcpt.extraEmails) ? rcpt.extraEmails.map(String).filter(Boolean).slice(0, 50) : []
+      }
+    };
+  }
+
+  function sdNormalizeList(raw) {
+    const arr = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []);
+    const seen = {};
+    const out = [];
+    for (let i = 0; i < arr.length && out.length < 60; i++) {
+      const norm = sdNormalizeItem(arr[i], i);
+      if (!norm || seen[norm.id]) continue;
+      seen[norm.id] = true;
+      out.push(norm);
+    }
+    return out;
+  }
+
+  function sdEnrich(item) {
+    const deadlineMins = sdTimeToMins(item.deadlineTime);
+    const prepMinutes = Number(item.prepMinutes) || 0;
+    const prepStartMins = Math.max(0, deadlineMins - prepMinutes);
+    const cropLabel = item.cropName || '全作物';
+    const destLabel = item.destination || '全出荷先';
+    const displayLabel = (item.cropName || item.destination)
+      ? (cropLabel + ' → ' + destLabel)
+      : '出荷締切';
+    const shortLabel = item.cropName && item.destination
+      ? (item.cropName + '→' + item.destination)
+      : (item.cropName || item.destination || '出荷締切');
+    return Object.assign({}, item, {
+      deadlineMins: deadlineMins,
+      prepStartMins: prepStartMins,
+      prepStartTime: sdMinsToTime(prepStartMins),
+      cropLabel: cropLabel,
+      destLabel: destLabel,
+      displayLabel: displayLabel,
+      shortLabel: shortLabel
+    });
+  }
+
+  function sdGetForDate(dateYmd, sourceList) {
+    const list = Array.isArray(sourceList) ? sdNormalizeList(sourceList) : state.shippingDeadlines;
+    const wd = sdWeekdayOfYmd(dateYmd || getJstYmd(0));
+    return list
+      .filter(function (it) {
+        return it && it.enabled && Array.isArray(it.daysOfWeek) && it.daysOfWeek.indexOf(wd) >= 0;
+      })
+      .map(sdEnrich)
+      .sort(function (a, b) {
+        if (a.deadlineMins !== b.deadlineMins) return a.deadlineMins - b.deadlineMins;
+        return a.shortLabel.localeCompare(b.shortLabel, 'ja');
+      });
+  }
+
+  function sdMatchTask(taskOrObj, dateYmd, sourceList) {
+    const list = sdGetForDate(dateYmd, sourceList);
+    if (!list.length) return [];
+    let workName = '';
+    let cropName = '';
+    let fieldName = '';
+    let notes = '';
+    let destination = '';
+    if (typeof taskOrObj === 'string') {
+      workName = taskOrObj;
+    } else if (taskOrObj && typeof taskOrObj === 'object') {
+      workName = String(taskOrObj.workName || taskOrObj.title || '');
+      cropName = String(taskOrObj.cropName || taskOrObj.crop || '');
+      fieldName = String(taskOrObj.fieldName || taskOrObj.field || '');
+      notes = String(taskOrObj.notes || taskOrObj.detail || taskOrObj.note || '');
+      destination = String(taskOrObj.destination || '');
+    }
+    const rawAll = [workName, cropName, fieldName, notes, destination].join(' ');
+    if (!rawAll.trim()) return [];
+    const normAll = sdNormalizeTextKey(rawAll);
+    const normCrop = sdNormalizeTextKey(cropName);
+    const normDest = sdNormalizeTextKey(destination);
+    const isShippingKw = SD_SHIPPING_KW_RE.test(rawAll);
+    const isHarvestKw = SD_HARVEST_KW_RE.test(rawAll);
+
+    return list.filter(function (item) {
+      const itemCropKey = sdNormalizeTextKey(item.cropName);
+      const itemDestKey = sdNormalizeTextKey(item.destination);
+      const destMatched = Boolean(itemDestKey && (normDest.indexOf(itemDestKey) >= 0 || normAll.indexOf(itemDestKey) >= 0));
+      if (itemCropKey) {
+        const cropMatched = (normCrop && (normCrop.indexOf(itemCropKey) >= 0 || itemCropKey.indexOf(normCrop) >= 0)) ||
+          normAll.indexOf(itemCropKey) >= 0;
+        if (!cropMatched) return false;
+        return isShippingKw || isHarvestKw || destMatched;
+      }
+      if (itemDestKey && destMatched) return true;
+      return isShippingKw;
+    });
+  }
+
+  function sdFormatCountdown(deadlineMins, nowMins) {
+    const diff = Math.round(Number(deadlineMins) - Number(nowMins));
+    if (diff < 0) return '締切済';
+    if (diff === 0) return '今が締切';
+    if (diff < 60) return 'あと' + diff + '分';
+    const h = Math.floor(diff / 60);
+    const m = diff % 60;
+    return 'あと' + h + '時間' + (m > 0 ? (m + '分') : '');
+  }
+
+  function sdBuildPreset(presetKey) {
+    const idx = (state.shippingDeadlinesDraft || []).length;
+    const base = {
+      id: sdNewId(),
+      enabled: true,
+      cropName: '',
+      destination: '',
+      deadlineTime: '14:00',
+      prepMinutes: 60,
+      daysOfWeek: [1, 2, 3, 4, 5, 6],
+      color: DEADLINE_COLOR_PRESETS[idx % DEADLINE_COLOR_PRESETS.length],
+      note: '',
+      notifyEnabled: true,
+      offsetsMinutes: [60, 30, 15],
+      channels: { inApp: true, email: false, webPush: true },
+      sound: true,
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+    if (presetKey === 'morning') {
+      base.deadlineTime = '11:00';
+      base.prepMinutes = 60;
+      base.note = '午前便の出荷締切';
+      base.color = '#1565c0';
+    } else if (presetKey === 'noon') {
+      base.deadlineTime = '14:00';
+      base.prepMinutes = 60;
+      base.note = '当日出しラベル発行14時まで';
+      base.color = '#e65100';
+    } else if (presetKey === 'evening') {
+      base.deadlineTime = '17:00';
+      base.prepMinutes = 90;
+      base.note = '夕方便・翌日販売分の締切';
+      base.color = '#6a1b9a';
+    }
+    return base;
+  }
+
+  async function sdGetCacheKey() {
+    let orgId = 'default';
+    try {
+      if (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getCurrentOrgId === 'function') {
+        orgId = await global.PassionMapSupabaseBridge.getCurrentOrgId().catch(function () { return 'default'; });
+      }
+    } catch (e) {}
+    return 'pmShippingDeadlinesCache:' + orgId;
+  }
+
+  async function ensureShippingDeadlinesLoaded(force) {
+    if (!hasActiveSession()) return state.shippingDeadlines;
+    if (!force && state.sdLoaded) return state.shippingDeadlines;
+    if (!force && state.sdLoadingPromise) return state.sdLoadingPromise;
+
+    const p = (async function () {
+      const cacheKey = await sdGetCacheKey();
+      if (!force) {
+        try {
+          const cachedRaw = sessionStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached && cached.at && (Date.now() - cached.at < 10 * 60 * 1000) && Array.isArray(cached.items)) {
+              state.shippingDeadlines = sdNormalizeList(cached.items);
+              state.sdCropCandidates = Array.isArray(cached.cropCandidates) ? cached.cropCandidates : [];
+              state.sdDestCandidates = Array.isArray(cached.destinationCandidates) ? cached.destinationCandidates : [];
+              state.sdLoaded = true;
+              return state.shippingDeadlines;
+            }
+          }
+        } catch (e) {}
+      }
+      try {
+        const res = await callBridgeAction('shipDeadline_getConfig', {});
+        const items = sdNormalizeList(res && res.items);
+        state.shippingDeadlines = items;
+        state.sdCropCandidates = Array.isArray(res && res.cropCandidates) ? res.cropCandidates : [];
+        state.sdDestCandidates = Array.isArray(res && res.destinationCandidates) ? res.destinationCandidates : [];
+        state.sdLoaded = true;
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify({
+            at: Date.now(),
+            items: items,
+            cropCandidates: state.sdCropCandidates,
+            destinationCandidates: state.sdDestCandidates
+          }));
+        } catch (e) {}
+        try {
+          global.dispatchEvent(new CustomEvent('passionmap:shipping-deadlines-updated', { detail: { items: items } }));
+        } catch (e) {}
+        return items;
+      } catch (err) {
+        console.warn('ensureShippingDeadlinesLoaded:', err);
+        return state.shippingDeadlines;
+      } finally {
+        state.sdLoadingPromise = null;
+      }
+    })();
+    state.sdLoadingPromise = p;
+    return p;
+  }
+
+  function findShippingDeadlineDraft(id) {
+    return (state.shippingDeadlinesDraft || []).find(function (x) { return x && x.id === id; }) || null;
+  }
+
+  function syncRecentInAppDeliveries(cfg, notifyLive) {
     const list = (cfg && Array.isArray(cfg.deliveries)) ? cfg.deliveries : [];
     const curId = cfg && cfg.currentMember && cfg.currentMember.id;
+    const ps = ensurePersonalDraft(cfg && cfg.personalSettings);
     const cutoff = Date.now() - 72 * 3600 * 1000;
+    const liveCutoff = Date.now() - 15 * 60 * 1000;
     list.forEach(function (d) {
       if (!d || d.channel !== 'in_app' || d.status !== 'sent') return;
       const createdMs = Date.parse(d.created_at || '');
@@ -780,8 +1502,96 @@
       }
       const p = (d.payload && typeof d.payload === 'object') ? d.payload : {};
       if (Array.isArray(p.memberIds) && curId && p.memberIds.indexOf(curId) < 0) return;
+
+      const rk = String(d.rule_key || '');
+      if (rk === 'market_price_surge') {
+        const msNames = Array.isArray(p.matchedCropNames) ? p.matchedCropNames : [];
+        const dismissKey = String(d.target_date || '').slice(0, 10) + ':' + msNames.slice().sort().join(',');
+        const preview = String(d.body || '').replace(/\n+/g, ' ／ ');
+        const info = {
+          id: 'srv_ms_' + String(d.id),
+          savedAt: createdMs,
+          targetDate: String(d.target_date || '').slice(0, 10),
+          dismissKey: dismissKey,
+          title: String(d.title || '📈 相場値上がり予測アラート'),
+          marketRegion: p.marketRegion || '',
+          marketLabel: p.marketLabel || '',
+          matchedCropNames: msNames,
+          matchedCrops: Array.isArray(p.matchedCrops) ? p.matchedCrops : [],
+          preview: preview
+        };
+        pushMarketSurgeNoticeToActivityFeed(info);
+        if (notifyLive && createdMs >= liveCutoff) {
+          const shownKey = 'pmNotifShown:' + String(d.id);
+          let alreadyShown = false;
+          try { alreadyShown = Boolean(localStorage.getItem(shownKey)); } catch (e) {}
+          if (!alreadyShown) {
+            try { localStorage.setItem(shownKey, '1'); } catch (e) {}
+            try {
+              if (!localStorage.getItem('pmMarketSurgeDismissed:' + dismissKey)) {
+                showMarketSurgeBanner(info);
+              }
+            } catch (e) {
+              showMarketSurgeBanner(info);
+            }
+          }
+        }
+        return;
+      }
+
+      if (isReminderRuleKey(rk)) {
+        const isBroadcast = rk === 'broadcast';
+        const isPersonal = rk.indexOf('personal_reminder:') === 0;
+        if (!isBroadcast && !isPersonal && ps.muteOrgReminders) return;
+        const preview = String(d.body || '').replace(/\n+/g, ' ／ ');
+        pushReminderNoticeToActivityFeed({
+          id: 'srv_rem_' + String(d.id),
+          savedAt: createdMs,
+          workDate: String(d.target_date || '').slice(0, 10),
+          title: String(d.title || (isBroadcast ? '📣 一斉お知らせ' : '⏰ リマインダー')),
+          preview: preview,
+          category: p.category || 'other',
+          kind: isBroadcast ? 'broadcast' : (isPersonal ? 'personal_reminder' : 'org_reminder'),
+          targetTime: p.targetTime || '',
+          userName: isBroadcast ? (p.senderName || '一斉通知') : (isPersonal ? '個人リマインダー' : '一斉リマインダー')
+        });
+
+        if (notifyLive && createdMs >= liveCutoff) {
+          const shownKey = 'pmNotifShown:' + String(d.id);
+          let alreadyShown = false;
+          try { alreadyShown = Boolean(localStorage.getItem(shownKey)); } catch (e) {}
+          if (!alreadyShown) {
+            try { localStorage.setItem(shownKey, '1'); } catch (e) {}
+            const info = {
+              id: 'live_' + String(d.id),
+              kind: isBroadcast ? 'broadcast' : (isPersonal ? 'personal_reminder' : 'org_reminder'),
+              category: p.category || 'other',
+              isPersonal: isPersonal,
+              title: String(d.title || '通知'),
+              message: String(d.body || '').split('\n')[0] || '',
+              targetTime: p.targetTime || '',
+              sourceLabel: isBroadcast ? ('送信者: ' + (p.senderName || '管理者')) : (isPersonal ? '個人リマインダー' : '一斉リマインダー')
+            };
+            showReminderBanner(info);
+            if (ps.soundEnabled !== false && p.sound !== false) {
+              playNotificationChime(isBroadcast ? 'broadcast' : (p.category || 'work'));
+            }
+            if (isBroadcast && ps.browserNotifEnabled !== false) {
+              showBrowserNotificationDeduped({
+                title: info.title,
+                body: info.message,
+                tag: 'broadcast-' + String(d.slot_key || d.id),
+                renotify: true,
+                url: '/worker.html?openNotice=reminder'
+              });
+            }
+          }
+        }
+        return;
+      }
+
       if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
-        const isHv = d.rule_key === 'house_ventilation';
+        const isHv = rk === 'house_ventilation';
         global.pushWeatherAlertActivityNotice_({
           id: 'srv_inapp_' + String(d.id),
           savedAt: createdMs,
@@ -814,6 +1624,20 @@
       setTimeout(function () {
         if (openNotice === 'settings') {
           openNotificationSettingsModal();
+        } else if (openNotice === 'market') {
+          if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
+            global._activityNoticeCategoryFilter = 'market';
+            global.openWorkerActivityNoticeModal_();
+          } else {
+            openNotificationSettingsModal('market_price_surge');
+          }
+        } else if (openNotice === 'reminder') {
+          if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
+            global._activityNoticeCategoryFilter = 'reminder';
+            global.openWorkerActivityNoticeModal_();
+          } else {
+            openNotificationSettingsModal('personal_reminders');
+          }
         } else if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
           global._activityNoticeCategoryFilter = 'weather';
           global.openWorkerActivityNoticeModal_();
@@ -856,7 +1680,7 @@
         state.config = cfg;
       }
 
-      syncRecentInAppDeliveries(cfg);
+      syncRecentInAppDeliveries(cfg, true);
       const settings = cfg && cfg.settings;
       const rule = getRuleByKey(settings, 'rain_tomorrow');
       if (!rule || !rule.enabled || !(rule.channels && rule.channels.inApp) || !isCurrentUserInRuleRecipients(cfg, rule)) {
@@ -1041,6 +1865,292 @@
     }
   }
 
+  function resolveMarketRegionClient(cfg, rawRegion) {
+    const r = String(rawRegion || 'auto').trim().toLowerCase();
+    if (r && r !== 'auto') {
+      const hit = MARKET_REGION_OPTIONS.find(function (o) { return o.key === r; });
+      if (hit) return { region: r, label: hit.label };
+    }
+    if (cfg && cfg.orgDefaultMarket && cfg.orgDefaultMarket.region) {
+      return {
+        region: cfg.orgDefaultMarket.region,
+        label: cfg.orgDefaultMarket.label || cfg.orgDefaultMarket.marketName || cfg.orgDefaultMarket.region
+      };
+    }
+    return { region: 'tokyo', label: '東京・大田' };
+  }
+
+  function resolveMarketTrendBoostClient(trend) {
+    const t = String(trend || '').trim();
+    if (t === '▲') return 4;
+    if (t === '△') return 2;
+    if (t === '▽') return -1.5;
+    if (t === '▼') return -3;
+    return 0;
+  }
+
+  async function evaluateMarketSurgeClientFallback(cfg, rule) {
+    const cond = (rule && rule.condition) || {};
+    const crops = Array.isArray(cond.crops) ? cond.crops.filter(Boolean) : [];
+    const minRisePct = Number(cond.minRisePct != null ? cond.minRisePct : 10);
+    const reqWeather = Boolean(cond.requireWeatherFactor);
+    const mkt = resolveMarketRegionClient(cfg, cond.marketRegion);
+    const targetDate = getJstYmd(0);
+
+    if (!crops.length) {
+      return {
+        targetDate: targetDate,
+        market: mkt,
+        latestMarketDate: '',
+        minRisePct: minRisePct,
+        requireWeatherFactor: reqWeather,
+        crops: [],
+        matchedCrops: [],
+        matched: false,
+        reasonText: '監視対象の作物が設定されていません'
+      };
+    }
+
+    const ctx = await callBridgeAction('getMarketForecastContext', { region: mkt.region }).catch(function () { return null; });
+    const itemStats = (ctx && ctx.itemStats) || {};
+    const latestMarketDate = (ctx && ctx.latestDate) || '';
+    const amf = global.AgriMarketForecast;
+    const originImpacts = {};
+    const prefSet = [];
+    const cropPreps = crops.map(function (cropName) {
+      const hit = (amf && typeof amf.findMarketItemStat === 'function')
+        ? amf.findMarketItemStat(cropName, itemStats)
+        : (itemStats[cropName] ? { matchedName: cropName, stat: itemStats[cropName] } : null);
+      const stat = hit ? hit.stat : null;
+      const model = (amf && amf.MODELS && amf.resolveCropKey) ? amf.MODELS[amf.resolveCropKey(cropName)] : null;
+      let origins = [];
+      if (amf && typeof amf.resolveOriginsForCrop === 'function') {
+        origins = amf.resolveOriginsForCrop(model, stat, targetDate);
+      } else if (stat && Array.isArray(stat.topOrigins)) {
+        origins = stat.topOrigins.slice(0, 2);
+      }
+      origins.slice(0, 1).forEach(function (p) {
+        if (p && prefSet.indexOf(p) < 0) prefSet.push(p);
+      });
+      return { cropName: cropName, matchedName: hit ? hit.matchedName : '', stat: stat, model: model, origins: origins };
+    });
+
+    if (amf && typeof amf.fetchOriginWeatherImpact === 'function') {
+      await Promise.all(prefSet.slice(0, 6).map(async function (pref) {
+        try {
+          originImpacts[pref] = await amf.fetchOriginWeatherImpact(pref);
+        } catch (e) {}
+      }));
+    }
+
+    const evaluations = cropPreps.map(function (cp) {
+      const st = cp.stat;
+      const momPct = st && isFinite(Number(st.momentumPct)) ? Number(st.momentumPct) : 0;
+      const marketComp = round1(Math.max(-12, Math.min(18, momPct * 0.55)));
+      const latestTrend = (st && st.latest && st.latest.trend) || '';
+      const trendComp = resolveMarketTrendBoostClient(latestTrend);
+      const originPref = cp.origins && cp.origins[0];
+      const oImpact = originPref ? originImpacts[originPref] : null;
+      const weatherComp = oImpact && isFinite(Number(oImpact.impactPct)) ? round1(Number(oImpact.impactPct)) : 0;
+
+      let seasonalComp = 0;
+      if (cp.model && Array.isArray(cp.model.monthlyPriceIdx)) {
+        const mNow = Number(targetDate.slice(5, 7)) || 1;
+        const mNext = mNow === 12 ? 1 : mNow + 1;
+        const idxNow = cp.model.monthlyPriceIdx[mNow - 1] || 1;
+        const idxNext = cp.model.monthlyPriceIdx[mNext - 1] || 1;
+        if (idxNow > 0) seasonalComp = round1(Math.max(-5, Math.min(10, ((idxNext - idxNow) / idxNow) * 50)));
+      }
+
+      const expectedRisePct = round1(Math.max(-25, Math.min(45, marketComp + trendComp + seasonalComp + weatherComp)));
+      const anchor = (st && st.latest && st.latest.midPerKg > 0)
+        ? Math.round(st.latest.midPerKg)
+        : ((cp.model && cp.model.basePricePerKg) || 300);
+      const predicted = Math.max(10, Math.round(anchor * (1 + expectedRisePct / 100)));
+      const matched = expectedRisePct >= minRisePct && (!reqWeather || weatherComp > 0);
+      const reasons = [];
+      if (oImpact && oImpact.summary && weatherComp > 0) reasons.push(oImpact.summary);
+      if (Math.abs(momPct) >= 3) reasons.push('直近価格推移 ' + (momPct >= 0 ? '+' : '') + momPct + '%');
+      if (latestTrend === '▲' || latestTrend === '△') reasons.push('市況気配「' + (latestTrend === '▲' ? '大幅高' : '高') + '」');
+      if (seasonalComp >= 3) reasons.push('季節的に上昇局面');
+      if (!reasons.length) reasons.push(st ? '相場・天候とも平年並み' : '市場実績なし（季節基準）');
+
+      return {
+        cropName: cp.cropName,
+        matchedMarketItem: cp.matchedName,
+        hasActualData: Boolean(st),
+        anchorPerKg: anchor,
+        predictedMidPerKg: predicted,
+        expectedRisePct: expectedRisePct,
+        weatherComponentPct: weatherComp,
+        marketComponentPct: marketComp,
+        originsUsed: cp.origins,
+        reasons: reasons.slice(0, 3),
+        matched: matched,
+        signalLevel: matched ? (expectedRisePct >= minRisePct + 8 ? 'high' : 'medium') : 'low'
+      };
+    });
+
+    evaluations.sort(function (a, b) {
+      if (a.matched !== b.matched) return a.matched ? -1 : 1;
+      return b.expectedRisePct - a.expectedRisePct;
+    });
+    const matchedCrops = evaluations.filter(function (c) { return c.matched; });
+    const reasonText = matchedCrops.length
+      ? (matchedCrops.length + '品目が基準(+' + minRisePct + '%以上)に到達: ' + matchedCrops.slice(0, 3).map(function (c) { return c.cropName + '(+' + c.expectedRisePct + '%)'; }).join('・'))
+      : (evaluations[0] ? ('基準(+' + minRisePct + '%以上)到達品目なし（最高: ' + evaluations[0].cropName + ' ' + (evaluations[0].expectedRisePct >= 0 ? '+' : '') + evaluations[0].expectedRisePct + '%）') : '判定対象データなし');
+
+    return {
+      targetDate: targetDate,
+      market: mkt,
+      latestMarketDate: latestMarketDate,
+      minRisePct: minRisePct,
+      requireWeatherFactor: reqWeather,
+      crops: evaluations,
+      matchedCrops: matchedCrops,
+      matched: matchedCrops.length > 0,
+      reasonText: reasonText
+    };
+  }
+
+  function renderMarketSurgeResultHtml(ev, marketLabel) {
+    if (!ev || !Array.isArray(ev.crops)) return '';
+    const headTxt = ev.matched
+      ? ('📈 <strong>値上がり予測の基準に到達！</strong>（' + ev.matchedCrops.length + '品目 / 基準 +' + esc(ev.minRisePct) + '%以上）')
+      : ('📊 <strong>現在は基準（+' + esc(ev.minRisePct) + '%以上）未満です</strong>');
+    const metaTxt = '参照市場: ' + esc(marketLabel || (ev.market && ev.market.label) || '') +
+      (ev.latestMarketDate ? (' ／ 最新相場日: ' + esc(ev.latestMarketDate)) : '');
+    if (!ev.crops.length) {
+      return headTxt + '<br>' + metaTxt + '<br>通知対象の作物を1品目以上選択してください。';
+    }
+    const rowsHtml = ev.crops.map(function (c) {
+      const riseStr = (Number(c.expectedRisePct) >= 0 ? '+' : '') + esc(c.expectedRisePct) + '%';
+      const badgeCls = c.matched ? (c.signalLevel === 'high' ? 'pm-ms-badge-high' : 'pm-ms-badge-up') : 'pm-ms-badge-flat';
+      const badgeTxt = c.matched ? (c.signalLevel === 'high' ? '🔥 強上昇' : '📈 上昇') : '様子見';
+      const reasonStr = (Array.isArray(c.reasons) && c.reasons.length) ? c.reasons.join(' / ') : '';
+      return (
+        '<tr>' +
+        '  <td><strong>' + esc(c.cropName) + '</strong></td>' +
+        '  <td style="text-align:right; white-space:nowrap;">' + esc(c.anchorPerKg) + ' → <strong>' + esc(c.predictedMidPerKg) + '円</strong></td>' +
+        '  <td style="text-align:right; white-space:nowrap; font-weight:800; color:' + (c.expectedRisePct >= ev.minRisePct ? '#c62828' : '#475569') + ';">' + riseStr + '</td>' +
+        '  <td style="text-align:center; white-space:nowrap;"><span class="' + badgeCls + '">' + badgeTxt + '</span></td>' +
+        '  <td style="font-size:11px; color:#475569;">' + esc(reasonStr) + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+    return (
+      headTxt + '<div class="pm-notify-note" style="margin:3px 0 6px;">' + metaTxt + '</div>' +
+      '<div class="pm-ms-table-wrap">' +
+      '  <table class="pm-ms-result-table">' +
+      '    <thead><tr><th>作物</th><th style="text-align:right;">現在→予想/kg</th><th style="text-align:right;">上昇率</th><th style="text-align:center;">判定</th><th>主な要因（市場・天候）</th></tr></thead>' +
+      '    <tbody>' + rowsHtml + '</tbody>' +
+      '  </table>' +
+      '</div>'
+    );
+  }
+
+  async function checkMarketSurgeAlertInApp(opts) {
+    opts = opts || {};
+    if (!hasActiveSession()) return null;
+    try {
+      const orgId = (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getCurrentOrgId === 'function')
+        ? await global.PassionMapSupabaseBridge.getCurrentOrgId().catch(function () { return 'default'; })
+        : 'default';
+      const cacheKey = 'pmMarketSurgeCache:' + orgId;
+      let cfg = opts.config || null;
+
+      if (!opts.force && !cfg) {
+        try {
+          const cachedRaw = sessionStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached && cached.at && (Date.now() - cached.at < MARKET_SURGE_CACHE_TTL_MS)) {
+              if (cached.bannerInfo && !localStorage.getItem('pmMarketSurgeDismissed:' + cached.bannerInfo.dismissKey)) {
+                showMarketSurgeBanner(cached.bannerInfo);
+              }
+              if (cached.bannerInfo) pushMarketSurgeNoticeToActivityFeed(cached.bannerInfo);
+              return cached;
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (!cfg) {
+        cfg = await callBridgeAction('notifications_getConfig', {});
+        state.config = cfg;
+      }
+
+      const settings = cfg && cfg.settings;
+      const rule = getRuleByKey(settings, 'market_price_surge');
+      if (!rule || !rule.enabled || !(rule.channels && rule.channels.inApp) || !isCurrentUserInRuleRecipients(cfg, rule)) {
+        removeMarketSurgeBanner();
+        return null;
+      }
+
+      let ev = null;
+      if (cfg && cfg.edgeDeployed) {
+        const res = await callBridgeAction('notifications_checkNow', {
+          dispatch: false,
+          ruleKey: 'market_price_surge',
+          settings: settings
+        }).catch(function () { return null; });
+        if (res && res.evaluation) ev = res.evaluation;
+      }
+      if (!ev) {
+        ev = await evaluateMarketSurgeClientFallback(cfg, rule);
+      }
+
+      let bannerInfo = null;
+      if (ev && ev.matched && Array.isArray(ev.matchedCrops) && ev.matchedCrops.length) {
+        const topList = ev.matchedCrops.slice(0, 5);
+        const headNames = topList.slice(0, 2).map(function (c) { return c.cropName + '+' + c.expectedRisePct + '%'; }).join('・');
+        const extraTxt = ev.matchedCrops.length > 2 ? (' 他' + (ev.matchedCrops.length - 2) + '品目') : '';
+        const cropNames = ev.matchedCrops.map(function (c) { return c.cropName; });
+        const dismissKey = ev.targetDate + ':' + cropNames.slice().sort().join(',');
+        const marketLabel = (ev.market && ev.market.label) || '';
+        const detailLine = topList.slice(0, 3).map(function (c) {
+          return c.cropName + ' ' + c.anchorPerKg + '→' + c.predictedMidPerKg + '円/kg';
+        }).join('・');
+        bannerInfo = {
+          id: 'market_surge_' + ev.targetDate,
+          targetDate: ev.targetDate,
+          dismissKey: dismissKey,
+          title: '【値上がり予測】' + headNames + extraTxt,
+          marketRegion: (ev.market && ev.market.region) || '',
+          marketLabel: marketLabel,
+          matchedCropNames: cropNames,
+          matchedCrops: topList,
+          detailLine: detailLine,
+          preview: topList.map(function (c) {
+            return c.cropName + ' ' + c.anchorPerKg + '→' + c.predictedMidPerKg + '円/kg (+' + c.expectedRisePct + '%)';
+          }).join(' ／ ') + (marketLabel ? (' ／ ' + marketLabel) : '')
+        };
+
+        try {
+          if (!localStorage.getItem('pmMarketSurgeDismissed:' + dismissKey)) {
+            showMarketSurgeBanner(bannerInfo);
+          } else {
+            removeMarketSurgeBanner();
+          }
+        } catch (e) {
+          showMarketSurgeBanner(bannerInfo);
+        }
+        pushMarketSurgeNoticeToActivityFeed(bannerInfo);
+      } else {
+        removeMarketSurgeBanner();
+      }
+
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), matched: Boolean(ev && ev.matched), bannerInfo: bannerInfo }));
+      } catch (e) {}
+
+      return { matched: Boolean(ev && ev.matched), evaluation: ev, bannerInfo: bannerInfo };
+    } catch (err) {
+      console.warn('checkMarketSurgeAlertInApp:', err);
+      return null;
+    }
+  }
+
   async function checkWeatherAlertsInApp(opts) {
     opts = opts || {};
     if (!hasActiveSession()) return null;
@@ -1052,9 +2162,10 @@
       }
       const results = await Promise.all([
         checkRainAlertInApp(Object.assign({}, opts, { config: cfg, skipHouseVent: true })),
-        checkHouseVentAlertInApp(Object.assign({}, opts, { config: cfg }))
+        checkHouseVentAlertInApp(Object.assign({}, opts, { config: cfg })),
+        checkMarketSurgeAlertInApp(Object.assign({}, opts, { config: cfg }))
       ]);
-      return { rain: results[0], houseVentilation: results[1] };
+      return { rain: results[0], houseVentilation: results[1], marketPriceSurge: results[2] };
     } catch (err) {
       console.warn('checkWeatherAlertsInApp:', err);
       return null;
@@ -1083,6 +2194,131 @@
     if (el) el.style.display = 'none';
   }
 
+  function renderReminderEditorCard(rem, opts) {
+    const scope = opts.scope;
+    const isOrg = scope === 'org';
+    const disabledAttr = opts.disabled ? ' disabled' : '';
+    const members = opts.members || [];
+    const meta = reminderCategoryMeta(rem.category);
+    const fireTimes = computeFireTimesPreview(rem.targetTime, rem.offsetsMinutes);
+    const catOptions = REMINDER_CATEGORIES.map(function (c) {
+      return '<option value="' + c.key + '"' + (rem.category === c.key ? ' selected' : '') + '>' + c.icon + ' ' + esc(c.label) + '</option>';
+    }).join('');
+
+    const offsetChips = OFFSET_PRESETS.map(function (minVal) {
+      const active = (rem.offsetsMinutes || []).indexOf(minVal) >= 0;
+      const lbl = minVal === 0 ? 'ちょうど' : (minVal + '分前');
+      return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-rem-offset="' + minVal + '" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>' + esc(lbl) + '</button>';
+    }).join('');
+
+    const dowChips = WEEKDAY_LABELS.map(function (lbl, idx) {
+      const active = (rem.daysOfWeek || []).indexOf(idx) >= 0;
+      return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-rem-dow="' + idx + '" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>' + lbl + '</button>';
+    }).join('');
+
+    let recipientsHtml = '';
+    if (isOrg) {
+      const rcpt = rem.recipients || { mode: 'all', memberIds: [], extraEmails: [] };
+      const q = String(state.memberSearch || '').trim().toLowerCase();
+      const filteredMembers = members.filter(function (m) {
+        if (!q) return true;
+        return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(q) >= 0;
+      });
+      recipientsHtml =
+        '<div style="margin-top:10px;">' +
+        '  <div class="pm-notify-label">送信先（だれに送るか）</div>' +
+        '  <div class="pm-notify-chips">' +
+        '    <button type="button" class="pm-notify-chip' + (rcpt.mode === 'all' ? ' is-active' : '') + '" data-pm-rem-rcpt-mode="all" data-pm-rem-scope="org" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>👥 全員</button>' +
+        '    <button type="button" class="pm-notify-chip' + (rcpt.mode === 'admins' ? ' is-active' : '') + '" data-pm-rem-rcpt-mode="admins" data-pm-rem-scope="org" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>🛡️ 管理者のみ</button>' +
+        '    <button type="button" class="pm-notify-chip' + (rcpt.mode === 'selected' ? ' is-active' : '') + '" data-pm-rem-rcpt-mode="selected" data-pm-rem-scope="org" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>✅ メンバー選択 (' + (rcpt.memberIds || []).length + '人)</button>' +
+        '  </div>' +
+        (rcpt.mode === 'selected'
+          ? (
+            '<div style="margin-top:6px;">' +
+            '  <input type="text" class="pm-notify-input" data-pm-member-search value="' + esc(state.memberSearch) + '" placeholder="🔍 名前・部署で絞り込み..." style="margin-bottom:6px; font-size:13px;">' +
+            '  <div class="pm-notify-member-list">' +
+            (filteredMembers.length
+              ? filteredMembers.map(function (m) {
+                const checked = (rcpt.memberIds || []).indexOf(m.id) >= 0;
+                return (
+                  '<label class="pm-notify-member-row">' +
+                  '  <span style="display:flex; align-items:center; gap:8px; min-width:0;">' +
+                  '    <input type="checkbox" data-pm-rem-member-id="' + esc(m.id) + '" data-pm-rem-scope="org" data-pm-rem-id="' + esc(rem.id) + '"' + (checked ? ' checked' : '') + disabledAttr + '>' +
+                  '    <span style="font-weight:700;">' + esc(m.displayName) + '</span>' +
+                  '    <span class="pm-notify-mini-tag">' + esc(getRoleBadgeLabel(m.role)) + '</span>' +
+                  '  </span>' +
+                  '  <span class="pm-notify-member-meta">' +
+                  (Number(m.pushDeviceCount || 0) > 0 ? '<span class="pm-notify-mini-tag is-ok">📱 Push ' + m.pushDeviceCount + '台</span>' : '<span class="pm-notify-mini-tag">Push未登録</span>') +
+                  '  </span>' +
+                  '</label>'
+                );
+              }).join('')
+              : '<div class="pm-notify-note" style="padding:10px; text-align:center;">該当なし</div>') +
+            '  </div>' +
+            '</div>'
+          )
+          : '') +
+        '  <div style="margin-top:8px;">' +
+        '    <label class="pm-notify-label">追加メールアドレス（任意・カンマ/改行区切り）</label>' +
+        '    <textarea class="pm-notify-textarea" rows="1" data-pm-rem-field="extraEmails" data-pm-rem-scope="org" data-pm-rem-id="' + esc(rem.id) + '" placeholder="example@farm.jp"' + disabledAttr + '>' + esc((rcpt.extraEmails || []).join(', ')) + '</textarea>' +
+        '  </div>' +
+        '</div>';
+    }
+
+    const ch = rem.channels || { inApp: true, email: false, webPush: true };
+    return (
+      '<div class="pm-notify-rem-card' + (rem.enabled ? '' : ' is-disabled') + '" data-pm-rem-card data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">' +
+      '  <div class="pm-notify-rem-head">' +
+      '    <label class="pm-notify-switch">' +
+      '      <input type="checkbox" data-pm-rem-field="enabled" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (rem.enabled ? ' checked' : '') + disabledAttr + '>' +
+      '      <span>' + meta.icon + ' ' + esc(rem.title || 'リマインダー') + '</span>' +
+      '    </label>' +
+      '    <div style="display:flex; gap:6px; align-items:center;">' +
+      '      <button type="button" class="pm-notify-btn is-sm" data-pm-rem-test data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">🔔 試し鳴らし</button>' +
+      (!opts.disabled ? '      <button type="button" class="pm-notify-btn is-danger is-sm" data-pm-rem-del data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">削除</button>' : '') +
+      '    </div>' +
+      '  </div>' +
+      '  <div class="pm-notify-field-grid" style="margin-bottom:8px;">' +
+      '    <div>' +
+      '      <label class="pm-notify-label">タイトル</label>' +
+      '      <input type="text" class="pm-notify-input" data-pm-rem-field="title" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '" maxlength="60" value="' + esc(rem.title) + '" placeholder="例: 出荷準備"' + disabledAttr + '>' +
+      '    </div>' +
+      '    <div>' +
+      '      <label class="pm-notify-label">種別</label>' +
+      '      <select class="pm-notify-select" data-pm-rem-field="category" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + disabledAttr + '>' + catOptions + '</select>' +
+      '    </div>' +
+      '    <div>' +
+      '      <label class="pm-notify-label">基準時刻（例: 出荷時刻）</label>' +
+      '      <input type="time" class="pm-notify-input" data-pm-rem-field="targetTime" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '" value="' + esc(normalizeHHMMClient(rem.targetTime, '11:00')) + '"' + disabledAttr + '>' +
+      '    </div>' +
+      '  </div>' +
+      '  <div style="margin-bottom:8px;">' +
+      '    <div class="pm-notify-label">何分前に通知するか（複数選択可）</div>' +
+      '    <div class="pm-notify-chips">' + offsetChips + '</div>' +
+      '    <div class="pm-notify-fire-preview">⏰ 通知予定: ' + fireTimes.map(function (t) { return '<span class="pm-notify-fire-pill">' + esc(t) + '</span>'; }).join(' ') + '</div>' +
+      '  </div>' +
+      '  <div style="margin-bottom:8px;">' +
+      '    <div class="pm-notify-label">曜日</div>' +
+      '    <div class="pm-notify-chips">' + dowChips + '</div>' +
+      '  </div>' +
+      '  <div style="margin-bottom:8px;">' +
+      '    <div class="pm-notify-label">通知方法 ＆ 音</div>' +
+      '    <div class="pm-notify-chips">' +
+      '      <label class="pm-notify-chip' + (ch.inApp ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chInApp" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.inApp ? ' checked' : '') + disabledAttr + '> 🔔 アプリ内</label>' +
+      '      <label class="pm-notify-chip' + (ch.email ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chEmail" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.email ? ' checked' : '') + disabledAttr + '> 📧 メール</label>' +
+      '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chPush" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.webPush ? ' checked' : '') + disabledAttr + '> 📱 Web Push</label>' +
+      '      <label class="pm-notify-chip' + (rem.sound !== false ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="sound" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (rem.sound !== false ? ' checked' : '') + disabledAttr + '> 🔊 音</label>' +
+      '    </div>' +
+      '  </div>' +
+      '  <div>' +
+      '    <label class="pm-notify-label">メッセージ（任意）</label>' +
+      '    <textarea class="pm-notify-textarea" rows="2" data-pm-rem-field="message" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '" maxlength="240" placeholder="例: 軽トラ積込・ラベル確認をお願いします"' + disabledAttr + '>' + esc(rem.message || '') + '</textarea>' +
+      '  </div>' +
+      recipientsHtml +
+      '</div>'
+    );
+  }
+
   function renderModal() {
     const root = ensureModalRoot();
     const cfg = state.config;
@@ -1101,10 +2337,23 @@
 
     const isAdmin = Boolean(cfg.isAdmin);
     ensureDraftRules(draft);
+    ensureDraftReminders(draft);
+    const ps = ensurePersonalDraft(state.personalDraft);
+    const bc = state.broadcastDraft || (state.broadcastDraft = buildDefaultBroadcastDraft());
+    const tab = state.activeRuleKey;
+    const isPersonalTab = tab === 'personal_reminders';
+    const isOrgRemTab = tab === 'org_reminders';
+    const isSdTab = tab === 'shipping_deadlines';
+    const isBroadcastTab = tab === 'broadcast';
+    const isHvTab = tab === 'house_ventilation';
+    const isRainTab = tab === 'rain_tomorrow';
+    const isMsTab = tab === 'market_price_surge';
+    const isWeatherTab = isHvTab || isRainTab || isMsTab;
+
     const rainRule = getRuleByKey(draft, 'rain_tomorrow');
     const hvRule = getRuleByKey(draft, 'house_ventilation');
-    const isHvTab = state.activeRuleKey === 'house_ventilation';
-    const rule = isHvTab ? hvRule : rainRule;
+    const msRule = getRuleByKey(draft, 'market_price_surge');
+    const rule = isHvTab ? hvRule : (isMsTab ? msRule : rainRule);
 
     const ch = cfg.channelsStatus || {};
     const fields = Array.isArray(cfg.fields) ? cfg.fields : [];
@@ -1162,178 +2411,36 @@
       }
     }
 
-    // 送信先メンバー一覧
-    const query = String(state.memberSearch || '').trim().toLowerCase();
-    const filteredMembers = members.filter(function (m) {
-      if (!query) return true;
-      return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.location || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(query) >= 0;
-    });
-
-    const memberChecklistHtml = rule.recipients.mode === 'selected'
-      ? (
-        '<div style="margin-top:8px;">' +
-        '  <input type="text" class="pm-notify-input" data-pm-member-search value="' + esc(state.memberSearch) + '" placeholder="🔍 名前・部署・メールで絞り込み..." style="margin-bottom:6px; font-size:13px;">' +
-        '  <div class="pm-notify-member-list">' +
-        (filteredMembers.length
-          ? filteredMembers.map(function (m) {
-            const checked = rule.recipients.memberIds.indexOf(m.id) >= 0;
-            const hasEmail = isEmail(m.email);
-            const pushCnt = Number(m.pushDeviceCount || 0);
-            return (
-              '<label class="pm-notify-member-row">' +
-              '  <span style="display:flex; align-items:center; gap:8px; min-width:0;">' +
-              '    <input type="checkbox" data-pm-member-id="' + esc(m.id) + '"' + (checked ? ' checked' : '') + disabledAttr + '>' +
-              '    <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(m.displayName) + '</span>' +
-              '    <span class="pm-notify-mini-tag">' + esc(getRoleBadgeLabel(m.role)) + '</span>' +
-              '  </span>' +
-              '  <span class="pm-notify-member-meta">' +
-              (hasEmail ? '<span class="pm-notify-mini-tag is-ok">📧 メール有</span>' : '<span class="pm-notify-mini-tag is-miss">メール未登録</span>') +
-              (pushCnt > 0 ? '<span class="pm-notify-mini-tag is-ok">📱 Push ' + pushCnt + '台</span>' : '<span class="pm-notify-mini-tag">Push未登録</span>') +
-              '  </span>' +
-              '</label>'
-            );
-          }).join('')
-          : '<div class="pm-notify-note" style="padding:10px; text-align:center;">該当するメンバーがいません</div>') +
-        '  </div>' +
-        '</div>'
-      )
-      : '';
-
-    const timeChipsHtml = !isHvTab
-      ? TIME_SLOTS.map(function (slot) {
-        const active = (rule.schedule.times || []).indexOf(slot) >= 0;
-        return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-time="' + slot + '"' + disabledAttr + '>' + slot + '</button>';
-      }).join('')
-      : '';
-
-    const dowChipsHtml = WEEKDAY_LABELS.map(function (lbl, idx) {
-      const active = (rule.schedule.daysOfWeek || []).indexOf(idx) >= 0;
-      return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-dow="' + idx + '"' + disabledAttr + '>' + lbl + '</button>';
-    }).join('');
-
-    function buildIntOptions(list, currentVal, unitSuffix, zeroLabel) {
-      return list.map(function (v) {
-        const lbl = (v === 0 && zeroLabel) ? zeroLabel : (v + unitSuffix);
-        return '<option value="' + v + '"' + (Number(currentVal) === v ? ' selected' : '') + '>' + esc(lbl) + '</option>';
-      }).join('');
-    }
-
-    function buildHourOptions(currentHour) {
-      let html = '';
-      for (let h = 0; h < 24; h++) {
-        html += '<option value="' + h + '"' + (Number(currentHour) === h ? ' selected' : '') + '>' + pad2(h) + ':00</option>';
-      }
-      return html;
-    }
-
-    const hvCond = hvRule.condition || {};
-    const hvSched = hvRule.schedule || {};
-    const ruleConditionHtml = isHvTab
-      ? (
-        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvOpenTemp">🪟 開ける温度（℃以上）</label>' +
-        '    <input type="number" id="pmHvOpenTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.openTempC) + '"' + disabledAttr + '>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvCloseTemp">🪟 閉める温度（℃以下）</label>' +
-        '    <input type="number" id="pmHvCloseTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.closeTempC) + '"' + disabledAttr + '>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvSustainMin">⏱️ 設定間隔（超過/下回りの継続時間）</label>' +
-        '    <select id="pmHvSustainMin" class="pm-notify-select"' + disabledAttr + '>' +
-        buildIntOptions([0, 15, 30, 45, 60, 90, 120], hvCond.sustainMinutes, '分以上', '即時（0分）') +
-        '    </select>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvCooldownMin">🔁 再通知クールダウン</label>' +
-        '    <select id="pmHvCooldownMin" class="pm-notify-select"' + disabledAttr + '>' +
-        buildIntOptions([30, 60, 120, 180, 240, 360], hvCond.cooldownMinutes, '分') +
-        '    </select>' +
-        '  </div>' +
-        '</div>' +
-        '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
-        '  <label class="pm-notify-switch" style="margin-bottom:8px;">' +
-        '    <input type="checkbox" id="pmHvForecastEnabled"' + (hvCond.forecastEnabled ? ' checked' : '') + disabledAttr + '> 🌤️ 予報アラート（設定温度に近づいてきたら事前通知する）' +
-        '  </label>' +
-        '  <div class="pm-notify-field-grid">' +
-        '    <div>' +
-        '      <label class="pm-notify-label" for="pmHvForecastLeadMin">🔭 予報間隔（何分先まで確認）</label>' +
-        '      <select id="pmHvForecastLeadMin" class="pm-notify-select"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
-        buildIntOptions([15, 30, 60, 90, 120, 180], hvCond.forecastLeadMinutes, '分先まで') +
-        '      </select>' +
-        '    </div>' +
-        '    <div>' +
-        '      <label class="pm-notify-label" for="pmHvForecastMarginC">📏 接近幅（基準の何℃手前で通知）</label>' +
-        '      <input type="number" id="pmHvForecastMarginC" class="pm-notify-input" min="0" max="10" step="0.5" value="' + esc(hvCond.forecastMarginC) + '"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
-        '    </div>' +
-        '  </div>' +
-        '  <div class="pm-notify-note" style="margin-top:6px;">例: 開ける温度22℃・接近幅2℃・予報間隔60分の場合、今後60分以内に20℃以上へ近づく予報が出た時点で事前通知します。</div>' +
-        '</div>'
-      )
-      : (
-        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmRuleMinRain">予想降水量の基準（mm以上）</label>' +
-        '    <input type="number" id="pmRuleMinRain" class="pm-notify-input" min="0" max="500" step="0.5" value="' + esc(rainRule.condition.minRainMm) + '"' + disabledAttr + '>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmRuleMinProb">最大降水確率の基準（%以上）</label>' +
-        '    <input type="number" id="pmRuleMinProb" class="pm-notify-input" min="0" max="100" step="5" value="' + esc(rainRule.condition.minProbPct) + '"' + disabledAttr + '>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmRuleDayOffset">対象日</label>' +
-        '    <select id="pmRuleDayOffset" class="pm-notify-select"' + disabledAttr + '>' +
-        '      <option value="1"' + (Number(rainRule.condition.dayOffset) === 1 ? ' selected' : '') + '>明日</option>' +
-        '      <option value="0"' + (Number(rainRule.condition.dayOffset) === 0 ? ' selected' : '') + '>今日</option>' +
-        '      <option value="2"' + (Number(rainRule.condition.dayOffset) === 2 ? ' selected' : '') + '>明後日</option>' +
-        '    </select>' +
-        '  </div>' +
-        '</div>'
-      );
-
-    const ruleScheduleHtml = isHvTab
-      ? (
-        '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvStartHour">監視開始時刻（日本時間）</label>' +
-        '    <select id="pmHvStartHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeStartHour) + '</select>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvEndHour">監視終了時刻（日本時間）</label>' +
-        '    <select id="pmHvEndHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeEndHour) + '</select>' +
-        '  </div>' +
-        '  <div>' +
-        '    <label class="pm-notify-label" for="pmHvCheckInterval">チェック間隔</label>' +
-        '    <select id="pmHvCheckInterval" class="pm-notify-select"' + disabledAttr + '>' +
-        buildIntOptions([15, 30, 60], hvSched.checkIntervalMinutes, '分ごと') +
-        '    </select>' +
-        '  </div>' +
-        '</div>'
-      )
-      : (
-        '<div style="margin-bottom:12px;">' +
-        '  <div class="pm-notify-label">チェック時刻（日本時間・複数選択可）</div>' +
-        '  <div class="pm-notify-chips">' + timeChipsHtml + '</div>' +
-        '</div>'
-      );
-
     const tabsHtml =
       '<div class="pm-notify-tabs">' +
-      '  <button type="button" class="pm-notify-tab' + (!isHvTab ? ' is-active' : '') + '" data-pm-rule-tab="rain_tomorrow">' +
-      '    <span>☔ 雨予報アラート</span>' +
+      '  <button type="button" class="pm-notify-tab' + (isPersonalTab ? ' is-active' : '') + '" data-pm-rule-tab="personal_reminders">' +
+      '    <span>⏰ 個人リマインダー</span>' +
+      '    <span class="pm-notify-tab-dot ' + (ps.reminders.some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + ps.reminders.filter(function (r) { return r.enabled; }).length + '件</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isOrgRemTab ? ' is-active' : '') + '" data-pm-rule-tab="org_reminders">' +
+      '    <span>📢 一斉リマインダー</span>' +
+      '    <span class="pm-notify-tab-dot ' + (draft.reminders.some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + draft.reminders.filter(function (r) { return r.enabled; }).length + '件</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isSdTab ? ' is-active' : '') + '" data-pm-rule-tab="shipping_deadlines">' +
+      '    <span>🚚 出荷締切</span>' +
+      '    <span class="pm-notify-tab-dot ' + ((state.shippingDeadlinesDraft || []).some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + (state.shippingDeadlinesDraft || []).filter(function (r) { return r.enabled; }).length + '件</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isBroadcastTab ? ' is-active' : '') + '" data-pm-rule-tab="broadcast">' +
+      '    <span>📣 今すぐ一斉送信</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isRainTab ? ' is-active' : '') + '" data-pm-rule-tab="rain_tomorrow">' +
+      '    <span>☔ 雨予報</span>' +
       '    <span class="pm-notify-tab-dot ' + (rainRule.enabled ? 'is-on' : 'is-off') + '">' + (rainRule.enabled ? 'ON' : 'OFF') + '</span>' +
       '  </button>' +
       '  <button type="button" class="pm-notify-tab' + (isHvTab ? ' is-active' : '') + '" data-pm-rule-tab="house_ventilation">' +
-      '    <span>🌡️ ハウス換気（外気温）</span>' +
+      '    <span>🌡️ ハウス換気</span>' +
       '    <span class="pm-notify-tab-dot ' + (hvRule.enabled ? 'is-on' : 'is-off') + '">' + (hvRule.enabled ? 'ON' : 'OFF') + '</span>' +
       '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isMsTab ? ' is-active' : '') + '" data-pm-rule-tab="market_price_surge">' +
+      '    <span>📈 相場高騰</span>' +
+      '    <span class="pm-notify-tab-dot ' + (msRule.enabled ? 'is-on' : 'is-off') + '">' + (msRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
       '</div>';
-
-    const fieldOptionsHtml = fields.map(function (f) {
-      const selected = draft.location.fieldId === f.id || draft.location.fieldId === f.legacyId;
-      return '<option value="' + esc(f.id) + '"' + (selected ? ' selected' : '') + '>' + esc(f.name) + (f.locationName ? '（' + esc(f.locationName) + '）' : '') + '</option>';
-    }).join('');
 
     let statusBoxHtml = '';
     if (state.statusBox) {
@@ -1343,6 +2450,486 @@
             : (state.statusBox.kind === 'clear' ? 'is-clear'
               : (state.statusBox.kind === 'error' ? 'is-error' : ''))));
       statusBoxHtml = '<div class="pm-notify-result-box ' + boxCls + '">' + state.statusBox.html + '</div>';
+    }
+
+    let mainTabHtml = '';
+    if (isPersonalTab) {
+      const presetBar =
+        '<div class="pm-notify-preset-bar">' +
+        '  <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-add-preset="shipping" data-pm-rem-scope="personal">🚚 出荷前を追加</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="morning" data-pm-rem-scope="personal">🌅 朝礼・開始前</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="watering" data-pm-rem-scope="personal">💧 灌水・見回り</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="custom" data-pm-rem-scope="personal">＋ カスタム追加</button>' +
+        '</div>';
+      const cardsHtml = ps.reminders.length
+        ? ps.reminders.map(function (r) { return renderReminderEditorCard(r, { scope: 'personal', disabled: false, members: [] }); }).join('')
+        : '<div class="pm-notify-subbox pm-notify-note" style="text-align:center; padding:16px;">個人リマインダーはまだ登録されていません。<br>上の「🚚 出荷前を追加」からかんたんに登録できます。</div>';
+
+      mainTabHtml =
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">⏰ 個人通知設定（あなた専用）</div><div class="pm-notify-note">作業者ご自身で出荷前や休憩前などの通知時刻を自由に設定できます。画面を開いている間は1分精度で音＋バナーでお知らせします。</div></div></div>' +
+        '  <div class="pm-notify-subbox" style="margin-bottom:12px; display:flex; flex-direction:column; gap:8px;">' +
+        '    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">' +
+        '      <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalSound"' + (ps.soundEnabled ? ' checked' : '') + '> 🔊 通知音を鳴らす</label>' +
+        '      <button type="button" class="pm-notify-btn is-sm" data-pm-act="test-sound">🔊 音テスト</button>' +
+        '    </div>' +
+        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalBrowserNotif"' + (ps.browserNotifEnabled ? ' checked' : '') + '> 🖥️ 画面表示中もブラウザ通知（OS通知）を出す</label>' +
+        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalMuteOrg"' + (ps.muteOrgReminders ? ' checked' : '') + '> 🔕 組織の一斉リマインダーをミュートする（※緊急の「今すぐ一斉送信」は届きます）</label>' +
+        '  </div>' +
+        '  <div class="pm-notify-label">リマインダーを追加</div>' +
+        presetBar +
+        '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
+        statusBoxHtml +
+        '</div>';
+    } else if (isOrgRemTab) {
+      const presetBar = isAdmin
+        ? (
+          '<div class="pm-notify-preset-bar">' +
+          '  <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-add-preset="shipping" data-pm-rem-scope="org">🚚 出荷前を追加</button>' +
+          '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="morning" data-pm-rem-scope="org">🌅 朝礼・開始前</button>' +
+          '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="watering" data-pm-rem-scope="org">💧 灌水・見回り</button>' +
+          '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="custom" data-pm-rem-scope="org">＋ カスタム追加</button>' +
+          '</div>'
+        )
+        : '';
+      const cardsHtml = draft.reminders.length
+        ? draft.reminders.map(function (r) { return renderReminderEditorCard(r, { scope: 'org', disabled: !isAdmin, members: members }); }).join('')
+        : '<div class="pm-notify-subbox pm-notify-note" style="text-align:center; padding:16px;">一斉リマインダーはまだ登録されていません。' + (isAdmin ? '<br>上の「🚚 出荷前を追加」から全員・選択メンバー向けの通知を作成できます。' : '') + '</div>';
+
+      mainTabHtml =
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">📢 一斉リマインダー（組織全体／選択メンバー）</div><div class="pm-notify-note">' + (isAdmin ? '出荷前・朝礼などの定期通知を一括設定し、全員または選択メンバーへ配信します。' : '管理者によって設定された一斉リマインダーの一覧です（編集は管理者のみ）。') + '</div></div></div>' +
+        presetBar +
+        '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
+        statusBoxHtml +
+        '</div>';
+    } else if (isSdTab) {
+      mainTabHtml = renderShippingDeadlinesTab(members, statusBoxHtml);
+    } else if (isBroadcastTab) {
+      if (!isAdmin) {
+        mainTabHtml =
+          '<div class="pm-notify-card">' +
+          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">📣 今すぐ一斉送信</div></div>' +
+          '  <div class="pm-notify-note">一斉通知の送信は管理者のみ実行できます。</div>' +
+          '</div>';
+      } else {
+        const bRcpt = bc.recipients || { mode: 'all', memberIds: [], extraEmails: [] };
+        const q = String(state.memberSearch || '').trim().toLowerCase();
+        const filteredMembers = members.filter(function (m) {
+          if (!q) return true;
+          return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(q) >= 0;
+        });
+        const bCatOptions = REMINDER_CATEGORIES.map(function (c) {
+          return '<option value="' + c.key + '"' + (bc.category === c.key ? ' selected' : '') + '>' + c.icon + ' ' + esc(c.label) + '</option>';
+        }).join('');
+        mainTabHtml =
+          '<div class="pm-notify-card">' +
+          '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">📣 今すぐ一斉送信</div><div class="pm-notify-note">出荷時間の変更や緊急連絡などを、全員または選択メンバーへ即座に配信します。</div></div></div>' +
+          '  <div class="pm-notify-preset-bar">' +
+          '    <button type="button" class="pm-notify-btn is-sm" data-pm-bc-tpl="shipping">🚚 出荷時間の変更</button>' +
+          '    <button type="button" class="pm-notify-btn is-sm" data-pm-bc-tpl="weather">⚠️ 悪天候による作業変更</button>' +
+          '    <button type="button" class="pm-notify-btn is-sm" data-pm-bc-tpl="general">📢 全体連絡</button>' +
+          '  </div>' +
+          '  <div class="pm-notify-field-grid" style="margin-bottom:10px;">' +
+          '    <div style="grid-column: span 2;">' +
+          '      <label class="pm-notify-label" for="pmBcTitle">タイトル（必須）</label>' +
+          '      <input type="text" id="pmBcTitle" class="pm-notify-input" maxlength="80" value="' + esc(bc.title) + '" placeholder="例: 本日の出荷時刻が10:30に変更になりました">' +
+          '    </div>' +
+          '    <div>' +
+          '      <label class="pm-notify-label" for="pmBcCategory">種別</label>' +
+          '      <select id="pmBcCategory" class="pm-notify-select">' + bCatOptions + '</select>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div style="margin-bottom:10px;">' +
+          '    <label class="pm-notify-label" for="pmBcBody">本文</label>' +
+          '    <textarea id="pmBcBody" class="pm-notify-textarea" rows="3" maxlength="600" placeholder="連絡内容を入力してください...">' + esc(bc.body) + '</textarea>' +
+          '  </div>' +
+          '  <div style="margin-bottom:10px;">' +
+          '    <div class="pm-notify-label">通知方法</div>' +
+          '    <div class="pm-notify-chips">' +
+          '      <label class="pm-notify-chip' + (bc.channels.inApp ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChInApp" style="display:none;"' + (bc.channels.inApp ? ' checked' : '') + '> 🔔 ① アプリ内通知</label>' +
+          '      <label class="pm-notify-chip' + (bc.channels.email ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChEmail" style="display:none;"' + (bc.channels.email ? ' checked' : '') + '> 📧 ② メール</label>' +
+          '      <label class="pm-notify-chip' + (bc.channels.webPush ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChPush" style="display:none;"' + (bc.channels.webPush ? ' checked' : '') + '> 📱 ③ Web Push</label>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div style="margin-bottom:12px;">' +
+          '    <div class="pm-notify-label">送信先</div>' +
+          '    <div class="pm-notify-chips">' +
+          '      <button type="button" class="pm-notify-chip' + (bRcpt.mode === 'all' ? ' is-active' : '') + '" data-pm-bc-rcpt-mode="all">👥 全員</button>' +
+          '      <button type="button" class="pm-notify-chip' + (bRcpt.mode === 'admins' ? ' is-active' : '') + '" data-pm-bc-rcpt-mode="admins">🛡️ 管理者のみ</button>' +
+          '      <button type="button" class="pm-notify-chip' + (bRcpt.mode === 'selected' ? ' is-active' : '') + '" data-pm-bc-rcpt-mode="selected">✅ メンバー選択 (' + (bRcpt.memberIds || []).length + '人)</button>' +
+          '    </div>' +
+          (bRcpt.mode === 'selected'
+            ? (
+              '<div style="margin-top:6px;">' +
+              '  <input type="text" class="pm-notify-input" data-pm-member-search value="' + esc(state.memberSearch) + '" placeholder="🔍 名前・部署で絞り込み..." style="margin-bottom:6px; font-size:13px;">' +
+              '  <div class="pm-notify-member-list">' +
+              (filteredMembers.length
+                ? filteredMembers.map(function (m) {
+                  const checked = (bRcpt.memberIds || []).indexOf(m.id) >= 0;
+                  return (
+                    '<label class="pm-notify-member-row">' +
+                    '  <span style="display:flex; align-items:center; gap:8px; min-width:0;">' +
+                    '    <input type="checkbox" data-pm-bc-member-id="' + esc(m.id) + '"' + (checked ? ' checked' : '') + '>' +
+                    '    <span style="font-weight:700;">' + esc(m.displayName) + '</span>' +
+                    '    <span class="pm-notify-mini-tag">' + esc(getRoleBadgeLabel(m.role)) + '</span>' +
+                    '  </span>' +
+                    '  <span class="pm-notify-member-meta">' +
+                    (isEmail(m.email) ? '<span class="pm-notify-mini-tag is-ok">📧</span>' : '') +
+                    (Number(m.pushDeviceCount || 0) > 0 ? '<span class="pm-notify-mini-tag is-ok">📱 ' + m.pushDeviceCount + '台</span>' : '') +
+                    '  </span>' +
+                    '</label>'
+                  );
+                }).join('')
+                : '<div class="pm-notify-note" style="padding:10px; text-align:center;">該当なし</div>') +
+              '  </div>' +
+              '</div>'
+            )
+            : '') +
+          '    <div style="margin-top:8px;">' +
+          '      <label class="pm-notify-label" for="pmBcExtraEmails">追加メールアドレス（任意・カンマ/改行区切り）</label>' +
+          '      <textarea id="pmBcExtraEmails" class="pm-notify-textarea" rows="1" placeholder="example@farm.jp">' + esc((bRcpt.extraEmails || []).join(', ')) + '</textarea>' +
+          '    </div>' +
+          '  </div>' +
+          '  <button type="button" class="pm-notify-btn is-primary" style="width:100%;" data-pm-act="send-broadcast"' + (state.busyAction ? ' disabled' : '') + '>' + (state.busyAction === 'send-broadcast' ? '送信中...' : '🚀 今すぐ一斉送信する') + '</button>' +
+          statusBoxHtml +
+          '</div>';
+      }
+    } else {
+      // 気象ルールタブ（rain_tomorrow / house_ventilation）
+      const query = String(state.memberSearch || '').trim().toLowerCase();
+      const filteredMembers = members.filter(function (m) {
+        if (!query) return true;
+        return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.location || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(query) >= 0;
+      });
+
+      const memberChecklistHtml = rule.recipients.mode === 'selected'
+        ? (
+          '<div style="margin-top:8px;">' +
+          '  <input type="text" class="pm-notify-input" data-pm-member-search value="' + esc(state.memberSearch) + '" placeholder="🔍 名前・部署・メールで絞り込み..." style="margin-bottom:6px; font-size:13px;">' +
+          '  <div class="pm-notify-member-list">' +
+          (filteredMembers.length
+            ? filteredMembers.map(function (m) {
+              const checked = rule.recipients.memberIds.indexOf(m.id) >= 0;
+              const hasEmail = isEmail(m.email);
+              const pushCnt = Number(m.pushDeviceCount || 0);
+              return (
+                '<label class="pm-notify-member-row">' +
+                '  <span style="display:flex; align-items:center; gap:8px; min-width:0;">' +
+                '    <input type="checkbox" data-pm-member-id="' + esc(m.id) + '"' + (checked ? ' checked' : '') + disabledAttr + '>' +
+                '    <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(m.displayName) + '</span>' +
+                '    <span class="pm-notify-mini-tag">' + esc(getRoleBadgeLabel(m.role)) + '</span>' +
+                '  </span>' +
+                '  <span class="pm-notify-member-meta">' +
+                (hasEmail ? '<span class="pm-notify-mini-tag is-ok">📧 メール有</span>' : '<span class="pm-notify-mini-tag is-miss">メール未登録</span>') +
+                (pushCnt > 0 ? '<span class="pm-notify-mini-tag is-ok">📱 Push ' + pushCnt + '台</span>' : '<span class="pm-notify-mini-tag">Push未登録</span>') +
+                '  </span>' +
+                '</label>'
+              );
+            }).join('')
+            : '<div class="pm-notify-note" style="padding:10px; text-align:center;">該当するメンバーがいません</div>') +
+          '  </div>' +
+          '</div>'
+        )
+        : '';
+
+      const timeChipsHtml = !isHvTab
+        ? TIME_SLOTS.map(function (slot) {
+          const active = (rule.schedule.times || []).indexOf(slot) >= 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-time="' + slot + '"' + disabledAttr + '>' + slot + '</button>';
+        }).join('')
+        : '';
+
+      const dowChipsHtml = WEEKDAY_LABELS.map(function (lbl, idx) {
+        const active = (rule.schedule.daysOfWeek || []).indexOf(idx) >= 0;
+        return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-dow="' + idx + '"' + disabledAttr + '>' + lbl + '</button>';
+      }).join('');
+
+      function buildIntOptions(list, currentVal, unitSuffix, zeroLabel) {
+        return list.map(function (v) {
+          const lbl = (v === 0 && zeroLabel) ? zeroLabel : (v + unitSuffix);
+          return '<option value="' + v + '"' + (Number(currentVal) === v ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+        }).join('');
+      }
+
+      function buildHourOptions(currentHour) {
+        let html = '';
+        for (let h = 0; h < 24; h++) {
+          html += '<option value="' + h + '"' + (Number(currentHour) === h ? ' selected' : '') + '>' + pad2(h) + ':00</option>';
+        }
+        return html;
+      }
+
+      const hvCond = hvRule.condition || {};
+      const hvSched = hvRule.schedule || {};
+      let ruleConditionHtml = '';
+      if (isHvTab) {
+        ruleConditionHtml =
+          '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvOpenTemp">🪟 開ける温度（℃以上）</label>' +
+          '    <input type="number" id="pmHvOpenTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.openTempC) + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvCloseTemp">🪟 閉める温度（℃以下）</label>' +
+          '    <input type="number" id="pmHvCloseTemp" class="pm-notify-input" min="-20" max="50" step="0.5" value="' + esc(hvCond.closeTempC) + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvSustainMin">⏱️ 設定間隔（超過/下回りの継続時間）</label>' +
+          '    <select id="pmHvSustainMin" class="pm-notify-select"' + disabledAttr + '>' +
+          buildIntOptions([0, 15, 30, 45, 60, 90, 120], hvCond.sustainMinutes, '分以上', '即時（0分）') +
+          '    </select>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvCooldownMin">🔁 再通知クールダウン</label>' +
+          '    <select id="pmHvCooldownMin" class="pm-notify-select"' + disabledAttr + '>' +
+          buildIntOptions([30, 60, 120, 180, 240, 360], hvCond.cooldownMinutes, '分') +
+          '    </select>' +
+          '  </div>' +
+          '</div>' +
+          '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '  <label class="pm-notify-switch" style="margin-bottom:8px;">' +
+          '    <input type="checkbox" id="pmHvForecastEnabled"' + (hvCond.forecastEnabled ? ' checked' : '') + disabledAttr + '> 🌤️ 予報アラート（設定温度に近づいてきたら事前通知する）' +
+          '  </label>' +
+          '  <div class="pm-notify-field-grid">' +
+          '    <div>' +
+          '      <label class="pm-notify-label" for="pmHvForecastLeadMin">🔭 予報間隔（何分先まで確認）</label>' +
+          '      <select id="pmHvForecastLeadMin" class="pm-notify-select"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
+          buildIntOptions([15, 30, 60, 90, 120, 180], hvCond.forecastLeadMinutes, '分先まで') +
+          '      </select>' +
+          '    </div>' +
+          '    <div>' +
+          '      <label class="pm-notify-label" for="pmHvForecastMarginC">📏 接近幅（基準の何℃手前で通知）</label>' +
+          '      <input type="number" id="pmHvForecastMarginC" class="pm-notify-input" min="0" max="10" step="0.5" value="' + esc(hvCond.forecastMarginC) + '"' + (disabledAttr || (!hvCond.forecastEnabled ? ' disabled' : '')) + '>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="pm-notify-note" style="margin-top:6px;">例: 開ける温度22℃・接近幅2℃・予報間隔60分の場合、今後60分以内に20℃以上へ近づく予報が出た時点で事前通知します。</div>' +
+          '</div>';
+      } else if (isMsTab) {
+        const msCond = msRule.condition || {};
+        const selectedCrops = Array.isArray(msCond.crops) ? msCond.crops : [];
+        const farmCrops = Array.isArray(cfg.farmCrops) ? cfg.farmCrops : [];
+        const customCrops = selectedCrops.filter(function (c) { return MAJOR_MARKET_CROPS.indexOf(c) < 0; });
+        const allChipCrops = MAJOR_MARKET_CROPS.concat(customCrops);
+        const defMktLbl = (cfg.orgDefaultMarket && cfg.orgDefaultMarket.label) ? cfg.orgDefaultMarket.label : '東京・大田';
+        const regionOptsHtml = MARKET_REGION_OPTIONS.map(function (o) {
+          const lbl = o.key === 'auto' ? ('自動（農園の既定: ' + defMktLbl + '）') : o.label;
+          return '<option value="' + esc(o.key) + '"' + (String(msCond.marketRegion || 'auto') === o.key ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+        }).join('');
+        const riseQuickChips = [5, 10, 15, 20].map(function (pct) {
+          return '<button type="button" class="pm-notify-chip' + (Number(msCond.minRisePct) === pct ? ' is-active' : '') + '" data-pm-ms-rise="' + pct + '"' + disabledAttr + '>+' + pct + '%</button>';
+        }).join('');
+        const cropChipsHtml = allChipCrops.map(function (crop) {
+          const active = selectedCrops.indexOf(crop) >= 0;
+          const isCustom = MAJOR_MARKET_CROPS.indexOf(crop) < 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-ms-crop="' + esc(crop) + '"' + disabledAttr + '>' + (isCustom ? '🏷️ ' : '') + esc(crop) + '</button>';
+        }).join('');
+        ruleConditionHtml =
+          '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '  <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">' +
+          '    <div class="pm-notify-label" style="margin:0;">🥬 通知する作物（選択中: <strong>' + selectedCrops.length + '</strong> / 最大30品目）</div>' +
+          (isAdmin
+            ? (
+              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' +
+              '  <button type="button" class="pm-notify-btn is-sm" data-pm-ms-bulk="farm"' + (farmCrops.length ? '' : ' disabled title="作型・栽培計画に作物が登録されていません"') + '>🌱 自農園の作物から選択' + (farmCrops.length ? (' (' + farmCrops.length + ')') : '') + '</button>' +
+              '  <button type="button" class="pm-notify-btn is-sm" data-pm-ms-bulk="all">✅ 主要18品目を全選択</button>' +
+              '  <button type="button" class="pm-notify-btn is-sm" data-pm-ms-bulk="clear">🗑️ すべて解除</button>' +
+              '</div>'
+            )
+            : '') +
+          '  </div>' +
+          '  <div class="pm-notify-chips pm-ms-crop-chips">' + cropChipsHtml + '</div>' +
+          (isAdmin
+            ? (
+              '<div class="pm-ms-custom-row">' +
+              '  <input type="text" id="pmMsCustomCrop" class="pm-notify-input" maxlength="40" value="' + esc(state.customCropInput || '') + '" placeholder="その他の作物を入力（例: みずな、しゅんぎく）">' +
+              '  <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-ms-add-crop>＋ 追加</button>' +
+              '</div>'
+            )
+            : '') +
+          '  <div class="pm-notify-note" style="margin-top:5px;">※ タップでON/OFFを切り替えられます。市場実績・季節指数・主産地気象を合わせて判定します。</div>' +
+          '</div>' +
+          '<div class="pm-notify-field-grid" style="margin-bottom:10px;">' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmMsMarketRegion">🏬 参照市場</label>' +
+          '    <select id="pmMsMarketRegion" class="pm-notify-select"' + disabledAttr + '>' + regionOptsHtml + '</select>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmMsMinRisePct">📈 値上がり予想の通知基準（%以上）</label>' +
+          '    <input type="number" id="pmMsMinRisePct" class="pm-notify-input" min="3" max="50" step="1" value="' + esc(msCond.minRisePct) + '"' + disabledAttr + '>' +
+          '    <div class="pm-notify-chips" style="margin-top:5px;">' + riseQuickChips + '</div>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmMsCooldownHours">🔁 同じ作物の再通知クールダウン</label>' +
+          '    <select id="pmMsCooldownHours" class="pm-notify-select"' + disabledAttr + '>' +
+          buildIntOptions([0, 12, 24, 48, 72], msCond.cooldownHours, '時間', 'なし（毎回通知）') +
+          '    </select>' +
+          '  </div>' +
+          '</div>' +
+          '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '  <label class="pm-notify-switch">' +
+          '    <input type="checkbox" id="pmMsRequireWeather"' + (msCond.requireWeatherFactor ? ' checked' : '') + disabledAttr + '> 🌦️ 主産地の天候要因（大雨・低温・高温乾燥・強風等）がある場合のみ通知する' +
+          '  </label>' +
+          '  <div class="pm-notify-note" style="margin-top:4px;">市場価格データ（直近7日推移・入荷量・市況気配・季節指数）と、主産地の過去14日・今後7日気象リスクを組み合わせて直近1〜2週間の値上がりを予測します。</div>' +
+          '</div>';
+      } else {
+        ruleConditionHtml =
+          '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmRuleMinRain">予想降水量の基準（mm以上）</label>' +
+          '    <input type="number" id="pmRuleMinRain" class="pm-notify-input" min="0" max="500" step="0.5" value="' + esc(rainRule.condition.minRainMm) + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmRuleMinProb">最大降水確率の基準（%以上）</label>' +
+          '    <input type="number" id="pmRuleMinProb" class="pm-notify-input" min="0" max="100" step="5" value="' + esc(rainRule.condition.minProbPct) + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmRuleDayOffset">対象日</label>' +
+          '    <select id="pmRuleDayOffset" class="pm-notify-select"' + disabledAttr + '>' +
+          '      <option value="1"' + (Number(rainRule.condition.dayOffset) === 1 ? ' selected' : '') + '>明日</option>' +
+          '      <option value="0"' + (Number(rainRule.condition.dayOffset) === 0 ? ' selected' : '') + '>今日</option>' +
+          '      <option value="2"' + (Number(rainRule.condition.dayOffset) === 2 ? ' selected' : '') + '>明後日</option>' +
+          '    </select>' +
+          '  </div>' +
+          '</div>';
+      }
+
+      const ruleScheduleHtml = isHvTab
+        ? (
+          '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvStartHour">監視開始時刻（日本時間）</label>' +
+          '    <select id="pmHvStartHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeStartHour) + '</select>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvEndHour">監視終了時刻（日本時間）</label>' +
+          '    <select id="pmHvEndHour" class="pm-notify-select"' + disabledAttr + '>' + buildHourOptions(hvSched.activeEndHour) + '</select>' +
+          '  </div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmHvCheckInterval">チェック間隔</label>' +
+          '    <select id="pmHvCheckInterval" class="pm-notify-select"' + disabledAttr + '>' +
+          buildIntOptions([15, 30, 60], hvSched.checkIntervalMinutes, '分ごと') +
+          '    </select>' +
+          '  </div>' +
+          '</div>'
+        )
+        : (
+          '<div style="margin-bottom:12px;">' +
+          '  <div class="pm-notify-label">チェック時刻（日本時間・複数選択可）</div>' +
+          '  <div class="pm-notify-chips">' + timeChipsHtml + '</div>' +
+          '</div>'
+        );
+
+      const fieldOptionsHtml = fields.map(function (f) {
+        const selected = draft.location.fieldId === f.id || draft.location.fieldId === f.legacyId;
+        return '<option value="' + esc(f.id) + '"' + (selected ? ' selected' : '') + '>' + esc(f.name) + (f.locationName ? '（' + esc(f.locationName) + '）' : '') + '</option>';
+      }).join('');
+
+      const ruleIcon = isHvTab ? '🌡️' : (isMsTab ? '📈' : '☔');
+      const locationCardHtml = isMsTab
+        ? (
+          '<div class="pm-notify-card">' +
+          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">📧 メール差出人・主産地判定について</div></div>' +
+          '  <div class="pm-notify-note" style="margin-bottom:10px;">主産地は市場データの入荷元都道府県（上位産地）と季節モデルから自動判定します。市場データは毎日 09:05 JST に自動更新されるため、チェック時刻は <strong>10:00</strong> がおすすめです。</div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmSenderName">メール差出人名</label>' +
+          '    <input type="text" id="pmSenderName" class="pm-notify-input" value="' + esc(draft.emailSenderName || '情熱MAP 通知') + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '</div>'
+        )
+        : (
+          '<div class="pm-notify-card">' +
+          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">📍 判定地点・メール差出人</div></div>' +
+          '  <div class="pm-notify-chips" style="margin-bottom:10px;">' +
+          '    <button type="button" class="pm-notify-chip' + (draft.location.mode === 'auto_fields' ? ' is-active' : '') + '" data-pm-loc-mode="auto_fields"' + disabledAttr + '>🗺️ 登録圃場の中心（自動）</button>' +
+          '    <button type="button" class="pm-notify-chip' + (draft.location.mode === 'field' ? ' is-active' : '') + '" data-pm-loc-mode="field"' + disabledAttr + '>🌱 特定の圃場</button>' +
+          '    <button type="button" class="pm-notify-chip' + (draft.location.mode === 'custom' ? ' is-active' : '') + '" data-pm-loc-mode="custom"' + disabledAttr + '>📌 緯度・経度を指定</button>' +
+          '  </div>' +
+          (draft.location.mode === 'field'
+            ? (
+              '<div style="margin-bottom:10px;">' +
+              '  <label class="pm-notify-label" for="pmLocFieldId">基準にする圃場</label>' +
+              '  <select id="pmLocFieldId" class="pm-notify-select"' + disabledAttr + '><option value="">-- 圃場を選択 --</option>' + fieldOptionsHtml + '</select>' +
+              '</div>'
+            )
+            : '') +
+          (draft.location.mode === 'custom'
+            ? (
+              '<div class="pm-notify-field-grid" style="margin-bottom:8px;">' +
+              '  <div><label class="pm-notify-label" for="pmLocLabel">地点名</label><input type="text" id="pmLocLabel" class="pm-notify-input" value="' + esc(draft.location.label) + '" placeholder="例: 本社ハウス"' + disabledAttr + '></div>' +
+              '  <div><label class="pm-notify-label" for="pmLocLat">緯度 (lat)</label><input type="number" id="pmLocLat" class="pm-notify-input" step="0.0001" value="' + esc(draft.location.lat != null ? draft.location.lat : '') + '" placeholder="35.6812"' + disabledAttr + '></div>' +
+              '  <div><label class="pm-notify-label" for="pmLocLng">経度 (lng)</label><input type="number" id="pmLocLng" class="pm-notify-input" step="0.0001" value="' + esc(draft.location.lng != null ? draft.location.lng : '') + '" placeholder="139.7671"' + disabledAttr + '></div>' +
+              '</div>' +
+              (isAdmin ? '<button type="button" class="pm-notify-btn" data-pm-act="use-map-center" style="margin-bottom:10px;">📍 現在の地図中心を取得</button>' : '')
+            )
+            : '') +
+          '  <div class="pm-notify-note" style="margin-bottom:10px;">現在の判定地点: <strong>' + esc(resolvedLoc ? (resolvedLoc.label + ' (' + resolvedLoc.lat + ', ' + resolvedLoc.lng + ')') : '未設定（圃場を登録するか緯度経度を指定してください）') + '</strong></div>' +
+          '  <div>' +
+          '    <label class="pm-notify-label" for="pmSenderName">メール差出人名</label>' +
+          '    <input type="text" id="pmSenderName" class="pm-notify-input" value="' + esc(draft.emailSenderName || '情熱MAP 通知') + '"' + disabledAttr + '>' +
+          '  </div>' +
+          '</div>'
+        );
+
+      const checkNowLabel = isMsTab ? '🔍 今の相場・天候を判定（送信なし）' : '🔍 今の予報を確認（送信なし）';
+      const dispatchNowLabel = isMsTab ? '🚀 値上がり対象があれば今すぐ配信' : '🚀 条件一致なら今すぐ配信';
+
+      mainTabHtml =
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head">' +
+        '    <div>' +
+        '      <div class="pm-notify-card-title">' + ruleIcon + ' ルール：' + esc(rule.name) + '</div>' +
+        '      <div class="pm-notify-note">' + esc(rule.description) + '</div>' +
+        '    </div>' +
+        '    <label class="pm-notify-switch">' +
+        '      <input type="checkbox" id="pmRuleEnabled"' + (rule.enabled ? ' checked' : '') + disabledAttr + '> 有効' +
+        '    </label>' +
+        '  </div>' +
+        ruleConditionHtml +
+        '  <div style="margin-bottom:12px;">' +
+        '    <div class="pm-notify-label">通知方法（何で送るか）</div>' +
+        '    <div class="pm-notify-chips">' +
+        '      <label class="pm-notify-chip' + (rule.channels.inApp ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
+        '        <input type="checkbox" id="pmChInApp"' + (rule.channels.inApp ? ' checked' : '') + disabledAttr + ' style="display:none;"> 🔔 ① アプリ内通知' +
+        '      </label>' +
+        '      <label class="pm-notify-chip' + (rule.channels.email ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
+        '        <input type="checkbox" id="pmChEmail"' + (rule.channels.email ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📧 ② メール' +
+        '      </label>' +
+        '      <label class="pm-notify-chip' + (rule.channels.webPush ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
+        '        <input type="checkbox" id="pmChPush"' + (rule.channels.webPush ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📱 ③ Web Push' +
+        '      </label>' +
+        '      <span class="pm-notify-chip is-future" title="今後対応予定">💬 ④ LINE / Webhook（準備中）</span>' +
+        '    </div>' +
+        '  </div>' +
+        ruleScheduleHtml +
+        '  <div style="margin-bottom:12px;">' +
+        '    <div class="pm-notify-label">チェック曜日</div>' +
+        '    <div class="pm-notify-chips">' + dowChipsHtml + '</div>' +
+        '  </div>' +
+        '  <div>' +
+        '    <div class="pm-notify-label">送信先（だれに送るか）</div>' +
+        '    <div class="pm-notify-chips">' +
+        '      <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'all' ? ' is-active' : '') + '" data-pm-rcpt-mode="all"' + disabledAttr + '>👥 全員</button>' +
+        '      <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'admins' ? ' is-active' : '') + '" data-pm-rcpt-mode="admins"' + disabledAttr + '>🛡️ 管理者のみ</button>' +
+        '      <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'selected' ? ' is-active' : '') + '" data-pm-rcpt-mode="selected"' + disabledAttr + '>✅ メンバーを選ぶ (' + rule.recipients.memberIds.length + '人)</button>' +
+        '    </div>' +
+        memberChecklistHtml +
+        '    <div style="margin-top:8px;">' +
+        '      <label class="pm-notify-label" for="pmExtraEmails">追加メールアドレス（任意・カンマまたは改行区切り）</label>' +
+        '      <textarea id="pmExtraEmails" class="pm-notify-textarea" rows="2" placeholder="example@farm.jp, partner@example.com"' + disabledAttr + '>' + esc((rule.recipients.extraEmails || []).join(', ')) + '</textarea>' +
+        '    </div>' +
+        '  </div>' +
+        '</div>' +
+        locationCardHtml +
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">🧪 動作確認・テスト送信</div></div>' +
+        '  <div style="display:flex; flex-wrap:wrap; gap:8px;">' +
+        '    <button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>' + checkNowLabel + '</button>' +
+        '    <button type="button" class="pm-notify-btn" data-pm-act="send-test"' + (state.busyAction ? ' disabled' : '') + '>📤 自分宛てにテスト通知</button>' +
+        (isAdmin ? '    <button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>' + dispatchNowLabel + '</button>' : '') +
+        '  </div>' +
+        statusBoxHtml +
+        '</div>';
     }
 
     const historyHtml = deliveries.length
@@ -1369,12 +2956,25 @@
       }).join('')
       : '<div class="pm-notify-note">まだ配信履歴はありません。</div>';
 
+    let footerSaveBtn = '';
+    if (isPersonalTab) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-personal"' + (state.savingPersonal || state.busyAction ? ' disabled' : '') + '>' + (state.savingPersonal ? '保存中...' : '💾 個人設定を保存') + '</button>';
+    } else if (isSdTab) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-deadlines"' + (state.savingDeadlines || state.busyAction ? ' disabled' : '') + '>' + (state.savingDeadlines ? '保存中...' : '💾 出荷締切を保存') + '</button>';
+    } else if (isAdmin && (isOrgRemTab || isWeatherTab)) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save"' + (state.saving || state.busyAction ? ' disabled' : '') + '>' + (state.saving ? '保存中...' : '💾 組織設定を保存') + '</button>';
+    }
+
+    const footerNote = isPersonalTab
+      ? '※ 画面を開いている間は1分精度、バックグラウンドでは5分間隔の自動配信（Push/メール）で届きます'
+      : '※ バックグラウンド自動配信は5分間隔で実行されます（気象アラート含む）';
+
     root.innerHTML =
       '<div class="pm-notify-dialog" onclick="event.stopPropagation()">' +
       '  <div class="pm-notify-header">' +
       '    <div>' +
-      '      <h3 class="pm-notify-title">🔔 通知・気象アラート設定</h3>' +
-      '      <div class="pm-notify-subtitle">' + (isAdmin ? '雨予報・ハウス換気（外気温）の判定条件・送信先・地点を管理できます' : 'この端末のプッシュ通知設定とテスト送信が行えます（ルール編集は管理者のみ）') + '</div>' +
+      '      <h3 class="pm-notify-title">🔔 通知・リマインダー設定</h3>' +
+      '      <div class="pm-notify-subtitle">出荷前の定時リマインダー（個人／一斉）・即時一斉送信・気象アラートを管理できます</div>' +
       '    </div>' +
       '    <button type="button" class="pm-notify-close" onclick="PassionMapNotifications.closeSettings()">閉じる ×</button>' +
       '  </div>' +
@@ -1389,98 +2989,7 @@
 
       tabsHtml +
 
-      '    <div class="pm-notify-card">' +
-      '      <div class="pm-notify-card-head">' +
-      '        <div>' +
-      '          <div class="pm-notify-card-title">' + (isHvTab ? '🌡️' : '☔') + ' ルール：' + esc(rule.name) + '</div>' +
-      '          <div class="pm-notify-note">' + esc(rule.description) + '</div>' +
-      '        </div>' +
-      '        <label class="pm-notify-switch">' +
-      '          <input type="checkbox" id="pmRuleEnabled"' + (rule.enabled ? ' checked' : '') + disabledAttr + '> 有効' +
-      '        </label>' +
-      '      </div>' +
-
-      ruleConditionHtml +
-
-      '      <div style="margin-bottom:12px;">' +
-      '        <div class="pm-notify-label">通知方法（何で送るか）</div>' +
-      '        <div class="pm-notify-chips">' +
-      '          <label class="pm-notify-chip' + (rule.channels.inApp ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-      '            <input type="checkbox" id="pmChInApp"' + (rule.channels.inApp ? ' checked' : '') + disabledAttr + ' style="display:none;"> 🔔 ① アプリ内通知' +
-      '          </label>' +
-      '          <label class="pm-notify-chip' + (rule.channels.email ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-      '            <input type="checkbox" id="pmChEmail"' + (rule.channels.email ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📧 ② メール' +
-      '          </label>' +
-      '          <label class="pm-notify-chip' + (rule.channels.webPush ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-      '            <input type="checkbox" id="pmChPush"' + (rule.channels.webPush ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📱 ③ Web Push' +
-      '          </label>' +
-      '          <span class="pm-notify-chip is-future" title="今後対応予定">💬 ④ LINE / Webhook（準備中）</span>' +
-      '        </div>' +
-      '      </div>' +
-
-      ruleScheduleHtml +
-
-      '      <div style="margin-bottom:12px;">' +
-      '        <div class="pm-notify-label">チェック曜日</div>' +
-      '        <div class="pm-notify-chips">' + dowChipsHtml + '</div>' +
-      '      </div>' +
-
-      '      <div>' +
-      '        <div class="pm-notify-label">送信先（だれに送るか）</div>' +
-      '        <div class="pm-notify-chips">' +
-      '          <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'all' ? ' is-active' : '') + '" data-pm-rcpt-mode="all"' + disabledAttr + '>👥 全員</button>' +
-      '          <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'admins' ? ' is-active' : '') + '" data-pm-rcpt-mode="admins"' + disabledAttr + '>🛡️ 管理者のみ</button>' +
-      '          <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'selected' ? ' is-active' : '') + '" data-pm-rcpt-mode="selected"' + disabledAttr + '>✅ メンバーを選ぶ (' + rule.recipients.memberIds.length + '人)</button>' +
-      '        </div>' +
-      memberChecklistHtml +
-      '        <div style="margin-top:8px;">' +
-      '          <label class="pm-notify-label" for="pmExtraEmails">追加メールアドレス（任意・カンマまたは改行区切り）</label>' +
-      '          <textarea id="pmExtraEmails" class="pm-notify-textarea" rows="2" placeholder="example@farm.jp, partner@example.com"' + disabledAttr + '>' + esc((rule.recipients.extraEmails || []).join(', ')) + '</textarea>' +
-      '        </div>' +
-      '      </div>' +
-      '    </div>' +
-
-      '    <div class="pm-notify-card">' +
-      '      <div class="pm-notify-card-head"><div class="pm-notify-card-title">📍 判定地点・メール差出人</div></div>' +
-      '      <div class="pm-notify-chips" style="margin-bottom:10px;">' +
-      '        <button type="button" class="pm-notify-chip' + (draft.location.mode === 'auto_fields' ? ' is-active' : '') + '" data-pm-loc-mode="auto_fields"' + disabledAttr + '>🗺️ 登録圃場の中心（自動）</button>' +
-      '        <button type="button" class="pm-notify-chip' + (draft.location.mode === 'field' ? ' is-active' : '') + '" data-pm-loc-mode="field"' + disabledAttr + '>🌱 特定の圃場</button>' +
-      '        <button type="button" class="pm-notify-chip' + (draft.location.mode === 'custom' ? ' is-active' : '') + '" data-pm-loc-mode="custom"' + disabledAttr + '>📌 緯度・経度を指定</button>' +
-      '      </div>' +
-      (draft.location.mode === 'field'
-        ? (
-          '<div style="margin-bottom:10px;">' +
-          '  <label class="pm-notify-label" for="pmLocFieldId">基準にする圃場</label>' +
-          '  <select id="pmLocFieldId" class="pm-notify-select"' + disabledAttr + '><option value="">-- 圃場を選択 --</option>' + fieldOptionsHtml + '</select>' +
-          '</div>'
-        )
-        : '') +
-      (draft.location.mode === 'custom'
-        ? (
-          '<div class="pm-notify-field-grid" style="margin-bottom:8px;">' +
-          '  <div><label class="pm-notify-label" for="pmLocLabel">地点名</label><input type="text" id="pmLocLabel" class="pm-notify-input" value="' + esc(draft.location.label) + '" placeholder="例: 本社ハウス"' + disabledAttr + '></div>' +
-          '  <div><label class="pm-notify-label" for="pmLocLat">緯度 (lat)</label><input type="number" id="pmLocLat" class="pm-notify-input" step="0.0001" value="' + esc(draft.location.lat != null ? draft.location.lat : '') + '" placeholder="35.6812"' + disabledAttr + '></div>' +
-          '  <div><label class="pm-notify-label" for="pmLocLng">経度 (lng)</label><input type="number" id="pmLocLng" class="pm-notify-input" step="0.0001" value="' + esc(draft.location.lng != null ? draft.location.lng : '') + '" placeholder="139.7671"' + disabledAttr + '></div>' +
-          '</div>' +
-          (isAdmin ? '<button type="button" class="pm-notify-btn" data-pm-act="use-map-center" style="margin-bottom:10px;">📍 現在の地図中心を取得</button>' : '')
-        )
-        : '') +
-      '      <div class="pm-notify-note" style="margin-bottom:10px;">現在の判定地点: <strong>' + esc(resolvedLoc ? (resolvedLoc.label + ' (' + resolvedLoc.lat + ', ' + resolvedLoc.lng + ')') : '未設定（圃場を登録するか緯度経度を指定してください）') + '</strong></div>' +
-      '      <div>' +
-      '        <label class="pm-notify-label" for="pmSenderName">メール差出人名</label>' +
-      '        <input type="text" id="pmSenderName" class="pm-notify-input" value="' + esc(draft.emailSenderName || '情熱MAP 通知') + '"' + disabledAttr + '>' +
-      '      </div>' +
-      '    </div>' +
-
-      '    <div class="pm-notify-card">' +
-      '      <div class="pm-notify-card-head"><div class="pm-notify-card-title">🧪 動作確認・テスト送信</div></div>' +
-      '      <div style="display:flex; flex-wrap:wrap; gap:8px;">' +
-      '        <button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>🔍 今の予報を確認（送信なし）</button>' +
-      '        <button type="button" class="pm-notify-btn" data-pm-act="send-test"' + (state.busyAction ? ' disabled' : '') + '>📤 自分宛てにテスト通知</button>' +
-      (isAdmin ? '        <button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>🚀 条件一致なら今すぐ配信</button>' : '') +
-      '      </div>' +
-      statusBoxHtml +
-      '    </div>' +
+      mainTabHtml +
 
       '    <div class="pm-notify-card">' +
       '      <div class="pm-notify-card-head"><div class="pm-notify-card-title">📜 最近の配信履歴（直近10件）</div></div>' +
@@ -1489,10 +2998,10 @@
       '  </div>' +
 
       '  <div class="pm-notify-footer">' +
-      '    <span class="pm-notify-note">※ 設定保存後、自動スケジュール（雨予報は毎時／ハウス換気は設定間隔ごと）で条件を満たすと配信されます</span>' +
+      '    <span class="pm-notify-note">' + footerNote + '</span>' +
       '    <div style="display:flex; gap:8px;">' +
       '      <button type="button" class="pm-notify-btn" onclick="PassionMapNotifications.closeSettings()">閉じる</button>' +
-      (isAdmin ? '      <button type="button" class="pm-notify-btn is-success" data-pm-act="save"' + (state.saving || state.busyAction ? ' disabled' : '') + '>' + (state.saving ? '保存中...' : '💾 設定を保存') + '</button>' : '') +
+      footerSaveBtn +
       '    </div>' +
       '  </div>' +
       '</div>';
@@ -1500,13 +3009,279 @@
     bindModalEvents(root);
   }
 
+  function renderShippingDeadlinesTab(members, statusBoxHtml) {
+    const draftList = Array.isArray(state.shippingDeadlinesDraft) ? state.shippingDeadlinesDraft : [];
+    const jstNow = getJstNowInfo();
+    const nowMins = jstNow.hour * 60 + jstNow.minute;
+    const todayItems = sdGetForDate(jstNow.ymd, draftList);
+    const cropCands = Array.isArray(state.sdCropCandidates) ? state.sdCropCandidates : [];
+    const destCands = Array.isArray(state.sdDestCandidates) ? state.sdDestCandidates : [];
+    const q = sdNormalizeTextKey(state.sdFilterQuery);
+
+    const todaySummaryHtml = todayItems.length
+      ? '<div class="pm-sd-summary-grid">' + todayItems.map(function (it) {
+        const passed = nowMins > it.deadlineMins;
+        const inPrep = !passed && it.prepMinutes > 0 && nowMins >= it.prepStartMins;
+        const cdTxt = sdFormatCountdown(it.deadlineMins, nowMins);
+        return (
+          '<div class="pm-sd-summary-chip' + (passed ? ' is-passed' : (inPrep ? ' is-prep' : '')) + '" style="border-left-color:' + esc(it.color) + ';">' +
+          '  <div class="pm-sd-summary-top">' +
+          '    <span class="pm-sd-summary-time" style="color:' + esc(it.color) + ';">' + esc(it.deadlineTime) + '</span>' +
+          '    <span class="pm-sd-summary-cd">' + esc(cdTxt) + '</span>' +
+          '  </div>' +
+          '  <div class="pm-sd-summary-label">' + esc(it.shortLabel) + '</div>' +
+          (it.prepMinutes > 0 ? '<div class="pm-sd-summary-prep">準備 ' + esc(it.prepStartTime) + '〜</div>' : '') +
+          '</div>'
+        );
+      }).join('') + '</div>'
+      : '<div class="pm-notify-note">本日（' + WEEKDAY_LABELS[jstNow.dayOfWeek] + '曜）に該当する出荷締切はありません。</div>';
+
+    const cropDatalist = '<datalist id="pmSdCropDatalist">' + cropCands.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>';
+    const destDatalist = '<datalist id="pmSdDestDatalist">' + destCands.map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist>';
+
+    const filtered = draftList.filter(function (it) {
+      if (!q) return true;
+      return sdNormalizeTextKey([it.cropName, it.destination, it.deadlineTime, it.note].join(' ')).indexOf(q) >= 0;
+    });
+
+    const cardsHtml = filtered.length
+      ? filtered.map(function (it) {
+        const enriched = sdEnrich(it);
+        const ch = it.channels || { inApp: true, email: false, webPush: true };
+        const rcpt = it.recipients || { mode: 'all', memberIds: [], extraEmails: [] };
+        const fireTimes = computeFireTimesPreview(it.deadlineTime, it.offsetsMinutes);
+        const dowChips = WEEKDAY_LABELS.map(function (lbl, idx) {
+          const active = (it.daysOfWeek || []).indexOf(idx) >= 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-sd-dow="' + idx + '" data-pm-sd-id="' + esc(it.id) + '">' + lbl + '</button>';
+        }).join('');
+        const prepChips = DEADLINE_PREP_PRESETS.map(function (m) {
+          const active = Number(it.prepMinutes) === m;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-sd-prep="' + m + '" data-pm-sd-id="' + esc(it.id) + '">' + (m === 0 ? 'なし' : (m + '分')) + '</button>';
+        }).join('');
+        const offsetChips = DEADLINE_OFFSET_PRESETS.map(function (m) {
+          const active = (it.offsetsMinutes || []).indexOf(m) >= 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-sd-offset="' + m + '" data-pm-sd-id="' + esc(it.id) + '">' + (m === 0 ? 'ちょうど' : (m + '分前')) + '</button>';
+        }).join('');
+        const colorSwatches = DEADLINE_COLOR_PRESETS.map(function (hex) {
+          const active = String(it.color || '').toLowerCase() === hex;
+          return '<button type="button" class="pm-sd-swatch' + (active ? ' is-active' : '') + '" style="background:' + hex + ';" data-pm-sd-color="' + hex + '" data-pm-sd-id="' + esc(it.id) + '" title="' + hex + '"></button>';
+        }).join('');
+        const quickCrops = cropCands.slice(0, 8).map(function (c) {
+          return '<button type="button" class="pm-sd-cand-chip' + (it.cropName === c ? ' is-active' : '') + '" data-pm-sd-pick-crop="' + esc(c) + '" data-pm-sd-id="' + esc(it.id) + '">' + esc(c) + '</button>';
+        }).join('');
+        const quickDests = destCands.slice(0, 8).map(function (d) {
+          return '<button type="button" class="pm-sd-cand-chip' + (it.destination === d ? ' is-active' : '') + '" data-pm-sd-pick-dest="' + esc(d) + '" data-pm-sd-id="' + esc(it.id) + '">' + esc(d) + '</button>';
+        }).join('');
+        const mq = String(state.memberSearch || '').trim().toLowerCase();
+        const filteredMembers = members.filter(function (m) {
+          if (!mq) return true;
+          return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(mq) >= 0;
+        });
+
+        return (
+          '<div class="pm-notify-rem-card pm-sd-card' + (it.enabled ? '' : ' is-disabled') + '" data-pm-sd-card data-pm-sd-id="' + esc(it.id) + '" style="border-left:4px solid ' + esc(it.color) + ';">' +
+          '  <div class="pm-notify-rem-head">' +
+          '    <label class="pm-notify-switch">' +
+          '      <input type="checkbox" data-pm-sd-field="enabled" data-pm-sd-id="' + esc(it.id) + '"' + (it.enabled ? ' checked' : '') + '>' +
+          '      <span class="pm-sd-dot" style="background:' + esc(it.color) + ';"></span>' +
+          '      <span>' + esc(it.deadlineTime) + ' ｜ ' + esc(enriched.displayLabel) + '</span>' +
+          '    </label>' +
+          '    <div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+          '      <button type="button" class="pm-notify-btn is-sm" data-pm-sd-test data-pm-sd-id="' + esc(it.id) + '">🔔 試し通知</button>' +
+          '      <button type="button" class="pm-notify-btn is-sm" data-pm-sd-dup data-pm-sd-id="' + esc(it.id) + '">複製</button>' +
+          '      <button type="button" class="pm-notify-btn is-danger is-sm" data-pm-sd-del data-pm-sd-id="' + esc(it.id) + '">削除</button>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="pm-sd-field-grid">' +
+          '    <div>' +
+          '      <label class="pm-notify-label">作物名（空欄＝全作物）</label>' +
+          '      <input type="text" list="pmSdCropDatalist" class="pm-notify-input" data-pm-sd-field="cropName" data-pm-sd-id="' + esc(it.id) + '" maxlength="60" value="' + esc(it.cropName) + '" placeholder="例: ブロッコリー（空欄=全作物）">' +
+          (quickCrops ? '<div class="pm-sd-cand-row">' + quickCrops + '</div>' : '') +
+          '    </div>' +
+          '    <div>' +
+          '      <label class="pm-notify-label">出荷先（空欄＝全出荷先）</label>' +
+          '      <input type="text" list="pmSdDestDatalist" class="pm-notify-input" data-pm-sd-field="destination" data-pm-sd-id="' + esc(it.id) + '" maxlength="80" value="' + esc(it.destination) + '" placeholder="例: すきとく市（空欄=全出荷先）">' +
+          (quickDests ? '<div class="pm-sd-cand-row">' + quickDests + '</div>' : '') +
+          '    </div>' +
+          '    <div>' +
+          '      <label class="pm-notify-label">締切時刻</label>' +
+          '      <input type="time" class="pm-notify-input" data-pm-sd-field="deadlineTime" data-pm-sd-id="' + esc(it.id) + '" value="' + esc(it.deadlineTime) + '">' +
+          '    </div>' +
+          '  </div>' +
+          '  <div style="margin-top:8px;">' +
+          '    <div class="pm-notify-label">準備・荷造り目安（予定組み込み時の逆算枠）' + (it.prepMinutes > 0 ? (' <span class="pm-sd-prep-preview">→ 準備目安 ' + esc(enriched.prepStartTime) + '〜' + esc(it.deadlineTime) + '</span>') : '') + '</div>' +
+          '    <div class="pm-notify-chips">' + prepChips + '</div>' +
+          '  </div>' +
+          '  <div style="margin-top:8px;">' +
+          '    <div class="pm-notify-label" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">' +
+          '      <span>対象曜日</span>' +
+          '      <span style="display:flex; gap:4px;">' +
+          '        <button type="button" class="pm-sd-cand-chip" data-pm-sd-dow-preset="all" data-pm-sd-id="' + esc(it.id) + '">毎日</button>' +
+          '        <button type="button" class="pm-sd-cand-chip" data-pm-sd-dow-preset="mon_sat" data-pm-sd-id="' + esc(it.id) + '">月〜土</button>' +
+          '        <button type="button" class="pm-sd-cand-chip" data-pm-sd-dow-preset="weekday" data-pm-sd-id="' + esc(it.id) + '">平日</button>' +
+          '      </span>' +
+          '    </div>' +
+          '    <div class="pm-notify-chips">' + dowChips + '</div>' +
+          '  </div>' +
+          '  <div class="pm-sd-color-note-row">' +
+          '    <div>' +
+          '      <div class="pm-notify-label">予定表のライン色</div>' +
+          '      <div class="pm-sd-swatch-row">' + colorSwatches + '</div>' +
+          '    </div>' +
+          '    <div style="flex:1; min-width:180px;">' +
+          '      <label class="pm-notify-label">メモ・注意点（集荷場所・ラベル締切など）</label>' +
+          '      <input type="text" class="pm-notify-input" data-pm-sd-field="note" data-pm-sd-id="' + esc(it.id) + '" maxlength="200" value="' + esc(it.note) + '" placeholder="例: 当日出しラベル発行14時まで">' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="pm-notify-subbox" style="margin-top:10px;">' +
+          '    <label class="pm-notify-switch" style="margin-bottom:6px;">' +
+          '      <input type="checkbox" data-pm-sd-field="notifyEnabled" data-pm-sd-id="' + esc(it.id) + '"' + (it.notifyEnabled ? ' checked' : '') + '>' +
+          '      <span>🔔 締切前に通知する</span>' +
+          '    </label>' +
+          (it.notifyEnabled
+            ? (
+              '    <div class="pm-notify-label">何分前に通知するか（複数選択可・最大6個）</div>' +
+              '    <div class="pm-notify-chips">' + offsetChips + '</div>' +
+              '    <div class="pm-notify-fire-preview">⏰ 通知予定: ' + fireTimes.map(function (t) { return '<span class="pm-notify-fire-pill">' + esc(t) + '</span>'; }).join(' ') + '</div>' +
+              '    <div class="pm-notify-label" style="margin-top:8px;">通知方法 ＆ 音</div>' +
+              '    <div class="pm-notify-chips">' +
+              '      <label class="pm-notify-chip' + (ch.inApp ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chInApp" data-pm-sd-id="' + esc(it.id) + '"' + (ch.inApp ? ' checked' : '') + '> 🔔 アプリ内</label>' +
+              '      <label class="pm-notify-chip' + (ch.email ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chEmail" data-pm-sd-id="' + esc(it.id) + '"' + (ch.email ? ' checked' : '') + '> 📧 メール</label>' +
+              '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chPush" data-pm-sd-id="' + esc(it.id) + '"' + (ch.webPush ? ' checked' : '') + '> 📱 Web Push</label>' +
+              '      <label class="pm-notify-chip' + (it.sound !== false ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="sound" data-pm-sd-id="' + esc(it.id) + '"' + (it.sound !== false ? ' checked' : '') + '> 🔊 音</label>' +
+              '    </div>' +
+              '    <div class="pm-notify-label" style="margin-top:8px;">送信先</div>' +
+              '    <div class="pm-notify-chips">' +
+              '      <button type="button" class="pm-notify-chip' + (rcpt.mode === 'all' ? ' is-active' : '') + '" data-pm-sd-rcpt-mode="all" data-pm-sd-id="' + esc(it.id) + '">👥 全員</button>' +
+              '      <button type="button" class="pm-notify-chip' + (rcpt.mode === 'admins' ? ' is-active' : '') + '" data-pm-sd-rcpt-mode="admins" data-pm-sd-id="' + esc(it.id) + '">🛡️ 管理者のみ</button>' +
+              '      <button type="button" class="pm-notify-chip' + (rcpt.mode === 'selected' ? ' is-active' : '') + '" data-pm-sd-rcpt-mode="selected" data-pm-sd-id="' + esc(it.id) + '">✅ メンバー選択 (' + (rcpt.memberIds || []).length + '人)</button>' +
+              '    </div>' +
+              (rcpt.mode === 'selected'
+                ? (
+                  '<div style="margin-top:6px;">' +
+                  '  <input type="text" class="pm-notify-input" data-pm-member-search value="' + esc(state.memberSearch) + '" placeholder="🔍 名前・部署で絞り込み..." style="margin-bottom:6px; font-size:13px;">' +
+                  '  <div class="pm-notify-member-list">' +
+                  (filteredMembers.length
+                    ? filteredMembers.map(function (m) {
+                      const checked = (rcpt.memberIds || []).indexOf(m.id) >= 0;
+                      return (
+                        '<label class="pm-notify-member-row">' +
+                        '  <span style="display:flex; align-items:center; gap:8px; min-width:0;">' +
+                        '    <input type="checkbox" data-pm-sd-member-id="' + esc(m.id) + '" data-pm-sd-id="' + esc(it.id) + '"' + (checked ? ' checked' : '') + '>' +
+                        '    <span style="font-weight:700;">' + esc(m.displayName) + '</span>' +
+                        '    <span class="pm-notify-mini-tag">' + esc(getRoleBadgeLabel(m.role)) + '</span>' +
+                        '  </span>' +
+                        '  <span class="pm-notify-member-meta">' +
+                        (Number(m.pushDeviceCount || 0) > 0 ? '<span class="pm-notify-mini-tag is-ok">📱 Push ' + m.pushDeviceCount + '台</span>' : '<span class="pm-notify-mini-tag">Push未登録</span>') +
+                        '  </span>' +
+                        '</label>'
+                      );
+                    }).join('')
+                    : '<div class="pm-notify-note" style="padding:10px; text-align:center;">該当なし</div>') +
+                  '  </div>' +
+                  '</div>'
+                )
+                : '') +
+              '    <div style="margin-top:6px;">' +
+              '      <label class="pm-notify-label">追加メールアドレス（任意・カンマ/改行区切り）</label>' +
+              '      <textarea class="pm-notify-textarea" rows="1" data-pm-sd-field="extraEmails" data-pm-sd-id="' + esc(it.id) + '" placeholder="example@farm.jp">' + esc((rcpt.extraEmails || []).join(', ')) + '</textarea>' +
+              '    </div>'
+            )
+            : '<div class="pm-notify-note">※ 通知はOFFですが、予定表・作業割振の締切ラインには引き続き表示されます。</div>') +
+          '  </div>' +
+          '</div>'
+        );
+      }).join('')
+      : '<div class="pm-notify-subbox pm-notify-note" style="text-align:center; padding:18px;">' +
+        (q ? '検索条件に一致する出荷締切はありません。' : '出荷締切はまだ登録されていません。<br>上の「＋ 新規締切を追加」や便プリセットから登録すると、通知と予定表ラインに自動反映されます。') +
+        '</div>';
+
+    return (
+      '<div class="pm-notify-card">' +
+      '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">🚚 出荷締め切り時間管理（作物・出荷先別）</div><div class="pm-notify-note">設定した締切は、①通知（アプリ内・音・Push・メール）と ②予定表（自分の予定・作業割振・マイスケジュール）の両方に自動反映されます。</div></div></div>' +
+      '  <div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+      '    <div class="pm-notify-label" style="margin-bottom:6px;">📅 本日（' + esc(formatShortDateJa(jstNow.ymd)) + '）の出荷締切</div>' +
+      todaySummaryHtml +
+      '  </div>' +
+      '  <div class="pm-notify-preset-bar">' +
+      '    <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-sd-add="custom">＋ 新規締切を追加</button>' +
+      '    <button type="button" class="pm-notify-btn is-sm" data-pm-sd-add="morning">🌅 午前便 11:00</button>' +
+      '    <button type="button" class="pm-notify-btn is-sm" data-pm-sd-add="noon">🌤️ 昼便 14:00</button>' +
+      '    <button type="button" class="pm-notify-btn is-sm" data-pm-sd-add="evening">🌆 夕方便 17:00</button>' +
+      '  </div>' +
+      (draftList.length > 2
+        ? '<div style="margin-bottom:10px;"><input type="search" class="pm-notify-input" data-pm-sd-filter value="' + esc(state.sdFilterQuery) + '" placeholder="🔍 作物名・出荷先・時刻・メモで絞り込み..."></div>'
+        : '') +
+      cropDatalist + destDatalist +
+      '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
+      statusBoxHtml +
+      '</div>'
+    );
+  }
+
+  function findReminderByScopeAndId(scope, remId) {
+    const list = scope === 'personal'
+      ? (state.personalDraft && state.personalDraft.reminders)
+      : (state.draft && state.draft.reminders);
+    if (!Array.isArray(list)) return null;
+    return list.find(function (r) { return r && r.id === remId; }) || null;
+  }
+
   function syncDraftFromDom(root) {
     if (!state.draft || !root) return;
+    const tab = state.activeRuleKey;
+
+    if (tab === 'personal_reminders') {
+      const ps = ensurePersonalDraft(state.personalDraft);
+      const elSnd = root.querySelector('#pmPersonalSound');
+      if (elSnd) ps.soundEnabled = elSnd.checked;
+      const elBn = root.querySelector('#pmPersonalBrowserNotif');
+      if (elBn) ps.browserNotifEnabled = elBn.checked;
+      const elMute = root.querySelector('#pmPersonalMuteOrg');
+      if (elMute) ps.muteOrgReminders = elMute.checked;
+      syncReminderCardsFromDom(root, 'personal');
+      return;
+    }
+
+    if (tab === 'org_reminders') {
+      syncReminderCardsFromDom(root, 'org');
+      return;
+    }
+
+    if (tab === 'shipping_deadlines') {
+      syncShippingDeadlineCardsFromDom(root);
+      return;
+    }
+
+    if (tab === 'broadcast') {
+      const bc = state.broadcastDraft || (state.broadcastDraft = buildDefaultBroadcastDraft());
+      const elT = root.querySelector('#pmBcTitle');
+      if (elT) bc.title = String(elT.value || '');
+      const elB = root.querySelector('#pmBcBody');
+      if (elB) bc.body = String(elB.value || '');
+      const elC = root.querySelector('#pmBcCategory');
+      if (elC) bc.category = String(elC.value || 'shipping');
+      const elIn = root.querySelector('#pmBcChInApp');
+      if (elIn) bc.channels.inApp = elIn.checked;
+      const elEm = root.querySelector('#pmBcChEmail');
+      if (elEm) bc.channels.email = elEm.checked;
+      const elPu = root.querySelector('#pmBcChPush');
+      if (elPu) bc.channels.webPush = elPu.checked;
+      const elEx = root.querySelector('#pmBcExtraEmails');
+      if (elEx) {
+        bc.recipients.extraEmails = String(elEx.value || '')
+          .split(/[\s,、;\n]+/)
+          .map(function (s) { return s.trim(); })
+          .filter(isEmail);
+      }
+      return;
+    }
+
     const rule = getActiveDraftRule();
     const elEnabled = root.querySelector('#pmRuleEnabled');
     if (elEnabled) rule.enabled = elEnabled.checked;
 
-    if (state.activeRuleKey === 'house_ventilation') {
+    if (tab === 'house_ventilation') {
       const elOpen = root.querySelector('#pmHvOpenTemp');
       if (elOpen && elOpen.value !== '' && isFinite(Number(elOpen.value))) {
         rule.condition.openTempC = Math.max(-20, Math.min(50, round1(Number(elOpen.value))));
@@ -1546,6 +3321,21 @@
         const iv = Number(elIntv.value);
         rule.schedule.checkIntervalMinutes = (iv === 30 || iv === 60) ? iv : 15;
       }
+    } else if (tab === 'market_price_surge') {
+      const elReg = root.querySelector('#pmMsMarketRegion');
+      if (elReg) rule.condition.marketRegion = String(elReg.value || 'auto');
+      const elRise = root.querySelector('#pmMsMinRisePct');
+      if (elRise && elRise.value !== '' && isFinite(Number(elRise.value))) {
+        rule.condition.minRisePct = Math.max(3, Math.min(50, Math.round(Number(elRise.value))));
+      }
+      const elCd = root.querySelector('#pmMsCooldownHours');
+      if (elCd && isFinite(Number(elCd.value))) {
+        rule.condition.cooldownHours = Number(elCd.value);
+      }
+      const elReqW = root.querySelector('#pmMsRequireWeather');
+      if (elReqW) rule.condition.requireWeatherFactor = elReqW.checked;
+      const elCustom = root.querySelector('#pmMsCustomCrop');
+      if (elCustom) state.customCropInput = String(elCustom.value || '');
     } else {
       const elRain = root.querySelector('#pmRuleMinRain');
       if (elRain && isFinite(Number(elRain.value))) rule.condition.minRainMm = Math.max(0, Math.min(500, Number(elRain.value)));
@@ -1580,6 +3370,82 @@
     if (elLng) state.draft.location.lng = elLng.value === '' ? null : Number(elLng.value);
     const elSender = root.querySelector('#pmSenderName');
     if (elSender) state.draft.emailSenderName = String(elSender.value || '').trim() || '情熱MAP 通知';
+  }
+
+  function syncShippingDeadlineCardsFromDom(root) {
+    const elFilter = root.querySelector('[data-pm-sd-filter]');
+    if (elFilter) state.sdFilterQuery = String(elFilter.value || '');
+    root.querySelectorAll('[data-pm-sd-card]').forEach(function (card) {
+      const sdId = card.getAttribute('data-pm-sd-id');
+      const it = findShippingDeadlineDraft(sdId);
+      if (!it) return;
+      if (!it.channels) it.channels = { inApp: true, email: false, webPush: true };
+      if (!it.recipients) it.recipients = { mode: 'all', memberIds: [], extraEmails: [] };
+      const elEn = card.querySelector('[data-pm-sd-field="enabled"]');
+      if (elEn) it.enabled = elEn.checked;
+      const elCrop = card.querySelector('[data-pm-sd-field="cropName"]');
+      if (elCrop) it.cropName = String(elCrop.value || '').trim().slice(0, 60);
+      const elDest = card.querySelector('[data-pm-sd-field="destination"]');
+      if (elDest) it.destination = String(elDest.value || '').trim().slice(0, 80);
+      const elTime = card.querySelector('[data-pm-sd-field="deadlineTime"]');
+      if (elTime && elTime.value) it.deadlineTime = normalizeHHMMClient(elTime.value, it.deadlineTime);
+      const elNote = card.querySelector('[data-pm-sd-field="note"]');
+      if (elNote) it.note = String(elNote.value || '').trim().slice(0, 200);
+      const elNotify = card.querySelector('[data-pm-sd-field="notifyEnabled"]');
+      if (elNotify) it.notifyEnabled = elNotify.checked;
+      const elIn = card.querySelector('[data-pm-sd-field="chInApp"]');
+      if (elIn) it.channels.inApp = elIn.checked;
+      const elEm = card.querySelector('[data-pm-sd-field="chEmail"]');
+      if (elEm) it.channels.email = elEm.checked;
+      const elPu = card.querySelector('[data-pm-sd-field="chPush"]');
+      if (elPu) it.channels.webPush = elPu.checked;
+      const elSnd = card.querySelector('[data-pm-sd-field="sound"]');
+      if (elSnd) it.sound = elSnd.checked;
+      const elEx = card.querySelector('[data-pm-sd-field="extraEmails"]');
+      if (elEx) {
+        it.recipients.extraEmails = String(elEx.value || '')
+          .split(/[\s,、;\n]+/)
+          .map(function (s) { return s.trim(); })
+          .filter(isEmail);
+      }
+    });
+  }
+
+  function syncReminderCardsFromDom(root, scope) {
+    root.querySelectorAll('[data-pm-rem-card][data-pm-rem-scope="' + scope + '"]').forEach(function (card) {
+      const remId = card.getAttribute('data-pm-rem-id');
+      const rem = findReminderByScopeAndId(scope, remId);
+      if (!rem) return;
+      if (!rem.channels) rem.channels = { inApp: true, email: false, webPush: true };
+      const elEn = card.querySelector('[data-pm-rem-field="enabled"]');
+      if (elEn) rem.enabled = elEn.checked;
+      const elTitle = card.querySelector('[data-pm-rem-field="title"]');
+      if (elTitle) rem.title = String(elTitle.value || '').trim();
+      const elCat = card.querySelector('[data-pm-rem-field="category"]');
+      if (elCat) rem.category = String(elCat.value || 'shipping');
+      const elTime = card.querySelector('[data-pm-rem-field="targetTime"]');
+      if (elTime && elTime.value) rem.targetTime = normalizeHHMMClient(elTime.value, rem.targetTime);
+      const elMsg = card.querySelector('[data-pm-rem-field="message"]');
+      if (elMsg) rem.message = String(elMsg.value || '');
+      const elIn = card.querySelector('[data-pm-rem-field="chInApp"]');
+      if (elIn) rem.channels.inApp = elIn.checked;
+      const elEm = card.querySelector('[data-pm-rem-field="chEmail"]');
+      if (elEm) rem.channels.email = elEm.checked;
+      const elPu = card.querySelector('[data-pm-rem-field="chPush"]');
+      if (elPu) rem.channels.webPush = elPu.checked;
+      const elSnd = card.querySelector('[data-pm-rem-field="sound"]');
+      if (elSnd) rem.sound = elSnd.checked;
+      if (scope === 'org') {
+        const elEx = card.querySelector('[data-pm-rem-field="extraEmails"]');
+        if (elEx) {
+          if (!rem.recipients) rem.recipients = { mode: 'all', memberIds: [], extraEmails: [] };
+          rem.recipients.extraEmails = String(elEx.value || '')
+            .split(/[\s,、;\n]+/)
+            .map(function (s) { return s.trim(); })
+            .filter(isEmail);
+        }
+      }
+    });
   }
 
   function bindModalEvents(root) {
@@ -1706,9 +3572,616 @@
         handleModalAction(btn.getAttribute('data-pm-act'));
       });
     });
+
+    // 相場高騰アラート：作物チップ・一括選択・カスタム追加・上昇率クイック選択
+    root.querySelectorAll('[data-pm-ms-crop]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const ms = getRuleByKey(state.draft, 'market_price_surge');
+        const crop = btn.getAttribute('data-pm-ms-crop');
+        const list = Array.isArray(ms.condition.crops) ? ms.condition.crops.slice() : [];
+        const idx = list.indexOf(crop);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        } else {
+          if (list.length >= 30) {
+            state.statusBox = { kind: 'error', html: '❌ 通知対象作物は最大30品目まで登録できます。' };
+            renderModal();
+            return;
+          }
+          list.push(crop);
+        }
+        ms.condition.crops = list;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-ms-bulk]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const ms = getRuleByKey(state.draft, 'market_price_surge');
+        const mode = btn.getAttribute('data-pm-ms-bulk');
+        if (mode === 'all') {
+          ms.condition.crops = MAJOR_MARKET_CROPS.slice();
+        } else if (mode === 'clear') {
+          ms.condition.crops = [];
+        } else if (mode === 'farm') {
+          const fc = (state.config && Array.isArray(state.config.farmCrops)) ? state.config.farmCrops : [];
+          if (fc.length) ms.condition.crops = fc.slice(0, 30);
+        }
+        renderModal();
+      });
+    });
+
+    function addCustomMarketCropFromInput() {
+      if (!isAdmin) return;
+      syncDraftFromDom(root);
+      const val = String(state.customCropInput || '').trim().slice(0, 40);
+      if (!val) return;
+      const ms = getRuleByKey(state.draft, 'market_price_surge');
+      const list = Array.isArray(ms.condition.crops) ? ms.condition.crops.slice() : [];
+      if (list.indexOf(val) >= 0) {
+        state.customCropInput = '';
+        renderModal();
+        return;
+      }
+      if (list.length >= 30) {
+        state.statusBox = { kind: 'error', html: '❌ 通知対象作物は最大30品目まで登録できます。' };
+        renderModal();
+        return;
+      }
+      list.push(val);
+      ms.condition.crops = list;
+      state.customCropInput = '';
+      renderModal();
+    }
+
+    const addCropBtn = root.querySelector('[data-pm-ms-add-crop]');
+    if (addCropBtn) {
+      addCropBtn.addEventListener('click', addCustomMarketCropFromInput);
+    }
+    const customCropEl = root.querySelector('#pmMsCustomCrop');
+    if (customCropEl) {
+      customCropEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          addCustomMarketCropFromInput();
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-pm-ms-rise]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const ms = getRuleByKey(state.draft, 'market_price_surge');
+        ms.condition.minRisePct = Number(btn.getAttribute('data-pm-ms-rise')) || 10;
+        renderModal();
+      });
+    });
+
+    // リマインダー追加プリセット
+    root.querySelectorAll('[data-pm-add-preset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const presetKey = btn.getAttribute('data-pm-add-preset');
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        if (scope === 'org' && !isAdmin) return;
+        syncDraftFromDom(root);
+        const targetList = scope === 'personal'
+          ? ensurePersonalDraft(state.personalDraft).reminders
+          : (ensureDraftReminders(state.draft), state.draft.reminders);
+        const limit = scope === 'personal' ? 20 : 30;
+        if (targetList.length >= limit) {
+          state.statusBox = { kind: 'error', html: '❌ 登録上限（' + limit + '件）に達しています。' };
+          renderModal();
+          return;
+        }
+        targetList.unshift(buildReminderPreset(presetKey, scope === 'org'));
+        state.statusBox = null;
+        renderModal();
+      });
+    });
+
+    // リマインダー削除
+    root.querySelectorAll('[data-pm-rem-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        const remId = btn.getAttribute('data-pm-rem-id');
+        if (scope === 'org' && !isAdmin) return;
+        syncDraftFromDom(root);
+        if (scope === 'personal') {
+          state.personalDraft.reminders = state.personalDraft.reminders.filter(function (r) { return r.id !== remId; });
+        } else {
+          state.draft.reminders = state.draft.reminders.filter(function (r) { return r.id !== remId; });
+        }
+        renderModal();
+      });
+    });
+
+    // リマインダー試し鳴らし
+    root.querySelectorAll('[data-pm-rem-test]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        const remId = btn.getAttribute('data-pm-rem-id');
+        syncDraftFromDom(root);
+        const rem = findReminderByScopeAndId(scope, remId);
+        if (!rem) return;
+        const firstOff = (Array.isArray(rem.offsetsMinutes) && rem.offsetsMinutes.length) ? rem.offsetsMinutes[0] : 30;
+        const timingTxt = firstOff === 0 ? '時間になりました' : (firstOff + '分前');
+        showReminderBanner({
+          id: 'test_' + rem.id,
+          kind: scope === 'personal' ? 'personal_reminder' : 'org_reminder',
+          category: rem.category,
+          isPersonal: scope === 'personal',
+          title: '【テスト】' + (rem.title || 'リマインダー') + '（' + timingTxt + '・' + rem.targetTime + '）',
+          message: rem.message || (rem.targetTime + ' の予定リマインダーテストです。'),
+          targetTime: rem.targetTime,
+          sourceLabel: scope === 'personal' ? '個人リマインダー' : '一斉リマインダー'
+        });
+        if (rem.sound !== false) playNotificationChime(rem.category);
+      });
+    });
+
+    // リマインダー時刻・種別・トグル変更時にプレビュー再描画
+    root.querySelectorAll('[data-pm-rem-field="enabled"], [data-pm-rem-field="category"], [data-pm-rem-field="targetTime"], [data-pm-rem-field="chInApp"], [data-pm-rem-field="chEmail"], [data-pm-rem-field="chPush"], [data-pm-rem-field="sound"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    });
+
+    // リマインダー「何分前」チップ
+    root.querySelectorAll('[data-pm-rem-offset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        const remId = btn.getAttribute('data-pm-rem-id');
+        if (scope === 'org' && !isAdmin) return;
+        syncDraftFromDom(root);
+        const rem = findReminderByScopeAndId(scope, remId);
+        if (!rem) return;
+        const val = Number(btn.getAttribute('data-pm-rem-offset'));
+        const cur = Array.isArray(rem.offsetsMinutes) ? rem.offsetsMinutes.slice() : [];
+        if (cur.indexOf(val) >= 0) {
+          if (cur.length <= 1) return;
+          rem.offsetsMinutes = cur.filter(function (x) { return x !== val; });
+        } else {
+          if (cur.length >= 6) return;
+          cur.push(val);
+          cur.sort(function (a, b) { return b - a; });
+          rem.offsetsMinutes = cur;
+        }
+        renderModal();
+      });
+    });
+
+    // リマインダー曜日チップ
+    root.querySelectorAll('[data-pm-rem-dow]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        const remId = btn.getAttribute('data-pm-rem-id');
+        if (scope === 'org' && !isAdmin) return;
+        syncDraftFromDom(root);
+        const rem = findReminderByScopeAndId(scope, remId);
+        if (!rem) return;
+        const dow = Number(btn.getAttribute('data-pm-rem-dow'));
+        const cur = Array.isArray(rem.daysOfWeek) ? rem.daysOfWeek.slice() : [];
+        if (cur.indexOf(dow) >= 0) {
+          if (cur.length <= 1) return;
+          rem.daysOfWeek = cur.filter(function (x) { return x !== dow; });
+        } else {
+          cur.push(dow);
+          cur.sort(function (a, b) { return a - b; });
+          rem.daysOfWeek = cur;
+        }
+        renderModal();
+      });
+    });
+
+    // 組織リマインダー送信先
+    root.querySelectorAll('[data-pm-rem-rcpt-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        const remId = btn.getAttribute('data-pm-rem-id');
+        syncDraftFromDom(root);
+        const rem = findReminderByScopeAndId('org', remId);
+        if (!rem) return;
+        if (!rem.recipients) rem.recipients = { mode: 'all', memberIds: [], extraEmails: [] };
+        rem.recipients.mode = btn.getAttribute('data-pm-rem-rcpt-mode');
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-rem-member-id]').forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        if (!isAdmin) return;
+        const remId = chk.getAttribute('data-pm-rem-id');
+        const mid = chk.getAttribute('data-pm-rem-member-id');
+        syncDraftFromDom(root);
+        const rem = findReminderByScopeAndId('org', remId);
+        if (!rem) return;
+        if (!rem.recipients) rem.recipients = { mode: 'selected', memberIds: [], extraEmails: [] };
+        const list = rem.recipients.memberIds;
+        if (chk.checked && list.indexOf(mid) < 0) list.push(mid);
+        if (!chk.checked) rem.recipients.memberIds = list.filter(function (x) { return x !== mid; });
+        renderModal();
+      });
+    });
+
+    // 出荷締切タブのイベント
+    const sdFilterEl = root.querySelector('[data-pm-sd-filter]');
+    if (sdFilterEl) {
+      sdFilterEl.addEventListener('input', function () {
+        syncDraftFromDom(root);
+        state.sdFilterQuery = sdFilterEl.value;
+        renderModal();
+        const again = root.querySelector('[data-pm-sd-filter]');
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-pm-sd-add]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        syncDraftFromDom(root);
+        if (!Array.isArray(state.shippingDeadlinesDraft)) state.shippingDeadlinesDraft = [];
+        if (state.shippingDeadlinesDraft.length >= 60) {
+          state.statusBox = { kind: 'error', html: '❌ 登録上限（60件）に達しています。' };
+          renderModal();
+          return;
+        }
+        state.shippingDeadlinesDraft.unshift(sdBuildPreset(btn.getAttribute('data-pm-sd-add')));
+        state.statusBox = null;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        state.shippingDeadlinesDraft = (state.shippingDeadlinesDraft || []).filter(function (x) { return x.id !== id; });
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-dup]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const orig = findShippingDeadlineDraft(id);
+        if (!orig || state.shippingDeadlinesDraft.length >= 60) return;
+        const copy = cloneJson(orig);
+        copy.id = sdNewId();
+        const idx = state.shippingDeadlinesDraft.findIndex(function (x) { return x.id === id; });
+        state.shippingDeadlinesDraft.splice(idx + 1, 0, copy);
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-test]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        const en = sdEnrich(it);
+        const firstOff = (Array.isArray(it.offsetsMinutes) && it.offsetsMinutes.length) ? it.offsetsMinutes[0] : 30;
+        const timingTxt = firstOff === 0 ? '締切時刻' : ('あと' + firstOff + '分');
+        showReminderBanner({
+          id: 'test_sd_' + it.id,
+          kind: 'org_reminder',
+          category: 'shipping',
+          isPersonal: false,
+          title: '【テスト】🚚 出荷締切 ' + timingTxt + '｜' + en.displayLabel + '（' + it.deadlineTime + '）',
+          message: (it.prepMinutes > 0 ? ('準備目安 ' + en.prepStartTime + '〜' + it.deadlineTime + ' ') : '') + (it.note || ''),
+          targetTime: it.deadlineTime,
+          sourceLabel: '出荷締切通知'
+        });
+        if (it.sound !== false) playNotificationChime('shipping');
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-field="enabled"], [data-pm-sd-field="deadlineTime"], [data-pm-sd-field="notifyEnabled"], [data-pm-sd-field="chInApp"], [data-pm-sd-field="chEmail"], [data-pm-sd-field="chPush"], [data-pm-sd-field="sound"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-prep]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        it.prepMinutes = Number(btn.getAttribute('data-pm-sd-prep')) || 0;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-color]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        it.color = btn.getAttribute('data-pm-sd-color') || '#e65100';
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-pick-crop]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        const val = btn.getAttribute('data-pm-sd-pick-crop') || '';
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        it.cropName = (it.cropName === val) ? '' : val;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-pick-dest]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        const val = btn.getAttribute('data-pm-sd-pick-dest') || '';
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        it.destination = (it.destination === val) ? '' : val;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-dow]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        const dow = Number(btn.getAttribute('data-pm-sd-dow'));
+        const cur = Array.isArray(it.daysOfWeek) ? it.daysOfWeek.slice() : [];
+        if (cur.indexOf(dow) >= 0) {
+          if (cur.length <= 1) return;
+          it.daysOfWeek = cur.filter(function (x) { return x !== dow; });
+        } else {
+          cur.push(dow);
+          cur.sort(function (a, b) { return a - b; });
+          it.daysOfWeek = cur;
+        }
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-dow-preset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        const preset = btn.getAttribute('data-pm-sd-dow-preset');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        if (preset === 'all') it.daysOfWeek = [0, 1, 2, 3, 4, 5, 6];
+        else if (preset === 'mon_sat') it.daysOfWeek = [1, 2, 3, 4, 5, 6];
+        else if (preset === 'weekday') it.daysOfWeek = [1, 2, 3, 4, 5];
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-offset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        const val = Number(btn.getAttribute('data-pm-sd-offset'));
+        const cur = Array.isArray(it.offsetsMinutes) ? it.offsetsMinutes.slice() : [];
+        if (cur.indexOf(val) >= 0) {
+          if (cur.length <= 1) return;
+          it.offsetsMinutes = cur.filter(function (x) { return x !== val; });
+        } else {
+          if (cur.length >= 6) return;
+          cur.push(val);
+          cur.sort(function (a, b) { return b - a; });
+          it.offsetsMinutes = cur;
+        }
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-rcpt-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        if (!it.recipients) it.recipients = { mode: 'all', memberIds: [], extraEmails: [] };
+        it.recipients.mode = btn.getAttribute('data-pm-sd-rcpt-mode');
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-member-id]').forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        const id = chk.getAttribute('data-pm-sd-id');
+        const mid = chk.getAttribute('data-pm-sd-member-id');
+        syncDraftFromDom(root);
+        const it = findShippingDeadlineDraft(id);
+        if (!it) return;
+        if (!it.recipients) it.recipients = { mode: 'selected', memberIds: [], extraEmails: [] };
+        const list = it.recipients.memberIds;
+        if (chk.checked && list.indexOf(mid) < 0) list.push(mid);
+        if (!chk.checked) it.recipients.memberIds = list.filter(function (x) { return x !== mid; });
+        renderModal();
+      });
+    });
+
+    // 即時一斉送信タブ
+    root.querySelectorAll('[data-pm-bc-tpl]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const tpl = btn.getAttribute('data-pm-bc-tpl');
+        syncDraftFromDom(root);
+        const bc = state.broadcastDraft;
+        if (tpl === 'shipping') {
+          bc.category = 'shipping';
+          bc.title = '出荷時間の変更連絡';
+          bc.body = '本日の出荷時刻が変更になりました。準備状況を確認してください。';
+        } else if (tpl === 'weather') {
+          bc.category = 'work';
+          bc.title = '悪天候による作業変更';
+          bc.body = '天候悪化のため、作業予定を変更します。指示を確認してください。';
+        } else {
+          bc.category = 'meeting';
+          bc.title = '全体連絡';
+          bc.body = '';
+        }
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('#pmBcChInApp, #pmBcChEmail, #pmBcChPush').forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-bc-rcpt-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        syncDraftFromDom(root);
+        state.broadcastDraft.recipients.mode = btn.getAttribute('data-pm-bc-rcpt-mode');
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-bc-member-id]').forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        const mid = chk.getAttribute('data-pm-bc-member-id');
+        syncDraftFromDom(root);
+        const list = state.broadcastDraft.recipients.memberIds;
+        if (chk.checked && list.indexOf(mid) < 0) list.push(mid);
+        if (!chk.checked) state.broadcastDraft.recipients.memberIds = list.filter(function (x) { return x !== mid; });
+        renderModal();
+      });
+    });
   }
 
   async function handleModalAction(act) {
+    if (act === 'test-sound') {
+      playNotificationChime('shipping');
+      return;
+    }
+
+    if (act === 'save-deadlines') {
+      state.savingDeadlines = true;
+      state.statusBox = null;
+      renderModal();
+      try {
+        const items = sdNormalizeList(state.shippingDeadlinesDraft);
+        const res = await callBridgeAction('shipDeadline_saveConfig', {
+          items: items,
+          userName: currentUserName()
+        });
+        const saved = sdNormalizeList((res && res.items) || items);
+        state.shippingDeadlines = cloneJson(saved);
+        state.shippingDeadlinesDraft = cloneJson(saved);
+        state.sdLoaded = true;
+        try {
+          const cacheKey = await sdGetCacheKey();
+          sessionStorage.setItem(cacheKey, JSON.stringify({
+            at: Date.now(),
+            items: saved,
+            cropCandidates: state.sdCropCandidates,
+            destinationCandidates: state.sdDestCandidates
+          }));
+        } catch (e) {}
+        try {
+          global.dispatchEvent(new CustomEvent('passionmap:shipping-deadlines-updated', { detail: { items: saved } }));
+        } catch (e) {}
+        state.statusBox = {
+          kind: 'clear',
+          html: '✅ 出荷締切設定を保存しました！（全' + saved.length + '件 / 有効' + saved.filter(function (x) { return x.enabled; }).length + '件）'
+        };
+      } catch (err) {
+        state.statusBox = { kind: 'error', html: '❌ 保存に失敗しました: ' + esc(err.message || err) };
+      } finally {
+        state.savingDeadlines = false;
+        renderModal();
+      }
+      return;
+    }
+
+    if (act === 'save-personal') {
+      state.savingPersonal = true;
+      state.statusBox = null;
+      renderModal();
+      try {
+        const ps = ensurePersonalDraft(state.personalDraft);
+        const savedRes = await callBridgeAction('notifications_savePersonalConfig', {
+          personalSettings: ps,
+          memberId: state.config && state.config.currentMember && state.config.currentMember.id,
+          userName: currentUserName()
+        });
+        state.personalDraft = cloneJson((savedRes && savedRes.personalSettings) || ps);
+        if (state.config) state.config.personalSettings = cloneJson(state.personalDraft);
+        state.statusBox = { kind: 'clear', html: '✅ 個人通知設定を保存しました！' };
+      } catch (err) {
+        state.statusBox = { kind: 'error', html: '❌ 個人設定の保存に失敗しました: ' + esc(err.message || err) };
+      } finally {
+        state.savingPersonal = false;
+        renderModal();
+      }
+      return;
+    }
+
+    if (act === 'send-broadcast') {
+      const bc = state.broadcastDraft || buildDefaultBroadcastDraft();
+      const title = String(bc.title || '').trim();
+      if (!title) {
+        state.statusBox = { kind: 'error', html: '❌ 通知タイトルを入力してください。' };
+        renderModal();
+        return;
+      }
+      if (bc.recipients.mode === 'selected' && !bc.recipients.memberIds.length && !bc.recipients.extraEmails.length) {
+        state.statusBox = { kind: 'error', html: '❌ 送信先メンバーまたは追加メールアドレスを1件以上指定してください。' };
+        renderModal();
+        return;
+      }
+      if (!confirm('「' + title + '」を今すぐ一斉送信しますか？')) return;
+      state.busyAction = 'send-broadcast';
+      state.statusBox = { kind: '', html: '一斉送信しています...' };
+      renderModal();
+      try {
+        const r = await callBridgeAction('notifications_sendBroadcast', {
+          title: title,
+          body: String(bc.body || '').trim(),
+          category: bc.category || 'shipping',
+          channels: bc.channels,
+          recipients: bc.recipients,
+          userName: currentUserName()
+        });
+        state.config = await callBridgeAction('notifications_getConfig', {});
+        syncRecentInAppDeliveries(state.config, true);
+        state.broadcastDraft.title = '';
+        state.broadcastDraft.body = '';
+        state.statusBox = {
+          kind: 'clear',
+          html: '<strong>📣 一斉送信しました</strong>（対象 ' + esc(r.targetCount || 0) + '人）<br>' +
+            '① アプリ内: ' + esc(r.inAppSent || 0) + '件 ／ ② メール: 成功 ' + esc(r.emailSent || 0) + '件（失敗 ' + esc(r.emailFailed || 0) + '件） ／ ③ Web Push: 成功 ' + esc(r.pushSent || 0) + '件（失敗 ' + esc(r.pushFailed || 0) + '件）'
+        };
+      } catch (err) {
+        state.statusBox = { kind: 'error', html: '❌ 一斉送信に失敗しました: ' + esc(err.message || err) + (String(err && err.message || '').indexOf('Edge') >= 0 ? '（※ Edge Function notifications-dispatch のデプロイが必要です）' : '') };
+      } finally {
+        state.busyAction = '';
+        renderModal();
+      }
+      return;
+    }
+
     if (act === 'use-map-center') {
       if (typeof map !== 'undefined' && map && typeof map.getCenter === 'function') {
         const c = map.getCenter();
@@ -1783,12 +4256,20 @@
       const ruleKey = state.activeRuleKey;
       const activeRule = getActiveDraftRule();
       state.busyAction = 'check-now';
-      state.statusBox = { kind: '', html: ruleKey === 'house_ventilation' ? '外気温・予報を確認中...' : '天気予報を確認中...' };
+      state.statusBox = {
+        kind: '',
+        html: ruleKey === 'house_ventilation'
+          ? '外気温・予報を確認中...'
+          : (ruleKey === 'market_price_surge' ? '市場データと主産地気象を分析中...' : '天気予報を確認中...')
+      };
       renderModal();
       try {
         let res;
         if (state.config && state.config.edgeDeployed) {
           res = await callBridgeAction('notifications_checkNow', { dispatch: false, ruleKey: ruleKey, settings: state.draft });
+        } else if (ruleKey === 'market_price_surge') {
+          const ev = await evaluateMarketSurgeClientFallback(state.config, activeRule);
+          res = { market: ev.market, evaluation: ev, matched: ev.matched };
         } else {
           const loc = resolveLocationClientSide(state.config, state.draft);
           if (!loc) throw new Error('判定地点（圃場または緯度・経度）が設定されていません');
@@ -1806,7 +4287,13 @@
           }
         }
 
-        if (ruleKey === 'house_ventilation') {
+        if (ruleKey === 'market_price_surge') {
+          const ev = res.evaluation;
+          state.statusBox = {
+            kind: res.matched ? 'warm' : 'clear',
+            html: renderMarketSurgeResultHtml(ev, (res.market && res.market.label) || '')
+          };
+        } else if (ruleKey === 'house_ventilation') {
           const ev = res.evaluation;
           const c = activeRule.condition;
           const kindBadge = ev.alertKind === 'open' ? '🪟 開ける基準に到達！'
@@ -1864,7 +4351,15 @@
           syncRecentInAppDeliveries(state.config);
         } else {
           const testDate = getJstNowInfo().ymd;
-          if (ruleKey === 'house_ventilation') {
+          if (ruleKey === 'market_price_surge') {
+            showMarketSurgeBanner({
+              targetDate: testDate,
+              dismissKey: '',
+              title: '【テスト】📈 値上がり予測：キャベツ+14.5%・トマト+11.2%',
+              detailLine: 'キャベツ 150→172円/kg・トマト 380→423円/kg',
+              marketLabel: 'テスト表示'
+            });
+          } else if (ruleKey === 'house_ventilation') {
             showHouseVentBanner({
               targetDate: testDate,
               alertKind: 'open',
@@ -1913,7 +4408,12 @@
         const res = await callBridgeAction('notifications_checkNow', { dispatch: true, ruleKey: ruleKey, settings: state.draft });
         state.config = await callBridgeAction('notifications_getConfig', {});
         if (!res.dispatched) {
-          if (ruleKey === 'house_ventilation' && res.evaluation) {
+          if (ruleKey === 'market_price_surge' && res.evaluation) {
+            state.statusBox = {
+              kind: 'clear',
+              html: '📊 ' + esc(res.evaluation.reasonText) + ' のため、配信はスキップされました。'
+            };
+          } else if (ruleKey === 'house_ventilation' && res.evaluation) {
             state.statusBox = {
               kind: 'clear',
               html: '🌡️ ' + esc(res.evaluation.reasonText) + ' のため、配信はスキップされました。'
@@ -1925,11 +4425,13 @@
             };
           }
         } else {
-          const headSummary = (ruleKey === 'house_ventilation' && res.evaluation)
-            ? (esc(res.evaluation.reasonText))
-            : (esc(res.forecast.dateLabel) + ' / ' + esc(res.forecast.rainMm) + 'mm');
+          const headSummary = (ruleKey === 'market_price_surge' && res.evaluation)
+            ? esc(res.evaluation.reasonText)
+            : ((ruleKey === 'house_ventilation' && res.evaluation)
+              ? esc(res.evaluation.reasonText)
+              : (esc(res.forecast.dateLabel) + ' / ' + esc(res.forecast.rainMm) + 'mm'));
           state.statusBox = {
-            kind: ruleKey === 'house_ventilation' ? 'warm' : 'rain',
+            kind: (ruleKey === 'house_ventilation' || ruleKey === 'market_price_surge') ? 'warm' : 'rain',
             html:
               '<strong>🚀 配信を実行しました</strong>（' + headSummary + '）<br>' +
               '① アプリ内: ' + esc(res.inAppSent) + '件 ／ ② メール: 成功 ' + esc(res.emailSent) + '件（失敗 ' + esc(res.emailFailed) + '件） ／ ③ Web Push: 成功 ' + esc(res.pushSent) + '件（失敗 ' + esc(res.pushFailed) + '件）'
@@ -1961,6 +4463,14 @@
       if (Number(hvRule.condition.openTempC) <= Number(hvRule.condition.closeTempC)) {
         state.activeRuleKey = 'house_ventilation';
         state.statusBox = { kind: 'error', html: '❌ ハウス換気設定：「開ける温度」は「閉める温度」より高い温度を指定してください。' };
+        renderModal();
+        return;
+      }
+
+      const msRule = getRuleByKey(state.draft, 'market_price_surge');
+      if (msRule.enabled && (!Array.isArray(msRule.condition.crops) || msRule.condition.crops.length === 0)) {
+        state.activeRuleKey = 'market_price_surge';
+        state.statusBox = { kind: 'error', html: '❌ 相場値上がり予測アラートを有効にするには、通知する作物を1品目以上選択してください。' };
         renderModal();
         return;
       }
@@ -1999,8 +4509,10 @@
   }
 
   async function openNotificationSettingsModal(initialRuleKey) {
-    if (initialRuleKey === 'house_ventilation' || initialRuleKey === 'rain_tomorrow') {
+    if (initialRuleKey && VALID_TAB_KEYS.indexOf(initialRuleKey) >= 0) {
       state.activeRuleKey = initialRuleKey;
+    } else if (VALID_TAB_KEYS.indexOf(state.activeRuleKey) < 0) {
+      state.activeRuleKey = getDefaultRuleKey();
     }
     const root = ensureModalRoot();
     root.style.display = 'flex';
@@ -2009,22 +4521,267 @@
     renderModal();
     try {
       await syncLocalPushState();
-      const cfg = await callBridgeAction('notifications_getConfig', {});
+      const [cfg] = await Promise.all([
+        callBridgeAction('notifications_getConfig', {}),
+        ensureShippingDeadlinesLoaded(true)
+      ]);
       state.config = cfg;
       state.draft = cloneJson(cfg.settings);
       ensureDraftRules(state.draft);
+      ensureDraftReminders(state.draft);
+      state.personalDraft = cloneJson(ensurePersonalDraft(cfg.personalSettings));
+      state.shippingDeadlinesDraft = cloneJson(state.shippingDeadlines || []);
     } catch (err) {
       state.config = { isAdmin: false, fields: [], members: [], deliveries: [], channelsStatus: {} };
       state.draft = {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
         emailSenderName: '情熱MAP 通知',
-        rules: [buildDefaultRainRule(), buildDefaultHouseVentRule()]
+        rules: [buildDefaultRainRule(), buildDefaultHouseVentRule(), buildDefaultMarketSurgeRule()],
+        reminders: []
       };
+      state.personalDraft = buildDefaultPersonalSettings();
       state.statusBox = { kind: 'error', html: '❌ 設定の読み込みに失敗しました: ' + esc(err.message || err) };
     } finally {
       state.loading = false;
       renderModal();
     }
+  }
+
+  function isUserInOrgReminderRecipients(cfg, rem) {
+    if (!rem || !rem.recipients) return true;
+    const mode = rem.recipients.mode || 'all';
+    if (mode === 'all') return true;
+    if (mode === 'admins') return Boolean(cfg && cfg.isAdmin);
+    if (mode === 'selected') {
+      const curId = cfg && cfg.currentMember && cfg.currentMember.id;
+      if (!curId) return false;
+      return Array.isArray(rem.recipients.memberIds) && rem.recipients.memberIds.indexOf(curId) >= 0;
+    }
+    return true;
+  }
+
+  function evaluateLocalRemindersTick() {
+    const cfg = state.config;
+    if (!hasActiveSession()) return;
+    const ps = ensurePersonalDraft(cfg && cfg.personalSettings);
+    const orgReminders = (cfg && cfg.settings && Array.isArray(cfg.settings.reminders)) ? cfg.settings.reminders : [];
+    const personalReminders = Array.isArray(ps.reminders) ? ps.reminders : [];
+    const shippingDeadlines = Array.isArray(state.shippingDeadlines) ? state.shippingDeadlines : [];
+    if (!orgReminders.length && !personalReminders.length && !shippingDeadlines.length) return;
+
+    const jst = getJstNowInfo();
+    const nowTotalMin = jst.hour * 60 + jst.minute;
+    const currentDow = jst.dayOfWeek;
+    const nextDow = (currentDow + 1) % 7;
+    const prevDow = (currentDow + 6) % 7;
+    const todayYmd = jst.ymd;
+    const yesterdayYmd = getJstYmd(-1);
+
+    function checkAndFire(rem, scope) {
+      if (!rem || !rem.enabled) return;
+      if (scope === 'org') {
+        if (ps.muteOrgReminders) return;
+        if (!isUserInOrgReminderRecipients(cfg, rem)) return;
+      }
+      const normT = normalizeHHMMClient(rem.targetTime, '11:00');
+      const parts = normT.split(':');
+      const targetTotalMin = Number(parts[0]) * 60 + Number(parts[1]);
+      const dows = Array.isArray(rem.daysOfWeek) ? rem.daysOfWeek : [];
+      const offsets = Array.isArray(rem.offsetsMinutes) ? rem.offsetsMinutes : [];
+
+      offsets.forEach(function (rawOff) {
+        const off = Math.round(Number(rawOff));
+        if (!isFinite(off) || off < 0 || off > 180) return;
+        const fireRaw = targetTotalMin - off;
+        let hitYmd = null;
+        let fireTotalMin = 0;
+
+        if (fireRaw >= 0) {
+          fireTotalMin = fireRaw;
+          if (dows.indexOf(currentDow) >= 0) {
+            const diff = nowTotalMin - fireTotalMin;
+            if (diff >= 0 && diff < 2) hitYmd = todayYmd;
+          }
+          if (!hitYmd && nowTotalMin < 2 && dows.indexOf(prevDow) >= 0) {
+            const diffPrev = nowTotalMin + 1440 - fireTotalMin;
+            if (diffPrev >= 0 && diffPrev < 2) hitYmd = yesterdayYmd;
+          }
+        } else {
+          fireTotalMin = 1440 + fireRaw;
+          if (dows.indexOf(nextDow) >= 0) {
+            const diff = nowTotalMin - fireTotalMin;
+            if (diff >= 0 && diff < 2) hitYmd = todayYmd;
+          }
+          if (!hitYmd && nowTotalMin < 2 && dows.indexOf(currentDow) >= 0) {
+            const diffPrev = nowTotalMin + 1440 - fireTotalMin;
+            if (diffPrev >= 0 && diffPrev < 2) hitYmd = yesterdayYmd;
+          }
+        }
+        if (!hitYmd) return;
+
+        const fireHHMM = pad2(Math.floor(fireTotalMin / 60)) + ':' + pad2(fireTotalMin % 60);
+        const dedupKey = 'pmRemFired:' + scope + ':' + rem.id + ':' + hitYmd + ':' + fireHHMM;
+        try {
+          if (localStorage.getItem(dedupKey)) return;
+          localStorage.setItem(dedupKey, '1');
+        } catch (e) {}
+
+        const meta = reminderCategoryMeta(rem.category);
+        const timingTxt = off === 0 ? '時間になりました' : (off + '分前');
+        const title = meta.icon + ' ' + (rem.title || 'リマインダー') + '（' + timingTxt + '・' + normT + '）';
+        const message = rem.message || (normT + ' の予定' + (off === 0 ? '時刻です' : ('まであと ' + off + '分です')));
+
+        showReminderBanner({
+          id: scope + '_' + rem.id + '_' + fireHHMM.replace(':', ''),
+          kind: scope === 'personal' ? 'personal_reminder' : 'org_reminder',
+          category: rem.category,
+          isPersonal: scope === 'personal',
+          title: title,
+          message: message,
+          targetTime: normT,
+          sourceLabel: scope === 'personal' ? '個人リマインダー' : '一斉リマインダー'
+        });
+
+        pushReminderNoticeToActivityFeed({
+          id: 'local_rem_' + scope + '_' + rem.id + '_' + hitYmd + '_' + fireHHMM.replace(':', ''),
+          savedAt: Date.now(),
+          workDate: hitYmd,
+          title: title,
+          preview: message + ' ／ 基準時刻 ' + normT,
+          category: rem.category,
+          kind: scope === 'personal' ? 'personal_reminder' : 'org_reminder',
+          targetTime: normT,
+          userName: scope === 'personal' ? '個人リマインダー' : '一斉リマインダー'
+        });
+
+        if (ps.soundEnabled !== false && rem.sound !== false) {
+          playNotificationChime(rem.category);
+        }
+        if (ps.browserNotifEnabled !== false) {
+          showBrowserNotificationDeduped({
+            title: title,
+            body: message,
+            tag: 'rem-' + rem.id + '-' + hitYmd + '-' + fireHHMM.replace(':', ''),
+            renotify: false,
+            url: '/worker.html?openNotice=reminder'
+          });
+        }
+      });
+    }
+
+    personalReminders.forEach(function (r) { checkAndFire(r, 'personal'); });
+    orgReminders.forEach(function (r) { checkAndFire(r, 'org'); });
+
+    // 出荷締切（作物・出荷先別）ローカル通知
+    shippingDeadlines.forEach(function (sd) {
+      if (!sd || !sd.enabled || !sd.notifyEnabled) return;
+      if (!isUserInOrgReminderRecipients(cfg, sd)) return;
+      const en = sdEnrich(sd);
+      const targetTotalMin = en.deadlineMins;
+      const dows = Array.isArray(sd.daysOfWeek) ? sd.daysOfWeek : [];
+      const offsets = Array.isArray(sd.offsetsMinutes) ? sd.offsetsMinutes : [];
+
+      offsets.forEach(function (rawOff) {
+        const off = Math.round(Number(rawOff));
+        if (!isFinite(off) || off < 0 || off > 240) return;
+        const fireRaw = targetTotalMin - off;
+        let hitYmd = null;
+        let fireTotalMin = 0;
+
+        if (fireRaw >= 0) {
+          fireTotalMin = fireRaw;
+          if (dows.indexOf(currentDow) >= 0) {
+            const diff = nowTotalMin - fireTotalMin;
+            if (diff >= 0 && diff < 2) hitYmd = todayYmd;
+          }
+          if (!hitYmd && nowTotalMin < 2 && dows.indexOf(prevDow) >= 0) {
+            const diffPrev = nowTotalMin + 1440 - fireTotalMin;
+            if (diffPrev >= 0 && diffPrev < 2) hitYmd = yesterdayYmd;
+          }
+        } else {
+          fireTotalMin = 1440 + fireRaw;
+          if (dows.indexOf(nextDow) >= 0) {
+            const diff = nowTotalMin - fireTotalMin;
+            if (diff >= 0 && diff < 2) hitYmd = todayYmd;
+          }
+          if (!hitYmd && nowTotalMin < 2 && dows.indexOf(currentDow) >= 0) {
+            const diffPrev = nowTotalMin + 1440 - fireTotalMin;
+            if (diffPrev >= 0 && diffPrev < 2) hitYmd = yesterdayYmd;
+          }
+        }
+        if (!hitYmd) return;
+
+        const fireHHMM = pad2(Math.floor(fireTotalMin / 60)) + ':' + pad2(fireTotalMin % 60);
+        const dedupKey = 'pmSdFired:' + sd.id + ':' + hitYmd + ':' + fireHHMM;
+        try {
+          if (localStorage.getItem(dedupKey)) return;
+          localStorage.setItem(dedupKey, '1');
+        } catch (e) {}
+
+        const timingTxt = off === 0 ? '締切時刻' : ('あと' + off + '分');
+        const title = '🚚【出荷締切 ' + timingTxt + '】' + en.displayLabel + '（' + sd.deadlineTime + '締切）';
+        const message = (sd.prepMinutes > 0 ? ('準備目安 ' + en.prepStartTime + '〜' + sd.deadlineTime + (sd.note ? ' ／ ' : '')) : '') + (sd.note || (sd.deadlineTime + ' の出荷締切時刻です'));
+
+        showReminderBanner({
+          id: 'sd_' + sd.id + '_' + fireHHMM.replace(':', ''),
+          kind: 'org_reminder',
+          category: 'shipping',
+          isPersonal: false,
+          title: title,
+          message: message,
+          targetTime: sd.deadlineTime,
+          sourceLabel: '出荷締切通知'
+        });
+
+        pushReminderNoticeToActivityFeed({
+          id: 'local_sd_' + sd.id + '_' + hitYmd + '_' + fireHHMM.replace(':', ''),
+          savedAt: Date.now(),
+          workDate: hitYmd,
+          title: title,
+          preview: message + ' ／ 締切 ' + sd.deadlineTime,
+          category: 'shipping',
+          kind: 'org_reminder',
+          targetTime: sd.deadlineTime,
+          userName: '出荷締切通知'
+        });
+
+        if (ps.soundEnabled !== false && sd.sound !== false) {
+          playNotificationChime('shipping');
+        }
+        if (ps.browserNotifEnabled !== false) {
+          showBrowserNotificationDeduped({
+            title: title,
+            body: message,
+            tag: 'sd-' + sd.id + '-' + hitYmd + '-' + fireHHMM.replace(':', ''),
+            renotify: false,
+            url: '/schedule.html'
+          });
+        }
+      });
+    });
+  }
+
+  function startReminderTickTimer() {
+    if (state.reminderTickTimer) return;
+    state.reminderTickTimer = setInterval(function () {
+      if (!hasActiveSession()) return;
+      evaluateLocalRemindersTick();
+    }, 20 * 1000);
+  }
+
+  function startDeliveryPollTimer() {
+    if (state.deliveryPollTimer) return;
+    state.deliveryPollTimer = setInterval(async function () {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!hasActiveSession()) return;
+      try {
+        const list = await callBridgeAction('notifications_getDeliveries', {});
+        if (Array.isArray(list)) {
+          const base = state.config || {};
+          syncRecentInAppDeliveries(Object.assign({}, base, { deliveries: list }), true);
+        }
+      } catch (e) {}
+    }, 60 * 1000);
   }
 
   function startHouseVentPollTimer() {
@@ -2039,9 +4796,17 @@
   function onInitData() {
     if (state.initTriggered) return;
     state.initTriggered = true;
+    unlockAudioContextOnce();
     startHouseVentPollTimer();
+    startReminderTickTimer();
+    startDeliveryPollTimer();
     setTimeout(function () {
-      checkWeatherAlertsInApp();
+      Promise.all([
+        checkWeatherAlertsInApp(),
+        ensureShippingDeadlinesLoaded(false)
+      ]).then(function () {
+        evaluateLocalRemindersTick();
+      });
     }, 600);
   }
 
@@ -2058,12 +4823,27 @@
     }
   }
 
+  global.PassionMapShippingDeadlines = {
+    normalizeItem: sdNormalizeItem,
+    normalizeList: sdNormalizeList,
+    ensureLoaded: ensureShippingDeadlinesLoaded,
+    getAll: function () { return state.shippingDeadlines.slice(); },
+    getForDate: sdGetForDate,
+    matchTask: sdMatchTask,
+    formatCountdown: sdFormatCountdown,
+    timeToMins: sdTimeToMins,
+    minsToTime: sdMinsToTime,
+    enrich: sdEnrich,
+    openSettings: function () { return openNotificationSettingsModal('shipping_deadlines'); }
+  };
+
   global.PassionMapNotifications = {
     onInitData: onInitData,
     openSettings: openNotificationSettingsModal,
     closeSettings: closeNotificationSettingsModal,
     checkRainAlertInApp: checkRainAlertInApp,
     checkHouseVentAlertInApp: checkHouseVentAlertInApp,
+    checkMarketSurgeAlertInApp: checkMarketSurgeAlertInApp,
     checkWeatherAlertsInApp: checkWeatherAlertsInApp,
     syncPushState: syncLocalPushState
   };

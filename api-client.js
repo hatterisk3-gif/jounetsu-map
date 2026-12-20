@@ -954,6 +954,84 @@
     } catch (e) {}
   }
 
+  function getHomeOrg_() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return {
+          id: String(localStorage.getItem('passionMapHomeOrgId') || '').trim(),
+          slug: String(localStorage.getItem('passionMapHomeOrgSlug') || '').trim(),
+          name: String(localStorage.getItem('passionMapHomeOrgName') || '').trim()
+        };
+      }
+    } catch (e) {}
+    return { id: '', slug: '', name: '' };
+  }
+
+  function setHomeOrg_(slug, uuid, name) {
+    var cleanSlug = String(slug || '').trim();
+    var cleanUuid = String(uuid || '').trim();
+    var cleanName = String(name || '').trim();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (cleanUuid) localStorage.setItem('passionMapHomeOrgId', cleanUuid);
+        if (cleanSlug) localStorage.setItem('passionMapHomeOrgSlug', cleanSlug);
+        if (cleanName) localStorage.setItem('passionMapHomeOrgName', cleanName);
+      }
+    } catch (e) {}
+  }
+
+  function isCrossOrg_() {
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      var homeId = String(localStorage.getItem('passionMapHomeOrgId') || '').trim();
+      var curId = String(localStorage.getItem('passionMapOrgUuid') || '').trim();
+      if (homeId && curId) return homeId !== curId;
+      var homeSlug = String(localStorage.getItem('passionMapHomeOrgSlug') || '').trim();
+      var curSlug = String(localStorage.getItem('passionMapOrgId') || '').trim();
+      if (homeSlug && curSlug) return homeSlug !== curSlug;
+    } catch (e) {}
+    return false;
+  }
+
+  function clearTenantCaches_() {
+    var keys = [
+      'passionMapInitData',
+      'pMapAdminInitData',
+      'passionMapScheduleData',
+      'passionMapMachineAllData',
+      'passionMapViewpointsCache',
+      'passionMapClockIn',
+      'passionMapClockInToday',
+      'passionMapFuelChecks',
+      'passionMapWorkDurationEst',
+      'jmap_temp_work_record',
+      'adminMachineTypeGroupMap',
+      'pMapAdminLastLat',
+      'pMapAdminLastLng',
+      'pMapAdminLastZoom',
+      'lastLat',
+      'lastLng',
+      'lastZoom'
+    ];
+    try {
+      if (typeof localStorage !== 'undefined') {
+        keys.forEach(function (k) {
+          try { localStorage.removeItem(k); } catch (e1) {}
+        });
+        var toRemove = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var key = localStorage.key(i);
+          if (key && key.indexOf('passionMapDayPlanCache:') === 0) {
+            toRemove.push(key);
+          }
+        }
+        toRemove.forEach(function (k) {
+          try { localStorage.removeItem(k); } catch (e2) {}
+        });
+      }
+    } catch (e) {}
+  }
+
   function clearCurrentOrg_() {
     try {
       if (typeof localStorage !== 'undefined') {
@@ -961,6 +1039,9 @@
         localStorage.removeItem('passionMapOrgUuid');
         localStorage.removeItem('passionMapOrgName');
         localStorage.removeItem('pMapAdminOrgId');
+        localStorage.removeItem('passionMapHomeOrgId');
+        localStorage.removeItem('passionMapHomeOrgSlug');
+        localStorage.removeItem('passionMapHomeOrgName');
       }
     } catch (e) {}
   }
@@ -971,6 +1052,10 @@
     getCurrentOrgSlug: getCurrentOrgSlug_,
     getCurrentOrgName: getCurrentOrgName_,
     setCurrentOrg: setCurrentOrg_,
+    getHomeOrg: getHomeOrg_,
+    setHomeOrg: setHomeOrg_,
+    isCrossOrg: isCrossOrg_,
+    clearTenantCaches: clearTenantCaches_,
     clearCurrentOrg: clearCurrentOrg_
   };
 
@@ -2282,3 +2367,258 @@
     (document.head || document.documentElement).appendChild(pickerScript);
   }
 })();
+
+(function (global) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || global.PassionMapApkUpdater) {
+    return;
+  }
+
+  var ALLOWED_ORIGIN_PREFIX = 'https://jounetsu-map.pages.dev/';
+  var currentState_ = null;
+  var checkPromise_ = null;
+
+  function getInstalledApkInfo_() {
+    var dlBridge = global.PassionMapAndroidDownload;
+    var inAndroidApp = !!(dlBridge || global.PassionMapAndroidGallery || global.PassionMapAndroidAuth);
+    var versionCode = 0;
+    var versionName = '';
+    if (dlBridge && typeof dlBridge.getAppVersionCode === 'function') {
+      try {
+        versionCode = Number(dlBridge.getAppVersionCode()) || 0;
+      } catch (e) {}
+    }
+    if (dlBridge && typeof dlBridge.getAppVersionName === 'function') {
+      try {
+        versionName = String(dlBridge.getAppVersionName() || '').trim();
+      } catch (e) {}
+    }
+    var isLegacyBridge = inAndroidApp && !(dlBridge && typeof dlBridge.downloadApk === 'function');
+    return {
+      inAndroidApp: inAndroidApp,
+      versionCode: versionCode,
+      versionName: versionName,
+      isLegacyBridge: isLegacyBridge
+    };
+  }
+
+  function compareVersionNames_(a, b) {
+    var pa = String(a || '').trim().split('.').map(function (s) {
+      var n = parseInt(s, 10);
+      return isNaN(n) ? 0 : n;
+    });
+    var pb = String(b || '').trim().split('.').map(function (s) {
+      var n = parseInt(s, 10);
+      return isNaN(n) ? 0 : n;
+    });
+    var len = Math.max(pa.length, pb.length);
+    for (var i = 0; i < len; i++) {
+      var va = i < pa.length ? pa[i] : 0;
+      var vb = i < pb.length ? pb[i] : 0;
+      if (va > vb) return 1;
+      if (va < vb) return -1;
+    }
+    return 0;
+  }
+
+  function isNewerApk_(installed, latest) {
+    if (!installed || !installed.inAndroidApp || !latest) return false;
+    var latestCode = Number(latest.versionCode) || 0;
+    var latestName = String(latest.versionName || '').trim();
+    if (installed.versionCode > 0 && latestCode > 0) {
+      return latestCode > installed.versionCode;
+    }
+    if (installed.versionName && latestName) {
+      return compareVersionNames_(latestName, installed.versionName) > 0;
+    }
+    if (installed.isLegacyBridge) {
+      return (latestCode >= 4) || (compareVersionNames_(latestName, '1.2') > 0);
+    }
+    return false;
+  }
+
+  function getDismissKey_(latest) {
+    return 'pm_apk_update_dismissed_' + String((latest && (latest.versionCode || latest.versionName)) || 'latest');
+  }
+
+  function isDismissed_(latest) {
+    try {
+      return sessionStorage.getItem(getDismissKey_(latest)) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setDismissed_(latest) {
+    try {
+      sessionStorage.setItem(getDismissKey_(latest), '1');
+    } catch (e) {}
+  }
+
+  function startDownload(latestInfo) {
+    var dlBridge = global.PassionMapAndroidDownload;
+    var relUrl = (latestInfo && latestInfo.apkUrl) ? String(latestInfo.apkUrl) : 'downloads/jounetsu-map.apk';
+    var absUrl = relUrl;
+    try {
+      absUrl = new URL(relUrl, window.location.href).href;
+    } catch (e) {}
+    var verTag = (latestInfo && latestInfo.versionName) ? String(latestInfo.versionName).trim() : 'latest';
+    var fileName = (latestInfo && latestInfo.fileName) ? String(latestInfo.fileName) : ('jounetsu-map-v' + verTag + '.apk');
+
+    if (dlBridge && typeof dlBridge.downloadApk === 'function') {
+      dlBridge.downloadApk(absUrl, fileName);
+      return 'native';
+    }
+    if (global.PassionMapAndroidAuth && typeof global.PassionMapAndroidAuth.openGoogleAuth === 'function' && absUrl.indexOf(ALLOWED_ORIGIN_PREFIX) === 0) {
+      global.PassionMapAndroidAuth.openGoogleAuth(absUrl);
+      return 'browser';
+    }
+    return 'link';
+  }
+
+  function renderUpdateBanner_(state) {
+    if (!state || !state.installed || !state.installed.inAndroidApp || !state.hasUpdate) return;
+    if (!document.body || isDismissed_(state.latest)) return;
+
+    var existing = document.getElementById('pmApkUpdateBanner');
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+
+    var latest = state.latest || {};
+    var installed = state.installed || {};
+    var latestVer = String(latest.versionName || '').trim() || '最新';
+
+    var banner = document.createElement('div');
+    banner.id = 'pmApkUpdateBanner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+    banner.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483640;width:calc(100% - 20px);max-width:460px;background:rgba(20,38,24,0.96);color:#fff;border:1px solid rgba(129,199,132,0.75);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);padding:12px 14px;font-family:sans-serif;box-sizing:border-box;';
+
+    var title = document.createElement('div');
+    title.style.cssText = 'font-size:14px;font-weight:bold;line-height:1.35;margin-bottom:4px;';
+    title.textContent = '🆕 Androidアプリの最新版 (v' + latestVer + ') があります';
+    banner.appendChild(title);
+
+    var subtitle = document.createElement('div');
+    subtitle.style.cssText = 'font-size:12px;color:#e0f2f1;line-height:1.4;margin-bottom:4px;';
+    subtitle.textContent = installed.versionName
+      ? ('現在 v' + installed.versionName + ' → 最新 v' + latestVer)
+      : ('現在のアプリは旧バージョンです → 最新 v' + latestVer);
+    banner.appendChild(subtitle);
+
+    var notesText = String(latest.notes || '').trim();
+    if (notesText) {
+      var notes = document.createElement('div');
+      notes.style.cssText = 'font-size:11px;color:#cfd8dc;line-height:1.4;margin-bottom:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;';
+      notes.textContent = notesText;
+      banner.appendChild(notes);
+    }
+
+    var statusEl = document.createElement('div');
+    statusEl.style.cssText = 'display:none;font-size:11px;color:#a5d6a7;line-height:1.4;margin-bottom:8px;';
+    banner.appendChild(statusEl);
+
+    var actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:6px;';
+
+    var laterBtn = document.createElement('button');
+    laterBtn.type = 'button';
+    laterBtn.textContent = 'あとで';
+    laterBtn.style.cssText = 'padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.35);background:transparent;color:#e0e0e0;font-size:12px;cursor:pointer;';
+    laterBtn.addEventListener('click', function () {
+      setDismissed_(latest);
+      if (banner.parentNode) banner.parentNode.removeChild(banner);
+    });
+
+    var updateBtn = document.createElement('button');
+    updateBtn.type = 'button';
+    updateBtn.textContent = '今すぐ更新';
+    updateBtn.style.cssText = 'padding:7px 14px;border-radius:8px;border:none;background:#2E7D32;color:#fff;font-size:12px;font-weight:bold;cursor:pointer;';
+    updateBtn.addEventListener('click', function () {
+      updateBtn.disabled = true;
+      updateBtn.style.opacity = '0.7';
+      var mode = startDownload(latest);
+      if (mode === 'native') {
+        statusEl.textContent = '⬇️ ダウンロードを開始しました（完了後にインストール画面または通知から更新してください）';
+        statusEl.style.display = 'block';
+      } else if (mode === 'browser') {
+        statusEl.textContent = '⬇️ ブラウザでダウンロードを開きました';
+        statusEl.style.display = 'block';
+      } else {
+        try {
+          window.location.href = new URL(latest.apkUrl || 'downloads/jounetsu-map.apk', window.location.href).href;
+        } catch (e) {}
+      }
+      setTimeout(function () {
+        updateBtn.disabled = false;
+        updateBtn.style.opacity = '1';
+      }, 5000);
+    });
+
+    actions.appendChild(laterBtn);
+    actions.appendChild(updateBtn);
+    banner.appendChild(actions);
+    document.body.appendChild(banner);
+  }
+
+  function checkForUpdate() {
+    if (checkPromise_) return checkPromise_;
+    var manifestUrl = 'downloads/apk-version.json?t=' + Date.now();
+    try {
+      manifestUrl = new URL(manifestUrl, window.location.href).href;
+    } catch (e) {}
+
+    checkPromise_ = fetch(manifestUrl, { cache: 'no-store' })
+      .then(function (resp) {
+        if (!resp || !resp.ok) return null;
+        return resp.json();
+      })
+      .then(function (latest) {
+        if (!latest || typeof latest !== 'object') return null;
+        var installed = getInstalledApkInfo_();
+        var state = {
+          installed: installed,
+          latest: latest,
+          hasUpdate: isNewerApk_(installed, latest)
+        };
+        currentState_ = state;
+        try {
+          window.dispatchEvent(new CustomEvent('pm:apk-update-checked', { detail: state }));
+        } catch (e) {}
+        if (state.hasUpdate) {
+          renderUpdateBanner_(state);
+        }
+        return state;
+      })
+      .catch(function () {
+        return null;
+      })
+      .then(function (res) {
+        checkPromise_ = null;
+        return res;
+      });
+    return checkPromise_;
+  }
+
+  global.PassionMapApkUpdater = {
+    checkForUpdate: checkForUpdate,
+    startDownload: startDownload,
+    getInstalledInfo: getInstalledApkInfo_,
+    getState: function () { return currentState_; }
+  };
+
+  function autoStart_() {
+    var installed = getInstalledApkInfo_();
+    var hasInstallBox = !!document.getElementById('androidApkInstallBox');
+    if (!installed.inAndroidApp && !hasInstallBox) return;
+    setTimeout(function () {
+      checkForUpdate();
+    }, 600);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', autoStart_);
+  } else {
+    autoStart_();
+  }
+})(window);

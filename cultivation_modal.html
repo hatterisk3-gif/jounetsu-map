@@ -915,6 +915,7 @@
                           style="display:none;">
                       </div>
                       <div id="cpVarietyMetaHint" class="cp-field-hint">バッジを複数選ぶか「＋ 新規追加」で品種を登録できます。</div>
+                      <div id="cpStep3VarietyAlertSummary" style="display:none; margin-top:6px;"></div>
                     </div>
                   </div>
 
@@ -3522,8 +3523,10 @@
     <div>あと: <span id="fsDiffArea" style="font-size:18px; color:#ffeb3b;">0</span>a</div>
   </div>
   <div id="fsSelectedFieldsList"
-    style="font-size:11px; max-height:60px; overflow-y:auto; width:100%; text-align:left; background:rgba(255,255,255,0.1); padding:4px; border-radius:4px; margin-bottom:10px; box-sizing:border-box; white-space: normal; word-break: break-all;">
+    style="font-size:11px; max-height:60px; overflow-y:auto; width:100%; text-align:left; background:rgba(255,255,255,0.1); padding:4px; border-radius:4px; margin-bottom:6px; box-sizing:border-box; white-space: normal; word-break: break-all;">
     選択中の圃場: なし</div>
+  <div id="fsFieldAlertSummary" style="display:none; width:100%; margin-bottom:6px;"></div>
+  <div id="fsFocusedFieldAlerts" style="display:none; width:100%; margin-bottom:8px;"></div>
   <div id="fsRidgeActions" style="display:none; gap:8px; width:100%; margin-bottom:8px;">
     <button type="button" onclick="selectWholeFieldInRidgeMode()"
       style="flex:1; background:#FF9800; color:white; border:none; padding:8px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">圃場を全体選択</button>

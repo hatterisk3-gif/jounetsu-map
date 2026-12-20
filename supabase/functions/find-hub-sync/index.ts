@@ -14,11 +14,16 @@
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
+import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 
 const TRACKERS_KEY = "find_hub_trackers";
 const WEBHOOK_KEY = "find_hub_webhook_config";
 const MAX_DEVICES_PER_REQ = 100;
 const MAX_TRACKERS_PER_ORG = 200;
+const DEFAULT_HISTORY_INTERVAL_MINUTES = 5;
+const DEFAULT_HISTORY_MIN_DISTANCE_M = 25;
+const HISTORY_JITTER_TOLERANCE_MS = 15000;
+const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class HttpError extends Error {
@@ -42,6 +47,9 @@ interface WebhookConfig {
   lastWebhookAt: string;
   lastWebhookSource: string;
   lastWebhookCount: number;
+  historyEnabled: boolean;
+  historyIntervalMinutes: number;
+  historyMinDistanceM: number;
 }
 
 interface TrackerItem {
@@ -60,6 +68,9 @@ interface TrackerItem {
   semanticLocation: string;
   lastSeenAt: string;
   lastSyncedAt: string;
+  lastHistoryLat: number | null;
+  lastHistoryLng: number | null;
+  lastHistoryAt: string;
   source: string;
   memo: string;
   enabled: boolean;
@@ -165,6 +176,9 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
   const valid = isValidCoords(lat, lng);
   const acc = parseFiniteNum(r.accuracy);
   const batt = parseFiniteNum(r.battery);
+  const lhLat = parseFiniteNum(r.lastHistoryLat);
+  const lhLng = parseFiniteNum(r.lastHistoryLng);
+  const lhValid = isValidCoords(lhLat, lhLng);
   return {
     id,
     findDeviceId: cleanStr(r.findDeviceId, 120),
@@ -181,11 +195,70 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
     semanticLocation: cleanStr(r.semanticLocation, 120),
     lastSeenAt: cleanStr(r.lastSeenAt, 60),
     lastSyncedAt: cleanStr(r.lastSyncedAt, 60),
+    lastHistoryLat: lhValid ? lhLat : null,
+    lastHistoryLng: lhValid ? lhLng : null,
+    lastHistoryAt: cleanStr(r.lastHistoryAt, 60),
     source: cleanStr(r.source, 40),
     memo: cleanStr(r.memo, 500),
     enabled: r.enabled !== false,
     updatedBy: cleanStr(r.updatedBy, 60),
   };
+}
+
+function clampHistoryIntervalMinutes(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_HISTORY_INTERVAL_MINUTES;
+  return Math.max(1, Math.min(60, Math.round(n)));
+}
+
+function clampHistoryMinDistanceM(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_HISTORY_MIN_DISTANCE_M;
+  return Math.max(0, Math.min(500, Math.round(n)));
+}
+
+function calcDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function clampRecordedAt(isoStr: string, nowIso: string): { iso: string; ms: number } {
+  const nowMs = Date.parse(nowIso);
+  const parsedMs = isoStr ? Date.parse(isoStr) : NaN;
+  if (!Number.isFinite(parsedMs) || parsedMs > nowMs + MAX_FUTURE_SKEW_MS) {
+    return { iso: nowIso, ms: nowMs };
+  }
+  return { iso: new Date(parsedMs).toISOString(), ms: parsedMs };
+}
+
+function shouldRecordHistory(
+  prev: TrackerItem | null,
+  lat: number,
+  lng: number,
+  recordedAtMs: number,
+  cfg: WebhookConfig,
+): boolean {
+  if (!cfg.historyEnabled) return false;
+  if (!prev || !isValidCoords(prev.lastHistoryLat, prev.lastHistoryLng) || !prev.lastHistoryAt) {
+    return true;
+  }
+  const prevMs = Date.parse(prev.lastHistoryAt);
+  if (!Number.isFinite(prevMs)) return true;
+  if (recordedAtMs <= prevMs) return false;
+  const effectiveIntervalMs = Math.max(
+    0,
+    cfg.historyIntervalMinutes * 60 * 1000 - HISTORY_JITTER_TOLERANCE_MS,
+  );
+  if (recordedAtMs - prevMs < effectiveIntervalMs) return false;
+  const distM = calcDistanceMeters(prev.lastHistoryLat as number, prev.lastHistoryLng as number, lat, lng);
+  return distM >= cfg.historyMinDistanceM;
 }
 
 function normalizeWebhookConfig(raw: unknown): WebhookConfig {
@@ -197,6 +270,9 @@ function normalizeWebhookConfig(raw: unknown): WebhookConfig {
     lastWebhookAt: cleanStr(src.lastWebhookAt, 60),
     lastWebhookSource: cleanStr(src.lastWebhookSource, 60),
     lastWebhookCount: Math.max(0, Math.floor(Number(src.lastWebhookCount) || 0)),
+    historyEnabled: src.historyEnabled !== false,
+    historyIntervalMinutes: clampHistoryIntervalMinutes(src.historyIntervalMinutes),
+    historyMinDistanceM: clampHistoryMinDistanceM(src.historyMinDistanceM),
   };
 }
 
@@ -208,6 +284,9 @@ function toPublicWebhookMeta(cfg: WebhookConfig) {
     lastWebhookAt: cfg.lastWebhookAt,
     lastWebhookSource: cfg.lastWebhookSource,
     lastWebhookCount: cfg.lastWebhookCount,
+    historyEnabled: cfg.historyEnabled,
+    historyIntervalMinutes: cfg.historyIntervalMinutes,
+    historyMinDistanceM: cfg.historyMinDistanceM,
   };
 }
 
@@ -283,7 +362,7 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
   const requestedOrgId = cleanStr(params.orgId, 60);
 
   const { admin, memberships } = await resolveCaller(req, jwtToken);
-  const membership = pickMembership(memberships, requestedOrgId);
+  const membership = await resolveTargetOrgMembership(admin, memberships, requestedOrgId);
   if (!membership) throw new HttpError(403, "指定された組織へのアクセス権がありません");
   if (membership.role !== "developer" && membership.role !== "owner" && membership.role !== "admin") {
     throw new HttpError(403, "開発者・オーナーまたは管理者権限が必要です");
@@ -326,6 +405,21 @@ async function handleAdminAction(req: Request, jwtToken: string, body: Record<st
     const next: WebhookConfig = {
       ...current,
       webhookEnabled: params.enabled === true,
+    };
+    await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
+    return corsJson(req, {
+      status: "success",
+      ok: true,
+      data: toPublicWebhookMeta(next),
+    });
+  }
+
+  if (action === "setHistorySettings") {
+    const next: WebhookConfig = {
+      ...current,
+      historyEnabled: params.historyEnabled !== false,
+      historyIntervalMinutes: clampHistoryIntervalMinutes(params.historyIntervalMinutes),
+      historyMinDistanceM: clampHistoryMinDistanceM(params.historyMinDistanceM),
     };
     await writeSetting(admin, orgId, WEBHOOK_KEY, next, actor);
     return corsJson(req, {
@@ -520,7 +614,16 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
   let updated = 0;
   let created = 0;
   let skipped = parsed.skipped;
+  let historySaved = 0;
   const assetSyncTargets: Array<{ assetType: string; assetId: string; lat: number; lng: number }> = [];
+  const pendingHistory: Array<{
+    trackerId: string;
+    lat: number;
+    lng: number;
+    recordedAt: string;
+    row: Record<string, unknown>;
+  }> = [];
+  const pendingHistoryKeys = new Set<string>();
 
   for (const dev of parsed.devices) {
     let idx = -1;
@@ -530,6 +633,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
     if (idx < 0 && dev.findDeviceName) {
       idx = items.findIndex((it) => it.findDeviceName && it.findDeviceName.trim() === dev.findDeviceName);
     }
+
+    const rec = clampRecordedAt(dev.lastSeenAt, nowIso);
 
     if (idx >= 0) {
       const prev = items[idx];
@@ -545,6 +650,9 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         semanticLocation: dev.semanticLocation || prev.semanticLocation,
         lastSeenAt: dev.lastSeenAt,
         lastSyncedAt: nowIso,
+        lastHistoryLat: prev.lastHistoryLat,
+        lastHistoryLng: prev.lastHistoryLng,
+        lastHistoryAt: prev.lastHistoryAt,
         source: dev.source || "webhook",
         updatedBy: "webhook",
       };
@@ -558,8 +666,34 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
           lng: dev.lng,
         });
       }
+      const dedupKey = `${next.id}::${rec.iso}`;
+      if (!pendingHistoryKeys.has(dedupKey) && shouldRecordHistory(prev, dev.lat, dev.lng, rec.ms, matchedConfig)) {
+        pendingHistoryKeys.add(dedupKey);
+        pendingHistory.push({
+          trackerId: next.id,
+          lat: dev.lat,
+          lng: dev.lng,
+          recordedAt: rec.iso,
+          row: {
+            org_id: matchedOrgId,
+            tracker_id: next.id,
+            find_device_id: next.findDeviceId,
+            tracker_name: next.assetName || next.findDeviceName || next.findDeviceId || next.id,
+            asset_type: next.assetType,
+            asset_id: next.assetId,
+            lat: dev.lat,
+            lng: dev.lng,
+            accuracy: next.accuracy,
+            battery: next.battery,
+            semantic_location: next.semanticLocation,
+            source: next.source || "webhook",
+            recorded_at: rec.iso,
+            synced_at: nowIso,
+          },
+        });
+      }
     } else if (items.length < MAX_TRACKERS_PER_ORG) {
-      items.unshift({
+      const createdItem: TrackerItem = {
         id: "fh_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12),
         findDeviceId: dev.findDeviceId,
         findDeviceName: dev.findDeviceName || dev.findDeviceId,
@@ -575,14 +709,78 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         semanticLocation: dev.semanticLocation,
         lastSeenAt: dev.lastSeenAt,
         lastSyncedAt: nowIso,
+        lastHistoryLat: null,
+        lastHistoryLng: null,
+        lastHistoryAt: "",
         source: dev.source || "webhook",
         memo: "",
         enabled: true,
         updatedBy: "webhook",
-      });
+      };
+      items.unshift(createdItem);
       created++;
+      const dedupKey = `${createdItem.id}::${rec.iso}`;
+      if (!pendingHistoryKeys.has(dedupKey) && shouldRecordHistory(null, dev.lat, dev.lng, rec.ms, matchedConfig)) {
+        pendingHistoryKeys.add(dedupKey);
+        pendingHistory.push({
+          trackerId: createdItem.id,
+          lat: dev.lat,
+          lng: dev.lng,
+          recordedAt: rec.iso,
+          row: {
+            org_id: matchedOrgId,
+            tracker_id: createdItem.id,
+            find_device_id: createdItem.findDeviceId,
+            tracker_name: createdItem.findDeviceName || createdItem.findDeviceId || createdItem.id,
+            asset_type: createdItem.assetType,
+            asset_id: createdItem.assetId,
+            lat: dev.lat,
+            lng: dev.lng,
+            accuracy: createdItem.accuracy,
+            battery: createdItem.battery,
+            semantic_location: createdItem.semanticLocation,
+            source: createdItem.source || "webhook",
+            recorded_at: rec.iso,
+            synced_at: nowIso,
+          },
+        });
+      }
     } else {
       skipped++;
+    }
+  }
+
+  // 履歴バッチ保存（マイグレーション未適用時でも現在位置更新は壊さない）
+  if (pendingHistory.length > 0) {
+    try {
+      const { error: histErr } = await admin
+        .from("find_hub_location_history")
+        .upsert(
+          pendingHistory.map((h) => h.row),
+          { onConflict: "org_id,tracker_id,recorded_at", ignoreDuplicates: true },
+        );
+      if (histErr) {
+        console.warn("find_hub_location_history upsert warning:", histErr.message);
+      } else {
+        const latestAnchor = new Map<string, { lat: number; lng: number; recordedAt: string }>();
+        for (const h of pendingHistory) {
+          latestAnchor.set(h.trackerId, { lat: h.lat, lng: h.lng, recordedAt: h.recordedAt });
+        }
+        for (let i = 0; i < items.length; i++) {
+          const anchor = latestAnchor.get(items[i].id);
+          if (anchor) {
+            items[i] = {
+              ...items[i],
+              lastHistoryLat: anchor.lat,
+              lastHistoryLng: anchor.lng,
+              lastHistoryAt: anchor.recordedAt,
+            };
+          }
+        }
+        historySaved = pendingHistory.length;
+      }
+    } catch (histEx) {
+      console.warn("find_hub_location_history upsert error:", histEx instanceof Error ? histEx.message : String(histEx));
     }
   }
 
@@ -608,6 +806,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
     updated,
     created,
     skipped,
+    historySaved,
     syncedAt: nowIso,
   });
 }

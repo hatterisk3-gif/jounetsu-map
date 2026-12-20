@@ -753,7 +753,8 @@ async function resolveBearerOrgAndMember(
   req: Request,
   supabaseAdmin: SupabaseClient,
   supabaseAnon: SupabaseClient,
-): Promise<{ org: OrgRow; member: MemberRow } | null> {
+  preferredOrgId?: string,
+): Promise<{ org: OrgRow; member: MemberRow; memberships: MemberRow[] } | null> {
   const authHeader = req.headers.get("Authorization") || "";
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token || token.split(".").length !== 3) return null;
@@ -761,28 +762,38 @@ async function resolveBearerOrgAndMember(
   const { data: userData, error } = await supabaseAnon.auth.getUser(token);
   if (error || !userData?.user) return null;
 
-  const { data: member } = await supabaseAdmin
+  const { data: rows } = await supabaseAdmin
     .from("org_members")
     .select(
       "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
     )
     .eq("auth_user_id", userData.user.id)
     .eq("is_active", true)
-    .maybeSingle();
+    .limit(20);
 
-  if (!member) return null;
+  const list = (rows || []) as MemberRow[];
+  if (!list.length) return null;
 
-  const { data: orgRow } = await supabaseAdmin
-    .from("organizations")
-    .select(
-      "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
-    )
-    .eq("id", member.org_id)
-    .eq("is_active", true)
-    .maybeSingle();
+  const withOrgs = await attachActiveOrgsToMembers(supabaseAdmin, list);
+  if (!withOrgs.length) return null;
 
-  if (!orgRow) return null;
-  return { org: orgRow as OrgRow, member: member as MemberRow };
+  let chosen: MemberWithOrg | undefined;
+  const pref = String(preferredOrgId || "").trim();
+  if (pref) {
+    chosen = withOrgs.find((item) => item.org.id === pref || item.org.slug === pref);
+  }
+  if (!chosen) {
+    chosen = withOrgs.find((item) => normalizeDbRole(item.member.role) === "developer");
+  }
+  if (!chosen) {
+    chosen = withOrgs[0];
+  }
+
+  return {
+    org: chosen.org,
+    member: chosen.member,
+    memberships: withOrgs.map((item) => item.member),
+  };
 }
 
 async function resolveCallerFromBearer(
@@ -824,9 +835,29 @@ async function verifyAdminCaller(
     req,
     supabaseAdmin,
     supabaseAnon,
+    org?.id || (typeof params.orgId === "string" ? params.orgId.trim() : ""),
   );
-  if (bearerCtx && isAdminDbRole(bearerCtx.member.role)) {
-    return { success: true, admin: bearerCtx.member, org: bearerCtx.org };
+  if (bearerCtx) {
+    const devMember = bearerCtx.memberships.find(
+      (m) => normalizeDbRole(m.role) === "developer",
+    );
+    if (devMember) {
+      return {
+        success: true,
+        admin: devMember,
+        org: org || bearerCtx.org,
+      };
+    }
+    if (org) {
+      const targetMember = bearerCtx.memberships.find((m) => m.org_id === org.id);
+      if (targetMember && isAdminDbRole(targetMember.role)) {
+        return { success: true, admin: targetMember, org };
+      }
+      return { success: false, message: "指定された農園の管理者権限がありません" };
+    }
+    if (isAdminDbRole(bearerCtx.member.role)) {
+      return { success: true, admin: bearerCtx.member, org: bearerCtx.org };
+    }
   }
 
   if (!org) {
@@ -849,23 +880,38 @@ async function verifyAdminCaller(
     .eq("is_active", true)
     .maybeSingle();
 
-  if (!found) {
-    return {
-      success: false,
-      message: "管理者のIDまたはパスワードが正しくありません",
-    };
+  if (found && (await verifyMemberPassword(supabaseAdmin, found.id, adminPw))) {
+    if (!isAdminDbRole(found.role)) {
+      return { success: false, message: "管理者権限がありません" };
+    }
+    return { success: true, admin: found as MemberRow, org };
   }
-  const ok = await verifyMemberPassword(supabaseAdmin, found.id, adminPw);
-  if (!ok) {
-    return {
-      success: false,
-      message: "管理者のIDまたはパスワードが正しくありません",
-    };
+
+  // 開発者ロールの横断パスワード認証フォールバック
+  const { data: devRows } = await supabaseAdmin
+    .from("org_members")
+    .select(
+      "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+    )
+    .eq("role", "developer")
+    .eq("login_id", adminId)
+    .eq("is_active", true)
+    .limit(20);
+
+  const activeDevs = await attachActiveOrgsToMembers(
+    supabaseAdmin,
+    (devRows || []) as MemberRow[],
+  );
+  for (const item of activeDevs) {
+    if (await verifyMemberPassword(supabaseAdmin, item.member.id, adminPw)) {
+      return { success: true, admin: item.member, org };
+    }
   }
-  if (!isAdminDbRole(found.role)) {
-    return { success: false, message: "管理者権限がありません" };
-  }
-  return { success: true, admin: found as MemberRow, org };
+
+  return {
+    success: false,
+    message: "管理者のIDまたはパスワードが正しくありません",
+  };
 }
 
 function buildLoginResponse(
@@ -874,12 +920,13 @@ function buildLoginResponse(
   supabaseSession: unknown,
   extra: Record<string, unknown> = {},
 ) {
-  return {
+  const rawRole = normalizeDbRole(member.role);
+  const base: Record<string, unknown> = {
     success: true,
     userId: member.login_id,
     name: member.display_name,
     role: toUiRole(member.role),
-    rawRole: normalizeDbRole(member.role),
+    rawRole,
     dept: member.department || "",
     location: member.location || "",
     email: member.email || "",
@@ -889,8 +936,55 @@ function buildLoginResponse(
     orgName: org.name,
     memberId: member.id,
     supabaseSession,
-    ...extra,
   };
+  if (rawRole === "developer") {
+    base.canSwitchOrg = true;
+  }
+  return { ...base, ...extra };
+}
+
+async function findActiveGlobalDeveloperByLogin(
+  supabaseAdmin: SupabaseClient,
+  userId: string,
+  password: string,
+): Promise<MemberWithOrg | null> {
+  const { data: byLogin } = await supabaseAdmin
+    .from("org_members")
+    .select(
+      "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+    )
+    .eq("role", "developer")
+    .eq("login_id", userId)
+    .eq("is_active", true)
+    .limit(20);
+
+  let candidates: MemberRow[] = (byLogin || []) as MemberRow[];
+  if (userId.includes("@")) {
+    const { data: byEmail } = await supabaseAdmin
+      .from("org_members")
+      .select(
+        "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+      )
+      .eq("role", "developer")
+      .ilike("email", userId)
+      .eq("is_active", true)
+      .limit(20);
+    const seen = new Set(candidates.map((m) => m.id));
+    for (const r of (byEmail || []) as MemberRow[]) {
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        candidates.push(r);
+      }
+    }
+  }
+
+  const withOrgs = await attachActiveOrgsToMembers(supabaseAdmin, candidates);
+  for (const item of withOrgs) {
+    if (await verifyMemberPassword(supabaseAdmin, item.member.id, password)) {
+      return item;
+    }
+  }
+  return null;
 }
 
 interface MemberWithOrg {
@@ -1633,19 +1727,40 @@ Deno.serve(async (req: Request) => {
             .eq("is_active", true)
             .maybeSingle();
 
-          if (!member) {
-            data = {
-              success: false,
-              message: "IDまたはパスワードが正しくありません",
-            };
-            break;
-          }
-          const ok = await verifyMemberPassword(
-            supabaseAdmin,
-            member.id,
-            password,
-          );
-          if (!ok) {
+          const ok = member
+            ? await verifyMemberPassword(supabaseAdmin, member.id, password)
+            : false;
+          if (!member || !ok) {
+            // 開発者ロールの横断ログイン（各画面の自動ログイン維持にも使用）
+            const devHit = await findActiveGlobalDeveloperByLogin(
+              supabaseAdmin,
+              userId,
+              password,
+            );
+            if (devHit) {
+              const session = await mintSessionForMember(
+                supabaseAdmin,
+                supabaseAnon,
+                devHit.member,
+              );
+              await writeAuditLog(
+                supabaseAdmin,
+                org.id,
+                devHit.member.id,
+                devHit.member.display_name,
+                "開発者横断ログイン",
+                org.slug,
+                `ホーム: ${devHit.org.slug} → 対象: ${org.slug}`,
+              );
+              data = buildLoginResponse(org, devHit.member, session, {
+                homeOrgId: devHit.org.id,
+                homeOrgSlug: devHit.org.slug,
+                homeOrgName: devHit.org.name,
+                isCrossOrg: devHit.org.id !== org.id,
+                canSwitchOrg: true,
+              });
+              break;
+            }
             data = {
               success: false,
               message: "IDまたはパスワードが正しくありません",
@@ -1666,7 +1781,21 @@ Deno.serve(async (req: Request) => {
             "システム",
             "Supabase認証ログイン成功",
           );
-          data = buildLoginResponse(org, member as MemberRow, session);
+          const isDevSelf = normalizeDbRole(member.role) === "developer";
+          data = buildLoginResponse(
+            org,
+            member as MemberRow,
+            session,
+            isDevSelf
+              ? {
+                  homeOrgId: org.id,
+                  homeOrgSlug: org.slug,
+                  homeOrgName: org.name,
+                  isCrossOrg: false,
+                  canSwitchOrg: true,
+                }
+              : {},
+          );
           break;
         }
 
@@ -1712,7 +1841,21 @@ Deno.serve(async (req: Request) => {
               "システム",
               "メール横断認証ログイン成功",
             );
-            data = buildLoginResponse(hit.org, hit.member, session);
+            const isDevEmail = normalizeDbRole(hit.member.role) === "developer";
+            data = buildLoginResponse(
+              hit.org,
+              hit.member,
+              session,
+              isDevEmail
+                ? {
+                    homeOrgId: hit.org.id,
+                    homeOrgSlug: hit.org.slug,
+                    homeOrgName: hit.org.name,
+                    isCrossOrg: false,
+                    canSwitchOrg: true,
+                  }
+                : {},
+            );
             break;
           }
           if (verified.length > 1) {
@@ -1773,7 +1916,21 @@ Deno.serve(async (req: Request) => {
           "システム",
           "Supabase認証ログイン成功",
         );
-        data = buildLoginResponse(defOrg, member as MemberRow, session);
+        const isDevDef = normalizeDbRole(member.role) === "developer";
+        data = buildLoginResponse(
+          defOrg,
+          member as MemberRow,
+          session,
+          isDevDef
+            ? {
+                homeOrgId: defOrg.id,
+                homeOrgSlug: defOrg.slug,
+                homeOrgName: defOrg.name,
+                isCrossOrg: false,
+                canSwitchOrg: true,
+              }
+            : {},
+        );
         break;
       }
 
@@ -2306,9 +2463,24 @@ Deno.serve(async (req: Request) => {
             "システム",
             `Google連携ログイン成功 (${profile.email})`,
           );
-          data = buildLoginResponse(hit.org, hit.member, session, {
-            status: "logged_in",
-          });
+          const isDevG = normalizeDbRole(hit.member.role) === "developer";
+          data = buildLoginResponse(
+            hit.org,
+            hit.member,
+            session,
+            {
+              status: "logged_in",
+              ...(isDevG
+                ? {
+                    homeOrgId: hit.org.id,
+                    homeOrgSlug: hit.org.slug,
+                    homeOrgName: hit.org.name,
+                    isCrossOrg: false,
+                    canSwitchOrg: true,
+                  }
+                : {}),
+            },
+          );
           break;
         }
 
@@ -2327,6 +2499,69 @@ Deno.serve(async (req: Request) => {
             },
           };
           break;
+        }
+
+        // scopedOrg 指定時に未一致ならグローバル開発者を横断検索
+        if (scopedOrg) {
+          const { data: devByUid } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("role", "developer")
+            .eq("google_uid", profile.sub)
+            .eq("is_active", true);
+          const { data: devByEmail } = profile.email
+            ? await supabaseAdmin
+                .from("org_members")
+                .select(
+                  "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+                )
+                .eq("role", "developer")
+                .ilike("email", profile.email)
+                .eq("is_active", true)
+            : { data: [] };
+          const seenDev = new Set<string>();
+          const devCandidates: MemberRow[] = [];
+          for (const r of [
+            ...((devByUid || []) as MemberRow[]),
+            ...((devByEmail || []) as MemberRow[]),
+          ]) {
+            if (!seenDev.has(r.id)) {
+              seenDev.add(r.id);
+              devCandidates.push(r);
+            }
+          }
+          const devWithOrgs = await attachActiveOrgsToMembers(
+            supabaseAdmin,
+            devCandidates,
+          );
+          if (devWithOrgs.length === 1) {
+            const hit = devWithOrgs[0];
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              hit.member,
+            );
+            await writeAuditLog(
+              supabaseAdmin,
+              scopedOrg.id,
+              hit.member.id,
+              hit.member.display_name,
+              "開発者横断Googleログイン",
+              scopedOrg.slug,
+              `ホーム: ${hit.org.slug} → 対象: ${scopedOrg.slug} (${profile.email})`,
+            );
+            data = buildLoginResponse(scopedOrg, hit.member, session, {
+              status: "logged_in",
+              homeOrgId: hit.org.id,
+              homeOrgSlug: hit.org.slug,
+              homeOrgName: hit.org.name,
+              isCrossOrg: hit.org.id !== scopedOrg.id,
+              canSwitchOrg: true,
+            });
+            break;
+          }
         }
 
         data = {
@@ -2625,9 +2860,24 @@ Deno.serve(async (req: Request) => {
             "システム",
             `LINE連携ログイン成功 (${profile.name})`,
           );
-          data = buildLoginResponse(hit.org, hit.member, session, {
-            status: "logged_in",
-          });
+          const isDevL = normalizeDbRole(hit.member.role) === "developer";
+          data = buildLoginResponse(
+            hit.org,
+            hit.member,
+            session,
+            {
+              status: "logged_in",
+              ...(isDevL
+                ? {
+                    homeOrgId: hit.org.id,
+                    homeOrgSlug: hit.org.slug,
+                    homeOrgName: hit.org.name,
+                    isCrossOrg: false,
+                    canSwitchOrg: true,
+                  }
+                : {}),
+            },
+          );
           break;
         }
 
@@ -2646,6 +2896,48 @@ Deno.serve(async (req: Request) => {
             lineAccessToken: profile.accessToken,
           };
           break;
+        }
+
+        // scopedOrg 指定時に未一致ならグローバル開発者を横断検索
+        if (scopedOrg) {
+          const { data: devLineRows } = await supabaseAdmin
+            .from("org_members")
+            .select(
+              "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+            )
+            .eq("role", "developer")
+            .eq("line_uid", profile.lineUid)
+            .eq("is_active", true);
+          const devWithOrgs = await attachActiveOrgsToMembers(
+            supabaseAdmin,
+            (devLineRows || []) as MemberRow[],
+          );
+          if (devWithOrgs.length === 1) {
+            const hit = devWithOrgs[0];
+            const session = await mintSessionForMember(
+              supabaseAdmin,
+              supabaseAnon,
+              hit.member,
+            );
+            await writeAuditLog(
+              supabaseAdmin,
+              scopedOrg.id,
+              hit.member.id,
+              hit.member.display_name,
+              "開発者横断LINEログイン",
+              scopedOrg.slug,
+              `ホーム: ${hit.org.slug} → 対象: ${scopedOrg.slug} (${profile.name})`,
+            );
+            data = buildLoginResponse(scopedOrg, hit.member, session, {
+              status: "logged_in",
+              homeOrgId: hit.org.id,
+              homeOrgSlug: hit.org.slug,
+              homeOrgName: hit.org.name,
+              isCrossOrg: hit.org.id !== scopedOrg.id,
+              canSwitchOrg: true,
+            });
+            break;
+          }
         }
 
         data = {
@@ -3074,6 +3366,174 @@ Deno.serve(async (req: Request) => {
           roleLabel: toRoleLabel(nextDbRole),
           previousRole: toUiRole(currentDbRole),
           previousRawRole: currentDbRole,
+        };
+        break;
+      }
+
+      case "listAccessibleOrganizations": {
+        const bearerCtx = await resolveBearerOrgAndMember(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+          requestedOrgSlug || undefined,
+        );
+        if (!bearerCtx) {
+          data = { success: false, message: "ログインが必要です" };
+          break;
+        }
+        const devMember = bearerCtx.memberships.find(
+          (m) => normalizeDbRole(m.role) === "developer",
+        );
+        if (devMember) {
+          const homeWithOrg = (
+            await attachActiveOrgsToMembers(supabaseAdmin, [devMember])
+          )[0];
+          const homeOrg = homeWithOrg?.org || bearerCtx.org;
+          const [{ data: allOrgs, error: orgErr }, { data: allMemberOrgs }] =
+            await Promise.all([
+              supabaseAdmin
+                .from("organizations")
+                .select("id, slug, name, plan, created_at")
+                .eq("is_active", true)
+                .order("created_at", { ascending: true }),
+              supabaseAdmin
+                .from("org_members")
+                .select("org_id")
+                .eq("is_active", true),
+            ]);
+          if (orgErr) {
+            data = {
+              success: false,
+              message: `カンパニー一覧の取得に失敗しました: ${orgErr.message}`,
+            };
+            break;
+          }
+          const countMap = new Map<string, number>();
+          for (const row of allMemberOrgs || []) {
+            const oid = String((row as Record<string, unknown>).org_id || "");
+            if (!oid) continue;
+            countMap.set(oid, (countMap.get(oid) || 0) + 1);
+          }
+          data = {
+            success: true,
+            canSwitchOrg: true,
+            homeOrgId: homeOrg.id,
+            homeOrgSlug: homeOrg.slug,
+            homeOrgName: homeOrg.name,
+            organizations: (allOrgs || []).map((o) => ({
+              id: o.id,
+              slug: o.slug,
+              name: o.name,
+              plan: o.plan || "free",
+              memberCount: countMap.get(o.id) || 0,
+              isHome: o.id === homeOrg.id,
+              createdAt: o.created_at,
+            })),
+          };
+          break;
+        }
+
+        const withOrgs = await attachActiveOrgsToMembers(
+          supabaseAdmin,
+          bearerCtx.memberships,
+        );
+        const organizations = withOrgs.map((item) => ({
+          id: item.org.id,
+          slug: item.org.slug,
+          name: item.org.name,
+          plan: item.org.plan || "free",
+          memberCount: null,
+          isHome: item.org.id === bearerCtx.org.id,
+          createdAt: null,
+        }));
+        data = {
+          success: true,
+          canSwitchOrg: organizations.length > 1,
+          homeOrgId: bearerCtx.org.id,
+          homeOrgSlug: bearerCtx.org.slug,
+          homeOrgName: bearerCtx.org.name,
+          organizations,
+        };
+        break;
+      }
+
+      case "switchOrganization": {
+        const bearerCtx = await resolveBearerOrgAndMember(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+        );
+        if (!bearerCtx) {
+          data = { success: false, message: "ログインが必要です" };
+          break;
+        }
+        const targetKey = String(
+          params.targetOrgId || params.orgId || params.orgSlug || "",
+        ).trim();
+        if (!targetKey) {
+          data = {
+            success: false,
+            message: "切替先のカンパニーが指定されていません",
+          };
+          break;
+        }
+        const targetOrg = await resolveOrg(supabaseAdmin, targetKey, {
+          allowDefaultFallback: false,
+        });
+        if (!targetOrg) {
+          data = {
+            success: false,
+            message: "指定されたカンパニーが見つからないか無効です",
+          };
+          break;
+        }
+        const devMember = bearerCtx.memberships.find(
+          (m) => normalizeDbRole(m.role) === "developer",
+        );
+        const directMember = bearerCtx.memberships.find(
+          (m) => m.org_id === targetOrg.id,
+        );
+        if (!devMember && !directMember) {
+          data = {
+            success: false,
+            message: "このカンパニーへ切り替える権限がありません",
+          };
+          break;
+        }
+        const activeMember = directMember || devMember!;
+        const homeMember = devMember || bearerCtx.member;
+        const homeWithOrg = (
+          await attachActiveOrgsToMembers(supabaseAdmin, [homeMember])
+        )[0];
+        const homeOrg = homeWithOrg?.org || bearerCtx.org;
+        const isDev = !!devMember;
+
+        await writeAuditLog(
+          supabaseAdmin,
+          targetOrg.id,
+          activeMember.id,
+          activeMember.display_name,
+          isDev && targetOrg.id !== homeOrg.id ? "開発者横断切替" : "カンパニー切替",
+          targetOrg.slug,
+          `${homeOrg.slug} → ${targetOrg.slug}`,
+        );
+
+        data = {
+          success: true,
+          orgId: targetOrg.id,
+          orgSlug: targetOrg.slug,
+          orgName: targetOrg.name,
+          spreadsheetId: targetOrg.legacy_spreadsheet_id || targetOrg.id,
+          homeOrgId: homeOrg.id,
+          homeOrgSlug: homeOrg.slug,
+          homeOrgName: homeOrg.name,
+          isCrossOrg: targetOrg.id !== homeOrg.id,
+          canSwitchOrg: isDev || bearerCtx.memberships.length > 1,
+          userId: activeMember.login_id,
+          name: activeMember.display_name,
+          role: toUiRole(activeMember.role),
+          rawRole: normalizeDbRole(activeMember.role),
+          memberId: activeMember.id,
         };
         break;
       }

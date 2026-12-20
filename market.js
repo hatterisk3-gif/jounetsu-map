@@ -643,12 +643,17 @@
       + 'background:' + (recOn ? MARKETS.recommend.color : '#fff') + ';color:' + (recOn ? '#fff' : '#00695C') + ';'
       + 'border-radius:6px;padding:7px 8px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;">'
       + '🌾 売れる野菜逆算' + (_loading.recommend ? '（計算中…）' : '') + '</button>';
+    const notifyBtn = (typeof window.openNotificationSettingsModal === 'function')
+      ? '<button type="button" id="marketTabNotifyBtn"'
+        + ' style="flex:0 0 auto;border:1px solid #ef9a9a;background:#ffebee;color:#c62828;'
+        + 'border-radius:6px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;" title="天候×市場の値上がり通知設定を開く">🔔 値上がり通知</button>'
+      : '';
     const gearBtn = '<button type="button" id="marketTabSettingsBtn"'
       + ' style="flex:0 0 auto;border:' + (_settingsOpen ? 'none' : '1px solid #cbd5e1') + ';'
       + 'background:' + (_settingsOpen ? '#334155' : '#f8fafc') + ';color:' + (_settingsOpen ? '#fff' : '#334155') + ';'
       + 'border-radius:6px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;" title="表示する青果市場の設定（農園共通）">⚙️ 表示設定</button>';
 
-    bar.innerHTML = marketBtns + fertBtn + recBtn + gearBtn;
+    bar.innerHTML = marketBtns + fertBtn + recBtn + notifyBtn + gearBtn;
 
     bar.querySelectorAll('.market-dyn-tab').forEach(function (btn) {
       btn.onclick = function () {
@@ -657,6 +662,14 @@
         setActiveMarket_(btn.getAttribute('data-market'));
       };
     });
+    const notifyBtnEl = document.getElementById('marketTabNotifyBtn');
+    if (notifyBtnEl) {
+      notifyBtnEl.onclick = function () {
+        if (typeof window.openNotificationSettingsModal === 'function') {
+          window.openNotificationSettingsModal('market_price_surge');
+        }
+      };
+    }
     const setBtn = document.getElementById('marketTabSettingsBtn');
     if (setBtn) {
       setBtn.onclick = function () {

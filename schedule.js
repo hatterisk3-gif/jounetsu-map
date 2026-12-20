@@ -1132,6 +1132,9 @@ async function fetchWeatherAndUpdateUI(options) {
 
     if (typeof window.finishWeatherFetch === 'function') window.finishWeatherFetch(ctx, html);
     else window.cachedWeatherHtml = html;
+    if (window.PassionMapWeatherGear && typeof window.PassionMapWeatherGear.refreshSchedule === 'function') {
+      try { window.PassionMapWeatherGear.refreshSchedule(); } catch (eWga) { }
+    }
 
   } catch (e) {
     console.error("天気取得エラー:", e);
@@ -1648,10 +1651,20 @@ window.loadTrackingData = async function loadTrackingData() {
       window.clockInMarkers.push(m);
     });
 
+    // 既存の時刻ピンをクリア
+    if (Array.isArray(window.trackingTimePinMarkers)) {
+      window.trackingTimePinMarkers.forEach(m => { try { m.setMap(null); } catch (e) {} });
+    }
+    window.trackingTimePinMarkers = [];
+    if (window.trackingTimePinInfoWindow) {
+      try { window.trackingTimePinInfoWindow.close(); } catch (e) {}
+    }
+
     const mode = document.getElementById('trackingMode').value || 'path';
 
     // ユーザーごとにデータをグループ化し、タイムスタンプを計算
     const pathsByUser = {};
+    const pointsByUser = {};
     let minTime = Infinity;
     let maxTime = -Infinity;
 
@@ -1662,12 +1675,25 @@ window.loadTrackingData = async function loadTrackingData() {
       if (selectedUser !== 'ALL' && d.userName !== selectedUser) return;
       if (!isValidJapanCoordinate(d.lat, d.lng)) return; // 🌟 日本国外・海上の衛星ノイズ誤測位座標を除外
       if (!pathsByUser[d.userName]) pathsByUser[d.userName] = { path: [], timestamps: [] };
+      if (!pointsByUser[d.userName]) pointsByUser[d.userName] = [];
+      const ms = new Date(d.time).getTime();
+      if (!Number.isFinite(ms)) return;
       // 時刻をミリ秒から秒に変換
-      const t = new Date(d.time).getTime() / 1000;
+      const t = ms / 1000;
       if (t < minTime) minTime = t;
       if (t > maxTime) maxTime = t;
-      pathsByUser[d.userName].path.push([parseFloat(d.lng), parseFloat(d.lat)]);
+      const numLat = parseFloat(d.lat);
+      const numLng = parseFloat(d.lng);
+      pathsByUser[d.userName].path.push([numLng, numLat]);
       pathsByUser[d.userName].timestamps.push(t);
+      pointsByUser[d.userName].push({
+        lat: numLat,
+        lng: numLng,
+        ms: ms,
+        mode: d.mode || '',
+        accuracy: d.accuracy != null ? Number(d.accuracy) : null,
+        userName: d.userName || ''
+      });
     });
 
     // 各ユーザーのタイムスタンプを0始まりに正規化
@@ -1699,6 +1725,74 @@ window.loadTrackingData = async function loadTrackingData() {
       return;
     }
 
+    const rgbToHex_ = (rgb) => '#' + rgb.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+    const renderTimePinsForAllUsers_ = () => {
+      if (mode === 'path_only') return 0;
+      if (!window.trackingTimePinInfoWindow && typeof google !== 'undefined' && google.maps) {
+        window.trackingTimePinInfoWindow = new google.maps.InfoWindow();
+      }
+      const iw = window.trackingTimePinInfoWindow;
+      let totalPins = 0;
+      userNames.forEach((userName, uIdx) => {
+        const rgb = getColor(userName, uIdx);
+        const hexColor = rgbToHex_(rgb);
+        const darkText = (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) > 165;
+        const pts = pointsByUser[userName] || [];
+        const pins = (typeof window.buildTrackingTimePins_ === 'function')
+          ? window.buildTrackingTimePins_(pts, { pinIntervalMs: 5 * 60 * 1000, stayDistanceM: 35, stayMinMs: 3 * 60 * 1000 })
+          : pts.map((p, idx) => {
+              const dt = new Date(p.ms);
+              const hm = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+              return { lat: p.lat, lng: p.lng, isStay: false, stayMinutes: 0, startHm: hm, endHm: hm, shortLabel: hm, accuracy: p.accuracy, userName, isFirst: idx === 0, isLast: idx === pts.length - 1 };
+            });
+
+        pins.forEach((pin) => {
+          totalPins++;
+          const isStay = !!pin.isStay;
+          const marker = new google.maps.Marker({
+            position: { lat: pin.lat, lng: pin.lng },
+            map: map,
+            zIndex: isStay ? 9500 : (pin.isFirst || pin.isLast ? 9400 : 9000),
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: isStay ? 14 : (pin.isFirst || pin.isLast ? 11 : 9),
+              fillColor: hexColor,
+              fillOpacity: 0.96,
+              strokeColor: isStay ? '#212121' : '#FFFFFF',
+              strokeWeight: isStay ? 2.5 : 2
+            },
+            label: {
+              text: pin.shortLabel || '',
+              color: darkText ? '#111111' : '#FFFFFF',
+              fontSize: isStay ? '10px' : '9px',
+              fontWeight: 'bold'
+            }
+          });
+          const statusLine = isStay
+            ? `📍 滞在（約${pin.stayMinutes}分）`
+            : (pin.isFirst ? '🟢 記録開始' : (pin.isLast ? '🔴 最終記録' : '🚶 移動中'));
+          const timeLine = isStay && pin.endHm && pin.endHm !== pin.startHm
+            ? `${pin.startHm}〜${pin.endHm}`
+            : pin.startHm;
+          const accLine = pin.accuracy != null ? `<div style="font-size:11px; color:#555;">🎯 精度 ±${pin.accuracy}m</div>` : '';
+          marker.addListener('click', () => {
+            if (!iw) return;
+            iw.setContent(
+              `<div style="padding:4px 6px; font-size:12px; line-height:1.5; min-width:140px;">` +
+              `<div style="font-weight:bold; color:#1b5e20;">👤 ${escapeTrackingUserHtml(userName)}</div>` +
+              `<div>${statusLine}</div>` +
+              `<div>🕒 ${escapeTrackingUserHtml(timeLine)}</div>` +
+              accLine +
+              `</div>`
+            );
+            iw.open(map, marker);
+          });
+          window.trackingTimePinMarkers.push(marker);
+        });
+      });
+      return totalPins;
+    };
+
     const pathData = userNames
       .filter(userName => pathsByUser[userName].path.length > 1) // deck.gl needs at least 2 points
       .map((userName, uIdx) => {
@@ -1712,26 +1806,36 @@ window.loadTrackingData = async function loadTrackingData() {
 
     let layer;
 
-    if (mode === 'path') {
-      layer = new deck.PathLayer({
-        id: 'tracking-path',
-        data: pathData,
-        pickable: true,
-        widthScale: 3,
-        widthMinPixels: 8, // ★ 従来の4pxから8pxへ太線化して視認性を劇的向上
-        getPath: d => d.path,
-        getColor: d => d.color,
-        getWidth: d => 8
-      });
+    if (mode === 'path' || mode === 'path_only') {
+      if (pathData.length > 0) {
+        layer = new deck.PathLayer({
+          id: 'tracking-path',
+          data: pathData,
+          pickable: true,
+          widthScale: 3,
+          widthMinPixels: 8, // ★ 従来の4pxから8pxへ太線化して視認性を劇的向上
+          getPath: d => d.path,
+          getColor: d => d.color,
+          getWidth: d => 8
+        });
 
-      if (!trackingOverlay) {
-        trackingOverlay = new deck.GoogleMapsOverlay({ layers: [layer] });
-        trackingOverlay.setMap(map);
-      } else {
-        trackingOverlay.setProps({ layers: [layer] });
+        if (!trackingOverlay) {
+          trackingOverlay = new deck.GoogleMapsOverlay({ layers: [layer] });
+          trackingOverlay.setMap(map);
+        } else {
+          trackingOverlay.setProps({ layers: [layer] });
+        }
+      } else if (trackingOverlay) {
+        trackingOverlay.setProps({ layers: [] });
       }
-      customAlert("移動履歴（太線ハイライト）を表示しました！");
+      const pinCount = renderTimePinsForAllUsers_();
+      if (mode === 'path') {
+        customAlert(`移動履歴（太線＋時刻ピン ${pinCount}件）を表示しました！`);
+      } else {
+        customAlert("移動履歴（太線ハイライト）を表示しました！");
+      }
     } else if (mode === 'trip') {
+      const pinCount = renderTimePinsForAllUsers_();
       tripTime = 0;
       // 全体の時間を約10秒で1周するように設定
       const animationSpeed = loopLength / 600;
@@ -1760,8 +1864,8 @@ window.loadTrackingData = async function loadTrackingData() {
         tripTime = (tripTime + animationSpeed) % loopLength;
         animationFrameId = requestAnimationFrame(renderTrips);
       };
-      renderTrips();
-      customAlert("移動履歴（アニメーション）を開始しました！");
+      if (pathData.length > 0) renderTrips();
+      customAlert(`移動履歴（アニメーション＋時刻ピン ${pinCount}件）を開始しました！`);
     }
   } catch (e) {
     console.error("トラッキングデータ取得失敗", e);
@@ -2111,6 +2215,15 @@ function loadData(options) {
     }
     if (window.VehicleDispatch && Array.isArray(data.vehicleReservations)) {
       window.VehicleDispatch.setReservationsCache(data.vehicleReservations);
+    }
+    if (Array.isArray(data.problemReports)) {
+      window.scheduleProblemReports = data.problemReports;
+      if (window.PassionMapAlerts && typeof window.PassionMapAlerts.setReports === 'function') {
+        window.PassionMapAlerts.setReports(data.problemReports, { force: true });
+      }
+    }
+    if (window.PassionMapWeatherGear && typeof window.PassionMapWeatherGear.refreshSchedule === 'function') {
+      try { setTimeout(function () { window.PassionMapWeatherGear.refreshSchedule(); }, 150); } catch (eWga) { }
     }
     updateMapVisuals();
     if (typeof window.renderScheduleVehicleReserveBanner_ === 'function') {
@@ -2775,10 +2888,46 @@ function showPopup(p, latLng) {
               style="background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>
           </div>`;
 
+  let fieldAlertCardHtml = '';
+  let reportBtn = '';
+  if (!p.isMarker && window.PassionMapAlerts) {
+    const fAlerts = window.PassionMapAlerts.getFieldAlerts(p.id, p.name);
+    if (fAlerts.length > 0) {
+      const sev = window.PassionMapAlerts.getMaxSeverity(fAlerts);
+      const isHigh = sev === 'high';
+      const bg = isHigh ? '#FFEBEE' : '#FFF3E0';
+      const bd = isHigh ? '#EF5350' : '#FFB74D';
+      const fg = isHigh ? '#C62828' : '#E65100';
+      const ic = isHigh ? '🚨' : '⚠️';
+      const safeFid = String(p.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const safeFname = String(p.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const previewLines = fAlerts.slice(0, 2).map(a => {
+        const aIc = a.severity === 'high' ? '🚨' : '⚠️';
+        const txt = String(a.text || a.category || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const vTag = a.varietyName ? ` [${String(a.varietyName).replace(/&/g, '&amp;').replace(/</g, '&lt;')}]` : '';
+        return `<div style="font-size:11px;color:#333;margin-top:2px;line-height:1.35;">${aIc}${vTag} ${txt}</div>`;
+      }).join('');
+      fieldAlertCardHtml = `<div style="background:${bg};border:1px solid ${bd};border-radius:6px;padding:6px 8px;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:11.5px;font-weight:bold;color:${fg};">${ic} 圃場の問題アラート (${fAlerts.length}件)</span>
+          <button type="button" onclick="window.PassionMapAlerts.openFieldModal('${safeFid}','${safeFname}')" style="padding:2px 7px;background:${fg};color:#fff;border:none;border-radius:4px;font-size:10px;font-weight:bold;cursor:pointer;">詳細・管理</button>
+        </div>
+        ${previewLines}
+      </div>`;
+    }
+    const safeRepFid = String(p.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeRepFname = String(p.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    reportBtn = `<div style="margin-top:6px;">
+            <button type="button" class="schedule-field-popup-btn" onclick="window.PassionMapAlerts.openQuickReportModal({fieldId:'${safeRepFid}',fieldName:'${safeRepFname}'})"
+              style="background:#d32f2f;">⚠️ 圃場・品種の問題を報告</button>
+          </div>`;
+  }
+
   let h = `<div class="schedule-field-popup">
                    <h3 style="margin:0 0 6px 0; padding-right:24px; font-size:16px; line-height:1.3; word-break:break-word;">${p.isMarker ? p.color + ' ' : ''}${p.name}</h3>
                    ${funcHtml}
                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px;">${p.statusText}</div>
+                   ${fieldAlertCardHtml}
                    ${planHint}
                    <div style="background:#f9f9f9; padding:6px; border-radius:6px; max-height:180px; overflow-y:auto; overflow-x:hidden;">
                      ${tasksHtml}
@@ -2786,6 +2935,7 @@ function showPopup(p, latLng) {
                    ${cadBtn}
                    ${manureBtn}
                    ${cpBtn}
+                   ${reportBtn}
                    ${printGuideBtn}
                  </div>`;
   infoWindow.setContent(h);
@@ -5301,7 +5451,53 @@ window.openAddWorkModal = function (defaultKind) {
   if (typeof window.refreshAddWorkVehiclePicker_ === 'function') {
     window.refreshAddWorkVehiclePicker_([]);
   }
+  if (typeof window.refreshAddWorkShippingDeadlineHint_ === 'function') {
+    window.refreshAddWorkShippingDeadlineHint_();
+  }
   modal.style.display = 'flex';
+};
+
+window.refreshAddWorkShippingDeadlineHint_ = function () {
+  const box = document.getElementById('addWorkShippingDeadlineHint');
+  if (!box) return;
+  const sdApi = window.PassionMapShippingDeadlines;
+  if (!sdApi || typeof sdApi.getForDate !== 'function') {
+    box.style.display = 'none';
+    return;
+  }
+  if (typeof sdApi.ensureLoaded === 'function') {
+    sdApi.ensureLoaded(false).then(function (items) {
+      if (items && items.length && box.dataset.sdLoaded !== '1') {
+        box.dataset.sdLoaded = '1';
+        window.refreshAddWorkShippingDeadlineHint_();
+      }
+    }).catch(function () {});
+  }
+  const dateYmd = (document.getElementById('addWorkSchedDate') && document.getElementById('addWorkSchedDate').value) || '';
+  const cropVal = (document.getElementById('addWorkCrop') && document.getElementById('addWorkCrop').value) || '';
+  const nameVal = (document.getElementById('addWorkName') && document.getElementById('addWorkName').value) || '';
+  const forDate = sdApi.getForDate(dateYmd);
+  if (!forDate.length) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const matched = (cropVal.trim() || nameVal.trim())
+    ? sdApi.matchTask({ workName: nameVal, cropName: cropVal }, dateYmd)
+    : [];
+  const list = matched.length ? matched : forDate;
+  const title = matched.length ? '🚚 該当する出荷締切' : '🚚 この日の出荷締切';
+  const esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  box.style.display = 'block';
+  box.innerHTML = '<div style="font-weight:bold;color:#c2410c;margin-bottom:4px;font-size:11px;">' + title + '</div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:4px;">' +
+    list.map(function (d) {
+      return '<span style="display:inline-flex;align-items:center;gap:4px;background:#fff;border:1px solid #fdba74;border-left:3px solid ' + esc(d.color) + ';border-radius:5px;padding:2px 6px;font-size:11px;font-weight:bold;color:#1e293b;">' +
+        '<span style="color:' + esc(d.color) + ';">' + esc(d.deadlineTime) + '</span> ' + esc(d.shortLabel) +
+        (d.prepMinutes > 0 ? ' <span style="color:#64748b;font-weight:normal;">(準備' + esc(d.prepStartTime) + '〜)</span>' : '') +
+      '</span>';
+    }).join('') +
+    '</div>';
 };
 
 window.closeAddWorkModal = function () {
@@ -8573,12 +8769,22 @@ window.startFieldCultivationMode = function () {
   document.getElementById('fieldCultivationModeBanner').style.display = 'flex';
   document.getElementById('fieldCultivationModeMessage').innerText = '🗺️ 栽培計画を立てる圃場をタップしてください';
   if (infoWindow) infoWindow.close();
+  if (window.PassionMapAlerts) {
+    window.PassionMapAlerts.applyFieldAlertOverlaysOnMap();
+    const fcSum = document.getElementById('fcFieldAlertSummary');
+    window.PassionMapAlerts.renderFieldAlertSummaryBar(fcSum);
+  }
 };
 
 window.cancelFieldCultivationMode = function () {
   window.isFieldCultivationMode = false;
   document.getElementById('fieldCultivationModeBanner').style.display = 'none';
+  const fcSum = document.getElementById('fcFieldAlertSummary');
+  if (fcSum) { fcSum.style.display = 'none'; fcSum.innerHTML = ''; }
   clearDrawnRidges();
+  if (typeof updateMapVisuals === 'function') {
+    updateMapVisuals();
+  }
 };
 
 function clearDrawnRidges() {
@@ -8874,6 +9080,7 @@ window.openFieldSelectMap = function (planId) {
   window.mapSelectionPlanId = planId;
   window.mapSelectedFieldIds = [...(plan.fieldIds || [])];
   window.mapSelectingRidgesForFieldId = null;
+  window._lastTappedSelectFieldId = null;
   window.isMapSelectingField = true;
 
   // 栽培計画モーダルを一旦非表示にする
@@ -8890,6 +9097,7 @@ window.openFieldSelectMap = function (planId) {
 };
 
 window.highlightSelectedFieldsOnMap = function () {
+  const skipAlertIds = {};
   for (let id in loadedPolygons) {
     const p = loadedPolygons[id];
     if (p.isMarker || !p.polygon) continue;
@@ -8899,12 +9107,14 @@ window.highlightSelectedFieldsOnMap = function () {
     const isFocus = window.mapSelectingRidgesForFieldId && String(window.mapSelectingRidgesForFieldId) === val;
 
     if (isFocus) {
+      skipAlertIds[val] = true;
       p.polygon.setOptions({
         strokeColor: '#FFEB3B',
         strokeWeight: 4,
         fillOpacity: 0.15
       });
     } else if (isSelected) {
+      skipAlertIds[val] = true;
       p.polygon.setOptions({
         strokeColor: '#FFEB3B',
         strokeWeight: 4,
@@ -8915,9 +9125,13 @@ window.highlightSelectedFieldsOnMap = function () {
       p.polygon.setOptions({
         strokeColor: originalColor,
         strokeWeight: 1,
+        fillColor: originalColor,
         fillOpacity: 0.3
       });
     }
+  }
+  if (window.PassionMapAlerts && typeof window.PassionMapAlerts.applyFieldAlertOverlaysOnMap === 'function') {
+    window.PassionMapAlerts.applyFieldAlertOverlaysOnMap({ skipIds: skipAlertIds });
   }
 };
 
@@ -8968,7 +9182,33 @@ window.updateFieldSelectionBanner = function () {
 
   const listEl = document.getElementById('fsSelectedFieldsList');
   if (listEl) {
-    listEl.innerText = selectedNames.length > 0 ? '選択中: ' + selectedNames.join(', ') : '選択中の圃場: なし';
+    if (selectedNames.length > 0) {
+      const htmlItems = window.mapSelectedFieldIds.map(id => {
+        const info = window.resolveFieldSelectionInfo(id);
+        const escName = String(info.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const fp = loadedPolygons[info.fieldId];
+        const badge = (window.PassionMapAlerts && typeof window.PassionMapAlerts.buildFieldBadgeHtml === 'function')
+          ? window.PassionMapAlerts.buildFieldBadgeHtml(info.fieldId, fp ? fp.name : info.name, { compact: true })
+          : '';
+        return escName + badge;
+      });
+      listEl.innerHTML = '選択中: ' + htmlItems.join(', ');
+    } else {
+      listEl.innerText = '選択中の圃場: なし';
+    }
+  }
+
+  if (window.PassionMapAlerts) {
+    const sumEl = document.getElementById('fsFieldAlertSummary');
+    window.PassionMapAlerts.renderFieldAlertSummaryBar(sumEl);
+    const focEl = document.getElementById('fsFocusedFieldAlerts');
+    let targetFid = window.mapSelectingRidgesForFieldId || window._lastTappedSelectFieldId || '';
+    if (!targetFid && window.mapSelectedFieldIds.length) {
+      const lastSel = window.resolveFieldSelectionInfo(window.mapSelectedFieldIds[window.mapSelectedFieldIds.length - 1]);
+      targetFid = lastSel.fieldId || '';
+    }
+    const targetPoly = targetFid ? loadedPolygons[targetFid] : null;
+    window.PassionMapAlerts.renderFocusedFieldAlertBox(focEl, targetFid, targetPoly ? targetPoly.name : '');
   }
 
   const ridgeActions = document.getElementById('fsRidgeActions');
@@ -8979,6 +9219,7 @@ window.updateFieldSelectionBanner = function () {
 
 window.handleMapSelectFieldToggle = async function (p) {
   if (!window.isMapSelectingField) return;
+  window._lastTappedSelectFieldId = String(p.id);
 
   await window.ensureFullCadUneSimData_(p);
   // 畝選択ビュー中に別圃場をタップ → そちらへ切替
@@ -9010,6 +9251,7 @@ window.enterRidgeSelectionView = function (p) {
   if (!ridges.length) return;
 
   window.mapSelectingRidgesForFieldId = String(p.id);
+  window._lastTappedSelectFieldId = String(p.id);
   clearDrawnRidges();
 
   const bounds = new google.maps.LatLngBounds();
@@ -9143,6 +9385,7 @@ window.exitFieldSelectionMode = function () {
   window.mapSelectionPlanId = null;
   window.mapSelectedFieldIds = [];
   window.mapSelectingRidgesForFieldId = null;
+  window._lastTappedSelectFieldId = null;
   clearDrawnRidges();
 
   // バナーを非表示

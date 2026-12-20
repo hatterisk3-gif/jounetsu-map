@@ -2,8 +2,8 @@ name: Weather Alert Cron
 
 on:
   schedule:
-    # 15分ごとに実行し、雨予報アラート（毎時チェック時刻一致時）およびハウス換気アラート（設定間隔ごと）を配信
-    - cron: '*/15 * * * *'
+    # 5分ごとに実行し、出荷前・定時リマインダー（組織/個人）、ハウス換気アラート、雨予報アラートを配信
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       force_slot:

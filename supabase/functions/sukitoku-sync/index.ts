@@ -8,6 +8,7 @@
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
+import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 
 const CRED_KEY = "shipacc.sukitoku.cred";
 const RECORDS_PREFIX = "shipacc.sukitoku.records.";
@@ -161,7 +162,7 @@ async function sha256ShortHex(input: string): Promise<string> {
   return out;
 }
 
-async function resolveCaller(req: Request) {
+async function resolveCaller(req: Request, requestedOrgId?: string) {
   const supabaseUrl = requireEnv("SUPABASE_URL");
   const anonKey = requireEnv("SUPABASE_ANON_KEY");
   const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY");
@@ -185,15 +186,21 @@ async function resolveCaller(req: Request) {
     .from("org_members")
     .select("org_id, role, display_name")
     .eq("auth_user_id", userData.user.id)
-    .eq("is_active", true)
-    .limit(1);
+    .eq("is_active", true);
 
   if (memErr) throw new HttpError(500, "組織メンバー情報の取得に失敗しました");
   if (!memberships || memberships.length === 0) {
     throw new HttpError(403, "有効な所属組織が見つかりません");
   }
 
-  const member = memberships[0] as Membership;
+  const member = await resolveTargetOrgMembership(
+    admin,
+    memberships as Membership[],
+    requestedOrgId,
+  );
+  if (!member) {
+    throw new HttpError(403, "指定された組織へのアクセス権がありません");
+  }
   return {
     admin,
     orgId: member.org_id,
@@ -945,8 +952,9 @@ Deno.serve(async (req: Request) => {
       throw new HttpError(405, "Method Not Allowed");
     }
 
-    const { admin, orgId, actorName } = await resolveCaller(req);
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const requestedOrgId = cleanStr(body.orgId, 60);
+    const { admin, orgId, actorName } = await resolveCaller(req, requestedOrgId);
     const action = cleanStr(body.action, 40) || "getStatus";
 
     if (action === "getStatus") {

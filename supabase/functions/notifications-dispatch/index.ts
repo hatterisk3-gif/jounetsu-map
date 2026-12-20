@@ -14,12 +14,27 @@
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
+import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 import { oneLine, resolveMailProvider, sendMail } from "../_shared/mailer.ts";
 import { resolveVapidConfig, sendWebPush } from "../_shared/webpush.ts";
+import {
+  buildDefaultMarketSurgeRule,
+  composeMarketSurgeContent,
+  evaluateMarketPriceSurge,
+  loadFarmCropNames,
+  type MarketPriceSurgeRule,
+  normalizeMarketSurgeRule,
+  resolveMarketForOrg,
+} from "./market-surge.ts";
 
 const SETTINGS_KEY = "notification_settings";
+const PERSONAL_SETTINGS_PREFIX = "notification_personal:";
+const SHIPPING_DEADLINES_KEY = "shipping_deadlines";
 const DEFAULT_SENDER_NAME = "情熱MAP 通知";
 const APP_URL_FALLBACK = "/worker.html?openNotice=weather";
+const APP_URL_REMINDER = "/worker.html?openNotice=reminder";
+const APP_URL_SHIPPING_DEADLINE = "/schedule.html";
+const APP_URL_MARKET = "/worker.html?openNotice=market";
 const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 
 class HttpError extends Error {
@@ -98,10 +113,74 @@ interface HouseVentilationRule extends BaseNotificationRule {
   schedule: HouseVentilationSchedule;
 }
 
-type NotificationRule = RainNotificationRule | HouseVentilationRule;
+type NotificationRule = RainNotificationRule | HouseVentilationRule | MarketPriceSurgeRule;
 
 function isHouseVentilationRule(rule: NotificationRule): rule is HouseVentilationRule {
   return rule.key === "house_ventilation";
+}
+
+function isMarketPriceSurgeRule(rule: NotificationRule): rule is MarketPriceSurgeRule {
+  return rule.key === "market_price_surge";
+}
+
+function isRainRule(rule: NotificationRule): rule is RainNotificationRule {
+  return rule.key !== "house_ventilation" && rule.key !== "market_price_surge";
+}
+
+type ReminderCategory = "shipping" | "work" | "meeting" | "other";
+
+interface TimeReminder {
+  id: string;
+  title: string;
+  message: string;
+  category: ReminderCategory;
+  enabled: boolean;
+  targetTime: string;
+  offsetsMinutes: number[];
+  daysOfWeek: number[];
+  channels: {
+    inApp: boolean;
+    email: boolean;
+    webPush: boolean;
+  };
+  sound: boolean;
+  recipients?: {
+    mode: "all" | "admins" | "selected";
+    memberIds: string[];
+    extraEmails: string[];
+  };
+}
+
+interface PersonalNotificationSettings {
+  soundEnabled: boolean;
+  browserNotifEnabled: boolean;
+  muteOrgReminders: boolean;
+  reminders: TimeReminder[];
+}
+
+interface ShippingDeadline {
+  id: string;
+  enabled: boolean;
+  cropName: string;
+  destination: string;
+  deadlineTime: string;
+  prepMinutes: number;
+  daysOfWeek: number[];
+  color: string;
+  note: string;
+  notifyEnabled: boolean;
+  offsetsMinutes: number[];
+  channels: {
+    inApp: boolean;
+    email: boolean;
+    webPush: boolean;
+  };
+  sound: boolean;
+  recipients: {
+    mode: "all" | "admins" | "selected";
+    memberIds: string[];
+    extraEmails: string[];
+  };
 }
 
 interface NotificationSettings {
@@ -114,6 +193,7 @@ interface NotificationSettings {
   };
   emailSenderName: string;
   rules: NotificationRule[];
+  reminders: TimeReminder[];
   futureChannels: {
     lineEnabled: boolean;
     webhookUrl: string;
@@ -319,6 +399,359 @@ function normalizeDaysOfWeek(rawDows: unknown, fallback: number[]): number[] {
   return daysOfWeek.length ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
 }
 
+function normalizeHHMM(raw: unknown, fallback = "11:00"): string {
+  const m = String(raw ?? "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || h < 0 || h > 23) return fallback;
+  if (!Number.isInteger(min) || min < 0 || min > 59) return fallback;
+  return `${pad2(h)}:${pad2(min)}`;
+}
+
+function sanitizeReminderId(raw: unknown): string {
+  const cleaned = String(raw ?? "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 48);
+  return cleaned || `rem_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+}
+
+function normalizeReminderCategory(raw: unknown): ReminderCategory {
+  const s = String(raw ?? "").trim();
+  if (s === "shipping" || s === "work" || s === "meeting" || s === "other") return s;
+  return "shipping";
+}
+
+function normalizeRecipientsObject(raw: unknown) {
+  const rcptRaw = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const modeRaw = String(rcptRaw.mode || "all").trim();
+  const mode: "all" | "admins" | "selected" =
+    modeRaw === "admins" || modeRaw === "selected" ? modeRaw : "all";
+  const memberIds = Array.isArray(rcptRaw.memberIds)
+    ? Array.from(new Set(rcptRaw.memberIds.map((x) => String(x || "").trim()).filter(Boolean)))
+    : [];
+  const extraEmails = Array.isArray(rcptRaw.extraEmails)
+    ? Array.from(
+      new Set(
+        rcptRaw.extraEmails
+          .map((x) => String(x || "").trim())
+          .filter((x) => isEmail(x)),
+      ),
+    )
+    : [];
+  return { mode, memberIds, extraEmails };
+}
+
+function normalizeTimeReminder(raw: unknown, includeRecipients: boolean): TimeReminder | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const chanRaw = r.channels && typeof r.channels === "object" ? (r.channels as Record<string, unknown>) : {};
+  const rawOffsets = Array.isArray(r.offsetsMinutes) ? r.offsetsMinutes : [30];
+  const offsetsMinutes = Array.from(
+    new Set(
+      rawOffsets
+        .map((x) => Math.round(Number(x)))
+        .filter((n) => Number.isFinite(n) && n >= 0 && n <= 180),
+    ),
+  )
+    .sort((a, b) => b - a)
+    .slice(0, 6);
+
+  const rem: TimeReminder = {
+    id: sanitizeReminderId(r.id),
+    title: oneLine(r.title, 60) || "リマインダー",
+    message: String(r.message ?? "").replace(/\r\n/g, "\n").trim().slice(0, 240),
+    category: normalizeReminderCategory(r.category),
+    enabled: typeof r.enabled === "boolean" ? r.enabled : true,
+    targetTime: normalizeHHMM(r.targetTime, "11:00"),
+    offsetsMinutes: offsetsMinutes.length ? offsetsMinutes : [30],
+    daysOfWeek: normalizeDaysOfWeek(r.daysOfWeek, [0, 1, 2, 3, 4, 5, 6]),
+    channels: {
+      inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : true,
+      email: typeof chanRaw.email === "boolean" ? chanRaw.email : false,
+      webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : true,
+    },
+    sound: typeof r.sound === "boolean" ? r.sound : true,
+  };
+  if (includeRecipients) {
+    rem.recipients = normalizeRecipientsObject(r.recipients);
+  }
+  return rem;
+}
+
+function normalizePersonalSettings(raw: unknown): PersonalNotificationSettings {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rawList = Array.isArray(obj.reminders) ? obj.reminders : [];
+  const reminders: TimeReminder[] = [];
+  const seenIds = new Set<string>();
+  for (const item of rawList) {
+    if (reminders.length >= 20) break;
+    const norm = normalizeTimeReminder(item, false);
+    if (!norm || seenIds.has(norm.id)) continue;
+    seenIds.add(norm.id);
+    reminders.push(norm);
+  }
+  return {
+    soundEnabled: typeof obj.soundEnabled === "boolean" ? obj.soundEnabled : true,
+    browserNotifEnabled: typeof obj.browserNotifEnabled === "boolean" ? obj.browserNotifEnabled : true,
+    muteOrgReminders: Boolean(obj.muteOrgReminders),
+    reminders,
+  };
+}
+
+function reminderCategoryIcon(category: ReminderCategory): string {
+  if (category === "shipping") return "🚚";
+  if (category === "work") return "🚜";
+  if (category === "meeting") return "📢";
+  return "⏰";
+}
+
+function computeReminderMatchesInWindow(
+  reminder: TimeReminder,
+  nowMs = Date.now(),
+  windowMinutes = 10,
+): Array<{ targetDate: string; fireHHMM: string; offsetMin: number; slotKey: string }> {
+  if (!reminder || !reminder.enabled) return [];
+  const jst = getJstNowParts(nowMs);
+  const currentDow = jst.dayOfWeek;
+  const nowTotalMin = jst.hour * 60 + jst.minute;
+  const todayYmd = jst.ymd;
+  const yesterdayYmd = addDaysYmd(todayYmd, -1);
+  const prevDow = (currentDow + 6) % 7;
+  const nextDow = (currentDow + 1) % 7;
+
+  const targetNorm = normalizeHHMM(reminder.targetTime, "11:00");
+  const [tH, tM] = targetNorm.split(":").map(Number);
+  const targetTotalMin = tH * 60 + tM;
+  const dows = Array.isArray(reminder.daysOfWeek) ? reminder.daysOfWeek : [];
+
+  const matches: Array<{ targetDate: string; fireHHMM: string; offsetMin: number; slotKey: string }> = [];
+  const seenSlot = new Set<string>();
+
+  for (const rawOff of reminder.offsetsMinutes || []) {
+    const offsetMin = Math.round(Number(rawOff));
+    if (!Number.isFinite(offsetMin) || offsetMin < 0 || offsetMin > 240) continue;
+    const fireRaw = targetTotalMin - offsetMin;
+    let fireTotalMin: number;
+    let fireDow: number;
+
+    if (fireRaw >= 0) {
+      fireTotalMin = fireRaw;
+      fireDow = currentDow;
+      if (dows.includes(fireDow)) {
+        const diff = nowTotalMin - fireTotalMin;
+        if (diff >= 0 && diff < windowMinutes) {
+          const fH = Math.floor(fireTotalMin / 60);
+          const fM = fireTotalMin % 60;
+          const fireHHMM = `${pad2(fH)}:${pad2(fM)}`;
+          const slotKey = `rem_${pad2(fH)}${pad2(fM)}_b${offsetMin}`;
+          if (!seenSlot.has(`${todayYmd}:${slotKey}`)) {
+            seenSlot.add(`${todayYmd}:${slotKey}`);
+            matches.push({ targetDate: todayYmd, fireHHMM, offsetMin, slotKey });
+          }
+        }
+      }
+      if (nowTotalMin < windowMinutes && dows.includes(prevDow)) {
+        const diffPrev = nowTotalMin + 1440 - fireTotalMin;
+        if (diffPrev >= 0 && diffPrev < windowMinutes) {
+          const fH = Math.floor(fireTotalMin / 60);
+          const fM = fireTotalMin % 60;
+          const fireHHMM = `${pad2(fH)}:${pad2(fM)}`;
+          const slotKey = `rem_${pad2(fH)}${pad2(fM)}_b${offsetMin}`;
+          if (!seenSlot.has(`${yesterdayYmd}:${slotKey}`)) {
+            seenSlot.add(`${yesterdayYmd}:${slotKey}`);
+            matches.push({ targetDate: yesterdayYmd, fireHHMM, offsetMin, slotKey });
+          }
+        }
+      }
+    } else {
+      // 0時をまたぐ前日通知（例: 00:10 の 30分前 -> 前日 23:40）
+      const wrappedMin = 1440 + fireRaw;
+      if (dows.includes(nextDow)) {
+        const diff = nowTotalMin - wrappedMin;
+        if (diff >= 0 && diff < windowMinutes) {
+          const fH = Math.floor(wrappedMin / 60);
+          const fM = wrappedMin % 60;
+          const fireHHMM = `${pad2(fH)}:${pad2(fM)}`;
+          const slotKey = `rem_${pad2(fH)}${pad2(fM)}_b${offsetMin}`;
+          if (!seenSlot.has(`${todayYmd}:${slotKey}`)) {
+            seenSlot.add(`${todayYmd}:${slotKey}`);
+            matches.push({ targetDate: todayYmd, fireHHMM, offsetMin, slotKey });
+          }
+        }
+      }
+      if (nowTotalMin < windowMinutes && dows.includes(currentDow)) {
+        const diffPrev = nowTotalMin + 1440 - wrappedMin;
+        if (diffPrev >= 0 && diffPrev < windowMinutes) {
+          const fH = Math.floor(wrappedMin / 60);
+          const fM = wrappedMin % 60;
+          const fireHHMM = `${pad2(fH)}:${pad2(fM)}`;
+          const slotKey = `rem_${pad2(fH)}${pad2(fM)}_b${offsetMin}`;
+          if (!seenSlot.has(`${yesterdayYmd}:${slotKey}`)) {
+            seenSlot.add(`${yesterdayYmd}:${slotKey}`);
+            matches.push({ targetDate: yesterdayYmd, fireHHMM, offsetMin, slotKey });
+          }
+        }
+      }
+    }
+  }
+  return matches;
+}
+
+function composeReminderContent(
+  orgName: string,
+  reminder: TimeReminder,
+  offsetMin: number,
+  fireHHMM: string,
+  isPersonal: boolean,
+) {
+  const icon = reminderCategoryIcon(reminder.category);
+  const timingLabel = offsetMin === 0 ? "時間になりました" : `${offsetMin}分前`;
+  const title = `${icon} ${reminder.title}（${timingLabel}・${reminder.targetTime}）`;
+  const lines = [
+    reminder.message || `${reminder.targetTime} の予定時刻まで${offsetMin === 0 ? "到達しました" : `あと ${offsetMin}分`}です。`,
+    `・基準時刻: ${reminder.targetTime}（通知時刻 ${fireHHMM}）`,
+    isPersonal ? "・種別: 個人リマインダー" : "・種別: 組織一斉リマインダー",
+  ];
+  const pushBody = reminder.message
+    ? `${reminder.message}（${reminder.targetTime}）`
+    : `${reminder.targetTime} の予定${offsetMin === 0 ? "時刻です" : `まであと ${offsetMin}分です`}`;
+  const prefix = isPersonal ? "[個人] " : "";
+  const emailSubject = `【情熱MAP】${prefix}${orgName ? `${orgName} ` : ""}${title}`;
+  const emailText = [
+    `${orgName || "情熱MAP"} ${isPersonal ? "個人リマインダー" : "一斉リマインダー"}通知`,
+    "",
+    ...lines,
+    "",
+    "※設定は情熱MAPの「🔔 通知設定」から変更できます。",
+  ].join("\n");
+  return {
+    title,
+    inAppBody: lines.join("\n"),
+    pushBody,
+    emailSubject,
+    emailText,
+  };
+}
+
+const SD_DEFAULT_COLORS = ["#e65100", "#d32f2f", "#1565c0", "#2e7d32", "#6a1b9a", "#00838f", "#ad1457", "#f57f17"];
+
+function normalizeShippingDeadlines(raw: unknown): ShippingDeadline[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).items)
+      ? ((raw as Record<string, unknown>).items as unknown[])
+      : []);
+  const out: ShippingDeadline[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < arr.length && out.length < 60; i++) {
+    const item = arr[i];
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const idRaw = String(r.id ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const id = idRaw || `sd_${Date.now().toString(36)}_${i}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const chanRaw = r.channels && typeof r.channels === "object" ? (r.channels as Record<string, unknown>) : {};
+    const rawOffsets = Array.isArray(r.offsetsMinutes) ? r.offsetsMinutes : [60, 30, 15];
+    const offsetsMinutes = Array.from(
+      new Set(
+        rawOffsets
+          .map((x) => Math.round(Number(x)))
+          .filter((n) => Number.isFinite(n) && n >= 0 && n <= 240),
+      ),
+    )
+      .sort((a, b) => b - a)
+      .slice(0, 6);
+
+    const prepRaw = Number(r.prepMinutes);
+    const prepMinutes = Number.isFinite(prepRaw) ? clamp(Math.round(prepRaw), 0, 360) : 60;
+    const colorRaw = String(r.color ?? "").trim().toLowerCase();
+    const color = /^#[0-9a-f]{6}$/.test(colorRaw) ? colorRaw : SD_DEFAULT_COLORS[i % SD_DEFAULT_COLORS.length];
+
+    out.push({
+      id,
+      enabled: typeof r.enabled === "boolean" ? r.enabled : true,
+      cropName: oneLine(r.cropName, 60),
+      destination: oneLine(r.destination, 80),
+      deadlineTime: normalizeHHMM(r.deadlineTime, "14:00"),
+      prepMinutes,
+      daysOfWeek: normalizeDaysOfWeek(r.daysOfWeek, [1, 2, 3, 4, 5, 6]),
+      color,
+      note: String(r.note ?? "").replace(/\r\n/g, "\n").trim().slice(0, 200),
+      notifyEnabled: typeof r.notifyEnabled === "boolean" ? r.notifyEnabled : true,
+      offsetsMinutes: offsetsMinutes.length ? offsetsMinutes : [30],
+      channels: {
+        inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : true,
+        email: typeof chanRaw.email === "boolean" ? chanRaw.email : false,
+        webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : true,
+      },
+      sound: typeof r.sound === "boolean" ? r.sound : true,
+      recipients: normalizeRecipientsObject(r.recipients),
+    });
+  }
+  return out;
+}
+
+function formatMinsToHHMM(totalMin: number): string {
+  const wrapped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  return `${pad2(Math.floor(wrapped / 60))}:${pad2(wrapped % 60)}`;
+}
+
+function composeShippingDeadlineContent(
+  orgName: string,
+  item: ShippingDeadline,
+  offsetMin: number,
+  fireHHMM: string,
+) {
+  const cropLabel = item.cropName || "全作物";
+  const destLabel = item.destination || "全出荷先";
+  const hasScope = Boolean(item.cropName || item.destination);
+  const timingLabel = offsetMin === 0 ? "締切時刻" : `あと${offsetMin}分`;
+  const title = hasScope
+    ? `🚚【出荷締切 ${timingLabel}】${cropLabel} → ${destLabel}（${item.deadlineTime}締切）`
+    : `🚚【出荷締切 ${timingLabel}】出荷締切（${item.deadlineTime}）`;
+
+  const [dh, dm] = item.deadlineTime.split(":").map(Number);
+  const deadlineMins = dh * 60 + dm;
+  const lines = [
+    offsetMin === 0
+      ? `出荷締切時刻（${item.deadlineTime}）になりました。`
+      : `出荷締切時刻（${item.deadlineTime}）まであと ${offsetMin}分 です。`,
+    `・対象作物: ${cropLabel}`,
+    `・出荷先: ${destLabel}`,
+    `・締切時刻: ${item.deadlineTime}（通知時刻 ${fireHHMM}）`,
+  ];
+  if (item.prepMinutes > 0) {
+    lines.push(`・準備目安: ${formatMinsToHHMM(deadlineMins - item.prepMinutes)}〜${item.deadlineTime}（${item.prepMinutes}分）`);
+  }
+  if (item.note) {
+    lines.push(`・メモ: ${item.note}`);
+  }
+
+  const pushBody = hasScope
+    ? `${cropLabel} → ${destLabel} / ${item.deadlineTime}締切${item.note ? `（${item.note}）` : ""}`
+    : `${item.deadlineTime} 出荷締切${item.note ? `（${item.note}）` : ""}`;
+  const emailSubject = `【情熱MAP】${orgName ? `${orgName} ` : ""}${title}`;
+  const emailText = [
+    `${orgName || "情熱MAP"} 出荷締切通知`,
+    "",
+    ...lines,
+    "",
+    "※設定は情熱MAPの「🔔 通知設定 ＞ 🚚 出荷締切」から変更できます。",
+  ].join("\n");
+
+  return {
+    title,
+    inAppBody: lines.join("\n"),
+    pushBody,
+    emailSubject,
+    emailText,
+  };
+}
+
 function normalizeRainRule(raw: unknown, fallback: RainNotificationRule): RainNotificationRule {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const condRaw = r.condition && typeof r.condition === "object" ? (r.condition as Record<string, unknown>) : {};
@@ -429,17 +862,36 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
   const rawRules = Array.isArray(obj.rules) ? obj.rules : [];
   const rainRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "rain_tomorrow");
   const hvRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "house_ventilation");
+  const msRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "market_price_surge");
   const normalizedRain = normalizeRainRule(rainRaw, defaultRain);
   const normalizedHv = normalizeHouseVentilationRule(hvRaw, defaultHv);
+  const normalizedMs = normalizeMarketSurgeRule(
+    msRaw,
+    normalizeRecipientsAndChannels,
+    normalizeTimeSlot,
+    normalizeDaysOfWeek,
+    oneLine,
+  );
 
   const extraRules = rawRules
     .filter((x) => {
       if (!x || typeof x !== "object") return false;
       const k = (x as Record<string, unknown>).key;
-      return Boolean(k) && k !== "rain_tomorrow" && k !== "house_ventilation";
+      return Boolean(k) && k !== "rain_tomorrow" && k !== "house_ventilation" && k !== "market_price_surge";
     })
     .slice(0, 10)
     .map((x) => normalizeRainRule(x, defaultRain));
+
+  const rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
+  const reminders: TimeReminder[] = [];
+  const seenRemIds = new Set<string>();
+  for (const item of rawReminders) {
+    if (reminders.length >= 30) break;
+    const norm = normalizeTimeReminder(item, true);
+    if (!norm || seenRemIds.has(norm.id)) continue;
+    seenRemIds.add(norm.id);
+    reminders.push(norm);
+  }
 
   return {
     location: {
@@ -450,7 +902,8 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
       lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
     },
     emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
-    rules: [normalizedRain, normalizedHv, ...extraRules],
+    rules: [normalizedRain, normalizedHv, normalizedMs, ...extraRules],
+    reminders,
     futureChannels: {
       lineEnabled: Boolean(futRaw.lineEnabled),
       webhookUrl: oneLine(futRaw.webhookUrl, 300),
@@ -943,16 +1396,23 @@ interface MemberRow {
   location: string | null;
 }
 
-function resolveTargetMembers(members: MemberRow[], rule: NotificationRule): MemberRow[] {
-  const mode = rule.recipients.mode;
+function resolveTargetMembersByRecipients(
+  members: MemberRow[],
+  recipients: { mode: "all" | "admins" | "selected"; memberIds: string[]; extraEmails: string[] },
+): MemberRow[] {
+  const mode = recipients.mode;
   if (mode === "admins") {
     return members.filter((m) => isAdminRole(m.role));
   }
   if (mode === "selected") {
-    const idSet = new Set(rule.recipients.memberIds);
+    const idSet = new Set(recipients.memberIds);
     return members.filter((m) => idSet.has(m.id));
   }
   return members;
+}
+
+function resolveTargetMembers(members: MemberRow[], rule: NotificationRule): MemberRow[] {
+  return resolveTargetMembersByRecipients(members, rule.recipients);
 }
 
 function composeRainAlertContent(
@@ -1109,6 +1569,37 @@ async function wasDeliveredWithinCooldown(
     if (!sk || sk.startsWith("manual_")) return false;
     return prefixes.some((p) => sk.startsWith(p));
   });
+}
+
+async function wasMarketCropsRecentlyNotified(
+  admin: SupabaseClient,
+  orgId: string,
+  cooldownHours: number,
+): Promise<Set<string>> {
+  const notified = new Set<string>();
+  if (!cooldownHours || cooldownHours <= 0) return notified;
+  const cutoffIso = new Date(Date.now() - cooldownHours * 3600 * 1000).toISOString();
+  const { data, error } = await admin
+    .from("notification_deliveries")
+    .select("slot_key, payload")
+    .eq("org_id", orgId)
+    .eq("rule_key", "market_price_surge")
+    .eq("status", "sent")
+    .gte("created_at", cutoffIso)
+    .limit(100);
+  if (error || !data) return notified;
+  for (const row of data as Array<{ slot_key?: string; payload?: Record<string, unknown> }>) {
+    const sk = String(row.slot_key || "");
+    if (!sk || sk.startsWith("manual_")) continue;
+    const names = row.payload?.matchedCropNames;
+    if (Array.isArray(names)) {
+      for (const n of names) {
+        const s = String(n || "").trim();
+        if (s) notified.add(s);
+      }
+    }
+  }
+  return notified;
 }
 
 async function recordDelivery(
@@ -1326,7 +1817,8 @@ async function deliverRuleNotificationChannels(opts: {
           icon: "/icon.png",
           badge: "/icon.png",
           tag: pushTag,
-          url: APP_URL_FALLBACK,
+          url: pushData && typeof pushData.url === "string" ? pushData.url : APP_URL_FALLBACK,
+          renotify: typeof pushData.renotify === "boolean" ? pushData.renotify : true,
           data: pushData,
         });
 
@@ -1486,6 +1978,119 @@ async function dispatchHouseVentilationForOrg(opts: {
   return summary;
 }
 
+async function dispatchMarketPriceSurgeForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: MarketPriceSurgeRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  const fieldOptions = await loadFieldOptions(admin, org.id).catch(() => []);
+  const fallbackLoc = resolveLocationFromFields(settings.location, fieldOptions);
+  const evaluation = await evaluateMarketPriceSurge({
+    admin,
+    orgId: org.id,
+    rule,
+    fallbackLocation: fallbackLoc,
+  });
+
+  const summary = {
+    ruleKey: rule.key,
+    market: evaluation.market,
+    evaluation,
+    matched: evaluation.matched,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+
+  if (!dispatch) return summary;
+  let targetCrops = evaluation.matchedCrops;
+  if (!targetCrops.length && forceIgnoreThreshold) {
+    targetCrops = evaluation.crops.slice(0, 3);
+  }
+  if (!targetCrops.length) {
+    summary.skippedReason = "below_threshold";
+    return summary;
+  }
+
+  const isCronMode = slotKey !== "" && !slotKey.startsWith("manual_");
+  if (isCronMode && rule.condition.cooldownHours > 0) {
+    const recentSet = await wasMarketCropsRecentlyNotified(admin, org.id, rule.condition.cooldownHours);
+    if (recentSet.size > 0) {
+      targetCrops = targetCrops.filter((c) => !recentSet.has(c.cropName));
+      if (!targetCrops.length) {
+        summary.skippedReason = "cooldown";
+        return summary;
+      }
+    }
+  }
+
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const content = composeMarketSurgeContent(
+    org.name,
+    evaluation.market,
+    targetCrops,
+    rule.condition.minRisePct,
+    evaluation.latestMarketDate,
+  );
+  const matchedCropNames = targetCrops.map((c) => c.cropName);
+  const commonPayload = {
+    kind: "market_alert",
+    marketRegion: evaluation.market.region,
+    marketLabel: evaluation.market.label,
+    latestMarketDate: evaluation.latestMarketDate,
+    minRisePct: rule.condition.minRisePct,
+    matchedCropNames,
+    matchedCrops: targetCrops.slice(0, 5).map((c) => ({
+      cropName: c.cropName,
+      anchorPerKg: c.anchorPerKg,
+      predictedMidPerKg: c.predictedMidPerKg,
+      expectedRisePct: c.expectedRisePct,
+      weatherComponentPct: c.weatherComponentPct,
+      reasons: c.reasons,
+    })),
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate: evaluation.targetDate,
+    slotKey: slotKey || `manual_${crypto.randomUUID()}`,
+    content,
+    commonPayload,
+    pushTag: `market-surge-${evaluation.targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      url: APP_URL_MARKET,
+      targetDate: evaluation.targetDate,
+      marketRegion: evaluation.market.region,
+      matchedCropNames,
+    },
+    targetMembers,
+  });
+
+  summary.dispatched = true;
+  summary.inAppSent = counts.inAppSent;
+  summary.emailSent = counts.emailSent;
+  summary.emailFailed = counts.emailFailed;
+  summary.pushSent = counts.pushSent;
+  summary.pushFailed = counts.pushFailed;
+  return summary;
+}
+
 async function dispatchRuleForOrg(opts: {
   admin: SupabaseClient;
   org: { id: string; name: string };
@@ -1503,6 +2108,17 @@ async function dispatchRuleForOrg(opts: {
       settings,
       rule,
       slotKeyPrefix: slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+  if (isMarketPriceSurgeRule(rule)) {
+    return await dispatchMarketPriceSurgeForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKey,
       dispatch,
       forceIgnoreThreshold,
     });
@@ -1583,10 +2199,578 @@ async function dispatchRuleForOrg(opts: {
   return summary;
 }
 
+async function deliverOrgReminder(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  reminder: TimeReminder;
+  members: MemberRow[];
+  mutedMemberIds: Set<string>;
+  targetDate: string;
+  fireHHMM: string;
+  offsetMin: number;
+  slotKey: string;
+}) {
+  const { admin, org, settings, reminder, members, mutedMemberIds, targetDate, fireHHMM, offsetMin, slotKey } = opts;
+  const recipients = reminder.recipients || { mode: "all" as const, memberIds: [], extraEmails: [] };
+  const targetMembers = resolveTargetMembersByRecipients(members, recipients)
+    .filter((m) => !mutedMemberIds.has(m.id));
+  const content = composeReminderContent(org.name, reminder, offsetMin, fireHHMM, false);
+  const ruleKey = `reminder:${reminder.id}`;
+  const commonPayload = {
+    kind: "org_reminder",
+    reminderId: reminder.id,
+    category: reminder.category,
+    targetTime: reminder.targetTime,
+    offsetMin,
+    fireHHMM,
+    sound: reminder.sound,
+    recipientMode: recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  if (reminder.channels.inApp && (targetMembers.length > 0 || recipients.extraEmails.length > 0)) {
+    const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "in_app", "org");
+    if (!dup) {
+      await recordDelivery(admin, {
+        org_id: org.id,
+        rule_key: ruleKey,
+        target_date: targetDate,
+        slot_key: slotKey,
+        channel: "in_app",
+        recipient_target: "org",
+        title: content.title,
+        body: content.inAppBody,
+        payload: commonPayload,
+        status: "sent",
+      });
+      inAppSent = 1;
+    }
+  }
+
+  if (reminder.channels.email) {
+    const mailProvider = resolveMailProvider();
+    const emailTargets = new Map<string, string | null>();
+    for (const m of targetMembers) {
+      const em = String(m.email || "").trim();
+      if (isEmail(em)) {
+        const key = em.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, m.id);
+      }
+    }
+    for (const extra of recipients.extraEmails) {
+      if (isEmail(extra)) {
+        const key = extra.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, null);
+      }
+    }
+    if (mailProvider && emailTargets.size > 0) {
+      for (const [emailLower, memberId] of emailTargets.entries()) {
+        const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "email", emailLower);
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: content.emailSubject,
+            text: content.emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          emailSent++;
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  if (reminder.channels.webPush && targetMembers.length > 0) {
+    const vapid = resolveVapidConfig();
+    if (vapid) {
+      const targetMemberIds = targetMembers.map((m) => m.id);
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetMemberIds);
+      if (subErr) throw new Error(subErr.message);
+
+      const pushTag = `rem-${reminder.id}-${targetDate}-${fireHHMM.replace(":", "")}`;
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
+        if (dup) continue;
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: content.title,
+          body: content.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: pushTag,
+          url: APP_URL_REMINDER,
+          renotify: false,
+          data: { ruleKey, reminderId: reminder.id, category: reminder.category, targetTime: reminder.targetTime, offsetMin, fireHHMM },
+        });
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return { ruleKey, reminderId: reminder.id, targetDate, fireHHMM, offsetMin, inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+}
+
+async function deliverPersonalReminder(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  emailSenderName: string;
+  member: MemberRow;
+  reminder: TimeReminder;
+  targetDate: string;
+  fireHHMM: string;
+  offsetMin: number;
+  slotKey: string;
+}) {
+  const { admin, org, emailSenderName, member, reminder, targetDate, fireHHMM, offsetMin, slotKey } = opts;
+  const content = composeReminderContent(org.name, reminder, offsetMin, fireHHMM, true);
+  const ruleKey = `personal_reminder:${reminder.id}`;
+  const commonPayload = {
+    kind: "personal_reminder",
+    reminderId: reminder.id,
+    category: reminder.category,
+    targetTime: reminder.targetTime,
+    offsetMin,
+    fireHHMM,
+    sound: reminder.sound,
+    memberIds: [member.id],
+  };
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  if (reminder.channels.inApp) {
+    const target = `member:${member.id}`;
+    const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "in_app", target);
+    if (!dup) {
+      await recordDelivery(admin, {
+        org_id: org.id,
+        rule_key: ruleKey,
+        target_date: targetDate,
+        slot_key: slotKey,
+        channel: "in_app",
+        recipient_member_id: member.id,
+        recipient_target: target,
+        title: content.title,
+        body: content.inAppBody,
+        payload: commonPayload,
+        status: "sent",
+      });
+      inAppSent = 1;
+    }
+  }
+
+  if (reminder.channels.email && isEmail(member.email)) {
+    const mailProvider = resolveMailProvider();
+    if (mailProvider) {
+      const emailLower = String(member.email).trim().toLowerCase();
+      const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "email", emailLower);
+      if (!dup) {
+        try {
+          await sendMail(mailProvider, {
+            fromName: emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: content.emailSubject,
+            text: content.emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: member.id,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          emailSent++;
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: member.id,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  if (reminder.channels.webPush) {
+    const vapid = resolveVapidConfig();
+    if (vapid) {
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("member_id", member.id)
+        .eq("is_active", true);
+      if (subErr) throw new Error(subErr.message);
+
+      const pushTag = `rem-${reminder.id}-${targetDate}-${fireHHMM.replace(":", "")}`;
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
+        if (dup) continue;
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: content.title,
+          body: content.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: pushTag,
+          url: APP_URL_REMINDER,
+          renotify: false,
+          data: { ruleKey, reminderId: reminder.id, category: reminder.category, targetTime: reminder.targetTime, offsetMin, fireHHMM, isPersonal: true },
+        });
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return { ruleKey, reminderId: reminder.id, memberId: member.id, targetDate, fireHHMM, offsetMin, inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+}
+
+async function deliverShippingDeadline(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  item: ShippingDeadline;
+  members: MemberRow[];
+  targetDate: string;
+  fireHHMM: string;
+  offsetMin: number;
+  slotKey: string;
+}) {
+  const { admin, org, settings, item, members, targetDate, fireHHMM, offsetMin, slotKey } = opts;
+  const content = composeShippingDeadlineContent(org.name, item, offsetMin, fireHHMM);
+  const ruleKey = `shipping_deadline:${item.id}`;
+  const recipients = item.recipients || { mode: "all" as const, memberIds: [], extraEmails: [] };
+  const targetMembers = resolveTargetMembersByRecipients(members, recipients);
+
+  const commonPayload = {
+    kind: "shipping_deadline",
+    deadlineId: item.id,
+    category: "shipping",
+    cropName: item.cropName,
+    destination: item.destination,
+    deadlineTime: item.deadlineTime,
+    prepMinutes: item.prepMinutes,
+    targetTime: item.deadlineTime,
+    offsetMin,
+    fireHHMM,
+    sound: item.sound,
+    recipientMode: recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  if (item.channels.inApp && (targetMembers.length > 0 || recipients.extraEmails.length > 0)) {
+    const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "in_app", "org");
+    if (!dup) {
+      await recordDelivery(admin, {
+        org_id: org.id,
+        rule_key: ruleKey,
+        target_date: targetDate,
+        slot_key: slotKey,
+        channel: "in_app",
+        recipient_target: "org",
+        title: content.title,
+        body: content.inAppBody,
+        payload: commonPayload,
+        status: "sent",
+      });
+      inAppSent = 1;
+    }
+  }
+
+  if (item.channels.email) {
+    const mailProvider = resolveMailProvider();
+    const emailTargets = new Map<string, string | null>();
+    for (const m of targetMembers) {
+      const em = String(m.email || "").trim();
+      if (isEmail(em)) {
+        const k = em.toLowerCase();
+        if (!emailTargets.has(k)) emailTargets.set(k, m.id);
+      }
+    }
+    for (const extra of recipients.extraEmails) {
+      if (isEmail(extra)) {
+        const k = extra.toLowerCase();
+        if (!emailTargets.has(k)) emailTargets.set(k, null);
+      }
+    }
+    if (mailProvider && emailTargets.size > 0) {
+      for (const [emailLower, memberId] of emailTargets.entries()) {
+        const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "email", emailLower);
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: content.emailSubject,
+            text: content.emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          emailSent++;
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: content.emailSubject,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  if (item.channels.webPush && targetMembers.length > 0) {
+    const vapid = resolveVapidConfig();
+    if (vapid) {
+      const targetMemberIds = targetMembers.map((m) => m.id);
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetMemberIds);
+      if (subErr) throw new Error(subErr.message);
+
+      const pushTag = `sd-${item.id}-${targetDate}-${fireHHMM.replace(":", "")}`;
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
+        if (dup) continue;
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: content.title,
+          body: content.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: pushTag,
+          url: APP_URL_SHIPPING_DEADLINE,
+          renotify: false,
+          data: { ruleKey, deadlineId: item.id, category: "shipping", targetTime: item.deadlineTime, offsetMin, fireHHMM },
+        });
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: ruleKey,
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: content.title,
+            body: content.pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return { ruleKey, deadlineId: item.id, targetDate, fireHHMM, offsetMin, inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+}
+
 async function handleGetConfig(admin: SupabaseClient, membership: Membership, authUserId: string) {
-  const [{ org, settings, hasSavedSettings }, members, fieldOptions, subsRes, mySubsRes, deliveriesRes] =
+  const personalKey = `${PERSONAL_SETTINGS_PREFIX}${membership.id}`;
+  const [{ org, settings, hasSavedSettings }, personalRes, members, fieldOptions, subsRes, mySubsRes, deliveriesRes, farmCrops, orgDefaultMarket] =
     await Promise.all([
       loadOrgAndSettings(admin, membership.org_id),
+      admin
+        .from("org_settings")
+        .select("value")
+        .eq("org_id", membership.org_id)
+        .eq("setting_key", personalKey)
+        .limit(1),
       loadActiveMembers(admin, membership.org_id),
       loadFieldOptions(admin, membership.org_id),
       admin
@@ -1605,7 +2789,9 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
         .select("id, rule_key, target_date, slot_key, channel, recipient_target, title, body, payload, status, error_message, created_at")
         .eq("org_id", membership.org_id)
         .order("created_at", { ascending: false })
-        .limit(20),
+        .limit(40),
+      loadFarmCropNames(admin, membership.org_id),
+      resolveMarketForOrg(admin, membership.org_id, "auto"),
     ]);
 
   const pushCountsByMember: Record<string, number> = {};
@@ -1616,6 +2802,16 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
   const mailProvider = resolveMailProvider();
   const vapid = resolveVapidConfig();
   const resolvedLocation = resolveLocationFromFields(settings.location, fieldOptions);
+  const myMemberTarget = `member:${membership.id}`;
+  const filteredDeliveries = ((deliveriesRes.data || []) as Array<{ recipient_target?: string }>)
+    .filter((d) => {
+      const t = String(d.recipient_target || "");
+      if (t.startsWith("member:") && t !== myMemberTarget) return false;
+      return true;
+    })
+    .slice(0, 20);
+  const personalRaw = personalRes.data?.[0]?.value;
+  const personalSettings = normalizePersonalSettings(personalRaw);
 
   return {
     edgeDeployed: true,
@@ -1629,8 +2825,11 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
     },
     hasSavedSettings,
     settings,
+    personalSettings,
     resolvedLocation,
     fields: fieldOptions,
+    farmCrops,
+    orgDefaultMarket,
     members: members.map((m) => ({
       id: m.id,
       displayName: m.display_name,
@@ -1648,7 +2847,7 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
       pushConfigured: Boolean(vapid),
       vapidPublicKey: vapid ? vapid.publicKey : "",
     },
-    deliveries: deliveriesRes.data || [],
+    deliveries: filteredDeliveries,
   };
 }
 
@@ -1669,8 +2868,9 @@ async function handleSaveConfig(admin: SupabaseClient, membership: Membership, p
   if (error) throw new Error(error.message);
 
   try {
-    const rainRule = normalized.rules.find((r) => !isHouseVentilationRule(r)) as RainNotificationRule | undefined;
+    const rainRule = normalized.rules.find((r) => r.key === "rain_tomorrow") as RainNotificationRule | undefined;
     const hvRule = normalized.rules.find(isHouseVentilationRule);
+    const msRule = normalized.rules.find(isMarketPriceSurgeRule);
     const details: string[] = [];
     if (rainRule) {
       details.push(`雨予報:${rainRule.enabled ? "有効" : "無効"}(${rainRule.condition.minRainMm}mm以上/${rainRule.schedule.times.join(",")})`);
@@ -1678,6 +2878,10 @@ async function handleSaveConfig(admin: SupabaseClient, membership: Membership, p
     if (hvRule) {
       details.push(`換気:${hvRule.enabled ? "有効" : "無効"}(開${hvRule.condition.openTempC}℃/閉${hvRule.condition.closeTempC}℃/間隔${hvRule.condition.sustainMinutes}分)`);
     }
+    if (msRule) {
+      details.push(`相場高騰:${msRule.enabled ? "有効" : "無効"}(+${msRule.condition.minRisePct}%以上/${msRule.condition.crops.length}品目)`);
+    }
+    details.push(`一斉リマインダー:${normalized.reminders.length}件(有効${normalized.reminders.filter((r) => r.enabled).length}件)`);
     await admin.from("audit_logs").insert({
       org_id: membership.org_id,
       actor_member_id: membership.id,
@@ -1691,6 +2895,251 @@ async function handleSaveConfig(admin: SupabaseClient, membership: Membership, p
   }
 
   return { settings: normalized };
+}
+
+async function handleSavePersonalConfig(
+  admin: SupabaseClient,
+  membership: Membership,
+  params: Record<string, unknown>,
+) {
+  const normalized = normalizePersonalSettings(params.personalSettings ?? params);
+  const personalKey = `${PERSONAL_SETTINGS_PREFIX}${membership.id}`;
+  const { error } = await admin.from("org_settings").upsert(
+    {
+      org_id: membership.org_id,
+      setting_key: personalKey,
+      value: normalized,
+      updated_by: oneLine(params.userName, 60) || oneLine(membership.display_name, 60),
+    },
+    { onConflict: "org_id,setting_key" },
+  );
+  if (error) throw new Error(error.message);
+  return { personalSettings: normalized };
+}
+
+async function handleSendBroadcast(
+  admin: SupabaseClient,
+  membership: Membership,
+  params: Record<string, unknown>,
+) {
+  if (!isAdminRole(membership.role)) {
+    throw new HttpError(403, "一斉通知の送信は管理者のみ実行できます");
+  }
+  const title = oneLine(params.title, 80);
+  if (!title) throw new HttpError(400, "通知タイトルを入力してください");
+  const rawBody = String(params.body ?? "").replace(/\r\n/g, "\n").trim().slice(0, 600);
+  const category = normalizeReminderCategory(params.category);
+  const icon = reminderCategoryIcon(category);
+  const chanRaw = params.channels && typeof params.channels === "object"
+    ? (params.channels as Record<string, unknown>)
+    : {};
+  const channels = {
+    inApp: typeof chanRaw.inApp === "boolean" ? chanRaw.inApp : true,
+    email: typeof chanRaw.email === "boolean" ? chanRaw.email : false,
+    webPush: typeof chanRaw.webPush === "boolean" ? chanRaw.webPush : true,
+  };
+  const recipients = normalizeRecipientsObject(params.recipients);
+  const [{ org, settings }, members] = await Promise.all([
+    loadOrgAndSettings(admin, membership.org_id),
+    loadActiveMembers(admin, membership.org_id),
+  ]);
+  const targetMembers = resolveTargetMembersByRecipients(members, recipients);
+  const targetDate = getJstNowParts().ymd;
+  const slotKey = `manual_${crypto.randomUUID()}`;
+  const senderName = oneLine(params.userName, 60) || oneLine(membership.display_name, 60) || "管理者";
+  const displayTitle = title.startsWith(icon) ? title : `${icon} ${title}`;
+  const inAppBody = rawBody || "管理者からの一斉お知らせです。";
+  const pushBody = rawBody || `${senderName} からの一斉お知らせです`;
+  const emailSubject = `【情熱MAP】${org.name ? `${org.name} ` : ""}${displayTitle}`;
+  const emailText = [
+    `${org.name || "情熱MAP"} 一斉お知らせ`,
+    `送信者: ${senderName}`,
+    "",
+    inAppBody,
+    "",
+    "※情熱MAPから送信されました。",
+  ].join("\n");
+
+  const commonPayload = {
+    kind: "broadcast",
+    category,
+    senderName,
+    recipientMode: recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  if (channels.inApp && (targetMembers.length > 0 || recipients.extraEmails.length > 0)) {
+    await recordDelivery(admin, {
+      org_id: membership.org_id,
+      rule_key: "broadcast",
+      target_date: targetDate,
+      slot_key: slotKey,
+      channel: "in_app",
+      recipient_target: "org",
+      title: displayTitle,
+      body: inAppBody,
+      payload: commonPayload,
+      status: "sent",
+    });
+    inAppSent = 1;
+  }
+
+  if (channels.email) {
+    const mailProvider = resolveMailProvider();
+    const emailTargets = new Map<string, string | null>();
+    for (const m of targetMembers) {
+      const em = String(m.email || "").trim();
+      if (isEmail(em)) {
+        const key = em.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, m.id);
+      }
+    }
+    for (const extra of recipients.extraEmails) {
+      if (isEmail(extra)) {
+        const key = extra.toLowerCase();
+        if (!emailTargets.has(key)) emailTargets.set(key, null);
+      }
+    }
+    if (mailProvider && emailTargets.size > 0) {
+      for (const [emailLower, memberId] of emailTargets.entries()) {
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [emailLower],
+            subject: emailSubject,
+            text: emailText,
+          });
+          await recordDelivery(admin, {
+            org_id: membership.org_id,
+            rule_key: "broadcast",
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: emailSubject,
+            body: pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+          emailSent++;
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: membership.org_id,
+            rule_key: "broadcast",
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "email",
+            recipient_member_id: memberId,
+            recipient_target: emailLower,
+            title: emailSubject,
+            body: pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+  }
+
+  if (channels.webPush && targetMembers.length > 0) {
+    const vapid = resolveVapidConfig();
+    if (vapid) {
+      const targetMemberIds = targetMembers.map((m) => m.id);
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", membership.org_id)
+        .eq("is_active", true)
+        .in("member_id", targetMemberIds);
+      if (subErr) throw new Error(subErr.message);
+
+      for (const sub of (subs || []) as Array<{
+        id: string;
+        member_id: string;
+        endpoint: string;
+        p256dh: string;
+        auth_secret: string;
+      }>) {
+        const pushRes = await sendWebPush(vapid, sub, {
+          title: displayTitle,
+          body: pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: `broadcast-${slotKey}`,
+          url: APP_URL_REMINDER,
+          renotify: true,
+          data: { ruleKey: "broadcast", category, senderName },
+        });
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: membership.org_id,
+            rule_key: "broadcast",
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: displayTitle,
+            body: pushBody,
+            payload: commonPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: membership.org_id,
+            rule_key: "broadcast",
+            target_date: targetDate,
+            slot_key: slotKey,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: displayTitle,
+            body: pushBody,
+            payload: commonPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  try {
+    await admin.from("audit_logs").insert({
+      org_id: membership.org_id,
+      actor_member_id: membership.id,
+      actor_name: senderName,
+      action: "一斉通知送信",
+      target: "一斉通知",
+      detail: `${displayTitle}（対象:${targetMembers.length}人 / アプリ:${inAppSent} / メール:${emailSent} / Push:${pushSent}）`,
+    });
+  } catch {
+    // 監査ログ失敗は無視
+  }
+
+  return {
+    targetCount: targetMembers.length,
+    inAppSent,
+    emailSent,
+    emailFailed,
+    pushSent,
+    pushFailed,
+  };
 }
 
 async function handleRegisterPush(
@@ -1795,6 +3244,7 @@ async function handleSendTest(
   const channelReq = String(params.channel || "all").trim();
   const ruleKey = oneLine(params.ruleKey, 64) || "rain_tomorrow";
   const isHvTest = ruleKey === "house_ventilation";
+  const isMsTest = ruleKey === "market_price_surge";
   const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
   const wantEmail = channelReq === "all" || channelReq === "email";
   const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
@@ -1803,10 +3253,26 @@ async function handleSendTest(
   const loc = resolveLocationFromFields(settings.location, fieldOptions);
   let forecastSummary = isHvTest
     ? "サンプル: 外気温 23.5℃（開ける基準 22℃以上・30分継続）"
-    : "サンプル: 明日 12.5mm の雨予報";
-  let targetDate = isHvTest ? getJstNowParts().ymd : addDaysYmd(getJstNowParts().ymd, 1);
+    : (isMsTest
+      ? "サンプル: キャベツ +14.5%（主産地多雨・入荷減）"
+      : "サンプル: 明日 12.5mm の雨予報");
+  let targetDate = (isHvTest || isMsTest) ? getJstNowParts().ymd : addDaysYmd(getJstNowParts().ymd, 1);
 
-  if (loc) {
+  if (isMsTest) {
+    try {
+      const msRule = settings.rules.find(isMarketPriceSurgeRule) || buildDefaultMarketSurgeRule();
+      const ev = await evaluateMarketPriceSurge({
+        admin,
+        orgId: membership.org_id,
+        rule: msRule,
+        fallbackLocation: loc,
+      });
+      targetDate = ev.targetDate;
+      forecastSummary = `${ev.market.label}: ${ev.reasonText}`;
+    } catch {
+      // 取得失敗時はサンプル文言のまま継続
+    }
+  } else if (loc) {
     try {
       if (isHvTest) {
         const hvRule = settings.rules.find(isHouseVentilationRule) || buildDefaultHouseVentilationRule();
@@ -1825,7 +3291,10 @@ async function handleSendTest(
   }
 
   const slotKey = `manual_${crypto.randomUUID()}`;
-  const title = isHvTest ? "【テスト】情熱MAP ハウス換気アラート" : "【テスト】情熱MAP 雨予報アラート";
+  const title = isHvTest
+    ? "【テスト】情熱MAP ハウス換気アラート"
+    : (isMsTest ? "【テスト】情熱MAP 相場値上がり予測アラート" : "【テスト】情熱MAP 雨予報アラート");
+  const testUrl = isMsTest ? APP_URL_MARKET : APP_URL_FALLBACK;
   const results: Record<string, unknown> = { forecastSummary, ruleKey };
 
   if (wantInApp) {
@@ -1897,8 +3366,8 @@ async function handleSendTest(
             icon: "/icon.png",
             badge: "/icon.png",
             tag: `test-${Date.now()}`,
-            url: APP_URL_FALLBACK,
-            data: { isTest: true },
+            url: testUrl,
+            data: { isTest: true, ruleKey },
           });
           if (r.ok) {
             sentCount++;
@@ -1931,13 +3400,43 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
   const currentSlot = slotOverride || jst.hourSlot;
   const currentDow = jst.dayOfWeek;
 
-  const { data: settingRows, error } = await admin
-    .from("org_settings")
-    .select("org_id, value")
-    .eq("setting_key", SETTINGS_KEY);
-  if (error) throw new Error(error.message);
+  const [settingRes, personalRes, sdRes] = await Promise.all([
+    admin.from("org_settings").select("org_id, value").eq("setting_key", SETTINGS_KEY),
+    admin.from("org_settings").select("org_id, setting_key, value").like("setting_key", `${PERSONAL_SETTINGS_PREFIX}%`),
+    admin.from("org_settings").select("org_id, value").eq("setting_key", SHIPPING_DEADLINES_KEY),
+  ]);
+  if (settingRes.error) throw new Error(settingRes.error.message);
+  if (personalRes.error) throw new Error(personalRes.error.message);
+  if (sdRes.error) throw new Error(sdRes.error.message);
 
-  const orgIds = Array.from(new Set((settingRows || []).map((r) => String(r.org_id))));
+  const settingByOrg = new Map<string, unknown>();
+  for (const row of settingRes.data || []) {
+    settingByOrg.set(String(row.org_id), row.value);
+  }
+
+  const sdByOrg = new Map<string, ShippingDeadline[]>();
+  for (const row of sdRes.data || []) {
+    const list = normalizeShippingDeadlines(row.value);
+    if (list.length > 0) sdByOrg.set(String(row.org_id), list);
+  }
+
+  const personalByOrg = new Map<string, Array<{ memberId: string; settings: PersonalNotificationSettings }>>();
+  const mutedByOrg = new Map<string, Set<string>>();
+  for (const row of personalRes.data || []) {
+    const orgId = String(row.org_id);
+    const key = String(row.setting_key || "");
+    const memberId = key.slice(PERSONAL_SETTINGS_PREFIX.length).trim();
+    if (!memberId) continue;
+    const pSettings = normalizePersonalSettings(row.value);
+    if (!personalByOrg.has(orgId)) personalByOrg.set(orgId, []);
+    personalByOrg.get(orgId)!.push({ memberId, settings: pSettings });
+    if (pSettings.muteOrgReminders) {
+      if (!mutedByOrg.has(orgId)) mutedByOrg.set(orgId, new Set<string>());
+      mutedByOrg.get(orgId)!.add(memberId);
+    }
+  }
+
+  const orgIds = Array.from(new Set([...settingByOrg.keys(), ...personalByOrg.keys(), ...sdByOrg.keys()]));
   const orgMap = new Map<string, { id: string; name: string; is_active: boolean }>();
   if (orgIds.length > 0) {
     const { data: orgs, error: orgErr } = await admin
@@ -1950,45 +3449,152 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
     }
   }
 
+  const nowMs = Date.now();
   const processed: Array<Record<string, unknown>> = [];
-  for (const row of settingRows || []) {
-    const org = orgMap.get(String(row.org_id));
+  for (const orgId of orgIds) {
+    const org = orgMap.get(orgId);
     if (!org || !org.is_active) continue;
-    const settings = normalizeNotificationSettings(row.value);
+    const settings = normalizeNotificationSettings(settingByOrg.get(orgId));
+    const mutedMemberIds = mutedByOrg.get(orgId) || new Set<string>();
+    const orgPersonalRows = personalByOrg.get(orgId) || [];
 
-    for (const rule of settings.rules) {
-      if (!rule.enabled) continue;
-      if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
+    // 1. 気象・換気ルール
+    if (settingByOrg.has(orgId)) {
+      for (const rule of settings.rules) {
+        if (!rule.enabled) continue;
+        if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
 
-      if (isHouseVentilationRule(rule)) {
-        const forced = forceRuleKey === "house_ventilation";
-        if (!forced) {
-          if (!isWithinActiveHours(jst.hour, rule.schedule.activeStartHour, rule.schedule.activeEndHour)) continue;
-          if ((jst.minute % rule.schedule.checkIntervalMinutes) >= 15) continue;
+        if (isHouseVentilationRule(rule)) {
+          const forced = forceRuleKey === "house_ventilation";
+          if (!forced) {
+            if (!isWithinActiveHours(jst.hour, rule.schedule.activeStartHour, rule.schedule.activeEndHour)) continue;
+            if ((jst.minute % rule.schedule.checkIntervalMinutes) >= 5) continue;
+          }
+        } else {
+          const forced = forceRuleKey === rule.key || Boolean(slotOverride);
+          if (!forced && jst.minute >= 5) continue;
+          if (!rule.schedule.times.includes(currentSlot)) continue;
         }
-      } else {
-        const forced = forceRuleKey === rule.key || Boolean(slotOverride);
-        if (!forced && jst.minute >= 15) continue;
-        if (!rule.schedule.times.includes(currentSlot)) continue;
+
+        try {
+          const res = await dispatchRuleForOrg({
+            admin,
+            org,
+            settings,
+            rule,
+            slotKey: isHouseVentilationRule(rule) ? jst.hhmm : currentSlot,
+            dispatch: true,
+          });
+          processed.push({ orgId: org.id, orgName: org.name, ...res });
+        } catch (err) {
+          processed.push({
+            orgId: org.id,
+            orgName: org.name,
+            ruleKey: rule.key,
+            error: errorMessage(err),
+          });
+        }
+      }
+    }
+
+    // 2. 組織一斉リマインダー / 3. 個人リマインダー / 4. 出荷締切通知
+    const enabledOrgReminders = settings.reminders.filter((r) => r.enabled);
+    const hasEnabledPersonal = orgPersonalRows.some((p) => p.settings.reminders.some((r) => r.enabled));
+    const enabledShippingDeadlines = (sdByOrg.get(orgId) || []).filter((sd) => sd.enabled && sd.notifyEnabled);
+    if (enabledOrgReminders.length > 0 || hasEnabledPersonal || enabledShippingDeadlines.length > 0) {
+      let members: MemberRow[] = [];
+      try {
+        members = await loadActiveMembers(admin, org.id);
+      } catch (err) {
+        processed.push({ orgId: org.id, orgName: org.name, ruleKey: "reminders", error: errorMessage(err) });
+        continue;
+      }
+      const memberById = new Map<string, MemberRow>();
+      for (const m of members) memberById.set(m.id, m);
+
+      for (const reminder of enabledOrgReminders) {
+        const hits = computeReminderMatchesInWindow(reminder, nowMs, 10);
+        for (const hit of hits) {
+          try {
+            const res = await deliverOrgReminder({
+              admin,
+              org,
+              settings,
+              reminder,
+              members,
+              mutedMemberIds,
+              targetDate: hit.targetDate,
+              fireHHMM: hit.fireHHMM,
+              offsetMin: hit.offsetMin,
+              slotKey: hit.slotKey,
+            });
+            processed.push({ orgId: org.id, orgName: org.name, ...res });
+          } catch (err) {
+            processed.push({ orgId: org.id, orgName: org.name, ruleKey: `reminder:${reminder.id}`, error: errorMessage(err) });
+          }
+        }
       }
 
-      try {
-        const res = await dispatchRuleForOrg({
-          admin,
-          org,
-          settings,
-          rule,
-          slotKey: isHouseVentilationRule(rule) ? jst.hhmm : currentSlot,
-          dispatch: true,
-        });
-        processed.push({ orgId: org.id, orgName: org.name, ...res });
-      } catch (err) {
-        processed.push({
-          orgId: org.id,
-          orgName: org.name,
-          ruleKey: rule.key,
-          error: errorMessage(err),
-        });
+      for (const pRow of orgPersonalRows) {
+        const member = memberById.get(pRow.memberId);
+        if (!member) continue;
+        for (const reminder of pRow.settings.reminders) {
+          if (!reminder.enabled) continue;
+          const hits = computeReminderMatchesInWindow(reminder, nowMs, 10);
+          for (const hit of hits) {
+            try {
+              const res = await deliverPersonalReminder({
+                admin,
+                org,
+                emailSenderName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+                member,
+                reminder,
+                targetDate: hit.targetDate,
+                fireHHMM: hit.fireHHMM,
+                offsetMin: hit.offsetMin,
+                slotKey: hit.slotKey,
+              });
+              processed.push({ orgId: org.id, orgName: org.name, ...res });
+            } catch (err) {
+              processed.push({ orgId: org.id, orgName: org.name, ruleKey: `personal_reminder:${reminder.id}`, error: errorMessage(err) });
+            }
+          }
+        }
+      }
+      for (const sd of enabledShippingDeadlines) {
+        const pseudoReminder: TimeReminder = {
+          id: sd.id,
+          title: sd.cropName || sd.destination || "出荷締切",
+          message: sd.note,
+          category: "shipping",
+          enabled: true,
+          targetTime: sd.deadlineTime,
+          offsetsMinutes: sd.offsetsMinutes,
+          daysOfWeek: sd.daysOfWeek,
+          channels: sd.channels,
+          sound: sd.sound,
+          recipients: sd.recipients,
+        };
+        const hits = computeReminderMatchesInWindow(pseudoReminder, nowMs, 10);
+        for (const hit of hits) {
+          const sdSlotKey = `sd_${hit.fireHHMM.replace(":", "")}_b${hit.offsetMin}`;
+          try {
+            const res = await deliverShippingDeadline({
+              admin,
+              org,
+              settings,
+              item: sd,
+              members,
+              targetDate: hit.targetDate,
+              fireHHMM: hit.fireHHMM,
+              offsetMin: hit.offsetMin,
+              slotKey: sdSlotKey,
+            });
+            processed.push({ orgId: org.id, orgName: org.name, ...res });
+          } catch (err) {
+            processed.push({ orgId: org.id, orgName: org.name, ruleKey: `shipping_deadline:${sd.id}`, error: errorMessage(err) });
+          }
+        }
       }
     }
   }
@@ -1998,7 +3604,7 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
     slot: currentSlot,
     hhmm: jst.hhmm,
     dayOfWeek: currentDow,
-    evaluatedOrgs: settingRows?.length || 0,
+    evaluatedOrgs: orgIds.length,
     processed,
   };
 }
@@ -2034,7 +3640,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const caller = await resolveCaller(req);
-    const membership = pickMembership(
+    const membership = await resolveTargetOrgMembership(
+      caller.admin,
       caller.memberships,
       typeof params.orgId === "string" ? params.orgId.trim() : "",
     );
@@ -2048,6 +3655,12 @@ Deno.serve(async (req: Request) => {
         break;
       case "saveConfig":
         data = await handleSaveConfig(caller.admin, membership, params);
+        break;
+      case "savePersonalConfig":
+        data = await handleSavePersonalConfig(caller.admin, membership, params);
+        break;
+      case "sendBroadcast":
+        data = await handleSendBroadcast(caller.admin, membership, params);
         break;
       case "registerPush":
         data = await handleRegisterPush(caller.admin, membership, caller.authUserId, params);

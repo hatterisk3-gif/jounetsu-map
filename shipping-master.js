@@ -2339,6 +2339,7 @@
             (state.configDirty ? '<button type="button" class="shipmst-head-btn is-warn" data-action="saveConfig">⚠️ マスタ未保存あり（クリックで保存）</button>' : '') +
           '</div>' +
           '<div class="shipmst-head-left">' +
+            '<button type="button" class="shipmst-head-btn" data-action="openShippingDeadlines" title="作物・出荷先別の出荷締め切り時間と通知を設定">⏰ 締切時間</button>' +
             '<button type="button" class="shipmst-head-btn" data-action="reloadBundle">🔄 再読込</button>' +
             '<button type="button" class="shipmst-close" data-action="closeModal" aria-label="閉じる">×</button>' +
           '</div>' +
@@ -2362,6 +2363,14 @@
     var idx = Number(btn.getAttribute('data-idx'));
 
     if (act === 'closeModal') { closeShippingMasterModal(); return; }
+    if (act === 'openShippingDeadlines') {
+      if (typeof global.openNotificationSettingsModal === 'function') {
+        global.openNotificationSettingsModal('shipping_deadlines');
+      } else {
+        alert('通知設定モジュールが読み込まれていません。');
+      }
+      return;
+    }
     if (act === 'reloadBundle') { loadBundle(); return; }
     if (act === 'switchTab') { state.tab = btn.getAttribute('data-tab') || 'allocation'; render(); return; }
     if (act === 'shiftShipDate') {

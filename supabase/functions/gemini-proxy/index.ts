@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
+import { resolveTargetOrgMembership, isDeveloperRole } from "../_shared/org-access.ts";
 
 function getEnvOrThrow(name: string): string {
   const val = Deno.env.get(name)?.trim();
@@ -40,7 +41,7 @@ async function authorizeUser(req: Request) {
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
   const { data: memberships, error: memErr } = await supabaseAdmin
     .from("org_members")
-    .select("id, org_id")
+    .select("id, org_id, role")
     .eq("auth_user_id", userData.user.id)
     .eq("is_active", true);
 
@@ -48,15 +49,23 @@ async function authorizeUser(req: Request) {
     return { error: "有効な所属組織が見つかりません", status: 403 as const };
   }
 
+  const typedMemberships = memberships as Array<{ id: string; org_id: string; role: string }>;
   const orgIds = Array.from(
     new Set(
-      memberships
-        .map((m: Record<string, unknown>) => String(m?.org_id || "").trim())
+      typedMemberships
+        .map((m) => String(m?.org_id || "").trim())
         .filter(Boolean),
     ),
   );
+  const isDeveloper = typedMemberships.some((m) => isDeveloperRole(m.role));
 
-  return { userId: userData.user.id, orgIds };
+  return {
+    userId: userData.user.id,
+    orgIds,
+    memberships: typedMemberships,
+    isDeveloper,
+    supabaseAdmin,
+  };
 }
 
 function stripJsonFence(raw: string): string {
@@ -1314,7 +1323,13 @@ async function handleTranslateBatch(
   apiKey: string,
   models: string[],
   params: Record<string, unknown>,
-  auth: { userId: string; orgIds: string[] },
+  auth: {
+    userId: string;
+    orgIds: string[];
+    memberships: Array<{ id: string; org_id: string; role: string }>;
+    isDeveloper: boolean;
+    supabaseAdmin: ReturnType<typeof createClient>;
+  },
 ) {
   const targetLang = String(params.targetLang || "").trim().toLowerCase();
   const targetLangLabel = TRANSLATE_TARGET_LANG_LABELS[targetLang];
@@ -1323,9 +1338,12 @@ async function handleTranslateBatch(
   }
 
   const requestedOrgId = String(params.orgId || "").trim();
-  const orgId = requestedOrgId && auth.orgIds.includes(requestedOrgId)
-    ? requestedOrgId
-    : (auth.orgIds[0] || "");
+  const resolvedMembership = await resolveTargetOrgMembership(
+    auth.supabaseAdmin,
+    auth.memberships,
+    requestedOrgId || undefined,
+  );
+  const orgId = resolvedMembership?.org_id || (!requestedOrgId ? (auth.orgIds[0] || "") : "");
   if (!orgId) {
     throw new Error("翻訳対象の組織を解決できませんでした");
   }

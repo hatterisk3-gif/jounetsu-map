@@ -494,12 +494,8 @@
     } catch (e) {}
     try { window._trackingListOpenClockIn = null; } catch (e2) {}
     clearPending();
-    try {
-      if (window.passionWatchId !== null && window.passionWatchId !== undefined) {
-        navigator.geolocation.clearWatch(window.passionWatchId);
-        window.passionWatchId = null;
-      }
-    } catch (e) {}
+    clearWatchers();
+    try { stopNativeBgTracking_(); } catch (e3) {}
     if (window.clockInMarker) {
       try { window.clockInMarker.setMap(null); } catch (e) {}
       window.clockInMarker = null;
@@ -931,6 +927,7 @@
     hideClockModal();
     if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
     else refreshTrackingModeUI();
+    try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
 
     const user = getCurrentUserName();
     if (user && typeof callGAS === 'function') {
@@ -1010,6 +1007,9 @@
         startMovementTracking_();
       } else {
         stopMovementTracking_();
+        if (window.isNativeBgTrackingRunning_()) {
+          stopNativeBgTracking_();
+        }
       }
     } catch (eTrack) {}
   }
@@ -1501,13 +1501,235 @@
     return window.applyClockInTimeChange({ silent: true, force: true });
   }
 
-  // 📍 移動軌跡トラッキング（出勤中の定期位置送信）
+  // 📍 移動軌跡トラッキング（APKネイティブ優先・適応型: 移動2分 / 滞在10分）
   let _movementWatchId = null;
   let _lastMovementTime = 0;
   let _lastMovementLat = null;
   let _lastMovementLng = null;
-  const MOVEMENT_MIN_INTERVAL_MS = 30000; // 最短送信間隔: 30秒
-  const MOVEMENT_MIN_DISTANCE_M = 10;     // 最低移動距離: 10m
+  let _stationaryStreak = 0;
+  let _movementMode = 'moving';
+  const MOVEMENT_MOVING_INTERVAL_MS = 2 * 60 * 1000; // 移動中: 2分
+  const MOVEMENT_STAY_INTERVAL_MS = 10 * 60 * 1000;  // 滞在中: 10分
+  const MOVEMENT_MIN_DISTANCE_M = 35;                // 移動判定しきい値: 35m
+  const MOVEMENT_STAY_STREAK_SLOW = 2;               // 2回連続35m未満で10分間隔へ
+  const BG_TOKEN_REFRESH_MARGIN_MS = 2 * 60 * 60 * 1000; // 残り2時間未満で更新
+
+  let _nativeBgPermCallbacks = {};
+  let _nativeBgPermSeq = 0;
+  let _nativeBgStartPromise = null;
+  let _nativeBgSyncPromise = null;
+  let _nativeBgLastTokenTryAt = 0;
+
+  function hasNativeBgTrackingBridge_() {
+    try {
+      return !!(
+        window.PassionMapAndroidLocation &&
+        typeof window.PassionMapAndroidLocation.startTracking === 'function' &&
+        typeof window.PassionMapAndroidLocation.getStatus === 'function'
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+  window.hasNativeBgTrackingBridge_ = hasNativeBgTrackingBridge_;
+
+  function getNativeBgStatus_() {
+    if (!hasNativeBgTrackingBridge_()) return null;
+    try {
+      const raw = window.PassionMapAndroidLocation.getStatus();
+      const obj = raw ? JSON.parse(raw) : null;
+      return (obj && typeof obj === 'object') ? obj : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  window.getNativeBgStatus_ = getNativeBgStatus_;
+
+  function isNativeBgTrackingRunning_() {
+    const st = getNativeBgStatus_();
+    return !!(st && st.running);
+  }
+  window.isNativeBgTrackingRunning_ = isNativeBgTrackingRunning_;
+
+  window.__pmAndroidLocationCallback = function (callbackId, payload) {
+    const fn = _nativeBgPermCallbacks[callbackId];
+    if (!fn) return;
+    delete _nativeBgPermCallbacks[callbackId];
+    try { fn(payload || {}); } catch (e) {}
+  };
+
+  function requestNativeBgPermissions_() {
+    if (!hasNativeBgTrackingBridge_()) return Promise.resolve({ hasFineLocation: false });
+    return new Promise((resolve) => {
+      const cbId = 'loc_' + (++_nativeBgPermSeq) + '_' + Date.now();
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        delete _nativeBgPermCallbacks[cbId];
+        resolve(getNativeBgStatus_() || { hasFineLocation: false });
+      }, 30000);
+      _nativeBgPermCallbacks[cbId] = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(res || getNativeBgStatus_() || { hasFineLocation: false });
+      };
+      try {
+        window.PassionMapAndroidLocation.requestPermissions(cbId);
+      } catch (e) {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          delete _nativeBgPermCallbacks[cbId];
+          resolve({ hasFineLocation: false });
+        }
+      }
+    });
+  }
+
+  function clearWebMovementWatchersOnly_() {
+    stopMovementTracking_();
+    try {
+      if (window.passionWatchId !== null && window.passionWatchId !== undefined) {
+        navigator.geolocation.clearWatch(window.passionWatchId);
+        window.passionWatchId = null;
+      }
+    } catch (e) {}
+    try {
+      if (typeof trackingWatchId !== 'undefined' && trackingWatchId !== null) {
+        navigator.geolocation.clearWatch(trackingWatchId);
+        trackingWatchId = null;
+      }
+    } catch (e) {}
+  }
+
+  function syncNativeBgTrackingQueue_() {
+    if (!hasNativeBgTrackingBridge_()) return Promise.resolve(0);
+    if (_nativeBgSyncPromise) return _nativeBgSyncPromise;
+    _nativeBgSyncPromise = (async () => {
+      try {
+        const raw = window.PassionMapAndroidLocation.drainQueueJson(200);
+        const points = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(points) || points.length === 0) return 0;
+        const user = getCurrentUserName() || ((getNativeBgStatus_() || {}).userName || '');
+        if (typeof callGAS !== 'function') return 0;
+        const res = await callGAS('saveTrackingDataBatch', {
+          userName: user,
+          points: points
+        });
+        if (res && res.ok !== false) {
+          const ids = points.map((p) => p && p.id).filter(Boolean);
+          if (ids.length > 0 && typeof window.PassionMapAndroidLocation.ackQueueIds === 'function') {
+            window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(ids));
+          }
+          return points.length;
+        }
+      } catch (e) {
+        console.warn('ネイティブ位置情報キュー同期エラー:', e);
+      }
+      return 0;
+    })().finally(() => {
+      _nativeBgSyncPromise = null;
+    });
+    return _nativeBgSyncPromise;
+  }
+  window.syncNativeBgTrackingQueue_ = syncNativeBgTrackingQueue_;
+
+  async function refreshNativeBgTokenIfNeeded_(force) {
+    if (!hasNativeBgTrackingBridge_()) return;
+    const st = getNativeBgStatus_();
+    if (!st || !st.running) return;
+    const now = Date.now();
+    const exp = Number(st.tokenExpiresAt) || 0;
+    if (!force && exp > now + BG_TOKEN_REFRESH_MARGIN_MS) return;
+    if (!force && now - _nativeBgLastTokenTryAt < 60000) return;
+    _nativeBgLastTokenTryAt = now;
+    if (typeof callGAS !== 'function') return;
+    try {
+      const user = getCurrentUserName() || st.userName || '';
+      const tokRes = await callGAS('issueBgTrackingToken', { userName: user });
+      if (tokRes && tokRes.ok && tokRes.token && typeof window.PassionMapAndroidLocation.updateToken === 'function') {
+        window.PassionMapAndroidLocation.updateToken(String(tokRes.token), Number(tokRes.expiresAt) || 0);
+      }
+    } catch (e) {
+      console.warn('BG位置情報トークン更新エラー:', e);
+    }
+  }
+
+  function startNativeBgTracking_(opts) {
+    opts = opts || {};
+    if (!hasNativeBgTrackingBridge_()) return Promise.resolve(false);
+    if (_nativeBgStartPromise) return _nativeBgStartPromise;
+
+    _nativeBgStartPromise = (async () => {
+      let st = getNativeBgStatus_();
+      if (!st || !st.hasFineLocation) {
+        if (!opts.promptPermission) return false;
+        const permRes = await requestNativeBgPermissions_();
+        st = (permRes && typeof permRes === 'object') ? permRes : getNativeBgStatus_();
+        if (!st || !st.hasFineLocation) return false;
+      }
+
+      if (st.running && !opts.forceRestart) {
+        clearWebMovementWatchersOnly_();
+        await refreshNativeBgTokenIfNeeded_(false);
+        return true;
+      }
+
+      const cfg = window.PASSION_MAP_BACKEND_CONFIG || {};
+      const user = getCurrentUserName();
+      let trackingToken = '';
+      let tokenExpiresAt = 0;
+      let orgId = '';
+
+      if (typeof callGAS === 'function' && user) {
+        _nativeBgLastTokenTryAt = Date.now();
+        try {
+          const tokRes = await callGAS('issueBgTrackingToken', { userName: user });
+          if (tokRes && tokRes.ok && tokRes.token) {
+            trackingToken = String(tokRes.token);
+            tokenExpiresAt = Number(tokRes.expiresAt) || 0;
+            orgId = String(tokRes.orgId || '');
+          }
+        } catch (e) {
+          console.warn('BG位置情報トークン発行スキップ（キュー同期で動作）:', e);
+        }
+      }
+
+      const started = window.PassionMapAndroidLocation.startTracking(JSON.stringify({
+        supabaseUrl: String(cfg.supabaseUrl || ''),
+        anonKey: String(cfg.supabaseAnonKey || ''),
+        orgId: orgId,
+        userName: String(user || ''),
+        trackingToken: trackingToken,
+        tokenExpiresAt: tokenExpiresAt
+      }));
+      if (started) {
+        clearWebMovementWatchersOnly_();
+        return true;
+      }
+      return false;
+    })().catch((e) => {
+      console.warn('startNativeBgTracking_ 失敗:', e);
+      return false;
+    }).finally(() => {
+      _nativeBgStartPromise = null;
+    });
+    return _nativeBgStartPromise;
+  }
+  window.startNativeBgTracking_ = startNativeBgTracking_;
+
+  function stopNativeBgTracking_() {
+    if (!hasNativeBgTrackingBridge_()) return;
+    try { syncNativeBgTrackingQueue_(); } catch (e) {}
+    try {
+      window.PassionMapAndroidLocation.stopTracking(true);
+    } catch (e) {
+      console.warn('stopNativeBgTracking_ 失敗:', e);
+    }
+  }
+  window.stopNativeBgTracking_ = stopNativeBgTracking_;
 
   function calcDistanceM_(lat1, lng1, lat2, lng2) {
     const R = 6378137;
@@ -1521,9 +1743,18 @@
   }
 
   function startMovementTracking_() {
+    if (!isLocallyClockedIn()) return;
+    if (hasNativeBgTrackingBridge_()) {
+      clearWebMovementWatchersOnly_();
+      if (isNativeBgTrackingRunning_()) {
+        refreshNativeBgTokenIfNeeded_(false);
+      } else {
+        startNativeBgTracking_({ promptPermission: false });
+      }
+      return;
+    }
     if (_movementWatchId !== null) return;
     if (!navigator.geolocation) return;
-    if (!isLocallyClockedIn()) return;
 
     const user = getCurrentUserName();
     if (!user) return;
@@ -1535,22 +1766,36 @@
             stopMovementTracking_();
             return;
           }
+          if (hasNativeBgTrackingBridge_() && isNativeBgTrackingRunning_()) {
+            stopMovementTracking_();
+            return;
+          }
           const now = Date.now();
-          if (now - _lastMovementTime < MOVEMENT_MIN_INTERVAL_MS) return;
+          const minInterval = (_movementMode === 'stay' && _stationaryStreak >= MOVEMENT_STAY_STREAK_SLOW)
+            ? MOVEMENT_STAY_INTERVAL_MS
+            : MOVEMENT_MOVING_INTERVAL_MS;
+          if (_lastMovementTime > 0 && (now - _lastMovementTime) < minInterval) return;
 
           const coords = pos.coords;
           const lat = coords.latitude;
           const lng = coords.longitude;
           const accuracy = coords.accuracy;
 
-          if (accuracy && accuracy > 100) return;
+          if (accuracy && accuracy > 120) return;
           if (!lat || !lng || lat < 20.0 || lat > 46.0 || lng < 122.0 || lng > 154.0) return;
 
           if (_lastMovementLat !== null && _lastMovementLng !== null) {
             const dist = calcDistanceM_(_lastMovementLat, _lastMovementLng, lat, lng);
-            if (dist < MOVEMENT_MIN_DISTANCE_M && (now - _lastMovementTime < 300000)) {
-              return;
+            if (dist < MOVEMENT_MIN_DISTANCE_M) {
+              _stationaryStreak += 1;
+              _movementMode = 'stay';
+            } else {
+              _stationaryStreak = 0;
+              _movementMode = 'moving';
             }
+          } else {
+            _stationaryStreak = 0;
+            _movementMode = 'moving';
           }
 
           _lastMovementTime = now;
@@ -1564,7 +1809,10 @@
               lat: lat,
               lng: lng,
               type: "移動",
-              time: now
+              time: now,
+              mode: _movementMode,
+              accuracy: (accuracy != null && !isNaN(Number(accuracy))) ? Math.round(Number(accuracy) * 10) / 10 : undefined,
+              source: "web_adaptive"
             }).catch(function (e) {
               console.warn("移動トラッキング送信エラー:", e);
             });
@@ -1583,6 +1831,7 @@
       console.warn("startMovementTracking_ 失敗:", e);
     }
   }
+  window.startMovementTracking_ = startMovementTracking_;
 
   function stopMovementTracking_() {
     if (_movementWatchId !== null) {
@@ -1593,7 +1842,126 @@
     }
     _lastMovementLat = null;
     _lastMovementLng = null;
+    _stationaryStreak = 0;
+    _movementMode = 'moving';
   }
+  window.stopMovementTracking_ = stopMovementTracking_;
+
+  /**
+   * 軌跡データから地図表示用の時刻ピン配列（5分おきの移動ピン＋滞在ピン）を集約生成する
+   */
+  window.buildTrackingTimePins_ = function (points, opts) {
+    opts = opts || {};
+    const pinIntervalMs = Number(opts.pinIntervalMs) || (5 * 60 * 1000);
+    const stayDistanceM = Number(opts.stayDistanceM) || 35;
+    const stayMinMs = Number(opts.stayMinMs) || (3 * 60 * 1000);
+
+    const list = (Array.isArray(points) ? points : []).filter((p) => {
+      if (!p) return false;
+      const lat = Number(p.lat);
+      const lng = Number(p.lng);
+      const ms = Number(p.ms);
+      return Number.isFinite(lat) && Number.isFinite(lng) && Number.isFinite(ms) &&
+        lat >= 20 && lat <= 46 && lng >= 122 && lng <= 154;
+    }).sort((a, b) => Number(a.ms) - Number(b.ms));
+
+    if (!list.length) return [];
+
+    const fmtHm = (ms) => {
+      const d = new Date(ms);
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    };
+
+    // 連続して stayDistanceM 未満（または mode === 'stay'）の点をクラスタリング
+    const clusters = [];
+    for (let i = 0; i < list.length; i++) {
+      const pt = list[i];
+      const lat = Number(pt.lat);
+      const lng = Number(pt.lng);
+      const ms = Number(pt.ms);
+      const acc = (pt.accuracy != null && !isNaN(Number(pt.accuracy))) ? Number(pt.accuracy) : null;
+      const prev = clusters.length ? clusters[clusters.length - 1] : null;
+      if (prev) {
+        const dist = calcDistanceM_(prev.anchorLat, prev.anchorLng, lat, lng);
+        if (dist < stayDistanceM || (pt.mode === 'stay' && dist < stayDistanceM * 1.6)) {
+          prev.endMs = ms;
+          prev.count += 1;
+          prev.sumLat += lat;
+          prev.sumLng += lng;
+          if (acc !== null && (prev.bestAcc === null || acc < prev.bestAcc)) {
+            prev.bestAcc = acc;
+          }
+          continue;
+        }
+      }
+      clusters.push({
+        anchorLat: lat,
+        anchorLng: lng,
+        sumLat: lat,
+        sumLng: lng,
+        count: 1,
+        startMs: ms,
+        endMs: ms,
+        bestAcc: acc,
+        userName: pt.userName || '',
+        isStayMode: pt.mode === 'stay'
+      });
+    }
+
+    const pins = [];
+    let lastPinMs = -Infinity;
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      const durationMs = Math.max(0, c.endMs - c.startMs);
+      const isStay = c.count >= 2 && (durationMs >= stayMinMs || c.isStayMode);
+      const isFirst = (i === 0);
+      const isLast = (i === clusters.length - 1);
+      const prevCluster = i > 0 ? clusters[i - 1] : null;
+      const nextCluster = i < clusters.length - 1 ? clusters[i + 1] : null;
+      const nearStay = !!(
+        (prevCluster && prevCluster.count >= 2 && (prevCluster.endMs - prevCluster.startMs >= stayMinMs || prevCluster.isStayMode)) ||
+        (nextCluster && nextCluster.count >= 2 && (nextCluster.endMs - nextCluster.startMs >= stayMinMs || nextCluster.isStayMode))
+      );
+
+      if (!isFirst && !isLast && !isStay && !nearStay && (c.startMs - lastPinMs) < pinIntervalMs) {
+        continue;
+      }
+
+      const startHm = fmtHm(c.startMs);
+      const endHm = fmtHm(c.endMs);
+      const stayMinutes = isStay ? Math.max(1, Math.round(durationMs / 60000)) : 0;
+      pins.push({
+        lat: c.sumLat / c.count,
+        lng: c.sumLng / c.count,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        isStay: isStay,
+        stayMinutes: stayMinutes,
+        startHm: startHm,
+        endHm: endHm,
+        shortLabel: startHm,
+        accuracy: c.bestAcc != null ? Math.round(c.bestAcc) : null,
+        userName: c.userName || '',
+        isFirst: isFirst,
+        isLast: isLast,
+        count: c.count
+      });
+      lastPinMs = c.endMs;
+    }
+
+    return pins;
+  };
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    if (!hasNativeBgTrackingBridge_()) return;
+    try { syncNativeBgTrackingQueue_(); } catch (e) {}
+    if (isLocallyClockedIn()) {
+      try { refreshNativeBgTokenIfNeeded_(false); } catch (e2) {}
+    } else if (isNativeBgTrackingRunning_()) {
+      try { stopNativeBgTracking_(); } catch (e3) {}
+    }
+  });
 
   function clearWatchers() {
     stopMovementTracking_();
@@ -2743,6 +3111,7 @@
 
       hideClockModal();
       clearWatchers();
+      try { stopNativeBgTracking_(); } catch (eBg) {}
       localStorage.removeItem('passionMapClockIn');
       localStorage.removeItem('passionMapClockInToday');
       clearLunchBreak();
@@ -3061,6 +3430,7 @@
     hideClockModal();
     clearPending();
     clearWatchers();
+    try { stopNativeBgTracking_(); } catch (eBg) {}
     localStorage.removeItem('passionMapClockIn');
     localStorage.removeItem('passionMapClockInToday');
     clearLunchBreak();
@@ -3104,6 +3474,7 @@
     localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
     if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
     if (typeof window.refreshTrackingModeUI === 'function') refreshTrackingModeUI();
+    try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
     try { startMovementTracking_(); } catch (eTrack) {}
 
     const user = getCurrentUserName();
@@ -3961,10 +4332,13 @@
     // 最低気温による補足アドバイス
     let minAdvice = '';
     if (minTemp <= 10) {
-      minAdvice = '<div style="margin-top:6px; font-size:12px; color:#1565c0; background:#e3f2fd; padding:6px 10px; border-radius:6px;">❄️ 最低気温が10℃以下と冷え込みます。朝晩の防寒具・羽織るものを忘れずに！</div>';
+      minAdvice = '<div style="margin-top:6px; font-size:12px; color:#1565c0; background:#e3f2fd; padding:6px 10px; border-radius:6px;">❄️ 最低気温が10℃以下と冷え込みます。防寒着・防寒手袋を忘れずに！</div>';
     } else if (minTemp >= 25) {
       minAdvice = '<div style="margin-top:6px; font-size:12px; color:#c62828; background:#ffebee; padding:6px 10px; border-radius:6px;">🌙 最低気温も25℃以上の熱帯夜・夜間も暑い一日です。夜間作業の熱中症にもご注意ください。</div>';
     }
+    const extraGearAdvice = (window.PassionMapWeatherGear && typeof window.PassionMapWeatherGear.buildClockInExtraAdviceHtml === 'function')
+      ? window.PassionMapWeatherGear.buildClockInExtraAdviceHtml()
+      : '';
 
     // 本人の担当作業予定の取得
     const curUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : (localStorage.getItem('passionMapUser') || '');
@@ -3988,6 +4362,7 @@
               👕 ${matchedRule.advice}
             </div>
             ${minAdvice}
+            ${extraGearAdvice}
 
             <!-- 📋 本日の担当作業予定セクション -->
             <div style="margin-top:12px; border-top:1px dashed #ccc; padding-top:10px;">

@@ -246,38 +246,44 @@ window.toggleTracking = () => {
       return;
     }, { enableHighAccuracy: true });
 
-    // 移動トラッキングを開始
-    trackingWatchId = navigator.geolocation.watchPosition((p) => {
-      const now = Date.now();
-      // 10秒に1回程度の頻度に制限（GASの呼び出し過多を防ぐ）
-      if (now - lastTrackingTime < 10000) return;
-      lastTrackingTime = now;
+    // 移動トラッキングを開始（tracking.js / APKネイティブ側で一元管理するため重複起動しない）
+    if (typeof window.hasNativeBgTrackingBridge_ === 'function' && window.hasNativeBgTrackingBridge_()) {
+      if (typeof window.startMovementTracking_ === 'function') window.startMovementTracking_();
+    } else if (typeof window.startMovementTracking_ === 'function') {
+      window.startMovementTracking_();
+    } else {
+      trackingWatchId = navigator.geolocation.watchPosition((p) => {
+        const now = Date.now();
+        // 10秒に1回程度の頻度に制限（GASの呼び出し過多を防ぐ）
+        if (now - lastTrackingTime < 10000) return;
+        lastTrackingTime = now;
 
-      const lat = p.coords.latitude;
-      const lng = p.coords.longitude;
+        const lat = p.coords.latitude;
+        const lng = p.coords.longitude;
 
-      // 🌟 日本国内の領域（北緯20〜46度, 東経122〜154度）以外は衛星ノイズ誤測位とみなし送信スキップ
-      if (!lat || !lng || lat < 20.0 || lat > 46.0 || lng < 122.0 || lng > 154.0) {
-        console.warn("GPS座標異常（日本国外/海上のノイズ）のためトラッキング送信スキップ:", lat, lng);
-        return;
-      }
+        // 🌟 日本国内の領域（北緯20〜46度, 東経122〜154度）以外は衛星ノイズ誤測位とみなし送信スキップ
+        if (!lat || !lng || lat < 20.0 || lat > 46.0 || lng < 122.0 || lng > 154.0) {
+          console.warn("GPS座標異常（日本国外/海上のノイズ）のためトラッキング送信スキップ:", lat, lng);
+          return;
+        }
 
-      // GASへ送信
-      if (currentUser) {
-        callGAS('saveTrackingData', {
-          userName: currentUser,
-          lat: lat,
-          lng: lng,
-          type: '移動'
-        }).catch(e => console.warn("トラッキング送信エラー", e));
-      }
-    }, (err) => {
-      console.warn("GPSエラー: ", err);
-    }, {
-      enableHighAccuracy: true,
-      timeout: 10000,
-      maximumAge: 0
-    });
+        // GASへ送信
+        if (currentUser) {
+          callGAS('saveTrackingData', {
+            userName: currentUser,
+            lat: lat,
+            lng: lng,
+            type: '移動'
+          }).catch(e => console.warn("トラッキング送信エラー", e));
+        }
+      }, (err) => {
+        console.warn("GPSエラー: ", err);
+      }, {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0
+      });
+    }
   }
 };
 
@@ -495,6 +501,184 @@ function setWorkerLoginScreenVisible_(visible) {
     loginScreen.style.display = 'none';
     loginScreen.setAttribute('aria-hidden', 'true');
   }
+}
+
+function hasStoredWorkerSupabaseSession_() {
+  try {
+    if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.hasSession === 'function') {
+      return !!window.PassionMapSupabaseBridge.hasSession();
+    }
+    const raw = localStorage.getItem('passionMapSupabaseSession');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return !!(parsed && (parsed.access_token || parsed.refresh_token));
+  } catch (e) {
+    return false;
+  }
+}
+
+function hideWorkerStartupOverlayForLogin_(message, startupLoad) {
+  const overlayEl = document.getElementById('mapDataLoadingOverlay');
+  if (overlayEl) {
+    overlayEl.classList.remove('is-visible', 'is-nonblocking', 'worker-boot-loading');
+    overlayEl.style.display = 'none';
+    overlayEl.style.pointerEvents = 'none';
+  }
+  setWorkerLoginScreenVisible_(true);
+  const errEl = document.getElementById('loginError');
+  if (errEl && message != null) {
+    errEl.style.color = 'red';
+    errEl.innerText = message;
+  }
+  if (startupLoad) {
+    startupLoad.done();
+    window._workerStartupLoading = null;
+  } else if (typeof hideMapDataLoading === 'function') {
+    hideMapDataLoading();
+  }
+}
+
+async function restoreWorkerSupabaseSession_(options = {}) {
+  const fromCache = !!options.fromCache;
+  const startupLoad = window._workerStartupLoading || null;
+  const id = localStorage.getItem('passionMapUserId') || '';
+
+  if (fromCache) {
+    currentUser = currentUser || localStorage.getItem('passionMapUserName') || id || '';
+    try { document.documentElement.classList.add('worker-has-session'); } catch (e) { }
+    setWorkerLoginScreenVisible_(false);
+    startLocationWatch();
+    if (startupLoad) {
+      startupLoad.done();
+      window._workerStartupLoading = null;
+    }
+  } else if (startupLoad) {
+    startupLoad.update({
+      label: 'ログイン状態を確認中...',
+      detail: 'セッションを確認しています',
+      current: null,
+      total: null
+    });
+  }
+
+  const finalizeSuccess_ = async () => {
+    if (window.__pmLoggingOut) return;
+    window._workerLoginSucceeded = true;
+    window._workerCacheLoginRetryCount = 0;
+    if (window._workerCacheLoginRetryTimer) {
+      clearTimeout(window._workerCacheLoginRetryTimer);
+      window._workerCacheLoginRetryTimer = null;
+    }
+    currentUser = currentUser || localStorage.getItem('passionMapUserName') || id || '';
+    try { document.documentElement.classList.add('worker-has-session'); } catch (e) { }
+    setWorkerLoginScreenVisible_(false);
+    if (typeof window.refreshAccountNameButtons === 'function') {
+      try { window.refreshAccountNameButtons(); } catch (e) { }
+    }
+
+    if (!fromCache) {
+      if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
+        await PassionMapTerms.ensureAccepted({ userId: id });
+      }
+      startLocationWatch();
+    }
+
+    if (typeof window.prefetchWorkTimeHints === 'function') {
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      window.prefetchWorkTimeHints(todayStr, { applyToForm: true }).then(() => {
+        if (typeof window.hydrateLunchAndRestFromCache_ === 'function') {
+          window.hydrateLunchAndRestFromCache_();
+        }
+      });
+    }
+
+    if (fromCache) {
+      loadInitData({ background: true, silentRetry: true });
+    } else {
+      const loaded = await loadInitData({ loadingHandle: startupLoad });
+      if (startupLoad) {
+        if (loaded) startupLoad.done();
+        else startupLoad.fail('圃場データの読み込みに失敗しました');
+        window._workerStartupLoading = null;
+      }
+    }
+  };
+
+  const scheduleCacheRetry_ = () => {
+    window._workerLoginInFlight = null;
+    const retryN = (window._workerCacheLoginRetryCount || 0) + 1;
+    window._workerCacheLoginRetryCount = retryN;
+    if (retryN <= 2 && !window._workerCacheLoginRetryTimer) {
+      window._workerCacheLoginRetryTimer = setTimeout(() => {
+        window._workerCacheLoginRetryTimer = null;
+        if (window._workerLoginBusy) return;
+        try {
+          window._workerLoginBusy = true;
+          Promise.resolve(restoreWorkerSupabaseSession_({ fromCache: true }))
+            .finally(() => { window._workerLoginBusy = false; });
+        } catch (e2) {
+          window._workerLoginBusy = false;
+        }
+      }, 8000 * retryN);
+    }
+  };
+
+  let res;
+  try {
+    if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.restoreSession === 'function') {
+      res = await window.PassionMapSupabaseBridge.restoreSession({ clearOnInvalid: true });
+    } else {
+      res = hasStoredWorkerSupabaseSession_()
+        ? { ok: true, refreshed: false }
+        : { ok: false, reason: 'no_session' };
+    }
+  } catch (e) {
+    res = {
+      ok: false,
+      reason: 'network_error',
+      hasStoredToken: hasStoredWorkerSupabaseSession_(),
+      message: (e && e.message) ? String(e.message) : '通信エラー'
+    };
+  }
+
+  if (res && res.ok) {
+    await finalizeSuccess_();
+    return;
+  }
+
+  if (res && res.reason === 'network_error') {
+    if (fromCache) {
+      console.warn('Cache-mode Supabase session restore failed, continuing offline:', res.message || '');
+      continueCachedWorkerSession_(null, 'info');
+      scheduleCacheRetry_();
+      return;
+    }
+    if (res.hasStoredToken) {
+      try {
+        const loaded = await loadInitData({ loadingHandle: startupLoad });
+        if (loaded) {
+          if (startupLoad) {
+            startupLoad.done();
+            window._workerStartupLoading = null;
+          }
+          window._workerLoginSucceeded = true;
+          try { document.documentElement.classList.add('worker-has-session'); } catch (e) { }
+          setWorkerLoginScreenVisible_(false);
+          startLocationWatch();
+          return;
+        }
+      } catch (eLoad) { }
+    }
+    hideWorkerStartupOverlayForLogin_('通信エラー: ' + (res.message || 'セッション確認に失敗しました'), startupLoad);
+    return;
+  }
+
+  // invalid_session または no_session
+  if (localStorage.getItem('passionMapUserId') && localStorage.getItem('passionMapUserPw')) {
+    return executeLogin(true, options);
+  }
+  hideWorkerStartupOverlayForLogin_('セッションの有効期限が切れました。再度ログインしてください。', startupLoad);
 }
 
 function continueCachedWorkerSession_(message, toastType) {
@@ -867,20 +1051,25 @@ async function loadWorkerSignupLocations_(prefetchedLocations, defaultLoc) {
   }
 }
 
-function applyWorkerOAuthSuccess_(res, fallbackLoc) {
+function applyWorkerOAuthSuccess_(res, fallbackLoc, fallbackPw) {
   const loginId = document.getElementById('loginId');
   const loginPw = document.getElementById('loginPw');
   const loginOrg = document.getElementById('loginOrgId');
+  const resolvedPw = (res && res.password) ? String(res.password) : String(fallbackPw || '');
   if (loginOrg && res.orgSlug) loginOrg.value = res.orgSlug;
   if (loginId) loginId.value = res.userId || res.name || '';
-  if (loginPw) loginPw.value = res.password || '';
+  if (loginPw) loginPw.value = resolvedPw;
   if (res.location != null) localStorage.setItem('passionMapUserLocation', res.location || fallbackLoc || '');
   if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
     window.PassionMapOrg.setCurrentOrg(res.orgSlug || 'default', res.orgId || '', res.orgName || '', res.role === '管理者');
   }
   // Google/LINE で既に Supabase セッションが発行されている場合はそのままロードへ入れる
   localStorage.setItem('passionMapUserId', res.userId || res.name || '');
-  if (res.password) localStorage.setItem('passionMapUserPw', res.password);
+  if (resolvedPw) {
+    localStorage.setItem('passionMapUserPw', resolvedPw);
+  } else {
+    localStorage.removeItem('passionMapUserPw');
+  }
   localStorage.setItem('passionMapUserName', res.name || res.userId || '');
   localStorage.setItem('passionMapUserRole', res.role || '作業員');
   if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
@@ -890,8 +1079,11 @@ function applyWorkerOAuthSuccess_(res, fallbackLoc) {
   window._workerLoginSucceeded = true;
   try { document.documentElement.classList.add('worker-has-session'); } catch (e) { }
   setWorkerLoginScreenVisible_(false);
+  if (typeof window.refreshAccountNameButtons === 'function') {
+    try { window.refreshAccountNameButtons(); } catch (e) { }
+  }
   startLocationWatch();
-  loadInitData({});
+  loadInitData({ forceRender: true, forceReload: true });
 }
 
 window.startWorkerGoogleAuth = async function (fromMode) {
@@ -1255,7 +1447,7 @@ window.submitWorkerSignup = async function () {
       err.style.color = '#2e7d32';
       err.innerText = '登録完了。ログインしています…';
     }
-    applyWorkerOAuthSuccess_(res, location);
+    applyWorkerOAuthSuccess_(res, location, password);
   } catch (e) {
     if (err) {
       err.style.color = 'red';
@@ -1481,14 +1673,28 @@ window.whenWorkerMapReady_ = (fn, timeoutMs) => {
   requestAnimationFrame(tick);
 };
 
+function hasRenderedWorkerMapPolygons_() {
+  if (typeof loadedPolygons === 'undefined' || !loadedPolygons || typeof loadedPolygons !== 'object') return false;
+  const ids = Object.keys(loadedPolygons);
+  for (let i = 0; i < ids.length; i++) {
+    const p = loadedPolygons[ids[i]];
+    if (!p) continue;
+    if (p.polygon && typeof p.polygon.getMap === 'function' && p.polygon.getMap()) return true;
+    if (p.marker && typeof p.marker.getMap === 'function' && p.marker.getMap()) return true;
+  }
+  return false;
+}
+
 // 🌟 2. データの取得とキャッシュ保存（超軽量化＆SWRバックグラウンド更新版！） 🌟
 function loadInitData(options = {}) {
   const background = !!options.background;
   const silentRetry = !!options.silentRetry;
+  const forceRender = !!options.forceRender;
+  const forceReload = !!options.forceReload;
   const hasCache = !!localStorage.getItem('passionMapInitData');
   const externalLoad = options.loadingHandle || null;
   // 進行中の取得があれば再利用（二重通信・タイムアウト連鎖を防ぐ）
-  if (window._workerInitDataInFlight) {
+  if (window._workerInitDataInFlight && !forceReload) {
     return window._workerInitDataInFlight;
   }
   // バックグラウンド更新時は操作をブロックしない
@@ -1527,6 +1733,16 @@ function loadInitData(options = {}) {
       const incomingCount = (data && Array.isArray(data.polygons)) ? data.polygons.length : 0;
       if (hasCache && (!data || !data.pdl || incomingCount === 0)) {
         console.warn('getInitData が空のためキャッシュを維持します');
+        if (!hasRenderedWorkerMapPolygons_()) {
+          try {
+            const cachedFallback = (typeof window.parsePassionMapInitCache_ === 'function')
+              ? window.parsePassionMapInitCache_(localStorage.getItem('passionMapInitData'))
+              : null;
+            if (cachedFallback) renderInitData(cachedFallback);
+          } catch (eFallback) {
+            console.warn('cached fallback render failed', eFallback);
+          }
+        }
         window._workerInitDataBgFailCount = 0;
         if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
           setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e2) { } }, 140);
@@ -1543,15 +1759,18 @@ function loadInitData(options = {}) {
       const newDataStr = JSON.stringify(data);
       const oldDataStr = localStorage.getItem('passionMapInitData');
 
-      // ★爆速化の秘訣：前回とデータが全く同じなら、再描画をスキップする！
-      if (newDataStr === oldDataStr) {
+      const hasRenderableIncoming = !!(data && Array.isArray(data.polygons) && data.polygons.some(f => f && Array.isArray(f.coords) && f.coords.length > 0));
+      const needsInitialRender = forceRender || _workerRenderInitGen === 0 || (hasRenderableIncoming && !hasRenderedWorkerMapPolygons_());
+
+      // ★爆速化の秘訣：前回とデータが全く同じで、かつ地図上に既に描画済みなら再描画をスキップする！
+      if (newDataStr === oldDataStr && !needsInitialRender) {
         console.log("変更なし：再描画をスキップしました");
         if (data && data.mapServerTime && !window._mapDeltaServerTime) {
           window._mapDeltaServerTime = String(data.mapServerTime);
         }
         window._workerInitDataBgFailCount = 0;
         if (!window._photoGrowthDraftRestoredOnce && typeof window.tryRestorePhotoGrowthDraft_ === 'function') {
-          setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e) { } }, 140);
+          setTimeout(() => { try { window.tryRestorePhotoGrowthDraft_({ fromNetwork: true }); } catch (e2) { } }, 140);
         }
         // 変更なしの裏更新完了トーストは出さない（毎回うっさいため）
         if (ownsLoad) appLoad.done();
@@ -1562,13 +1781,16 @@ function loadInitData(options = {}) {
         return true;
       }
 
-      // 変更があった場合のみ保存して再描画
+      // 変更があった場合、または未描画の場合は描画を実行する（保存は変更時のみ）
       if (data) {
-        changed = true;
-        if (typeof window.savePassionMapInitCache_ === 'function') {
-          window.savePassionMapInitCache_(data);
-        } else {
-          try { localStorage.setItem('passionMapInitData', newDataStr); } catch (eSave) { }
+        const dataChanged = (newDataStr !== oldDataStr);
+        changed = dataChanged;
+        if (dataChanged) {
+          if (typeof window.savePassionMapInitCache_ === 'function') {
+            window.savePassionMapInitCache_(data);
+          } else {
+            try { localStorage.setItem('passionMapInitData', newDataStr); } catch (eSave) { }
+          }
         }
         if (appLoad) appLoad.update({ detail: '地図を描画しています', current: 3 });
         renderInitData(data, { fromNetwork: true });
@@ -2235,6 +2457,9 @@ function clearWorkerFieldOverlays_() {
 // 🌟 3. キャッシュからも呼ばれる描画専用処理 🌟
 function renderInitData(data, opts) {
   if (!data || !data.pdl) return; // データがない時は安全に止める
+  if ((!map || typeof map.getZoom !== 'function') && typeof google === 'object' && google.maps && typeof initMap === 'function') {
+    try { initMap(); } catch (eInit) { console.error('initMap retry failed', eInit); }
+  }
   const renderGen = ++_workerRenderInitGen;
 
   const prevPendingLocals = (typeof window.snapshotPendingLocalRecordsBeforeInit_ === 'function')
@@ -2255,12 +2480,17 @@ function renderInitData(data, opts) {
     pdlContainers = pdlContainerNames.map(n => ({ name: n, crops: [] }));
   }
   pdlPastReports = data.pdl.pastReports || [];
+  window.pdlProblemReports = Array.isArray(data.pdl.problemReports) ? data.pdl.problemReports : [];
   activeLots = data.activeLots || [];
   pdlTools = data.pdl.tools || [];
   window.pdlTools = pdlTools;
   pdlMaterials = data.pdl.materials || [];
-  if (window.InventoryUI) window.InventoryUI.onInitData(pdlMaterials);
-  if (window.PassionMapNotifications) window.PassionMapNotifications.onInitData();
+  if (window.InventoryUI) {
+    try { window.InventoryUI.onInitData(pdlMaterials); } catch (eInv) { console.warn('InventoryUI.onInitData', eInv); }
+  }
+  if (window.PassionMapNotifications) {
+    try { window.PassionMapNotifications.onInitData(); } catch (eNotif) { console.warn('PassionMapNotifications.onInitData', eNotif); }
+  }
   pdlMachines = data.pdl.machines || [];
   window.pdlMachines = pdlMachines;
   setTimeout(() => {
@@ -2286,7 +2516,7 @@ function renderInitData(data, opts) {
   pdlInspections = data.pdl.inspections || [];
   window.pdlInspections = pdlInspections;
   if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
-    window.updateWorkerPeriodicInspectionAlertBadge_();
+    try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (eInsp) { console.warn('updateWorkerPeriodicInspectionAlertBadge_', eInsp); }
   }
   pdlFertilizers = data.pdl.fertilizers || [];
   window.pdlFertilizers = pdlFertilizers;
@@ -2344,6 +2574,24 @@ function renderInitData(data, opts) {
   window.loadedPolygons = loadedPolygons;
 
   window.pdlSignLinks = data.pdl.signLinks || {}; // ★GASから連携IDを取得
+
+  const mapReadyForPolys = !!(map && typeof google !== 'undefined' && google.maps);
+  if (!mapReadyForPolys && Array.isArray(data.polygons) && data.polygons.length > 0) {
+    window._pendingWorkerInitData = { data, opts };
+    if (!window._pendingWorkerInitDataWaiting && typeof window.whenWorkerMapReady_ === 'function') {
+      window._pendingWorkerInitDataWaiting = true;
+      window.whenWorkerMapReady_((ready) => {
+        window._pendingWorkerInitDataWaiting = false;
+        if (ready && window._pendingWorkerInitData && window._pendingWorkerInitData.data) {
+          const pendingInit = window._pendingWorkerInitData;
+          window._pendingWorkerInitData = null;
+          try { renderInitData(pendingInit.data, pendingInit.opts); } catch (ePending) { console.warn('deferred renderInitData failed', ePending); }
+        }
+      }, 10000);
+    }
+  } else if (mapReadyForPolys) {
+    window._pendingWorkerInitData = null;
+  }
 
   if (data.polygons) {
     const seenIds = {};
@@ -3464,6 +3712,9 @@ async function fetchWeatherAndUpdateUI(options) {
 
     if (typeof window.finishWeatherFetch === 'function') window.finishWeatherFetch(ctx, html);
     else window.cachedWeatherHtml = html;
+    if (window.PassionMapWeatherGear && typeof window.PassionMapWeatherGear.refreshWorker === 'function') {
+      try { window.PassionMapWeatherGear.refreshWorker(); } catch (eWga) { }
+    }
 
   } catch (e) {
     console.error("天気取得エラー:", e);
@@ -4204,6 +4455,13 @@ function initMap() {
   setupSearch();
   setupWorkerMapSearch();
   tryCenterWorkerMapOnInitialGps_();
+  if (window._pendingWorkerInitData && window._pendingWorkerInitData.data) {
+    const pendingInit = window._pendingWorkerInitData;
+    window._pendingWorkerInitData = null;
+    setTimeout(() => {
+      try { renderInitData(pendingInit.data, pendingInit.opts); } catch (ePending) { console.warn('pending renderInitData failed', ePending); }
+    }, 0);
+  }
 }
 
 // ====================================================
@@ -27879,6 +28137,9 @@ window.renderWorkMasterManagerList = () => {
       detailPreview = `<div style="font-size:11px; color:#bbb; margin-top:4px;">詳細作業なし</div>`;
     }
     const cropChips = cropKeys.map(k => `<span style="font-size:11px; background:#e8f5e9; color:#2e7d32; padding:2px 6px; border-radius:4px;">${window.getWorkCropLabel(k).replace(/</g, '&lt;')}</span>`).join('');
+    const gearBadges = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.renderWorkMasterGearBadgesHtml)
+      ? window.PassionMapWeatherGear.renderWorkMasterGearBadgesHtml(w)
+      : '';
     return `<div style="border:1px solid #eee; border-radius:8px; padding:10px 12px; margin-bottom:8px; background:#fafafa;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                   <div style="min-width:0; flex:1;">
@@ -27888,6 +28149,7 @@ window.renderWorkMasterManagerList = () => {
                       <span style="font-size:11px; background:#d0e4f5; color:#0b5394; padding:2px 6px; border-radius:4px;">${window.getWorkMasterCategoryOrEmpty_(w).replace(/</g, '&lt;')}</span>
                       ${cropChips}
                     </div>
+                    ${gearBadges}
                     ${detailPreview}
                   </div>
                   <div style="display:flex; gap:4px; flex-shrink:0;">
@@ -27978,6 +28240,9 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
   const flagsHtml = (typeof window.buildWorkRecordUiFlagsHtml_ === 'function')
     ? window.buildWorkRecordUiFlagsHtml_('wn_edit', flagSource)
     : '';
+  const gearHtml = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml)
+    ? window.PassionMapWeatherGear.buildWorkMasterGearEditorHtml('wn_edit', (existing && existing.requiredGear) || [], (existing && existing.gearNote) || '')
+    : '';
   const modal = document.createElement('div');
   modal.id = 'workNameEditorModal';
   const fromBulkOrMgr = !!(window._bulkWorkMemoActive
@@ -27999,6 +28264,7 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
               <input type="text" id="wn_edit_aliases" value="${String(existingAliases).replace(/"/g, '&quot;')}" placeholder="例: 畝戻し, すき込み, 畝立て直し" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; margin-bottom:4px; font-size:14px;">
               <div style="font-size:11px; color:#666; margin-bottom:10px; line-height:1.35;">※地域特有の呼称や表記ゆれをカンマ区切りで登録すると、同じ作業として連動します。</div>
               <div id="wn_edit_details_host">${detailsHtml}</div>
+              ${gearHtml}
               ${flagsHtml}
               <div style="display:flex; gap:8px; margin-top:12px;">
                 <button type="button" onclick="closeWorkNameEditorModal()" style="flex:1; background:#eee; color:#333; border:none; border-radius:6px; padding:12px; font-weight:bold; cursor:pointer;">キャンセル</button>
@@ -28205,6 +28471,9 @@ window.submitWorkNameEditor = async (mode, originalName, btnEl) => {
   const uiFlags = (typeof window.collectWorkRecordUiFlagsFromForm_ === 'function')
     ? window.collectWorkRecordUiFlagsFromForm_('wn_edit')
     : {};
+  const gearData = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.collectWorkMasterGearFromForm)
+    ? window.PassionMapWeatherGear.collectWorkMasterGearFromForm('wn_edit')
+    : {};
   if (!name) {
     if (typeof customAlert === 'function') customAlert('作業名を入力してください。');
     return;
@@ -28332,7 +28601,7 @@ window.submitWorkNameEditor = async (mode, originalName, btnEl) => {
     }
   };
 
-  const payload = { name, category, cropName, crops, cropDetails, detailWorks, aliasNames, ...uiFlags };
+  const payload = { name, category, cropName, crops, cropDetails, detailWorks, aliasNames, ...uiFlags, ...gearData };
   const applyAckOrLocal_ = (updatedList) => {
     if (Array.isArray(updatedList)) {
       pdlWorkMaster = updatedList;
@@ -47546,6 +47815,210 @@ window.submitGlobalShipping = async () => {
   } catch (e) { customAlert("エラーが発生しました"); document.getElementById('modal').style.display = 'none'; }
 };
 
+const REPORT_FIELD_PRESETS_ = [
+  '排水不良・水はけ悪い',
+  '土壌病害・連作障害',
+  '雑草が多い',
+  '獣害（イノシシ・シカ・鳥等）',
+  '石・残渣が多い',
+  '機械進入・ぬかるみ注意',
+  '日当たり・風害'
+];
+const REPORT_VARIETY_PRESETS_ = [
+  '抽苔（トウ立ち）しやすい',
+  '病害が出やすい',
+  '発芽・活着不良',
+  '裂球・形状不良',
+  '高温・低温障害',
+  '品質・食味不良',
+  '収量・歩留まり低い',
+  '生育遅延・揃い悪い'
+];
+
+function escapeReportHtml_(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function collectFieldCropVarietyPairs_(polyId) {
+  const pid = String(polyId || '');
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons && pid) ? loadedPolygons[pid] : null;
+  const pairs = [];
+  const seen = new Set();
+  const push = (crop, variety, source) => {
+    const c = String(crop || '').trim();
+    const v = String(variety || '').trim();
+    if (!v && !c) return;
+    const key = c + '\t' + v;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pairs.push({ cropName: c, varietyName: v, source: source || '' });
+  };
+  const cultRecords = Array.isArray(window.pdlCultivationRecords) ? window.pdlCultivationRecords : [];
+  cultRecords.forEach(r => {
+    if (!r || String(r.fieldId || '') !== pid) return;
+    if (r.variety || r.cropName) push(r.cropName, r.variety, '栽培中');
+  });
+  if (p && Array.isArray(p.photos)) {
+    for (let i = p.photos.length - 1; i >= 0; i--) {
+      const item = p.photos[i];
+      const d = (item && item.data && typeof item.data === 'object') ? item.data : {};
+      if (d.plantingRecord && typeof d.plantingRecord === 'object') {
+        push(d.plantingRecord.cropName || d.crop || d.cropName, d.plantingRecord.variety, '定植');
+      }
+      if (d.sowingRecord && typeof d.sowingRecord === 'object') {
+        push(d.sowingRecord.cropName || d.crop || d.cropName, d.sowingRecord.variety, '播種');
+      }
+      if (d.sowingLink && typeof d.sowingLink === 'object') {
+        push(d.sowingLink.cropName, d.sowingLink.variety, '記録');
+      }
+      if (d.variety) push(d.crop || d.cropName, d.variety, '記録');
+    }
+  }
+  return pairs;
+}
+
+function populateReportCropAndVariety_(presetCrop, presetVariety) {
+  const cSel = document.getElementById('rep_crop');
+  if (!cSel) return;
+  const cache = window._reportVarietyOptionsCache || { crops: [], varietiesByCrop: {} };
+  const cropSet = new Set();
+  const addC = (c) => { const s = String(c || '').trim(); if (s) cropSet.add(s); };
+  if (presetCrop) addC(presetCrop);
+  if (Array.isArray(pdlCrops)) pdlCrops.forEach(addC);
+  if (Array.isArray(cache.crops)) cache.crops.forEach(addC);
+  (window._repFieldPairs || []).forEach(pr => addC(pr.cropName));
+  const curCrop = presetCrop !== undefined ? presetCrop : cSel.value;
+  const crops = Array.from(cropSet).sort((a, b) => a.localeCompare(b, 'ja'));
+  cSel.innerHTML = `<option value="">作物を選択（任意）</option>` + crops.map(c => `<option value="${escapeReportHtml_(c)}">${escapeReportHtml_(c)}</option>`).join('');
+  if (curCrop && cropSet.has(curCrop)) cSel.value = curCrop;
+  populateReportVarietiesForCrop_(cSel.value || curCrop || '', presetVariety);
+}
+
+function populateReportVarietiesForCrop_(cropName, presetVariety) {
+  const vSel = document.getElementById('rep_variety_select');
+  const vInp = document.getElementById('rep_variety_input');
+  if (!vSel) return;
+  const crop = String(cropName || '').trim();
+  const cache = window._reportVarietyOptionsCache || { crops: [], varietiesByCrop: {} };
+  const vSet = new Set();
+  const addV = (v) => { const s = String(v || '').trim(); if (s) vSet.add(s); };
+  if (crop && cache.varietiesByCrop && Array.isArray(cache.varietiesByCrop[crop])) {
+    cache.varietiesByCrop[crop].forEach(addV);
+  }
+  (window._repFieldPairs || []).forEach(pr => {
+    if (!crop || !pr.cropName || pr.cropName === crop) addV(pr.varietyName);
+  });
+  const list = Array.from(vSet).sort((a, b) => a.localeCompare(b, 'ja'));
+  vSel.innerHTML = `<option value="">登録済み品種から選択...</option>` +
+    list.map(v => `<option value="${escapeReportHtml_(v)}">${escapeReportHtml_(v)}</option>`).join('') +
+    `<option value="__manual__">＋ 手入力する</option>`;
+  const targetV = presetVariety !== undefined ? String(presetVariety || '').trim() : (vInp ? vInp.value.trim() : '');
+  if (targetV) {
+    if (list.includes(targetV)) {
+      vSel.value = targetV;
+      if (vInp) vInp.value = targetV;
+    } else {
+      vSel.value = '__manual__';
+      if (vInp) vInp.value = targetV;
+    }
+  }
+}
+
+window.onReportCropChange_ = () => {
+  const cSel = document.getElementById('rep_crop');
+  populateReportVarietiesForCrop_(cSel ? cSel.value : '', '');
+};
+
+window.onReportVarietySelectChange_ = () => {
+  const vSel = document.getElementById('rep_variety_select');
+  const vInp = document.getElementById('rep_variety_input');
+  if (!vSel || !vInp) return;
+  if (vSel.value && vSel.value !== '__manual__') {
+    vInp.value = vSel.value;
+  } else if (vSel.value === '__manual__') {
+    vInp.value = '';
+    vInp.focus();
+  }
+};
+
+window.pickReportFieldPair_ = (cropName, varietyName) => {
+  populateReportCropAndVariety_(cropName || '', varietyName || '');
+};
+
+function buildReportCategorySelectHtml_(reportType, polyId) {
+  const past = (pdlPastReports && pdlPastReports[polyId]) ? pdlPastReports[polyId] : [];
+  let html = `<option value="">選択してください</option>`;
+  const addOpt = (v) => `<option value="${escapeReportHtml_(v)}">${escapeReportHtml_(v)}</option>`;
+  if (reportType === 'field') {
+    if (past.length) {
+      html += `<optgroup label="この圃場の過去の報告">${past.map(addOpt).join('')}</optgroup>`;
+    }
+    html += `<optgroup label="圃場のよくある問題">${REPORT_FIELD_PRESETS_.map(addOpt).join('')}</optgroup>`;
+  } else if (reportType === 'variety') {
+    const pastVar = Array.from(new Set(
+      (Array.isArray(window.pdlProblemReports) ? window.pdlProblemReports : [])
+        .filter(r => r && (r.reportType === 'variety' || r.reportType === 'both') && r.category)
+        .map(r => r.category)
+    ));
+    if (pastVar.length) {
+      html += `<optgroup label="過去の品種報告">${pastVar.map(addOpt).join('')}</optgroup>`;
+    }
+    html += `<optgroup label="品種のよくある問題">${REPORT_VARIETY_PRESETS_.map(addOpt).join('')}</optgroup>`;
+  } else if (reportType === 'both') {
+    html += `<optgroup label="圃場の問題">${REPORT_FIELD_PRESETS_.map(addOpt).join('')}</optgroup>`;
+    html += `<optgroup label="品種の問題">${REPORT_VARIETY_PRESETS_.map(addOpt).join('')}</optgroup>`;
+  } else {
+    past.forEach(opt => { html += addOpt(opt); });
+  }
+  html += `<option value="その他">新しい問題を報告（自由記述）</option>`;
+  return html;
+}
+
+window.setReportType_ = (type) => {
+  window._currentReportType = type;
+  document.querySelectorAll('.rep-type-btn').forEach(btn => {
+    const active = btn.dataset.type === type;
+    btn.style.background = active ? '#d32f2f' : '#fff';
+    btn.style.color = active ? '#fff' : '#37474f';
+    btn.style.borderColor = active ? '#b71c1c' : '#cfd8dc';
+    btn.style.fontWeight = active ? 'bold' : 'normal';
+  });
+  const varWrap = document.getElementById('rep_variety_wrap');
+  if (varWrap) varWrap.style.display = (type === 'variety' || type === 'both') ? 'block' : 'none';
+  const sevWrap = document.getElementById('rep_severity_wrap');
+  if (sevWrap) sevWrap.style.display = (type !== 'other') ? 'block' : 'none';
+  const sel = document.getElementById('rep_select');
+  if (sel) sel.innerHTML = buildReportCategorySelectHtml_(type, activePolyId);
+  if ((type === 'variety' || type === 'both') && window._repFieldPairs && window._repFieldPairs.length === 1) {
+    const vInp = document.getElementById('rep_variety_input');
+    if (vInp && !vInp.value.trim()) {
+      populateReportCropAndVariety_(window._repFieldPairs[0].cropName, window._repFieldPairs[0].varietyName);
+    }
+  }
+};
+
+window.setReportSeverity_ = (sev) => {
+  window._currentReportSeverity = sev === 'high' ? 'high' : 'warn';
+  document.querySelectorAll('.rep-sev-btn').forEach(btn => {
+    const v = btn.dataset.sev;
+    const active = v === window._currentReportSeverity;
+    if (v === 'high') {
+      btn.style.background = active ? '#c62828' : '#fff';
+      btn.style.color = active ? '#fff' : '#c62828';
+      btn.style.borderColor = active ? '#b71c1c' : '#ef9a9a';
+    } else {
+      btn.style.background = active ? '#ef6c00' : '#fff';
+      btn.style.color = active ? '#fff' : '#e65100';
+      btn.style.borderColor = active ? '#e65100' : '#ffcc80';
+    }
+  });
+};
+
 window.directOpenReportForm = (id) => {
   if (typeof blockFieldPhotoFormLeave_ === 'function' && blockFieldPhotoFormLeave_(window.directOpenReportForm, [id])) return;
   if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
@@ -47556,16 +48029,115 @@ window.directOpenReportForm = (id) => {
     window.prefetchFieldPhotoFingerprints_([id]);
   }
   document.getElementById('rightPanelTitle').innerText = `${p.name} - ⚠️ 問題報告`;
-  const options = pdlPastReports[activePolyId] || [];
-  let selectHtml = `<option value="">選択してください</option>`; options.forEach(opt => { selectHtml += `<option value="${opt}">${opt}</option>`; }); selectHtml += `<option value="その他">新しい問題を報告（自由記述）</option>`;
+  const defaultType = p && p.isMarker ? 'other' : 'field';
+  window._currentReportType = defaultType;
+  window._currentReportSeverity = 'warn';
+  window._repFieldPairs = collectFieldCropVarietyPairs_(activePolyId);
+
+  const pairChipsHtml = window._repFieldPairs.length
+    ? `<div style="margin-bottom:8px;">
+         <div style="font-size:11px; color:#5d4037; font-weight:bold; margin-bottom:4px;">この圃場の栽培中・最近の品種（タップで入力）</div>
+         <div style="display:flex; flex-wrap:wrap; gap:5px;">
+           ${window._repFieldPairs.map(pr => {
+             const label = [pr.cropName, pr.varietyName].filter(Boolean).join(' / ');
+             const jc = String(pr.cropName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+             const jv = String(pr.varietyName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+             return `<button type="button" onclick="pickReportFieldPair_('${jc}','${jv}')" style="padding:5px 9px; border-radius:14px; border:1px solid #ffb74d; background:#fff; color:#e65100; font-size:11.5px; font-weight:bold; cursor:pointer;">${escapeReportHtml_(label)} <span style="font-size:10px;opacity:0.75;">(${escapeReportHtml_(pr.source)})</span></button>`;
+           }).join('')}
+         </div>
+       </div>`
+    : '';
+
+  const existingFieldAlerts = (Array.isArray(window.pdlProblemReports) ? window.pdlProblemReports : []).filter(r => {
+    if (!r || r.alertActive === false) return false;
+    if (r.reportType !== 'field' && r.reportType !== 'both' && !(r.reportType === 'legacy_field' && !r.isCompleted)) return false;
+    return String(r.fieldId || '').split('#')[0] === String(activePolyId) || (p.name && r.fieldName === p.name);
+  });
+  const existingAlertsHtml = existingFieldAlerts.length
+    ? `<div style="margin-top:14px; padding:9px 10px; background:#fff8e1; border:1px solid #ffe082; border-radius:8px;">
+         <div style="font-size:11.5px; font-weight:bold; color:#e65100; margin-bottom:4px;">⚠️ この圃場で報告中のアラート（${existingFieldAlerts.length}件）</div>
+         ${existingFieldAlerts.slice(0, 4).map(a => {
+           const ic = a.severity === 'high' ? '🚨' : '⚠️';
+           const vr = a.varietyName ? ` [${escapeReportHtml_(a.varietyName)}]` : '';
+           return `<div style="font-size:11px; color:#4e342e; line-height:1.4; border-top:1px dashed #ffe082; padding-top:3px; margin-top:3px;">${ic} ${escapeReportHtml_(a.reportedDate || '')}${vr} ${escapeReportHtml_(a.text || a.category)}</div>`;
+         }).join('')}
+       </div>`
+    : '';
+
   let photoUI = `<label class="form-label" style="margin-top:15px;">📷 現場の写真を追加</label><div style="display:flex; gap:10px; margin-bottom:10px;"><label style="flex:1; background:#4CAF50; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">📸 カメラ<input type="file" accept="image/*" capture="environment" data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)"></label><label style="flex:1; background:#2196F3; color:white; text-align:center; padding:12px; border-radius:4px; font-weight:bold; cursor:pointer; box-sizing:border-box; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🖼️ フォルダ<input type="file" accept="image/*" multiple data-pm-dedup-async="1" style="display:none;" onchange="addPhotoFromInput(this)"></label></div><div id="record_photo_dedup_notice"></div><div id="new_photos_preview" style="display:flex; gap:10px; overflow-x:auto; padding-bottom:5px; min-height:10px;"></div>`;
-  let html = `<label class="form-label">👤 報告者</label><input type="text" class="form-input" value="${currentUser}" readonly style="background:#f4f6f8; color:#666;"><label class="form-label">📝 問題の分類を選択</label><select id="rep_select" class="form-input">${selectHtml}</select><label class="form-label">📝 詳細・自由記述</label><textarea id="rep_text" class="form-input" rows="3" placeholder="※「その他」を選んでここに入力すると、次回以降この場所の選択肢に表示されます"></textarea>${photoUI}`;
-  document.getElementById('rightPanelContent').innerHTML = `<div style="background:white;padding:20px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.05);">${html}</div>`;
+
+  let html = `
+    <label class="form-label">👤 報告者</label>
+    <input type="text" class="form-input" value="${escapeReportHtml_(currentUser)}" readonly style="background:#f4f6f8; color:#666;">
+    <label class="form-label" style="margin-top:10px;">🎯 報告の対象（栽培計画で目印を表示）</label>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
+      <button type="button" class="rep-type-btn" data-type="field" onclick="setReportType_('field')" style="padding:9px 6px; border:1px solid #cfd8dc; border-radius:8px; font-size:12.5px; cursor:pointer;">🗺️ 圃場の問題</button>
+      <button type="button" class="rep-type-btn" data-type="variety" onclick="setReportType_('variety')" style="padding:9px 6px; border:1px solid #cfd8dc; border-radius:8px; font-size:12.5px; cursor:pointer;">🏷️ 品種の問題</button>
+      <button type="button" class="rep-type-btn" data-type="both" onclick="setReportType_('both')" style="padding:9px 6px; border:1px solid #cfd8dc; border-radius:8px; font-size:12.5px; cursor:pointer;">🗺️＋🏷️ 圃場と品種</button>
+      <button type="button" class="rep-type-btn" data-type="other" onclick="setReportType_('other')" style="padding:9px 6px; border:1px solid #cfd8dc; border-radius:8px; font-size:12.5px; cursor:pointer;">🔧 その他・設備</button>
+    </div>
+    <div id="rep_variety_wrap" style="display:none; background:#fff8e1; border:1px solid #ffe082; border-radius:8px; padding:10px; margin-bottom:10px;">
+      ${pairChipsHtml}
+      <label class="form-label" style="margin-top:0; color:#e65100;">🌱 作物</label>
+      <select id="rep_crop" class="form-input" onchange="onReportCropChange_()" style="margin-bottom:8px;"></select>
+      <label class="form-label" style="margin-top:0; color:#e65100;">🏷️ 品種（必須）</label>
+      <select id="rep_variety_select" class="form-input" onchange="onReportVarietySelectChange_()" style="margin-bottom:6px;"></select>
+      <input type="text" id="rep_variety_input" class="form-input" placeholder="品種名（直接入力も可）">
+    </div>
+    <div id="rep_severity_wrap" style="margin-bottom:8px;">
+      <label class="form-label">🚦 重要度</label>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="rep-sev-btn" data-sev="warn" onclick="setReportSeverity_('warn')" style="flex:1; padding:8px; border:1px solid #ffcc80; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">⚠️ 注意（参考）</button>
+        <button type="button" class="rep-sev-btn" data-sev="high" onclick="setReportSeverity_('high')" style="flex:1; padding:8px; border:1px solid #ef9a9a; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">🚨 重大（要対策）</button>
+      </div>
+    </div>
+    <label class="form-label">📝 問題の分類を選択</label>
+    <select id="rep_select" class="form-input"></select>
+    <label class="form-label">📝 詳細・自由記述</label>
+    <textarea id="rep_text" class="form-input" rows="3" placeholder="発生状況や次回の栽培計画で気をつけたい点など"></textarea>
+    ${photoUI}
+    ${existingAlertsHtml}`;
+
+  document.getElementById('rightPanelContent').innerHTML = `<div style="background:white;padding:18px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.05);">${html}</div>`;
   document.getElementById('rightPanelFooter').innerHTML = `<div style="display:flex;gap:10px;"><button id="submitBtn" onclick="submitReport()" style="background:#d32f2f;color:white;width:100%;padding:15px;border-radius:8px;border:none;font-weight:bold;cursor:pointer;font-size:16px;">報告を送信</button><button onclick="closeRightPanel()" style="background:#ccc;padding:15px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;font-size:15px;">キャンセル</button></div>`;
-  pendingFiles = []; document.getElementById('rightPanel').classList.add('open');
+  pendingFiles = [];
+  populateReportCropAndVariety_('', '');
+  window.setReportType_(defaultType);
+  window.setReportSeverity_('warn');
+  document.getElementById('rightPanel').classList.add('open');
+
+  if (!window._reportVarietyOptionsCache && !window._reportVarietyOptionsLoading) {
+    window._reportVarietyOptionsLoading = true;
+    callGAS('getReportVarietyOptions', {}, 1, { timeoutMs: 20000 }).then(res => {
+      if (res && typeof res === 'object') {
+        window._reportVarietyOptionsCache = {
+          crops: Array.isArray(res.crops) ? res.crops : [],
+          varietiesByCrop: res.varietiesByCrop || {}
+        };
+        const cSel = document.getElementById('rep_crop');
+        const vInp = document.getElementById('rep_variety_input');
+        if (cSel) {
+          populateReportCropAndVariety_(cSel.value || '', vInp ? vInp.value.trim() : '');
+        }
+      }
+    }).catch(() => {}).finally(() => {
+      window._reportVarietyOptionsLoading = false;
+    });
+  }
 };
 
 window.submitReport = async () => {
+  const reportType = window._currentReportType || 'field';
+  const severity = window._currentReportSeverity === 'high' ? 'high' : 'warn';
+  const cropName = (reportType === 'variety' || reportType === 'both') ? String((document.getElementById('rep_crop') || {}).value || '').trim() : '';
+  const vInpVal = String((document.getElementById('rep_variety_input') || {}).value || '').trim();
+  const vSelVal = String((document.getElementById('rep_variety_select') || {}).value || '').trim();
+  const varietyName = (reportType === 'variety' || reportType === 'both') ? (vInpVal || (vSelVal !== '__manual__' ? vSelVal : '')) : '';
+  if ((reportType === 'variety' || reportType === 'both') && !varietyName) {
+    customAlert("品種名を選択または入力してください");
+    return;
+  }
+
   const sel = document.getElementById('rep_select').value, txt = document.getElementById('rep_text').value.trim();
   if (!sel && !txt) { customAlert("問題の分類を選択するか、詳細を入力してください"); return; }
   let finalText = "";
@@ -47586,14 +48158,55 @@ window.submitReport = async () => {
     if (clean) reportFps.push(clean);
   }
   try {
-    await callGAS('saveReport', { id: activePolyId, name: p.name, author: currentUser, text: finalText, photos: photos, photoFingerprints: reportFps });
+    const res = await callGAS('saveReport', {
+      id: activePolyId,
+      name: p.name,
+      author: currentUser,
+      text: finalText,
+      reportType: reportType,
+      cropName: cropName,
+      varietyName: varietyName,
+      category: (sel && sel !== 'その他') ? sel : '',
+      detail: txt,
+      severity: severity,
+      photos: photos,
+      photoFingerprints: reportFps
+    });
     if (reportFps.length && typeof window.recordSentPhotoFingerprints_ === 'function') {
       window.recordSentPhotoFingerprints_([activePolyId], reportFps, []);
     }
-    customAlert("問題を報告し、作業予定に追加しました！");
+    const msgMap = {
+      field: "圃場の問題を報告し、作業予定・栽培計画の目印に登録しました！",
+      variety: `品種「${varietyName}」の問題を報告し、栽培計画の目印に登録しました！`,
+      both: `圃場と品種「${varietyName}」の問題を報告し、作業予定・栽培計画の目印に登録しました！`,
+      other: "問題を報告し、作業予定に追加しました！"
+    };
+    customAlert(msgMap[reportType] || msgMap.other);
     const mainReason = finalText.split(' / ')[0].trim();
     if (!pdlPastReports[activePolyId]) pdlPastReports[activePolyId] = [];
-    if (!pdlPastReports[activePolyId].includes(mainReason)) { pdlPastReports[activePolyId].push(mainReason); }
+    if (mainReason && !pdlPastReports[activePolyId].includes(mainReason)) { pdlPastReports[activePolyId].push(mainReason); }
+    if (!Array.isArray(window.pdlProblemReports)) window.pdlProblemReports = [];
+    if (res && res.report) {
+      window.pdlProblemReports.unshift(res.report);
+    } else if (reportType !== 'other') {
+      window.pdlProblemReports.unshift({
+        id: 'local_' + Date.now(),
+        fieldId: String(activePolyId || ''),
+        fieldName: String((p && p.name) || ''),
+        reportType: reportType,
+        cropName: cropName,
+        varietyName: varietyName,
+        category: (sel && sel !== 'その他') ? sel : '',
+        detail: txt,
+        text: finalText,
+        severity: severity,
+        alertActive: true,
+        isCompleted: false,
+        reportedDate: new Date().toISOString().slice(0, 10),
+        author: currentUser,
+        photos: []
+      });
+    }
     closeRightPanel();
   } catch (e) { customAlert("エラーが発生しました: " + e.message); btn.disabled = false; btn.innerText = "報告を送信"; }
 };
@@ -68083,6 +68696,7 @@ window.pushWeatherAlertActivityNotice_ = (opts) => {
     savedAt: savedAt,
     workDate: String(opts.workDate || '').slice(0, 10),
     itemCount: 1,
+    icon: String(opts.icon || ''),
     title: title,
     rainMm: opts.rainMm,
     probMax: opts.probMax,
@@ -68092,8 +68706,59 @@ window.pushWeatherAlertActivityNotice_ = (opts) => {
   });
 };
 
+window.pushMarketSurgeActivityNotice_ = (opts) => {
+  opts = opts || {};
+  const id = String(opts.id || ('market_surge_' + (opts.targetDate || window.getActivityNoticeTodayYmd_()))).trim();
+  const existing = window.loadActivityNoticeExtras_().find(x => x && String(x.id) === id);
+  const title = String(opts.title || '📈 相場値上がり予測アラート').trim();
+  const preview = String(opts.preview || '').trim();
+  const savedAt = (existing && existing.title === title && existing.preview === preview && Number(existing.savedAt) > 0)
+    ? Number(existing.savedAt)
+    : (Number(opts.savedAt) || Date.now());
+  window.pushActivityNoticeExtra_({
+    id: id,
+    type: 'market_alert',
+    savedAt: savedAt,
+    workDate: String(opts.targetDate || opts.workDate || window.getActivityNoticeTodayYmd_()).slice(0, 10),
+    itemCount: 1,
+    title: title,
+    marketRegion: String(opts.marketRegion || ''),
+    marketLabel: String(opts.marketLabel || ''),
+    matchedCropNames: Array.isArray(opts.matchedCropNames) ? opts.matchedCropNames.slice(0, 10) : [],
+    matchedCrops: Array.isArray(opts.matchedCrops) ? opts.matchedCrops.slice(0, 5) : [],
+    preview: preview,
+    userName: '相場予測'
+  });
+};
+
+window.pushReminderActivityNotice_ = (opts) => {
+  opts = opts || {};
+  const id = String(opts.id || ('reminder_notice_' + Date.now())).trim();
+  const existing = window.loadActivityNoticeExtras_().find(x => x && String(x.id) === id);
+  const title = String(opts.title || '⏰ リマインダー').trim();
+  const preview = String(opts.preview || '').trim();
+  const savedAt = (existing && existing.title === title && existing.preview === preview && Number(existing.savedAt) > 0)
+    ? Number(existing.savedAt)
+    : (Number(opts.savedAt) || Date.now());
+  window.pushActivityNoticeExtra_({
+    id: id,
+    type: 'reminder_notice',
+    savedAt: savedAt,
+    workDate: String(opts.workDate || window.getActivityNoticeTodayYmd_()).slice(0, 10),
+    itemCount: 1,
+    title: title,
+    preview: preview,
+    category: String(opts.category || 'other'),
+    targetTime: String(opts.targetTime || ''),
+    kind: String(opts.kind || 'org_reminder'),
+    userName: String(opts.userName || 'リマインダー')
+  });
+};
+
 window.ACTIVITY_NOTICE_CATEGORIES_ = [
   { key: 'all', label: 'すべて', icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#B39DDB' },
+  { key: 'market', label: '相場・高騰', icon: '📈', color: '#C62828', bg: '#FFEBEE', border: '#EF9A9A' },
+  { key: 'reminder', label: '出荷・リマインダー', icon: '⏰', color: '#E65100', bg: '#FFF3E0', border: '#FFCC80' },
   { key: 'weather', label: '天気・アラート', icon: '☔', color: '#0277BD', bg: '#E1F5FE', border: '#81D4FA' },
   { key: 'growth', label: '生育記録', icon: '🌱', color: '#1B5E20', bg: '#E8F5E9', border: '#A5D6A7' },
   { key: 'photo', label: '写真追加', icon: '📷', color: '#00695C', bg: '#E0F2F1', border: '#80CBC4' },
@@ -68103,6 +68768,8 @@ window.ACTIVITY_NOTICE_CATEGORIES_ = [
 
 window.getActivityNoticeCategoryKey_ = (entry) => {
   const t = String((entry && entry.type) || '').trim();
+  if (t === 'market_alert') return 'market';
+  if (t === 'reminder_notice') return 'reminder';
   if (t === 'weather_alert') return 'weather';
   if (t === 'growth_record') return 'growth';
   if (t === 'photo_add') return 'photo';
@@ -68389,12 +69056,53 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   let bodyText = '';
   let thumbHtml = '';
 
-  if (catKey === 'weather') {
+  if (catKey === 'market') {
+    border = '#EF9A9A';
+    bg = '#FFEBEE';
+    titleColor = '#B71C1C';
+    metaColor = '#C62828';
+    const rawTitle = String(entry.title || '📈 相場値上がり予測アラート');
+    titleHtml = rawTitle.indexOf('📈') === 0 ? esc(rawTitle) : `📈 ${esc(rawTitle)}`;
+    const mBadges = [];
+    if (entry.marketLabel) {
+      mBadges.push(`<span style="background:#fff; color:#B71C1C; border:1px solid #EF9A9A; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">🏬 ${esc(entry.marketLabel)}</span>`);
+    }
+    (Array.isArray(entry.matchedCrops) ? entry.matchedCrops.slice(0, 4) : []).forEach((mc) => {
+      if (!mc || !mc.cropName) return;
+      mBadges.push(`<span style="background:#fff; color:#C62828; border:1px solid #FFAB91; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">${esc(mc.cropName)} +${esc(mc.expectedRisePct)}%</span>`);
+    });
+    if (mBadges.length) {
+      badgesHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">${mBadges.join('')}</div>`;
+    }
+    bodyText = entry.preview ? String(entry.preview) : '';
+  } else if (catKey === 'reminder') {
+    const isBc = entry.kind === 'broadcast';
+    border = isBc ? '#CE93D8' : '#FFCC80';
+    bg = isBc ? '#F3E5F5' : '#FFF3E0';
+    titleColor = isBc ? '#6A1B9A' : '#E65100';
+    metaColor = isBc ? '#8E24AA' : '#EF6C00';
+    titleHtml = esc(String(entry.title || '⏰ リマインダー'));
+    const rBadges = [];
+    if (entry.targetTime) {
+      rBadges.push(`<span style="background:#fff; color:${titleColor}; border:1px solid ${border}; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">🕐 基準 ${esc(entry.targetTime)}</span>`);
+    }
+    if (isBc) {
+      rBadges.push('<span style="background:#8E24AA; color:#fff; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:999px;">一斉通知</span>');
+    } else if (entry.kind === 'personal_reminder') {
+      rBadges.push('<span style="background:#fff; color:#E65100; border:1px solid #FFCC80; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:999px;">個人</span>');
+    }
+    if (rBadges.length) {
+      badgesHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">${rBadges.join('')}</div>`;
+    }
+    bodyText = entry.preview ? String(entry.preview) : '';
+  } else if (catKey === 'weather') {
     border = '#81D4FA';
     bg = '#E1F5FE';
     titleColor = '#01579B';
     metaColor = '#0277BD';
-    titleHtml = `☔ ${esc(entry.title || '雨予報アラート')}`;
+    const wIcon = entry.icon ? `${esc(entry.icon)} ` : '☔ ';
+    const rawTitle = String(entry.title || '雨予報アラート');
+    titleHtml = entry.icon && rawTitle.indexOf(entry.icon) === 0 ? esc(rawTitle) : `${wIcon}${esc(rawTitle)}`;
     const wBadges = [];
     if (entry.rainMm != null && isFinite(Number(entry.rainMm))) {
       wBadges.push(`<span style="background:#fff; color:#01579B; border:1px solid #81D4FA; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">💧 ${esc(entry.rainMm)}mm</span>`);
@@ -68476,6 +69184,13 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   } else if (safePolyId && (type === 'growth_record' || type === 'photo_add' || type === 'work_record' || type === 'machine_location')) {
     clickAttr = ` onclick="openActivityNoticeTarget_('${safeType}', '${safePolyId}', '')"`;
     cursor = 'pointer';
+  } else if (catKey === 'market') {
+    clickAttr = ' onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openNotificationSettingsModal === \'function\') openNotificationSettingsModal(\'market_price_surge\');"';
+    cursor = 'pointer';
+  } else if (catKey === 'reminder') {
+    const tabKey = entry.kind === 'personal_reminder' ? 'personal_reminders' : 'org_reminders';
+    clickAttr = ` onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openNotificationSettingsModal === 'function') openNotificationSettingsModal('${tabKey}');"`;
+    cursor = 'pointer';
   } else if (catKey === 'weather') {
     clickAttr = ' onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openWeatherModal === \'function\') openWeatherModal();"';
     cursor = 'pointer';
@@ -68513,8 +69228,8 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   let activeCat = String(window._activityNoticeCategoryFilter || 'all');
   if (!categories.some(c => c.key === activeCat)) activeCat = 'all';
 
-  const counts = { all: allList.length, weather: 0, growth: 0, photo: 0, work: 0, machine: 0 };
-  const byCat = { weather: [], growth: [], photo: [], work: [], machine: [] };
+  const counts = { all: allList.length, market: 0, reminder: 0, weather: 0, growth: 0, photo: 0, work: 0, machine: 0 };
+  const byCat = { market: [], reminder: [], weather: [], growth: [], photo: [], work: [], machine: [] };
   allList.forEach((entry) => {
     const k = window.getActivityNoticeCategoryKey_(entry);
     if (byCat[k]) {
@@ -68539,7 +69254,7 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   if (allList.length === 0) {
     listHtml = `<div style="padding:22px 12px; text-align:center; color:#888; font-size:13px; line-height:1.55;">まだお知らせはありません。<br>生育記録・写真の追加や作業の登録、機械の場所を更新するとここに表示されます。</div>`;
   } else if (activeCat === 'all') {
-    const sections = ['weather', 'growth', 'photo', 'work', 'machine'].map((catKey) => {
+    const sections = ['market', 'reminder', 'weather', 'growth', 'photo', 'work', 'machine'].map((catKey) => {
       const items = byCat[catKey] || [];
       if (!items.length) return '';
       const cat = categories.find(c => c.key === catKey) || { key: catKey, label: catKey, icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#D1C4E9' };
@@ -68843,8 +69558,14 @@ document.addEventListener('DOMContentLoaded', () => {
           window.plotClockInMarker(state);
         }
 
-        // 移動トラッキング再開
-        if (navigator.geolocation && trackingWatchId === null) {
+        // 移動トラッキング再開（tracking.js / APKネイティブ側で一元管理するため重複起動しない）
+        if (typeof window.startMovementTracking_ === 'function') {
+          window.startMovementTracking_();
+        } else if (
+          !(typeof window.hasNativeBgTrackingBridge_ === 'function' && window.hasNativeBgTrackingBridge_()) &&
+          navigator.geolocation &&
+          trackingWatchId === null
+        ) {
           trackingWatchId = navigator.geolocation.watchPosition((p) => {
             const now = Date.now();
             if (now - lastTrackingTime < 10000) return;
@@ -68878,7 +69599,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('loginId') && id) document.getElementById('loginId').value = id;
   if (document.getElementById('loginPw') && pw) document.getElementById('loginPw').value = pw;
 
-  if (id && pw) {
+  const hasIdPw = !!(id && pw);
+  const hasSupabaseSess = !!(id && hasStoredWorkerSupabaseSession_());
+  if (hasIdPw || hasSupabaseSess) {
+    const startWorkerAutoAuth_ = (opts) => (hasIdPw ? executeLogin(true, opts) : restoreWorkerSupabaseSession_(opts));
     try { document.documentElement.classList.add('worker-has-session'); } catch (e) { }
     setWorkerLoginScreenVisible_(false);
     window._workerStartupLoading = (window.AppLoading && AppLoading.start)
@@ -68928,7 +69652,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (ok && typeof window.showRecordSyncToast === 'function') {
             // キャッシュ即起動の案内トーストは出さない（操作の邪魔になるため）
           }
-          window._workerLoginInFlight = executeLogin(true, { fromCache: !!ok });
+          window._workerLoginInFlight = startWorkerAutoAuth_({ fromCache: !!ok });
         } catch (e) {
           console.warn('cache boot failed, falling back to network', e);
           if (cacheLoad) {
@@ -68939,16 +69663,16 @@ document.addEventListener('DOMContentLoaded', () => {
             });
           }
           try { localStorage.removeItem('passionMapInitData'); } catch (e2) { }
-          window._workerLoginInFlight = executeLogin(true);
+          window._workerLoginInFlight = startWorkerAutoAuth_();
         }
       };
       if (typeof window.whenWorkerMapReady_ === 'function') {
-        window.whenWorkerMapReady_((ready) => finishCacheBoot_(true), 2500);
+        window.whenWorkerMapReady_((ready) => finishCacheBoot_(!!ready), 2500);
       } else {
         requestAnimationFrame(() => finishCacheBoot_(true));
       }
     } else {
-      window._workerLoginInFlight = executeLogin(true);
+      window._workerLoginInFlight = startWorkerAutoAuth_();
     }
   } else {
     // 未ログイン時はログイン画面を操作できるよう、起動オーバーレイを確実に除去してログイン画面を表示
@@ -70306,6 +71030,9 @@ window.clearWorkTimeTrack_ = function () {
     try { window._workTimeTrackLine.setMap(null); } catch (e) { }
     window._workTimeTrackLine = null;
   }
+  if (window._workTimeTrackInfoWindow) {
+    try { window._workTimeTrackInfoWindow.close(); } catch (e) { }
+  }
   if (Array.isArray(window._workTimeTrackMarkers)) {
     window._workTimeTrackMarkers.forEach(m => { try { m.setMap(null); } catch (e) { } });
   }
@@ -70395,7 +71122,14 @@ window.showWorkTimeTrack_ = async function (ymd, startHm, endHm) {
       if (lat < 20 || lat > 46 || lng < 122 || lng > 154) return null;
       const mins = t.getHours() * 60 + t.getMinutes();
       if (!inWindow(mins)) return null;
-      return { lat: lat, lng: lng, ms: t.getTime() };
+      return {
+        lat: lat,
+        lng: lng,
+        ms: t.getTime(),
+        mode: d.mode || '',
+        accuracy: (d.accuracy != null && !isNaN(Number(d.accuracy))) ? Number(d.accuracy) : null,
+        userName: d.userName || userName
+      };
     }).filter(Boolean).sort((a, b) => a.ms - b.ms);
 
     // 0地点: 地図バナーは出さず、作業記録マネージャーへ戻して案内
@@ -70409,25 +71143,66 @@ window.showWorkTimeTrack_ = async function (ymd, startHm, endHm) {
     }
 
     const path = points.map(p => ({ lat: p.lat, lng: p.lng }));
-    const makeDot = (p, fillColor) => new google.maps.Marker({
-      position: { lat: p.lat, lng: p.lng },
-      map: map,
-      zIndex: 8001,
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 7,
-        fillColor: fillColor,
-        fillOpacity: 1,
-        strokeColor: '#fff',
-        strokeWeight: 2
-      }
-    });
+    if (!window._workTimeTrackInfoWindow) {
+      window._workTimeTrackInfoWindow = new google.maps.InfoWindow();
+    }
+    const iw = window._workTimeTrackInfoWindow;
+
+    const makePinMarker = (pin) => {
+      const isStay = !!pin.isStay;
+      const fillColor = pin.isFirst ? '#2E7D32' : (pin.isLast ? '#C62828' : (isStay ? '#EF6C00' : '#1565C0'));
+      const marker = new google.maps.Marker({
+        position: { lat: pin.lat, lng: pin.lng },
+        map: map,
+        zIndex: pin.isFirst || pin.isLast ? 8020 : (isStay ? 8015 : 8010),
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: isStay ? 13 : (pin.isFirst || pin.isLast ? 11 : 9),
+          fillColor: fillColor,
+          fillOpacity: 0.96,
+          strokeColor: '#fff',
+          strokeWeight: 2
+        },
+        label: {
+          text: pin.shortLabel || '',
+          color: '#fff',
+          fontSize: isStay ? '10px' : '9px',
+          fontWeight: 'bold'
+        }
+      });
+      const statusText = isStay
+        ? `📍 滞在（約${pin.stayMinutes}分）`
+        : (pin.isFirst ? '🟢 開始' : (pin.isLast ? '🔴 終了' : '🚶 移動中'));
+      const timeText = isStay && pin.endHm && pin.endHm !== pin.startHm
+        ? `${pin.startHm}〜${pin.endHm}`
+        : pin.startHm;
+      const accHtml = pin.accuracy != null ? `<div style="font-size:11px;color:#555;">🎯 精度 ±${pin.accuracy}m</div>` : '';
+      marker.addListener('click', () => {
+        iw.setContent(
+          `<div style="padding:4px 6px;font-size:12px;line-height:1.5;min-width:130px;">` +
+          `<div style="font-weight:bold;">${statusText}</div>` +
+          `<div>🕒 ${timeText}</div>` +
+          accHtml +
+          `</div>`
+        );
+        iw.open(map, marker);
+      });
+      return marker;
+    };
+
+    const pins = (typeof window.buildTrackingTimePins_ === 'function')
+      ? window.buildTrackingTimePins_(points, { pinIntervalMs: 5 * 60 * 1000, stayDistanceM: 35, stayMinMs: 3 * 60 * 1000 })
+      : points.map((p, idx) => {
+          const dt = new Date(p.ms);
+          const hm = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+          return { lat: p.lat, lng: p.lng, isStay: false, stayMinutes: 0, startHm: hm, endHm: hm, shortLabel: hm, accuracy: p.accuracy, isFirst: idx === 0, isLast: idx === points.length - 1 };
+        });
 
     const label = bar.querySelector('div');
 
     // 1地点でも点を表示（「線を引けません」アラートは出さない）
     if (points.length === 1) {
-      window._workTimeTrackMarkers = [makeDot(points[0], '#2E7D32')];
+      window._workTimeTrackMarkers = pins.map(makePinMarker);
       map.setCenter({ lat: points[0].lat, lng: points[0].lng });
       if (typeof map.getZoom === 'function' && map.getZoom() < 16) map.setZoom(16);
       if (label) label.textContent = `🗺️ ${startHm}〜${endHm} の地点（1地点）`;
@@ -70442,14 +71217,11 @@ window.showWorkTimeTrack_ = async function (ymd, startHm, endHm) {
       strokeWeight: 5,
       zIndex: 8000
     });
-    window._workTimeTrackMarkers = [
-      makeDot(points[0], '#2E7D32'),
-      makeDot(points[points.length - 1], '#C62828')
-    ];
+    window._workTimeTrackMarkers = pins.map(makePinMarker);
     const bounds = new google.maps.LatLngBounds();
     path.forEach(p => bounds.extend(p));
     map.fitBounds(bounds);
-    if (label) label.textContent = `🗺️ ${startHm}〜${endHm} の軌跡（${points.length}地点）`;
+    if (label) label.textContent = `🗺️ ${startHm}〜${endHm} の軌跡（${points.length}地点 / ピン${pins.length}）`;
   } catch (e) {
     window.clearWorkTimeTrack_();
     reopenWorkManagerIfNeeded();
@@ -73475,7 +74247,39 @@ window.buildPsGanttTimeHtml_ = function (dayPlans) {
   winStart.setHours(0, 0, 0, 0);
   const dayCount = Math.max(7, Math.ceil((maxT - minT) / 86400000) + 1);
   const winStartYmd = window.psYmd_(winStart);
-  let html = '<div class="ps-gantt-root"><div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">';
+  const sdApi = window.PassionMapShippingDeadlines;
+  const todayDls = (sdApi && typeof sdApi.getForDate === 'function') ? sdApi.getForDate(window.psYmd_(today)) : [];
+  let dlLinesCache = '';
+  if (sdApi && typeof sdApi.getForDate === 'function') {
+    for (let di = 0; di < dayCount; di++) {
+      const dd = new Date(winStart);
+      dd.setDate(winStart.getDate() + di);
+      const ymd = window.psYmd_(dd);
+      const dayDls = sdApi.getForDate(ymd);
+      dayDls.forEach(function (dl) {
+        if (dl.deadlineMins < DAY_START || dl.deadlineMins > DAY_END) return;
+        const frac = (dl.deadlineMins - DAY_START) / DAY_SPAN;
+        const leftPct = (di + frac) * (100 / dayCount);
+        dlLinesCache += '<div class="ps-gantt-dl-line" style="left:' + leftPct + '%;border-left-color:' + window._escapeHtmlPs(dl.color) + ';" title="' +
+          window._escapeHtmlPs(ymd + ' ' + dl.deadlineTime + '締切：' + dl.displayLabel) + '"></div>';
+      });
+    }
+  }
+  let html = '<div class="ps-gantt-root">';
+  if (todayDls.length) {
+    html += '<div class="ps-dl-bar" style="margin-bottom:6px;">' +
+      '<span style="font-weight:bold;color:#c2410c;font-size:11px;">🚚 本日の締切</span>' +
+      todayDls.map(function (d) {
+        return '<span class="ps-dl-chip" style="border-left-color:' + window._escapeHtmlPs(d.color) + ';">' +
+          '<b style="color:' + window._escapeHtmlPs(d.color) + ';">' + window._escapeHtmlPs(d.deadlineTime) + '</b> ' +
+          window._escapeHtmlPs(d.shortLabel) +
+          (d.prepMinutes > 0 ? ' <span style="color:#64748b;">(準備' + window._escapeHtmlPs(d.prepStartTime) + '〜)</span>' : '') +
+        '</span>';
+      }).join('') +
+      '<button type="button" class="ps-dl-cfg-btn" onclick="window.PassionMapShippingDeadlines && window.PassionMapShippingDeadlines.openSettings()">⚙️ 締切設定</button>' +
+    '</div>';
+  }
+  html += '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">';
   html += '<table class="ps-gantt-table ps-gantt-table-time"><thead>';
   html += '<tr><th class="ps-gantt-label">時間予定</th>';
   for (let i = 0; i < dayCount; i++) {
@@ -73514,7 +74318,7 @@ window.buildPsGanttTimeHtml_ = function (dayPlans) {
       + window._escapeHtmlPs(String(it.workName || '予定'))
       + '<div style="font-size:10px;color:#888;">' + window._escapeHtmlPs(String(it.startTime || '') + (it.endTime ? '〜' + it.endTime : '')) + '</div></td>';
     html += '<td colspan="' + dayCount + '" style="padding:0;"><div class="ps-gantt-track ps-gantt-track-time" data-ps-gantt-days="' + dayCount + '"'
-      + ' data-ps-win-start="' + winStartYmd + '" data-ps-scale="time" onclick="onPsGanttTrackClick_(event, this)">';
+      + ' data-ps-win-start="' + winStartYmd + '" data-ps-scale="time" onclick="onPsGanttTrackClick_(event, this)">' + dlLinesCache;
     html += window.buildPsGanttBarInnerHtml_({
       scale: 'time', kind: 'dayplan', id: it.id,
       leftPct: leftPct, widthPct: widthPct,
@@ -73665,6 +74469,14 @@ window.openPsGanttAddModal_ = async function (ymd) {
   if (resEl) resEl.textContent = '';
   window.setPsGanttAddType_(defaultType);
   modal.style.display = 'flex';
+  if (typeof window.refreshPsGanttAddDeadlines_ === 'function') {
+    window.refreshPsGanttAddDeadlines_();
+  }
+  if (window.PassionMapShippingDeadlines && typeof window.PassionMapShippingDeadlines.ensureLoaded === 'function') {
+    window.PassionMapShippingDeadlines.ensureLoaded(false).then(function () {
+      if (typeof window.refreshPsGanttAddDeadlines_ === 'function') window.refreshPsGanttAddDeadlines_();
+    }).catch(function () {});
+  }
   if (!window._psGanttAddOptions) {
     try {
       window._psGanttAddOptions = await callGAS('dayPlan_options', {});
@@ -73686,6 +74498,83 @@ window.closePsGanttAddModal_ = function () {
   const modal = document.getElementById('psGanttAddModal');
   if (modal) modal.style.display = 'none';
 };
+
+window.refreshPsGanttAddDeadlines_ = function () {
+  const wrap = document.getElementById('psGanttAddDeadlines');
+  if (!wrap) return;
+  const sdApi = window.PassionMapShippingDeadlines;
+  const ymd = (document.getElementById('psGanttAddDate') && document.getElementById('psGanttAddDate').value) || window._psGanttClickDate || '';
+  const list = (sdApi && typeof sdApi.getForDate === 'function') ? sdApi.getForDate(ymd) : [];
+  if (!list.length) {
+    wrap.style.display = 'none';
+    wrap.innerHTML = '';
+    window.refreshPsGanttAddDeadlineWarn_();
+    return;
+  }
+  const esc = window._escapeHtmlPs;
+  wrap.style.display = 'flex';
+  wrap.innerHTML = '<span style="font-size:11px;font-weight:bold;color:#c2410c;">🚚 この日の締切（タップで入力）:</span>' +
+    list.map(function (d, i) {
+      return '<button type="button" class="ps-dl-chip is-btn" style="border-left-color:' + esc(d.color) + ';" onclick="applyPsGanttDeadlinePreset_(' + i + ')">' +
+        '<b style="color:' + esc(d.color) + ';">' + esc(d.deadlineTime) + '</b> ' + esc(d.shortLabel) +
+        (d.prepMinutes > 0 ? ' (' + esc(d.prepStartTime) + '〜)' : '') +
+      '</button>';
+    }).join('');
+  window.refreshPsGanttAddDeadlineWarn_();
+};
+
+window.applyPsGanttDeadlinePreset_ = function (idx) {
+  const sdApi = window.PassionMapShippingDeadlines;
+  const ymd = (document.getElementById('psGanttAddDate') && document.getElementById('psGanttAddDate').value) || window._psGanttClickDate || '';
+  const list = (sdApi && typeof sdApi.getForDate === 'function') ? sdApi.getForDate(ymd) : [];
+  const d = list[idx];
+  if (!d) return;
+  const dur = d.prepMinutes > 0 ? d.prepMinutes : 30;
+  const startMins = Math.max(6 * 60, d.deadlineMins - dur);
+  const startEl = document.getElementById('psGanttAddStartTime');
+  const durEl = document.getElementById('psGanttAddDuration');
+  const nameEl = document.getElementById('psGanttAddWorkName');
+  if (startEl) startEl.value = sdApi.minsToTime(startMins);
+  if (durEl) durEl.value = String(Math.max(15, d.deadlineMins - startMins));
+  if (nameEl) nameEl.value = '出荷準備（' + (d.cropName || d.destination || '出荷') + '）';
+  window.refreshPsGanttAddDeadlineWarn_();
+};
+
+window.refreshPsGanttAddDeadlineWarn_ = function () {
+  const warnEl = document.getElementById('psGanttAddDeadlineWarn');
+  if (!warnEl) return;
+  const sdApi = window.PassionMapShippingDeadlines;
+  if (!sdApi || typeof sdApi.matchTask !== 'function') {
+    warnEl.style.display = 'none';
+    return;
+  }
+  const ymd = (document.getElementById('psGanttAddDate') && document.getElementById('psGanttAddDate').value) || window._psGanttClickDate || '';
+  const workName = (document.getElementById('psGanttAddWorkName') && document.getElementById('psGanttAddWorkName').value) || '';
+  const startStr = (document.getElementById('psGanttAddStartTime') && document.getElementById('psGanttAddStartTime').value) || '09:00';
+  const dur = parseInt((document.getElementById('psGanttAddDuration') && document.getElementById('psGanttAddDuration').value) || '30', 10) || 30;
+  const startMins = window.psHmToMins_(startStr);
+  const endMins = (startMins != null ? startMins : 9 * 60) + dur;
+  const matched = sdApi.matchTask({ workName: workName }, ymd);
+  const over = matched.filter(function (d) { return endMins > d.deadlineMins; });
+  if (!over.length) {
+    warnEl.style.display = 'none';
+    warnEl.innerHTML = '';
+    return;
+  }
+  warnEl.style.display = 'block';
+  warnEl.innerHTML = '⚠️ 「' + window._escapeHtmlPs(over[0].shortLabel) + '」の出荷締切(<b>' + window._escapeHtmlPs(over[0].deadlineTime) + '</b>)を超過します。開始時刻か所要時間を調整してください。';
+};
+
+window.addEventListener('passionmap:shipping-deadlines-updated', function () {
+  const panel = document.getElementById('personalSchedulePanel');
+  if (panel && panel.classList.contains('open') && typeof window.renderPersonalSchedulePanel === 'function') {
+    window.renderPersonalSchedulePanel();
+  }
+  const addModal = document.getElementById('psGanttAddModal');
+  if (addModal && addModal.style.display === 'flex') {
+    window.refreshPsGanttAddDeadlines_();
+  }
+});
 
 window.submitPsGanttAdd_ = async function () {
   const resEl = document.getElementById('psGanttAddResult');

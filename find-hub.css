@@ -96,12 +96,16 @@
 
 /* アプリ内Googleマップ・計測・ピッキング表示時は非表示 */
 html.in-app-gmap-open #findHubMapBar,
+html.in-app-gmap-open #findHubHistoryBar,
 html.in-app-gmap-open #findHubPickBanner,
 html.mp-studio-open #findHubMapBar,
+html.mp-studio-open #findHubHistoryBar,
 html.mp-studio-open #findHubPickBanner,
 body.ridge-measuring-mode #findHubMapBar,
+body.ridge-measuring-mode #findHubHistoryBar,
 body.ridge-measuring-mode #findHubPickBanner,
 body.bulk-work-memo-map-picking #findHubMapBar,
+body.bulk-work-memo-map-picking #findHubHistoryBar,
 body.bulk-work-memo-map-picking #findHubPickBanner {
   display: none !important;
 }
@@ -298,6 +302,12 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   cursor: pointer;
   white-space: nowrap;
   line-height: 1.1;
+}
+
+.fh-bar-btn.is-active {
+  background: #0284c7;
+  border-color: #7dd3fc;
+  color: #ffffff;
 }
 
 .fh-bar-btn-primary {
@@ -1057,5 +1067,133 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   }
   .fh-modal-box {
     max-height: 95vh;
+  }
+}
+
+/* 軌跡コントロールバー（#findHubMapBar 直下） */
+#findHubHistoryBar {
+  position: fixed;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  z-index: 1745;
+  display: none;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 12px;
+  padding: 6px 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  box-sizing: border-box;
+}
+
+.fh-hist-inner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fh-hist-select,
+.fh-hist-date {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 8px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  box-sizing: border-box;
+  max-width: 160px;
+}
+
+.fh-hist-range {
+  max-width: 72px;
+}
+
+.fh-hist-date-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.fh-hist-date {
+  max-width: 126px;
+  color-scheme: dark;
+}
+
+.fh-hist-summary {
+  font-size: 11px;
+  font-weight: 800;
+  color: #7dd3fc;
+  background: rgba(2, 132, 199, 0.25);
+  border: 1px solid rgba(125, 211, 252, 0.38);
+  border-radius: 999px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.fh-hist-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.fh-hist-btn {
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background: #1e293b;
+  color: #f8fafc;
+  border-radius: 8px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.fh-hist-btn-close {
+  background: transparent;
+  color: #cbd5e1;
+}
+
+/* 軌跡時刻ピンラベル */
+.fh-hist-label {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1.5px solid #334155 !important;
+  border-radius: 999px !important;
+  padding: 1px 6px !important;
+  line-height: 1.25 !important;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  transform: translateY(-16px);
+  pointer-events: none;
+}
+
+.fh-hist-label.is-start {
+  border-color: #16a34a !important;
+  background: #f0fdf4 !important;
+}
+
+.fh-hist-label.is-end {
+  border-color: #dc2626 !important;
+  background: #fef2f2 !important;
+}
+
+@media (max-width: 768px) {
+  #findHubHistoryBar {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: none;
+  }
+  .fh-hist-select {
+    max-width: 135px;
   }
 }
