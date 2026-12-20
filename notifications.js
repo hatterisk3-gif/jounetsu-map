@@ -189,43 +189,202 @@
   }
 
   let _audioCtx = null;
+  let _audioUnlockBound = false;
+  let _audioGestureArmed = false;
+  let _lastChimeAt = 0;
+
+  function ensureAudioContext() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!_audioCtx) _audioCtx = new Ctx();
+      return _audioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function primeAudioContext(ctx) {
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        const res = ctx.resume();
+        if (res && typeof res.catch === 'function') res.catch(function () {});
+      }
+    } catch (e) {}
+    // iOS Safari / WebView 向けの無音バッファアンロック
+    try {
+      if (typeof ctx.createBuffer === 'function' && typeof ctx.createBufferSource === 'function') {
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+      }
+    } catch (e) {}
+  }
+
   function unlockAudioContextOnce() {
-    const unlock = function () {
+    if (_audioUnlockBound) return;
+    _audioUnlockBound = true;
+
+    const unlockEvents = ['pointerdown', 'touchstart', 'click', 'keydown'];
+
+    function disarmGestures() {
+      if (!_audioGestureArmed) return;
+      _audioGestureArmed = false;
+      unlockEvents.forEach(function (ev) {
+        window.removeEventListener(ev, onGesture, true);
+      });
+    }
+
+    function onGesture() {
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+      if (ctx.state !== 'running') {
+        primeAudioContext(ctx);
+      }
+      if (ctx.state === 'running') {
+        disarmGestures();
+      }
+    }
+
+    function armGestures() {
+      if (_audioGestureArmed) return;
+      _audioGestureArmed = true;
+      unlockEvents.forEach(function (ev) {
+        window.addEventListener(ev, onGesture, { capture: true, passive: true });
+      });
+    }
+
+    armGestures();
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && _audioCtx && _audioCtx.state !== 'running') {
+          armGestures();
+        }
+      });
+    }
+  }
+
+  function scheduleChimeNote(ctx, dest, startTime, freq, duration, velocity) {
+    // 1. コア音（triangle：スマホ小型スピーカーでも太く抜ける基音）
+    const coreOsc = ctx.createOscillator();
+    const coreGain = ctx.createGain();
+    coreOsc.type = 'triangle';
+    coreOsc.frequency.setValueAtTime(freq, startTime);
+    coreGain.gain.setValueAtTime(0.0001, startTime);
+    coreGain.gain.exponentialRampToValueAtTime(0.58 * velocity, startTime + 0.006);
+    coreGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    coreOsc.connect(coreGain);
+    coreGain.connect(dest);
+    coreOsc.start(startTime);
+    coreOsc.stop(startTime + duration + 0.03);
+
+    // 2. ブリリアンス倍音（2倍音：屋外ノイズの中で輪郭を出す）
+    const overtoneFreq = freq * 2;
+    if (overtoneFreq < 9000) {
+      const ovOsc = ctx.createOscillator();
+      const ovGain = ctx.createGain();
+      ovOsc.type = 'sine';
+      ovOsc.frequency.setValueAtTime(overtoneFreq, startTime);
+      ovGain.gain.setValueAtTime(0.0001, startTime);
+      ovGain.gain.exponentialRampToValueAtTime(0.28 * velocity, startTime + 0.004);
+      ovGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.78);
+      ovOsc.connect(ovGain);
+      ovGain.connect(dest);
+      ovOsc.start(startTime);
+      ovOsc.stop(startTime + duration * 0.78 + 0.02);
+    }
+
+    // 3. ベル打音アタック（非整数倍音：出だしの気づきやすさを強化）
+    const attackFreq = freq * 2.756;
+    if (attackFreq < 9000) {
+      const atkOsc = ctx.createOscillator();
+      const atkGain = ctx.createGain();
+      atkOsc.type = 'sine';
+      atkOsc.frequency.setValueAtTime(attackFreq, startTime);
+      atkGain.gain.setValueAtTime(0.0001, startTime);
+      atkGain.gain.exponentialRampToValueAtTime(0.11 * velocity, startTime + 0.003);
+      atkGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.055);
+      atkOsc.connect(atkGain);
+      atkGain.connect(dest);
+      atkOsc.start(startTime);
+      atkOsc.stop(startTime + 0.065);
+    }
+  }
+
+  function scheduleFieldChime(ctx) {
+    try {
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
+      masterGain.connect(ctx.destination);
+
+      const inputNode = ctx.createGain();
+      inputNode.gain.setValueAtTime(1.0, ctx.currentTime);
+
       try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        if (!_audioCtx) _audioCtx = new Ctx();
-        if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function () {});
-      } catch (e) {}
-    };
-    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
-    window.addEventListener('keydown', unlock, { once: true, passive: true });
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.setValueAtTime(380, ctx.currentTime);
+        highpass.Q.setValueAtTime(0.7, ctx.currentTime);
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.setValueAtTime(2200, ctx.currentTime);
+        presence.Q.setValueAtTime(1.1, ctx.currentTime);
+        presence.gain.setValueAtTime(4.5, ctx.currentTime);
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+        compressor.knee.setValueAtTime(10, ctx.currentTime);
+        compressor.ratio.setValueAtTime(6, ctx.currentTime);
+        compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+        compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+        inputNode.connect(highpass);
+        highpass.connect(presence);
+        presence.connect(compressor);
+        compressor.connect(masterGain);
+      } catch (e) {
+        inputNode.connect(masterGain);
+      }
+
+      // 屋外・作業現場向け：高輝度・2フレーズ上昇チャイム（約1.05秒）
+      const base = ctx.currentTime + 0.015;
+      const pattern = [
+        { offset: 0.000, freq: 880.00,  dur: 0.16, vel: 0.78 }, // A5
+        { offset: 0.105, freq: 1318.51, dur: 0.17, vel: 0.85 }, // E6
+        { offset: 0.210, freq: 1760.00, dur: 0.28, vel: 0.95 }, // A6
+        { offset: 0.480, freq: 1318.51, dur: 0.16, vel: 0.85 }, // E6
+        { offset: 0.585, freq: 1760.00, dur: 0.44, vel: 1.00 }  // A6
+      ];
+      pattern.forEach(function (note) {
+        scheduleChimeNote(ctx, inputNode, base + note.offset, note.freq, note.dur, note.vel);
+      });
+    } catch (e) {}
   }
 
   function playNotificationChime(kind) {
+    // 既存呼び出し元との互換性のため kind 引数は受け取るが、全通知種別で1種類に統一
+    void kind;
     try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      if (!_audioCtx) _audioCtx = new Ctx();
-      if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function () {});
-      const ctx = _audioCtx;
-      const now = ctx.currentTime;
-      const notes = (kind === 'shipping' || kind === 'broadcast')
-        ? [523.25, 659.25, 783.99]
-        : [587.33, 880.0];
-      notes.forEach(function (freq, idx) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = (kind === 'shipping' || kind === 'broadcast') ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-        gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
-        gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.28);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.14);
-        osc.stop(now + idx * 0.14 + 0.3);
-      });
+      const nowMs = Date.now();
+      if (nowMs - _lastChimeAt < 180) return;
+      _lastChimeAt = nowMs;
+
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'running') {
+        scheduleFieldChime(ctx);
+      } else {
+        Promise.resolve(ctx.resume())
+          .then(function () {
+            scheduleFieldChime(ctx);
+          })
+          .catch(function () {});
+      }
     } catch (e) {}
   }
 
@@ -4845,7 +5004,8 @@
     checkHouseVentAlertInApp: checkHouseVentAlertInApp,
     checkMarketSurgeAlertInApp: checkMarketSurgeAlertInApp,
     checkWeatherAlertsInApp: checkWeatherAlertsInApp,
-    syncPushState: syncLocalPushState
+    syncPushState: syncLocalPushState,
+    playNotificationSound: playNotificationChime
   };
   global.openNotificationSettingsModal = openNotificationSettingsModal;
   global.checkRainAlertInApp = checkRainAlertInApp;
