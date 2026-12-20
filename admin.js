@@ -434,7 +434,7 @@ window.onLocationCityChange = function (sel) {
     const prefix = locationFormPrefix_(sel);
     syncLocationCityCustomVisibility(prefix);
 };
-let pdlCrops = [], pdlWorkMaster = [], pdlTools = [], pdlMaterials = [], pdlPesticides = [], pdlFertilizers = [], pdlCropChemPlans = [], pdlCostItems = [], pdlCropCostPlans = [], pdlCropWorkPlans = [], pdlNurseryLocations = [], pdlCropCultSettings = [], pdlWorkCategories = [], pdlMachineTypes = [], pdlMachineGroups = [], pdlHitchTypes = [], pdlContainers = [], pdlContainerNames = [], pdlContentUnits = [], pdlInspections = [];
+let pdlCrops = [], pdlWorkMaster = [], pdlTools = [], pdlMaterials = [], pdlPesticides = [], pdlFertilizers = [], pdlCropChemPlans = [], pdlCostItems = [], pdlCropCostPlans = [], pdlCropWorkPlans = [], pdlNurseryLocations = [], pdlCropCultSettings = [], pdlWorkCategories = [], pdlMachineTypes = [], pdlMachineGroups = [], pdlHitchTypes = [], pdlMachineMakers = [], pdlContainers = [], pdlContainerNames = [], pdlContentUnits = [], pdlInspections = [];
 let mapInitPromise, resolveMapInit;
 mapInitPromise = new Promise((resolve) => { resolveMapInit = resolve; });
 
@@ -1226,6 +1226,7 @@ function persistAdminInitCache_() {
                 machineTypes: pdlMachineTypes,
                 machineGroups: pdlMachineGroups,
                 hitchTypes: pdlHitchTypes,
+                machineMakers: pdlMachineMakers,
                 machines: window.pdlMachines || (cached.pdl && cached.pdl.machines) || [],
                 vehicles: window.pdlMobileVehicles || (cached.pdl && cached.pdl.vehicles) || cached.vehicles || []
             },
@@ -2663,6 +2664,8 @@ function renderInitData(data, opts) {
         pdlMachineTypes = data.pdl.machineTypes || ["トラクター", "ドローン"];
         pdlMachineGroups = data.pdl.machineGroups || ["圃場", "出荷"];
         pdlHitchTypes = data.pdl.hitchTypes || [];
+        pdlMachineMakers = data.pdl.machineMakers || [];
+        window.pdlMachineMakers = pdlMachineMakers;
         if ((!data.pdl.machineGroups || !data.pdl.machineGroups.length) && Array.isArray(data.pdl.machineCategories)
             && data.pdl.machineCategories.length && !data.pdl.machineCategories.some(c => c === 'トラクター' || c === 'ドローン')) {
             pdlMachineGroups = data.pdl.machineCategories;
@@ -3521,6 +3524,7 @@ window.refreshAdminMachineLinkPicker_ = (mode, initialIds) => {
         containerId: wrapId,
         checkboxClass: cls,
         type: typeEl ? typeEl.value : '',
+        maker: makerEl ? makerEl.value : '',
         hitch: hitchEl ? hitchEl.value : '',
         selfId: idEl ? idEl.value : '',
         selectedIds: selectedIds,
@@ -3545,6 +3549,51 @@ window.getAdminHitchTypeOptionsHtml_ = (selected) => {
         const sel = cur === h ? ' selected' : '';
         return `<option value="${safe}"${sel}>${String(h).replace(/</g, '&lt;')}</option>`;
     }).join('');
+};
+
+window.getAdminMachineMakerOptionsHtml_ = (selected) => {
+    const cur = String(selected || '').trim();
+    const extra = Array.isArray(window.pdlMachineMakers) ? window.pdlMachineMakers : (Array.isArray(pdlMachineMakers) ? pdlMachineMakers : []);
+    if (window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+        return MachineTaxonomy.renderMachineMakerOptionsHtml(cur, extra);
+    }
+    return '<option value="">メーカーを選択...</option>';
+};
+
+window.addAdminMachineMakerFromForm_ = async (selectId, mode) => {
+    const raw = prompt('新しい農機メーカー名を入力してください（例：ニプロ、クボタ、コバシ）:');
+    if (raw == null) return;
+    const t = String(raw).trim();
+    if (!t) return;
+    const sel = selectId ? document.getElementById(selectId) : null;
+    const curList = Array.isArray(window.pdlMachineMakers) ? window.pdlMachineMakers.slice() : (Array.isArray(pdlMachineMakers) ? pdlMachineMakers.slice() : []);
+    if (!curList.includes(t)) {
+        curList.push(t);
+        pdlMachineMakers = curList;
+        window.pdlMachineMakers = pdlMachineMakers;
+    }
+    if (sel) {
+        sel.innerHTML = window.getAdminMachineMakerOptionsHtml_(t);
+        sel.value = t;
+        window.refreshAdminMachineLinkPicker_(mode || (selectId === 'edit_mac_maker' ? 'edit' : 'add'));
+    }
+    if (typeof showAdminSyncToast === 'function') showAdminSyncToast(`✅ メーカー「${t}」を追加しました（同期中…）`, 'ok');
+    try {
+        const updated = await callGAS('manageMaster', { masterType: 'machineMaker', manageAction: 'add', value: t, userName: currentUser });
+        if (Array.isArray(updated) && updated.length) {
+            pdlMachineMakers = updated;
+            window.pdlMachineMakers = updated;
+        }
+        if (sel) {
+            sel.innerHTML = window.getAdminMachineMakerOptionsHtml_(t);
+            sel.value = t;
+            window.refreshAdminMachineLinkPicker_(mode || (selectId === 'edit_mac_maker' ? 'edit' : 'add'));
+        }
+        persistAdminInitCache_();
+        if (typeof showAdminSyncToast === 'function') showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
+    } catch (e) {
+        if (typeof showAdminSyncToast === 'function') showAdminSyncToast('⚠️ メーカーの保存に失敗しました: ' + (e.message || e), 'error');
+    }
 };
 
 window.addAdminHitchTypeFromForm_ = async (selectId) => {
@@ -5565,10 +5614,13 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                     <option value="電気200V">電気200V</option>
                   </select>
                 </div>
-                <div id="add_mac_maker_wrap" style="display:none;">
-                  <label style="font-size:12px; font-weight:bold; color:#555;">🏭 メーカー（トラクター）</label>
-                  <select id="add_mac_maker" class="form-input" style="margin-bottom:0; padding:8px;" onchange="refreshAdminMachineLinkPicker_('add')">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml('') : '<option value="">メーカーを選択...</option>'}</select>
-                  <div style="font-size:11px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+                <div id="add_mac_maker_wrap">
+                  <label style="font-size:12px; font-weight:bold; color:#555;">🏭 メーカー</label>
+                  <div style="display:flex; gap:5px; align-items:center;">
+                    <select id="add_mac_maker" class="form-input" style="flex:1; margin-bottom:0; padding:8px;" onchange="refreshAdminMachineLinkPicker_('add')">${window.getAdminMachineMakerOptionsHtml_('')}</select>
+                    <button type="button" onclick="addAdminMachineMakerFromForm_('add_mac_maker', 'add')" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="メーカーを追加">➕</button>
+                  </div>
+                  <div style="font-size:11px; color:#888; margin-top:2px;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
                 </div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">🔗 ヒッチ規格</label>
                 <div style="display:flex; gap:5px; align-items:center;">
@@ -7996,6 +8048,7 @@ function inferWorkRecordUiFlags_(workName, category) {
         showPesticide: matPestOn && /防除|除草|農薬|散布|除草剤|殺虫|殺菌/.test(n),
         showField: !(isMeta || isFuel || n.includes('休憩'))
             && (c.includes('圃場') || c.includes('整備') || c.includes('保全') || !c),
+        showMapPin: false,
         showFuel: isFuel,
         showRidgePolygon: n.indexOf('畝立') >= 0,
         showFieldMaintenance: /圃場整備|ハウス整備|施設整備|排水|畔|畦畔/.test(n),
@@ -8020,6 +8073,7 @@ function resolveWorkRecordUiFlags_(work) {
         showMaterial: matPestOn ? pick(w.showMaterial, inferred.showMaterial) : false,
         showPesticide: matPestOn ? pick(w.showPesticide, inferred.showPesticide) : false,
         showField: pick(w.showField, inferred.showField),
+        showMapPin: pick(w.showMapPin, inferred.showMapPin),
         showFuel: pick(w.showFuel, inferred.showFuel),
         showRidgePolygon: pick(w.showRidgePolygon, inferred.showRidgePolygon),
         showFieldMaintenance: pick(w.showFieldMaintenance, inferred.showFieldMaintenance),
@@ -8043,6 +8097,7 @@ function buildWorkRecordUiFlagsHtml_(prefix, flags) {
         <div style="font-size:11px; color:#558B2F; margin-bottom:8px; line-height:1.4;">作業記録で、チェックした項目の選択欄を出します。資材・薬剤の記録ルートは再開発中のため一時停止しています。</div>
         <div style="display:flex; flex-direction:column; gap:6px;">
             ${row('show_field', f.showField !== false, '🗺️ 圃場選択を出す', 'マップから圃場を選べます')}
+            ${row('show_map_pin', !!f.showMapPin, '📍 地図ピンを出す', '地図上にピンを立てて位置を保存できます')}
             ${row('show_machine', !!f.showMachine, '🚜 農機マスタを出す', '使用した機械を選べます')}
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
             ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを畝CADで登録できます')}
@@ -8076,6 +8131,7 @@ function collectWorkRecordUiFlagsFromForm_(prefix) {
     const matPestOn = !!window.WORK_UI_MATERIAL_PESTICIDE_ENABLED_;
     return {
         showField: readOr('show_field', baseline.showField !== false),
+        showMapPin: readOr('show_map_pin', !!baseline.showMapPin),
         showMachine: readOr('show_machine', !!baseline.showMachine),
         showMaterial: matPestOn ? readOr('show_material', !!baseline.showMaterial) : false,
         showPesticide: matPestOn ? readOr('show_pesticide', !!baseline.showPesticide) : false,
@@ -8097,6 +8153,7 @@ window.syncAdminWorkUiFlagDefaults_ = (prefix) => {
         document.getElementById(prefix + '_category')?.value || ''
     );
     const f = document.getElementById(prefix + '_show_field');
+    const mapPin = document.getElementById(prefix + '_show_map_pin');
     const m = document.getElementById(prefix + '_show_machine');
     const fuel = document.getElementById(prefix + '_show_fuel');
     const ridge = document.getElementById(prefix + '_show_ridge_polygon');
@@ -8106,6 +8163,7 @@ window.syncAdminWorkUiFlagDefaults_ = (prefix) => {
     const fuelInsp = document.getElementById(prefix + '_show_fuel_inspection');
     const workReg = document.getElementById(prefix + '_show_work_registration');
     if (f) f.checked = inferred.showField !== false;
+    if (mapPin) mapPin.checked = !!inferred.showMapPin;
     if (m) m.checked = !!inferred.showMachine;
     if (fuel) fuel.checked = !!inferred.showFuel;
     if (ridge) ridge.checked = !!inferred.showRidgePolygon;
@@ -8446,10 +8504,13 @@ window.openEditMachineMaster = (encodedStr) => {
             <div style="font-size:11px; color:#888; margin:-6px 0 10px;">表示名は「機械カテゴリ（機種） 型式1 / 型式2」＋（同型式が2台以上のときだけ）①②…</div>
             <label class="form-label">燃料</label>
             <select id="edit_mac_fuel" class="form-input">${fuelOpts}</select>
-            <div id="edit_mac_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(v.type || '')) ? 'block' : 'none'}; margin-bottom:10px;">
-              <label class="form-label">🏭 メーカー（トラクター）</label>
-              <select id="edit_mac_maker" class="form-input" style="margin-bottom:2px;" onchange="refreshAdminMachineLinkPicker_('edit')">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(v.maker || '') : '<option value="">メーカーを選択...</option>'}</select>
-              <div style="font-size:11px; color:#888;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+            <div id="edit_mac_maker_wrap" style="margin-bottom:10px;">
+              <label class="form-label">🏭 メーカー</label>
+              <div style="display:flex; gap:5px; align-items:center; margin-bottom:2px;">
+                <select id="edit_mac_maker" class="form-input" style="flex:1; margin-bottom:0;" onchange="refreshAdminMachineLinkPicker_('edit')">${window.getAdminMachineMakerOptionsHtml_(v.maker || '')}</select>
+                <button type="button" onclick="addAdminMachineMakerFromForm_('edit_mac_maker', 'edit')" style="padding:8px; border-radius:4px; border:1px solid #ccc; background:#fff; cursor:pointer;" title="メーカーを追加">➕</button>
+              </div>
+              <div style="font-size:11px; color:#888;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
             </div>
             <label class="form-label">🔗 ヒッチ規格</label>
             <div style="display:flex; gap:5px; align-items:center; margin-bottom:10px;">
@@ -8935,7 +8996,7 @@ window.execMaster = async (type, act, val) => {
                 }
                 const name = window.buildAdminMachineDisplayName_(macType, machineNumber, model, macType || model || machineNumber, group, null, model2);
                 const fuel = (document.getElementById('add_mac_fuel') || {}).value || '';
-                const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(macType)) ? ((document.getElementById('add_mac_maker') || {}).value || '') : '';
+                const maker = String((document.getElementById('add_mac_maker') || {}).value || '').trim();
                 const hitch = (document.getElementById('add_mac_hitch') || {}).value || '';
                 const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
                     ? MachineTaxonomy.collectLinkPickerIds('add_mac_link_wrap', 'add-mac-link-chk')
@@ -9053,7 +9114,7 @@ window.execMaster = async (type, act, val) => {
                 }
                 const name = window.buildAdminMachineDisplayName_(macType, number, model, macType || model || number, group, machineId, model2);
                 const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
-                const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(macType)) ? ((document.getElementById('edit_mac_maker') || {}).value || '') : '';
+                const maker = String((document.getElementById('edit_mac_maker') || {}).value || '').trim();
                 const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
                 const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
                     ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')

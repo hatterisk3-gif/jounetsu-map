@@ -173,6 +173,9 @@ async function loadAllData() {
             if (Array.isArray(initData.pdl.hitchTypes) && initData.pdl.hitchTypes.length) {
                 hitchTypes = initData.pdl.hitchTypes.slice();
             }
+            if (Array.isArray(initData.pdl.machineMakers)) {
+                window.pdlMachineMakers = initData.pdl.machineMakers.slice();
+            }
         }
         if (initData.polygons) {
             pdlSigns = (initData.polygons || []).filter(p => {
@@ -750,8 +753,8 @@ function openMachineRegisterModal(editId) {
         document.getElementById('regModel').value = existing.model || existing.modelType || '';
         document.getElementById('regFuel').value = existing.fuel || existing.fuelType || '';
         const regMakerEl = document.getElementById('regMaker');
-        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
-            regMakerEl.innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml(existing.maker || '');
+        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+            regMakerEl.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(existing.maker || '', window.pdlMachineMakers);
         }
         setHitchSelectValue('regHitch', existing.hitch || '');
         const initLinked = (window.MachineTaxonomy && typeof MachineTaxonomy.getExplicitLinkedIds === 'function')
@@ -772,8 +775,8 @@ function openMachineRegisterModal(editId) {
         document.getElementById('regModel').value = '';
         document.getElementById('regFuel').value = '';
         const regMakerEl = document.getElementById('regMaker');
-        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
-            regMakerEl.innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml('');
+        if (regMakerEl && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+            regMakerEl.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml('', window.pdlMachineMakers);
         }
         setHitchSelectValue('regHitch', '');
         document.getElementById('photoPreview').innerHTML = '';
@@ -809,6 +812,7 @@ function refreshMachineModalLinkPicker_(initialIds) {
         containerId: 'regMachineLinkWrap',
         checkboxClass: 'reg-mac-link-chk',
         type: typeEl ? typeEl.value : '',
+        maker: makerEl ? makerEl.value : '',
         hitch: hitchEl ? hitchEl.value : '',
         selfId: editEl ? editEl.value : '',
         selectedIds: selectedIds,
@@ -933,6 +937,7 @@ function updateSelectOptions(elementId, items) {
 const ADD_ITEM_PROMPTS = {
     MachineGroup: "新しい機械グループ名を入力してください:",
     MachineType: "新しい機械カテゴリ名を入力してください:",
+    MachineMaker: "新しい農機メーカー名を入力してください（例：ニプロ、クボタ、コバシ）:",
     HitchType: "新しいヒッチ規格名を入力してください（例：オートヒッチ Aタイプ、3点リンク 1形）:"
 };
 
@@ -945,8 +950,37 @@ function addNewItem(type) {
         addMachineGroupToMaster(val);
     } else if (type === 'MachineType') {
         addMachineTypeToMaster(val);
+    } else if (type === 'MachineMaker') {
+        addMachineMakerToMaster(val);
     } else if (type === 'HitchType') {
         addHitchTypeToMaster(val);
+    }
+}
+
+async function addMachineMakerToMaster(val) {
+    const curList = Array.isArray(window.pdlMachineMakers) ? window.pdlMachineMakers.slice() : [];
+    if (!curList.includes(val)) {
+        curList.push(val);
+        window.pdlMachineMakers = curList;
+    }
+    const sel = document.getElementById('regMaker');
+    if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+        sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(val, window.pdlMachineMakers);
+        sel.value = val;
+    }
+    refreshMachineModalLinkPicker_();
+    try {
+        const updated = await callGAS('manageMaster', { masterType: 'machineMaker', manageAction: 'add', value: val });
+        if (Array.isArray(updated) && updated.length) {
+            window.pdlMachineMakers = updated;
+            if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+                sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(val, window.pdlMachineMakers);
+                sel.value = val;
+            }
+        }
+        showToast('メーカーを追加しました');
+    } catch (e) {
+        alert('メーカーマスタへの保存に失敗したため、この画面のみに追加しました: ' + e.message);
     }
 }
 
@@ -1110,7 +1144,7 @@ async function saveMachineRegistration() {
         model: model,
         type: typeName,
         fuel: document.getElementById('regFuel').value,
-        maker: (window.MachineTaxonomy && MachineTaxonomy.isTractor(typeName)) ? ((document.getElementById('regMaker') || {}).value || '') : '',
+        maker: String((document.getElementById('regMaker') || {}).value || '').trim(),
         hitch: (document.getElementById('regHitch') || {}).value || '',
         targetMachineIds: targetMachineIds,
         workCategory: collectRegWorkCategoryValue(),

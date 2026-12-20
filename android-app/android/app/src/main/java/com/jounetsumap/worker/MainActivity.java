@@ -144,6 +144,7 @@ public class MainActivity extends BridgeActivity {
 
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
+            webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
             webView.addJavascriptInterface(new AndroidDownloadBridge(), "PassionMapAndroidDownload");
             galleryBridge = new NativePhotoGalleryBridge(this, webView);

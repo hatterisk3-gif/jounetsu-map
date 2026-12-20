@@ -1640,6 +1640,9 @@ window.syncLivePdlIntoInitCache_ = () => {
       if (Array.isArray(window.pdlHitchTypes)) p.hitchTypes = window.pdlHitchTypes;
     } catch (e) { }
     try {
+      if (Array.isArray(window.pdlMachineMakers)) p.machineMakers = window.pdlMachineMakers;
+    } catch (e) { }
+    try {
       if (Array.isArray(window.pdlMaintenanceContents)) p.maintenanceContents = window.pdlMaintenanceContents;
     } catch (e) { }
     try {
@@ -2567,6 +2570,9 @@ function renderInitData(data, opts) {
     : ((window.MachineTaxonomy && Array.isArray(MachineTaxonomy.DEFAULT_HITCH_TYPES))
       ? MachineTaxonomy.DEFAULT_HITCH_TYPES.slice()
       : ['3点リンク 0形', '3点リンク 1形', '3点リンク 2形', '特殊3点リンク（ワンタッチ）', '特殊3点リンクBヒッチ', 'Sヒッチ', 'Aヒッチ', 'Bヒッチ', 'Lヒッチ', 'オートヒッチ Aタイプ', 'オートヒッチ Bタイプ', 'スライドヒッチ', '直装']);
+  window.pdlMachineMakers = (data.pdl && Array.isArray(data.pdl.machineMakers))
+    ? data.pdl.machineMakers.slice()
+    : [];
 
   // キャッシュ→最新の再描画で旧範囲が残らないよう、参照切れ分も含めて消す
   clearWorkerFieldOverlays_();
@@ -3839,6 +3845,10 @@ function initMap() {
     }
     if (window._isRidgeMeasuring && typeof window.handleRidgeMeasureMapClick === 'function') {
       window.handleRidgeMeasureMapClick(e);
+      return;
+    }
+    if (isMapSelecting && window._workMapPinSelectMode && typeof window.handleWorkMapPinMapTap_ === 'function') {
+      window.handleWorkMapPinMapTap_(e.latLng);
       return;
     }
     if (isMapSelecting && window._deliveryDestMapSelectMode && typeof window.handleDeliveryDestMapEmptyTap === 'function') {
@@ -22674,6 +22684,7 @@ window.inferWorkRecordUiFlags_ = (workName, category) => {
     showField: (typeof window.getBuiltInFieldSelectDefault_ === 'function')
       ? !!window.getBuiltInFieldSelectDefault_(c, n)
       : true,
+    showMapPin: false,
     showFuel: n === '給油' || n.indexOf('給油') >= 0,
     showRidgePolygon: n.indexOf('畝立') >= 0,
     // カテゴリ「保全/整備」だけでは出さない。作業名が整備系のときだけ推定ON
@@ -22695,7 +22706,7 @@ window.getWorkExtraUiFlags_ = (workName) => {
   const formCat = String(document.getElementById('rec_work_category')?.value || '').trim();
   // 準備／片づけは「対象作業」の紐づけ専用。対象作業の詳細・機械・資材フラグは出さない
   if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(formCat)) {
-    return { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    return { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showMapPin: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   }
   const w = (typeof window.findWorkMasterByName_ === 'function')
     ? (window.findWorkMasterByName_(mainName) || window.findWorkMasterByName_(combined))
@@ -22715,6 +22726,7 @@ window.getWorkExtraUiFlags_ = (workName) => {
     showMaterial: matPestOn ? pick(w && w.showMaterial, inferred.showMaterial) : false,
     showPesticide: matPestOn ? pick(w && w.showPesticide, inferred.showPesticide) : false,
     showField: pick(w && w.showField, inferred.showField),
+    showMapPin: pick(w && w.showMapPin, inferred.showMapPin),
     showFuel: pick(w && w.showFuel, inferred.showFuel),
     showRidgePolygon: pick(w && w.showRidgePolygon, inferred.showRidgePolygon),
     showMaintenance: pick(w && w.showMaintenance, inferred.showMaintenance),
@@ -22739,6 +22751,7 @@ window.buildWorkRecordUiFlagsHtml_ = (prefix, flags) => {
           <div style="font-size:11px; color:#558B2F; margin-bottom:8px; line-height:1.4;">作業記録で、チェックした項目の選択欄を出します。資材・薬剤の記録ルートは再開発中のため一時停止しています。カテゴリ横断の設定は「圃場選択の表示設定」からも変えられます。</div>
           <div style="display:flex; flex-direction:column; gap:6px;">
             ${row('show_field', f.showField !== false, '🗺️ 圃場選択を出す', 'マップから圃場を選べます')}
+            ${row('show_map_pin', !!f.showMapPin, '📍 地図ピンを出す', '地図上にピンを立てて位置を保存できます')}
             ${row('show_machine', !!f.showMachine, '🚜 農機マスタを出す', '使用した機械を選べます')}
             ${row('show_fuel', !!f.showFuel, '⛽ 給油マスタを出す', '給油した車両・機械を選べます。一覧に無い車両も登録できます')}
             ${row('show_ridge_polygon', !!f.showRidgePolygon, '🛤️ 畝ポリゴン登録を出す', '選んだ圃場の畝ポリゴンを畝CADで登録できます')}
@@ -22770,6 +22783,7 @@ window.collectWorkRecordUiFlagsFromForm_ = (prefix) => {
   const matPestOn = !!window.WORK_UI_MATERIAL_PESTICIDE_ENABLED_;
   return {
     showField: readOr('show_field', baseline.showField !== false),
+    showMapPin: readOr('show_map_pin', !!baseline.showMapPin),
     showMachine: readOr('show_machine', !!baseline.showMachine),
     showMaterial: matPestOn ? readOr('show_material', !!baseline.showMaterial) : false,
     showPesticide: matPestOn ? readOr('show_pesticide', !!baseline.showPesticide) : false,
@@ -22915,6 +22929,8 @@ window.refreshWorkMemberPicker_ = (uid, scope, loc) => {
   if (uid === 'record' || scope === 'record') {
     if (loc != null) window._workRecordMemberLoc = String(loc);
     if (typeof window.renderWorkRecordMemberSection_ === 'function') window.renderWorkRecordMemberSection_();
+  if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
+    if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
     return;
   }
   if (uid === 'modal' && typeof window.renderConcurrentWorkModal_ === 'function') {
@@ -23253,6 +23269,293 @@ window.toggleWorkRecordMemberAlsoSave_ = (uid, scope, checked) => {
   window._workRecordAlsoSaveForMembers = !!checked;
 };
 
+window._workRecordMapPins = Array.isArray(window._workRecordMapPins) ? window._workRecordMapPins : [];
+window._workMapPinSelectMode = false;
+window._workMapPinSelectTarget = null;
+window._workMapPinPendingList = [];
+window._workMapPinMarkers = [];
+
+window.normalizeWorkMapPins_ = (arr) => {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  arr.forEach((p, idx) => {
+    if (!p || typeof p !== 'object') return;
+    const lat = Number(p.lat);
+    const lng = Number(p.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    out.push({
+      id: String(p.id || ('pin_' + Date.now() + '_' + idx)),
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6)),
+      label: String(p.label || '').trim(),
+      memo: String(p.memo || '').trim()
+    });
+  });
+  return out;
+};
+
+window.getWorkMapPinListByScope_ = (scope, uid) => {
+  if (scope === 'bulk') {
+    const row = (window._bulkWorkMemoDrafts || []).find(d => d && String(d._uid) === String(uid));
+    if (!row) return [];
+    if (!Array.isArray(row.mapPins)) row.mapPins = [];
+    return row.mapPins;
+  }
+  if (!Array.isArray(window._workRecordMapPins)) window._workRecordMapPins = [];
+  return window._workRecordMapPins;
+};
+
+window.setWorkMapPinListByScope_ = (scope, uid, pins) => {
+  const normalized = window.normalizeWorkMapPins_(pins);
+  if (scope === 'bulk') {
+    const row = (window._bulkWorkMemoDrafts || []).find(d => d && String(d._uid) === String(uid));
+    if (row) row.mapPins = normalized;
+    const wrap = document.getElementById('bulk_map_pin_wrap_' + uid);
+    if (wrap && row) {
+      wrap.innerHTML = window.buildWorkMapPinSectionHtml_({ scope: 'bulk', uid: uid, pins: row.mapPins });
+    }
+    return;
+  }
+  window._workRecordMapPins = normalized;
+  if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
+};
+
+window.buildWorkMapPinSectionHtml_ = (opts) => {
+  const o = opts || {};
+  const scope = o.scope === 'bulk' ? 'bulk' : 'record';
+  const uid = String(o.uid || 'record');
+  const pins = window.normalizeWorkMapPins_(o.pins);
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const itemsHtml = pins.length
+    ? pins.map((p, idx) => {
+      const coord = `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`;
+      return `<div style="display:flex; flex-direction:column; gap:6px; background:#fff; border:1px solid #FFCDD2; border-radius:8px; padding:8px 10px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+          <div style="font-size:12px; font-weight:bold; color:#C62828;">📍 ピン ${idx + 1} <span style="font-size:11px; color:#666; font-weight:normal;">(${esc(coord)})</span></div>
+          <button type="button" onclick="removeWorkMapPin_('${esc(scope)}','${esc(uid)}','${esc(p.id)}')" style="background:#FFEBEE; color:#C62828; border:1px solid #EF9A9A; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:bold; cursor:pointer;">削除</button>
+        </div>
+        <input type="text" value="${esc(p.label || p.memo || '')}" placeholder="ピンのメモ（例：漏水箇所、雑草エリア など）" oninput="updateWorkMapPinLabel_('${esc(scope)}','${esc(uid)}','${esc(p.id)}',this.value)" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #E0E0E0; border-radius:6px; font-size:12px;">
+      </div>`;
+    }).join('')
+    : `<div style="font-size:12px; color:#777; background:#fff; border:1px dashed #EF9A9A; border-radius:8px; padding:10px; line-height:1.45;">まだピンがありません。「マップでピンを立てる」から地図上をタップしてピンを保存できます。</div>`;
+
+  return `<div class="rec-zone" style="margin:8px 0 0; padding:12px; background:#FFF8F8; border:1px solid #FFCDD2; border-radius:10px;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+      <div style="flex:1; min-width:120px;">
+        <label class="form-label" style="margin:0; color:#C62828; font-size:14px;">📍 地図ピン ${pins.length ? `<span style="background:#C62828; color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; margin-left:4px;">${pins.length}件</span>` : ''}</label>
+        <div style="font-size:11px; color:#666; margin-top:3px; line-height:1.35;">地図上にピンを立てて、作業記録と一緒に位置を保存できます（複数可）。</div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" onclick="openWorkMapPinPicker_('${esc(scope)}','${esc(uid)}')" style="background:#D32F2F; color:#fff; border:none; border-radius:20px; padding:7px 12px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 2px 4px rgba(211,47,47,0.28);">📍 マップでピンを立てる</button>
+        <button type="button" onclick="addWorkMapPinAtCurrentPos_('${esc(scope)}','${esc(uid)}')" style="background:#fff; color:#C62828; border:1px solid #EF9A9A; border-radius:20px; padding:7px 10px; font-weight:bold; font-size:12px; cursor:pointer;">🎯 現在地にピン</button>
+      </div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:6px;">${itemsHtml}</div>
+  </div>`;
+};
+
+window.renderWorkRecordMapPinSection_ = () => {
+  const el = document.getElementById('work_map_pin_section');
+  if (!el) return;
+  const wName = String(document.getElementById('rec_work_name')?.value || '').trim();
+  const flags = (typeof window.getEffectiveWorkRecordUiFlags_ === 'function')
+    ? window.getEffectiveWorkRecordUiFlags_(wName)
+    : ((typeof window.getWorkExtraUiFlags_ === 'function') ? window.getWorkExtraUiFlags_(wName) : {});
+  if (!flags.showMapPin) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = 'block';
+  el.innerHTML = window.buildWorkMapPinSectionHtml_({
+    scope: 'record',
+    uid: 'record',
+    pins: window._workRecordMapPins
+  });
+};
+
+window.removeWorkMapPin_ = (scope, uid, pinId) => {
+  const list = window.getWorkMapPinListByScope_(scope, uid).filter(p => String(p.id) !== String(pinId));
+  window.setWorkMapPinListByScope_(scope, uid, list);
+};
+
+window.updateWorkMapPinLabel_ = (scope, uid, pinId, val) => {
+  const list = window.getWorkMapPinListByScope_(scope, uid);
+  const hit = list.find(p => p && String(p.id) === String(pinId));
+  if (hit) {
+    hit.label = String(val || '');
+    hit.memo = String(val || '');
+  }
+};
+
+window.addWorkMapPinAtCurrentPos_ = (scope, uid) => {
+  if (!latestUserPos || !Number.isFinite(Number(latestUserPos.lat)) || !Number.isFinite(Number(latestUserPos.lng))) {
+    if (typeof customAlert === 'function') customAlert('現在地（GPS）が取得できていません。マップからピンを立ててください。');
+    return;
+  }
+  const list = window.getWorkMapPinListByScope_(scope, uid).slice();
+  list.push({
+    id: 'pin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    lat: Number(Number(latestUserPos.lat).toFixed(6)),
+    lng: Number(Number(latestUserPos.lng).toFixed(6)),
+    label: '',
+    memo: ''
+  });
+  window.setWorkMapPinListByScope_(scope, uid, list);
+};
+
+window.clearWorkMapPinMarkers_ = () => {
+  if (Array.isArray(window._workMapPinMarkers)) {
+    window._workMapPinMarkers.forEach(mk => {
+      try { mk.setMap(null); } catch (e) { }
+    });
+  }
+  window._workMapPinMarkers = [];
+};
+
+window.renderWorkMapPinPendingMarkers_ = () => {
+  window.clearWorkMapPinMarkers_();
+  if (!map || typeof google === 'undefined' || !google.maps) return;
+  const list = Array.isArray(window._workMapPinPendingList) ? window._workMapPinPendingList : [];
+  list.forEach((p, idx) => {
+    const mk = new google.maps.Marker({
+      position: { lat: Number(p.lat), lng: Number(p.lng) },
+      map: map,
+      draggable: true,
+      label: { text: String(idx + 1), color: '#fff', fontWeight: 'bold', fontSize: '12px' },
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 12,
+        fillColor: '#D32F2F',
+        fillOpacity: 1,
+        strokeColor: '#fff',
+        strokeWeight: 2
+      },
+      zIndex: 9999
+    });
+    mk.addListener('dragend', (e) => {
+      if (!e || !e.latLng) return;
+      p.lat = Number(e.latLng.lat().toFixed(6));
+      p.lng = Number(e.latLng.lng().toFixed(6));
+      window.updateWorkMapPinPickerBanner_();
+    });
+    window._workMapPinMarkers.push(mk);
+  });
+  window.updateWorkMapPinPickerBanner_();
+};
+
+window.updateWorkMapPinPickerBanner_ = () => {
+  const count = Array.isArray(window._workMapPinPendingList) ? window._workMapPinPendingList.length : 0;
+  const titleEl = document.getElementById('workMapPinPickerTitle');
+  const saveBtn = document.getElementById('workMapPinPickerSaveBtn');
+  if (titleEl) titleEl.textContent = `📍 地図をタップしてピンを立ててください（${count}件）`;
+  if (saveBtn) saveBtn.textContent = `✅ ピンを保存 (${count}件)`;
+};
+
+window.openWorkMapPinPicker_ = (scope, uid) => {
+  window._workMapPinSelectMode = true;
+  window._workMapPinSelectTarget = { scope: scope === 'bulk' ? 'bulk' : 'record', uid: String(uid || 'record') };
+  window._workMapPinPendingList = window.getWorkMapPinListByScope_(scope, uid).map(p => Object.assign({}, p));
+  if (typeof infoWindow !== 'undefined' && infoWindow) {
+    try { infoWindow.close(); } catch (e) { }
+  }
+  if (scope === 'bulk') {
+    const modalEl = document.getElementById('modal');
+    if (modalEl) modalEl.style.display = 'flex';
+    if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('map-picking');
+  } else {
+    const rp = document.getElementById('rightPanel');
+    if (rp) rp.style.display = 'none';
+  }
+  if (typeof window.setMapSelectingMode_ === 'function') window.setMapSelectingMode_(true);
+  const selectUI = document.getElementById('mapSelectUI');
+  if (selectUI) {
+    if (scope === 'bulk') selectUI.classList.add('bulk-work-memo-map-select');
+    const cnt = window._workMapPinPendingList.length;
+    selectUI.innerHTML = ''
+      + `<div style="width:100%; text-align:center; font-weight:bold; font-size:14px; margin-bottom:4px;" id="workMapPinPickerTitle">📍 地図をタップしてピンを立ててください（${cnt}件）</div>`
+      + '<div style="width:100%; text-align:center; font-size:11px; color:#ffcdd2; margin-bottom:6px;">複数立てられます。ピンはドラッグで位置を微調整できます。</div>'
+      + '<button type="button" onclick="window.addPendingWorkMapPinAtCurrentPos_()" style="background:#fff; color:#C62828; border:none; padding:10px 10px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">🎯 現在地</button>'
+      + `<button type="button" id="workMapPinPickerSaveBtn" onclick="window.confirmWorkMapPinPicker_()" style="flex:1; background:#4CAF50; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor:pointer;">✅ ピンを保存 (${cnt}件)</button>`
+      + '<button type="button" onclick="window.cancelWorkMapPinPicker_()" style="background:#666; color:white; border:none; padding:10px 12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">キャンセル</button>';
+    selectUI.style.display = 'flex';
+    if (scope === 'bulk' && typeof window.applyBulkWorkMemoMapSelectLayout_ === 'function') {
+      window.applyBulkWorkMemoMapSelectLayout_();
+    }
+  }
+  if (map) {
+    const lastPin = window._workMapPinPendingList[window._workMapPinPendingList.length - 1];
+    if (lastPin && Number.isFinite(Number(lastPin.lat)) && Number.isFinite(Number(lastPin.lng))) {
+      map.setCenter({ lat: Number(lastPin.lat), lng: Number(lastPin.lng) });
+      map.setZoom(17);
+    } else if (latestUserPos) {
+      map.setCenter({ lat: latestUserPos.lat, lng: latestUserPos.lng });
+      map.setZoom(17);
+    }
+  }
+  window.renderWorkMapPinPendingMarkers_();
+};
+
+window.handleWorkMapPinMapTap_ = (latLng) => {
+  if (!window._workMapPinSelectMode || !latLng) return;
+  const lat = typeof latLng.lat === 'function' ? latLng.lat() : Number(latLng.lat);
+  const lng = typeof latLng.lng === 'function' ? latLng.lng() : Number(latLng.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  if (!Array.isArray(window._workMapPinPendingList)) window._workMapPinPendingList = [];
+  window._workMapPinPendingList.push({
+    id: 'pin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    lat: Number(lat.toFixed(6)),
+    lng: Number(lng.toFixed(6)),
+    label: '',
+    memo: ''
+  });
+  window.renderWorkMapPinPendingMarkers_();
+};
+
+window.addPendingWorkMapPinAtCurrentPos_ = () => {
+  if (!latestUserPos || !Number.isFinite(Number(latestUserPos.lat)) || !Number.isFinite(Number(latestUserPos.lng))) {
+    if (typeof customAlert === 'function') customAlert('現在地（GPS）が取得できていません。地図をタップしてください。');
+    return;
+  }
+  window.handleWorkMapPinMapTap_({ lat: latestUserPos.lat, lng: latestUserPos.lng });
+  if (map) {
+    map.panTo({ lat: latestUserPos.lat, lng: latestUserPos.lng });
+  }
+};
+
+window.closeWorkMapPinPickerUi_ = () => {
+  const target = window._workMapPinSelectTarget || { scope: 'record', uid: 'record' };
+  window._workMapPinSelectMode = false;
+  window._workMapPinSelectTarget = null;
+  window.clearWorkMapPinMarkers_();
+  if (typeof window.setMapSelectingMode_ === 'function') window.setMapSelectingMode_(false);
+  const selectUI = document.getElementById('mapSelectUI');
+  if (selectUI) {
+    selectUI.style.display = 'none';
+    selectUI.classList.remove('bulk-work-memo-map-select');
+  }
+  if (target.scope === 'bulk') {
+    if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('');
+    const modalEl = document.getElementById('modal');
+    if (modalEl) modalEl.style.display = 'flex';
+  } else {
+    const rp = document.getElementById('rightPanel');
+    if (rp) rp.style.display = 'block';
+  }
+  return target;
+};
+
+window.confirmWorkMapPinPicker_ = () => {
+  const pins = window.normalizeWorkMapPins_(window._workMapPinPendingList);
+  const target = window.closeWorkMapPinPickerUi_();
+  window.setWorkMapPinListByScope_(target.scope, target.uid, pins);
+};
+
+window.cancelWorkMapPinPicker_ = () => {
+  window._workMapPinPendingList = [];
+  window.closeWorkMapPinPickerUi_();
+};
+
 window._workRecordRegisteredWork = window._workRecordRegisteredWork !== undefined ? window._workRecordRegisteredWork : null;
 
 window.normalizeRegisteredWorkObj_ = (rw) => {
@@ -23321,7 +23624,7 @@ window.getRegisteredWorkUiFlags_ = (draftOrHost) => {
 window.getEffectiveWorkRecordUiFlags_ = (workName) => {
   const base = (typeof window.getWorkExtraUiFlags_ === 'function')
     ? window.getWorkExtraUiFlags_(workName)
-    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showMapPin: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   if (!base || !base.showWorkRegistration) return base;
   const rw = window._workRecordRegisteredWork;
   const rwWork = String((rw && rw.workName) || '').trim();
@@ -23334,6 +23637,7 @@ window.getEffectiveWorkRecordUiFlags_ = (workName) => {
     showMaterial: !!(base.showMaterial || sub.showMaterial),
     showPesticide: !!(base.showPesticide || sub.showPesticide),
     showField: !!(base.showField || sub.showField),
+    showMapPin: !!(base.showMapPin || sub.showMapPin),
     showFuel: !!(base.showFuel || sub.showFuel),
     showRidgePolygon: !!(base.showRidgePolygon || sub.showRidgePolygon),
     showMaintenance: !!(base.showMaintenance || sub.showMaintenance),
@@ -23721,6 +24025,8 @@ window.onWorkRecordRegisteredWorkChanged_ = () => {
   } else {
     if (typeof window.refreshFieldMachinerySectionVisibility === 'function') window.refreshFieldMachinerySectionVisibility();
     if (typeof window.renderWorkRecordMemberSection_ === 'function') window.renderWorkRecordMemberSection_();
+  if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
+    if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
     if (typeof window.renderUsedItems === 'function') window.renderUsedItems(wName);
     if (typeof window.renderUsedPesticidesSection === 'function') window.renderUsedPesticidesSection();
   }
@@ -23740,6 +24046,7 @@ window.onWorkRecordRegisteredWorkChanged_ = () => {
 
 window.refreshFieldMachinerySectionVisibility = () => {
   if (typeof window.renderWorkRecordMemberSection_ === 'function') window.renderWorkRecordMemberSection_();
+  if (typeof window.renderWorkRecordMapPinSection_ === 'function') window.renderWorkRecordMapPinSection_();
   const section = document.getElementById('field_machinery_section');
   if (!section) return;
   const cat = (document.getElementById('rec_work_category')?.value || '').trim();
@@ -28296,6 +28603,8 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
     const fuelInsp = document.getElementById('wn_edit_show_fuel_inspection');
     const workReg = document.getElementById('wn_edit_show_work_registration');
     if (f) f.checked = inferred.showField !== false;
+    const mapPin = document.getElementById('wn_edit_show_map_pin');
+    if (mapPin) mapPin.checked = !!inferred.showMapPin;
     if (m) m.checked = !!inferred.showMachine;
     if (fuel) fuel.checked = !!inferred.showFuel;
     if (ridge) ridge.checked = !!inferred.showRidgePolygon;
@@ -32947,6 +33256,7 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
     const fuelChosen = String(entry.fuelTargetName || '').trim();
     const featureBadges = [];
     if (cwFlags.showField !== false && cwFlags.showField) featureBadges.push('<span style="font-size:10px; color:#2E7D32; background:#E8F5E9; border:1px solid #C8E6C9; padding:1px 5px; border-radius:4px;">🗺️ 圃場選択</span>');
+    if (cwFlags.showMapPin) featureBadges.push('<span style="font-size:10px; color:#C62828; background:#FFEBEE; border:1px solid #FFCDD2; padding:1px 5px; border-radius:4px;">📍 地図ピン</span>');
     if (fuelChosen) featureBadges.push(`<span style="font-size:10px; color:#C2185B; background:#FCE4EC; border:1px solid #F8BBD0; padding:1px 5px; border-radius:4px;">⛽ ${esc(fuelChosen)}</span>`);
     else if (cwFlags.showFuel) featureBadges.push('<span style="font-size:10px; color:#C2185B; background:#FCE4EC; border:1px solid #F8BBD0; padding:1px 5px; border-radius:4px;">⛽ 給油マスタ</span>');
     if (cwFlags.showMaintenance) featureBadges.push('<span style="font-size:10px; color:#E65100; background:#FFF3E0; border:1px solid #FFE0B2; padding:1px 5px; border-radius:4px;">🔧 整備UI</span>');
@@ -33099,7 +33409,7 @@ window.buildBulkConcurrentWorksHtml_ = (d, uid) => {
       : null;
     if (regCwFlags && baseCwFlags) {
       curFlags = Object.assign({}, baseCwFlags);
-      ['showMachine', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showField', 'showMaterial', 'showTool', 'showPesticide', 'isDelivery'].forEach(k => {
+      ['showMachine', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showField', 'showMapPin', 'showMaterial', 'showTool', 'showPesticide', 'isDelivery'].forEach(k => {
         if (regCwFlags[k]) curFlags[k] = true;
       });
     } else {
@@ -37056,10 +37366,13 @@ window.ensureMachineItemEditorModal = () => {
                     </select>
                   </div>
                 </div>
-                <div id="mie_maker_wrap" style="display:none;">
-                  <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🏭 メーカー（トラクター）</label>
-                  <select id="mie_maker" class="form-input" onchange="refreshMachineItemEditorLinkPicker_()" style="width:100%; box-sizing:border-box; margin-bottom:0;"></select>
-                  <div style="font-size:11px; color:#888; margin-top:4px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+                <div id="mie_maker_wrap">
+                  <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🏭 メーカー</label>
+                  <div style="display:flex; gap:4px;">
+                    <select id="mie_maker" class="form-input" onchange="refreshMachineItemEditorLinkPicker_()" style="flex:1; box-sizing:border-box; margin-bottom:0;"></select>
+                    <button type="button" onclick="addMachineMakerFromForm('mie_maker', 'refreshMachineItemEditorLinkPicker_')" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; background:#fff; cursor:pointer; flex-shrink:0;" title="メーカーを追加">➕</button>
+                  </div>
+                  <div style="font-size:11px; color:#888; margin-top:4px;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
                 </div>
                 <div>
                   <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">🔗 ヒッチ規格</label>
@@ -37992,6 +38305,12 @@ window.refreshMachineItemEditorSelectOptions_ = () => {
     ).join('');
     if (keep && Array.from(vehTypeSel.options).some(o => o.value === keep)) vehTypeSel.value = keep;
   }
+  const makerSel = document.getElementById('mie_maker');
+  if (makerSel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+    const keep = String(makerSel.value || '');
+    makerSel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(keep, window.pdlMachineMakers);
+    if (keep && Array.from(makerSel.options).some(o => o.value === keep)) makerSel.value = keep;
+  }
   const hitchSel = document.getElementById('mie_hitch');
   if (hitchSel) {
     const keep = String(hitchSel.value || '');
@@ -38109,6 +38428,8 @@ window.clearMachineItemEditorInputFields_ = () => {
   if (vehTypeSel) vehTypeSel.selectedIndex = 0;
   const fuelSel = document.getElementById('mie_fuel');
   if (fuelSel) fuelSel.selectedIndex = 0;
+  const makerSel = document.getElementById('mie_maker');
+  if (makerSel) makerSel.selectedIndex = 0;
   const hitchSel = document.getElementById('mie_hitch');
   if (hitchSel) hitchSel.selectedIndex = 0;
   if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
@@ -38194,6 +38515,9 @@ window.applyMachineItemEditorQueueItem_ = (p, includeNumberAndPhoto) => {
     if (document.getElementById('mie_model2')) document.getElementById('mie_model2').value = p.model2 || '';
     if (document.getElementById('mie_purchase_date')) document.getElementById('mie_purchase_date').value = String(p.purchaseDate || '').replace(/\//g, '-').slice(0, 10);
     if (document.getElementById('mie_fuel')) document.getElementById('mie_fuel').value = p.fuel || '';
+    if (document.getElementById('mie_maker') && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+      document.getElementById('mie_maker').innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(p.maker || '', window.pdlMachineMakers);
+    }
     if (document.getElementById('mie_hitch')) document.getElementById('mie_hitch').value = p.hitch || '';
     if (typeof window.refreshMachineItemEditorLinkPicker_ === 'function') {
       window.refreshMachineItemEditorLinkPicker_(includeNumberAndPhoto ? (p.targetMachineIds || '') : (p.targetMachineIds || ''));
@@ -38365,6 +38689,7 @@ window.readMachineItemEditorFormFields_ = (kind) => {
     workCategory: workCategory,
     signId: signId,
     signName: signName,
+    maker: String((document.getElementById('mie_maker') || {}).value || '').trim(),
     hitch: (document.getElementById('mie_hitch') || {}).value || '',
     targetMachineIds: (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
       ? MachineTaxonomy.collectLinkPickerIds('mie_compat_link_wrap', 'mie-compat-link-chk')
@@ -38764,6 +39089,42 @@ window.openMachinePhotoEditorById = (machineId, kind) => {
   window.openMachineItemEditorModal({ mode: 'edit', kind: 'machine', item: m });
 };
 
+window.refreshMachineItemEditorLinkPicker_ = (initialIds) => {
+  const typeEl = document.getElementById('mie_type');
+  const makerWrapEl = document.getElementById('mie_maker_wrap');
+  const makerEl = document.getElementById('mie_maker');
+  const hitchEl = document.getElementById('mie_hitch');
+  if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
+    MachineTaxonomy.syncTractorMakerAndHitchUi({
+      typeEl: typeEl,
+      makerWrapEl: makerWrapEl,
+      makerEl: makerEl,
+      hitchEl: hitchEl,
+      hitchList: window.getHitchTypeOptions_()
+    });
+  }
+  const wrap = document.getElementById('mie_compat_link_wrap');
+  if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
+  const st = window._machineItemEditorState || {};
+  const selectedIds = (initialIds !== undefined)
+    ? initialIds
+    : MachineTaxonomy.collectLinkPickerIds(wrap, 'mie-compat-link-chk');
+  const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
+  wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
+    containerId: 'mie_compat_link_wrap',
+    checkboxClass: 'mie-compat-link-chk',
+    type: typeEl ? typeEl.value : '',
+    maker: makerEl ? makerEl.value : '',
+    hitch: hitchEl ? hitchEl.value : '',
+    selfId: st.mode === 'edit' ? st.itemId : '',
+    selectedIds: selectedIds,
+    allMachines: macs,
+    hitchSelectId: 'mie_hitch',
+    onChangeFnName: 'refreshMachineItemEditorLinkPicker_',
+    onChangeExpr: 'refreshMachineItemEditorLinkPicker_()'
+  });
+};
+
 window.openMachineItemEditorModal = (opts) => {
   opts = opts || {};
   window.ensureMachineItemEditorModal();
@@ -38816,43 +39177,8 @@ window.openMachineItemEditorModal = (opts) => {
     if (typeof window.renderMachineItemEditorWorkCategoryRows_ === 'function') {
       window.renderMachineItemEditorWorkCategoryRows_(item.workCategory || item.workTypes || '');
     }
-window.refreshMachineItemEditorLinkPicker_ = (initialIds) => {
-  const typeEl = document.getElementById('mie_type');
-  const makerWrapEl = document.getElementById('mie_maker_wrap');
-  const makerEl = document.getElementById('mie_maker');
-  const hitchEl = document.getElementById('mie_hitch');
-  if (window.MachineTaxonomy && typeof MachineTaxonomy.syncTractorMakerAndHitchUi === 'function') {
-    MachineTaxonomy.syncTractorMakerAndHitchUi({
-      typeEl: typeEl,
-      makerWrapEl: makerWrapEl,
-      makerEl: makerEl,
-      hitchEl: hitchEl,
-      hitchList: window.getHitchTypeOptions_()
-    });
-  }
-  const wrap = document.getElementById('mie_compat_link_wrap');
-  if (!wrap || !window.MachineTaxonomy || typeof MachineTaxonomy.renderLinkPickerHtml !== 'function') return;
-  const st = window._machineItemEditorState || {};
-  const selectedIds = (initialIds !== undefined)
-    ? initialIds
-    : MachineTaxonomy.collectLinkPickerIds(wrap, 'mie-compat-link-chk');
-  const macs = (typeof pdlMachines !== 'undefined' && Array.isArray(pdlMachines)) ? pdlMachines : [];
-  wrap.innerHTML = MachineTaxonomy.renderLinkPickerHtml({
-    containerId: 'mie_compat_link_wrap',
-    checkboxClass: 'mie-compat-link-chk',
-    type: typeEl ? typeEl.value : '',
-    hitch: hitchEl ? hitchEl.value : '',
-    selfId: st.mode === 'edit' ? st.itemId : '',
-    selectedIds: selectedIds,
-    allMachines: macs,
-    hitchSelectId: 'mie_hitch',
-    onChangeFnName: 'refreshMachineItemEditorLinkPicker_',
-    onChangeExpr: 'refreshMachineItemEditorLinkPicker_()'
-  });
-};
-
-    if (document.getElementById('mie_maker') && window.MachineTaxonomy && typeof MachineTaxonomy.renderTractorMakerOptionsHtml === 'function') {
-      document.getElementById('mie_maker').innerHTML = MachineTaxonomy.renderTractorMakerOptionsHtml(item.maker || '');
+    if (document.getElementById('mie_maker') && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+      document.getElementById('mie_maker').innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(item.maker || '', window.pdlMachineMakers);
     }
     if (document.getElementById('mie_hitch')) {
       const hitchSel = document.getElementById('mie_hitch');
@@ -39150,9 +39476,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
   const purchaseDate = entry.purchaseDate != null ? entry.purchaseDate : ((document.getElementById('mie_purchase_date') || {}).value || '');
   const machineNumber = entry.machineNumber || (document.getElementById('mie_number') || {}).value || '';
   const type = entry.type || (document.getElementById('mie_type') || {}).value || '';
-  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type))
-    ? (entry.maker != null ? entry.maker : ((document.getElementById('mie_maker') || {}).value || ''))
-    : '';
+  const maker = String(entry.maker != null ? entry.maker : ((document.getElementById('mie_maker') || {}).value || '')).trim();
   const hitch = entry.hitch != null ? entry.hitch : ((document.getElementById('mie_hitch') || {}).value || '');
   const targetMachineIds = entry.targetMachineIds != null
     ? entry.targetMachineIds
@@ -39220,7 +39544,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     newMachine = (res && res.machine) ? res.machine : Object.assign({}, payload, { id: entry.itemId, photo: photoBase64 || (payload.clearPhoto ? '' : (entry.existingPhoto || '')) });
   } else {
     const res = await safeCallGAS('addMachineToSign', payload);
-    newMachine = (res && res.id) ? res : { id: 'MAC_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: name, location: location, workCategory: payload.workCategory, group: group, fuel: fuel, model: model, model2: model2, purchaseDate: purchaseDate, type: type, hitch: hitch, targetMachineIds: targetMachineIds, signId: signId, signName: signName, status: '使用可能', photo: photoBase64 || '' };
+    newMachine = (res && res.id) ? res : { id: 'MAC_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: name, location: location, workCategory: payload.workCategory, group: group, fuel: fuel, maker: maker, model: model, model2: model2, purchaseDate: purchaseDate, type: type, hitch: hitch, targetMachineIds: targetMachineIds, signId: signId, signName: signName, status: '使用可能', photo: photoBase64 || '' };
   }
   if (typeof pdlMachines === 'undefined' || !Array.isArray(pdlMachines)) pdlMachines = [];
   window.pdlMachines = pdlMachines;
@@ -39230,6 +39554,7 @@ window.persistOneMachineOrVehicle_ = async (entry) => {
     location: location,
     group: group,
     fuel: fuel,
+    maker: maker,
     model: model,
     model2: model2,
     purchaseDate: purchaseDate,
@@ -41403,6 +41728,7 @@ window.renderRecordForm = () => {
   window._selectedPesticides = [];
   window._pestSearchQ = '';
   window._workRecordMembers = [];
+  window._workRecordMapPins = [];
   window._workRecordMemberLoc = null;
   window._workRecordAlsoSaveForMembers = false;
   window._workRecordRegisteredWork = null;
@@ -41846,6 +42172,7 @@ window.renderRecordForm = () => {
                   <div id="work_record_step_place" class="work-rec-step-panel" style="display:none;">
                   <div id="delivery_origin_section" style="display:none;"></div>
                   ${targetSection}
+                  <div id="work_map_pin_section" style="display:none; margin-top:10px;"></div>
                   <div id="delivery_place_dest_section" style="display:none;"></div>
                   ${fieldRegisteredWorksSection}
                   </div>
@@ -45589,6 +45916,9 @@ async function submitRecord() {
         usedMachines: usedMachines,
         usedVehicles: usedVehicles,
         workMembers: savedWorkMembers,
+        mapPins: (mainWorkFlagsForSave && mainWorkFlagsForSave.showMapPin && typeof window.normalizeWorkMapPins_ === 'function')
+          ? window.normalizeWorkMapPins_(window._workRecordMapPins)
+          : [],
         alsoSaveForMembers: alsoSaveForMembersFlag,
         workerCount: Math.max(1, uniqueWorkersForSave.size),
         usedMaterials: usedItemsText,
@@ -48806,6 +49136,40 @@ window.addVehicleTypeFromForm = async (selectId) => {
   }
 };
 
+window.addMachineMakerFromForm = async (selectId, refreshFnName) => {
+  const name = prompt('新しい農機メーカー名を入力してください（例：ニプロ、クボタ、コバシ）:');
+  if (!name || !name.trim()) return;
+  const t = name.trim();
+  const curList = Array.isArray(window.pdlMachineMakers) ? window.pdlMachineMakers.slice() : [];
+  if (!curList.includes(t)) {
+    curList.push(t);
+    window.pdlMachineMakers = curList;
+  }
+  const sel = selectId ? document.getElementById(selectId) : null;
+  if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+    sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(t, window.pdlMachineMakers);
+    sel.value = t;
+  }
+  if (refreshFnName && typeof window[refreshFnName] === 'function') {
+    window[refreshFnName]();
+  }
+  try {
+    const updated = await callGAS('manageMaster', { masterType: 'machineMaker', manageAction: 'add', value: t, userName: currentUser });
+    if (Array.isArray(updated) && updated.length) {
+      window.pdlMachineMakers = updated;
+      if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+        sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(t, window.pdlMachineMakers);
+        sel.value = t;
+      }
+    }
+  } catch (e) {
+    // オフライン等でも入力内容は保持
+  }
+  if (typeof window.persistWorkerInitDataCache_ === 'function') {
+    try { window.persistWorkerInitDataCache_(); } catch (e2) { }
+  }
+};
+
 window.addHitchTypeFromForm = async (selectId) => {
   const name = prompt('新しいヒッチ規格名を入力してください（例：オートヒッチ Aタイプ、3点リンク 1形）:');
   if (!name || !name.trim()) return;
@@ -49021,6 +49385,7 @@ window.refreshSignNewMachineLinkPicker_ = (initialIds) => {
     containerId: 'new_mac_link_wrap',
     checkboxClass: 'new-mac-link-chk',
     type: typeEl ? typeEl.value : '',
+    maker: makerEl ? makerEl.value : '',
     hitch: hitchEl ? hitchEl.value : '',
     selfId: '',
     selectedIds: selectedIds,
@@ -49055,6 +49420,7 @@ window.refreshSignEditMachineLinkPicker_ = (initialIds) => {
     containerId: 'edit_mac_link_wrap',
     checkboxClass: 'edit-mac-link-chk',
     type: typeEl ? typeEl.value : '',
+    maker: makerEl ? makerEl.value : '',
     hitch: hitchEl ? hitchEl.value : '',
     selfId: window._signEditMachineId || '',
     selectedIds: selectedIds,
@@ -49128,10 +49494,13 @@ window.openNewMachineModal = (signId, signName) => {
                  </select>
                </div>
              </div>
-             <div id="new_mac_maker_wrap" style="display:none; margin-bottom:10px;">
-               <label class="form-label" style="font-size:11px; margin-bottom:2px;">🏭 メーカー（トラクター）</label>
-               <select id="new_mac_maker" class="form-input" onchange="refreshSignNewMachineLinkPicker_()" style="margin-bottom:0;">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml('') : '<option value="">メーカーを選択...</option>'}</select>
-               <div style="font-size:10px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+             <div id="new_mac_maker_wrap" style="margin-bottom:10px;">
+               <label class="form-label" style="font-size:11px; margin-bottom:2px;">🏭 メーカー</label>
+               <div style="display:flex; gap:4px;">
+                 <select id="new_mac_maker" class="form-input" onchange="refreshSignNewMachineLinkPicker_()" style="flex:1; margin-bottom:0;">${(window.MachineTaxonomy && MachineTaxonomy.renderMachineMakerOptionsHtml) ? MachineTaxonomy.renderMachineMakerOptionsHtml('', window.pdlMachineMakers) : '<option value="">メーカーを選択...</option>'}</select>
+                 <button type="button" onclick="addMachineMakerFromForm('new_mac_maker', 'refreshSignNewMachineLinkPicker_')" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer;" title="メーカーを追加">➕</button>
+               </div>
+               <div style="font-size:10px; color:#888; margin-top:2px;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
              </div>
              <div style="margin-bottom:10px;">
                <label class="form-label" style="font-size:11px; margin-bottom:2px;">🔗 ヒッチ規格</label>
@@ -49192,7 +49561,7 @@ window.execAddMachineToSign = async (signId, signName) => {
   const group = (document.getElementById('new_mac_group') || {}).value || '';
   const location = (document.getElementById('new_mac_location') || {}).value || '';
   const fuel = (document.getElementById('new_mac_fuel') || {}).value || '';
-  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? ((document.getElementById('new_mac_maker') || {}).value || '') : '';
+  const maker = String((document.getElementById('new_mac_maker') || {}).value || '').trim();
   const hitch = (document.getElementById('new_mac_hitch') || {}).value || '';
   const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
     ? MachineTaxonomy.collectLinkPickerIds('new_mac_link_wrap', 'new-mac-link-chk')
@@ -50128,10 +50497,13 @@ window.openEditMachineModal = (machineId, signId, opts) => {
                   <div style="flex:1;"><label class="form-label">購入年月日</label><input type="date" id="edit_mac_date" class="form-input" value="${(m.purchaseDate || '').replace(/\//g, '-')}" style="margin-bottom:0;"></div>
                   <div style="flex:1;"><label class="form-label">燃料</label><select id="edit_mac_fuel" class="form-input" style="margin-bottom:0;">${fuelOpts}</select></div>
               </div>
-              <div id="edit_mac_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(m.type || '')) ? 'block' : 'none'}; margin-bottom:10px;">
-                <label class="form-label">🏭 メーカー（トラクター）</label>
-                <select id="edit_mac_maker" class="form-input" onchange="refreshSignEditMachineLinkPicker_()" style="margin-bottom:2px;">${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(m.maker || '') : '<option value="">メーカーを選択...</option>'}</select>
-                <div style="font-size:10px; color:#888;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+              <div id="edit_mac_maker_wrap" style="margin-bottom:10px;">
+                <label class="form-label">🏭 メーカー</label>
+                <div style="display:flex; gap:4px; margin-bottom:2px;">
+                  <select id="edit_mac_maker" class="form-input" onchange="refreshSignEditMachineLinkPicker_()" style="flex:1; margin-bottom:0;">${(window.MachineTaxonomy && MachineTaxonomy.renderMachineMakerOptionsHtml) ? MachineTaxonomy.renderMachineMakerOptionsHtml(m.maker || '', window.pdlMachineMakers) : '<option value="">メーカーを選択...</option>'}</select>
+                  <button type="button" onclick="addMachineMakerFromForm('edit_mac_maker', 'refreshSignEditMachineLinkPicker_')" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer;" title="メーカーを追加">➕</button>
+                </div>
+                <div style="font-size:10px; color:#888;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
               </div>
               <div style="margin-bottom:10px;">
                   <label class="form-label">🔗 ヒッチ規格</label>
@@ -50167,7 +50539,7 @@ window.execEditMachine = async (machineId, signId) => {
   const group = (document.getElementById('edit_mac_group') || {}).value || '';
   const location = (document.getElementById('edit_mac_location') || {}).value || '';
   const fuel = (document.getElementById('edit_mac_fuel') || {}).value || '';
-  const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? ((document.getElementById('edit_mac_maker') || {}).value || '') : '';
+  const maker = String((document.getElementById('edit_mac_maker') || {}).value || '').trim();
   const hitch = (document.getElementById('edit_mac_hitch') || {}).value || '';
   const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
     ? MachineTaxonomy.collectLinkPickerIds('edit_mac_link_wrap', 'edit-mac-link-chk')
@@ -55377,7 +55749,7 @@ window.calcSingleWorkUiFlags_ = (workName, category, draftBase) => {
     : (pdlWorkMaster || []).find(x => x && String(x.name || '').trim() === wName);
   const inferred = (typeof window.inferWorkRecordUiFlags_ === 'function')
     ? window.inferWorkRecordUiFlags_(wName, cat)
-    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
+    : { showMachine: false, showMaterial: false, showPesticide: false, showField: false, showMapPin: false, showFuel: false, showRidgePolygon: false, showMaintenance: false, showFieldMaintenance: false, showPreInspection: false, showPeriodicInspection: false, showFuelInspection: false, showMember: false, showWorkRegistration: false };
   const isMachineryCat = cat.includes('農機');
   const isDelivery = (typeof window.bulkWorkMemoIsDelivery_ === 'function')
     ? window.bulkWorkMemoIsDelivery_({ workName: wName, category: cat })
@@ -55401,6 +55773,7 @@ window.calcSingleWorkUiFlags_ = (workName, category, draftBase) => {
     showTool: useAssetMoveUi ? false : (hasTools ? true : false),
     showPesticide: matPestOn ? pick(w && w.showPesticide, inferred.showPesticide) : false,
     showField: pick(w && w.showField, inferred.showField),
+    showMapPin: pick(w && w.showMapPin, inferred.showMapPin),
     showFuel: pick(w && w.showFuel, inferred.showFuel),
     showRidgePolygon: pick(w && w.showRidgePolygon, inferred.showRidgePolygon),
     showMaintenance: pick(w && w.showMaintenance, inferred.showMaintenance),
@@ -55436,6 +55809,7 @@ window.getBulkWorkMemoUiFlags_ = (draft) => {
     if (extraFlags.showFuelInspection) combined.showFuelInspection = true;
     if (extraFlags.showMember) combined.showMember = true;
     if (extraFlags.showField !== false && extraFlags.showField) combined.showField = true;
+    if (extraFlags.showMapPin) combined.showMapPin = true;
     if (extraFlags.showMaterial) combined.showMaterial = true;
     if (extraFlags.showTool) combined.showTool = true;
     if (extraFlags.showPesticide) combined.showPesticide = true;
@@ -59811,6 +60185,15 @@ window.refreshBulkWorkMemoWorkPickInPlace_ = (uid, opts) => {
       fieldWrap.innerHTML = showField ? window.buildBulkWorkMemoFieldHtml_(row, uid) : '';
       fieldWrap.style.display = showField ? '' : 'none';
     }
+    const mapPinWrap = document.getElementById('bulk_map_pin_wrap_' + uid);
+    if (mapPinWrap) {
+      const uiFlags = typeof window.getBulkWorkMemoUiFlags_ === 'function' ? window.getBulkWorkMemoUiFlags_(row) : null;
+      const showMapPin = !window.bulkWorkMemoIsRestDraft_(row) && !!(uiFlags && uiFlags.showMapPin);
+      mapPinWrap.innerHTML = (showMapPin && typeof window.buildWorkMapPinSectionHtml_ === 'function')
+        ? window.buildWorkMapPinSectionHtml_({ scope: 'bulk', uid: uid, pins: row.mapPins })
+        : '';
+      mapPinWrap.style.display = showMapPin ? '' : 'none';
+    }
   }
 
   if (scrollEl) scrollEl.scrollTop = prevScroll;
@@ -61200,7 +61583,15 @@ window.buildBulkWorkMemoFieldWrapHtml_ = (d, uid) => {
   const fieldHtml = showField && typeof window.buildBulkWorkMemoFieldHtml_ === 'function'
     ? window.buildBulkWorkMemoFieldHtml_(d, uid)
     : '';
-  return `<div id="bulk_field_wrap_${esc(uid)}" style="display:${showField ? '' : 'none'};">${fieldHtml}</div>`;
+  const uiFlags = (d && typeof window.getBulkWorkMemoUiFlags_ === 'function') ? window.getBulkWorkMemoUiFlags_(d) : null;
+  const showMapPin = !!(d
+    && !(typeof window.bulkWorkMemoIsRestDraft_ === 'function' && window.bulkWorkMemoIsRestDraft_(d))
+    && uiFlags && uiFlags.showMapPin);
+  const mapPinHtml = (showMapPin && typeof window.buildWorkMapPinSectionHtml_ === 'function')
+    ? window.buildWorkMapPinSectionHtml_({ scope: 'bulk', uid: uid, pins: d.mapPins })
+    : '';
+  return `<div id="bulk_field_wrap_${esc(uid)}" style="display:${showField ? '' : 'none'};">${fieldHtml}</div>`
+    + `<div id="bulk_map_pin_wrap_${esc(uid)}" style="display:${showMapPin ? '' : 'none'};">${mapPinHtml}</div>`;
 };
 
 window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
@@ -67107,6 +67498,9 @@ window.executeBulkWorkMemoRegistration_ = async () => {
           : '',
         usedMachines: Array.isArray(d.usedMachines) ? d.usedMachines.filter(m => m && (m.id || m.name)) : [],
         usedVehicles: Array.isArray(d.usedVehicles) ? d.usedVehicles.filter(v => v && (v.id || v.name)) : [],
+        mapPins: (typeof window.normalizeWorkMapPins_ === 'function' && Array.isArray(d.mapPins))
+          ? window.normalizeWorkMapPins_(d.mapPins)
+          : [],
         workMembers: (() => {
           const listM = Array.isArray(d.workMembers) ? d.workMembers.filter(m => m && (m.id || m.name)).map(m => ({
             id: String(m.id || m.name || '').trim(),

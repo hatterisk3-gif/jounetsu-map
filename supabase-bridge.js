@@ -2589,7 +2589,7 @@
       photoFingerprints: 1,
       isPhotoAnalysis: 1, photoAnalysis: 1,
       bulkBatchId: 1, recordKind: 1, fromBulkMemo: 1,
-      workMembers: 1, sharedFromAuthor: 1, alsoSaveForMembers: 1, concurrentWorks: 1, registeredWork: 1
+      workMembers: 1, sharedFromAuthor: 1, alsoSaveForMembers: 1, concurrentWorks: 1, registeredWork: 1, mapPins: 1
     };
     return trimmed.map(function (ph) {
       if (!ph || typeof ph !== 'object') return ph;
@@ -4389,6 +4389,7 @@
           showMaterial: d.showMaterial != null ? d.showMaterial : null,
           showPesticide: d.showPesticide != null ? d.showPesticide : null,
           showField: d.showField != null ? d.showField : null,
+          showMapPin: d.showMapPin != null ? d.showMapPin : null,
           showFuel: d.showFuel != null ? d.showFuel : null,
           showRidgePolygon: d.showRidgePolygon != null ? d.showRidgePolygon : null,
           showMaintenance: d.showMaintenance != null ? d.showMaintenance : null,
@@ -4443,6 +4444,7 @@
       if (!machineTypes.length) machineTypes = ['トラクター', 'ドローン'];
       var hitchTypes = (byType.hitch || []).map(function (m) { return String(m.name || '').trim(); }).filter(Boolean);
       if (!hitchTypes.length) hitchTypes = DEFAULT_HITCH_TYPES_.slice();
+      var machineMakers = (byType.machine_maker || []).map(function (m) { return String(m.name || '').trim(); }).filter(Boolean);
 
       var maintSeen = {};
       var maintenanceContents = [];
@@ -4714,6 +4716,7 @@
           machineCategories: machineTypes.slice(),
           vehicleTypes: ['軽トラ', '軽バン', '軽四', '普通車', 'トラック'],
           hitchTypes: hitchTypes,
+          machineMakers: machineMakers,
           workMaster: workMaster,
           signFunctions: [],
           workStatuses: workStatuses,
@@ -7144,7 +7147,8 @@
             workMembers: Array.isArray(d.workMembers) ? d.workMembers : [],
             sharedFromAuthor: String(d.sharedFromAuthor || '').trim(),
             registeredWork: (d.registeredWork && typeof d.registeredWork === 'object') ? d.registeredWork : null,
-            fieldMaintenance: (d.fieldMaintenance && typeof d.fieldMaintenance === 'object') ? d.fieldMaintenance : null
+            fieldMaintenance: (d.fieldMaintenance && typeof d.fieldMaintenance === 'object') ? d.fieldMaintenance : null,
+            mapPins: Array.isArray(d.mapPins) ? d.mapPins : []
           });
         }
       });
@@ -17475,6 +17479,7 @@
         showMaterial: d.showMaterial != null ? d.showMaterial : null,
         showPesticide: d.showPesticide != null ? d.showPesticide : null,
         showField: d.showField != null ? d.showField : null,
+        showMapPin: d.showMapPin != null ? d.showMapPin : null,
         showFuel: d.showFuel != null ? d.showFuel : null,
         showRidgePolygon: d.showRidgePolygon != null ? d.showRidgePolygon : null,
         showMaintenance: d.showMaintenance != null ? d.showMaintenance : null,
@@ -17514,7 +17519,7 @@
       } else {
         next.gearNote = String(existingData.gearNote || '').trim();
       }
-      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
+      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showMapPin', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
         if (Object.prototype.hasOwnProperty.call(val, fk)) {
           next[fk] = val[fk] === true ? true : (val[fk] === false ? false : null);
         }
@@ -17602,6 +17607,7 @@
         machineGroup: { type: 'machine_group', prefix: 'mgroup_', label: 'グループ', defaults: ['圃場', '出荷'], machineCol: 'machine_group' },
         machineType: { type: 'machine_type', prefix: 'mtype_', label: '機械カテゴリ', defaults: ['トラクター', 'ドローン'], machineCol: 'machine_type' },
         hitchType: { type: 'hitch', prefix: 'hitch_', label: 'ヒッチ規格', defaults: DEFAULT_HITCH_TYPES_, machineCol: 'hitch_type' },
+        machineMaker: { type: 'machine_maker', prefix: 'mmaker_', label: '農機メーカー', defaults: [] },
         workCategory: { type: 'work_category', prefix: 'wcat_', label: 'カテゴリ', defaults: [] },
         department: { type: 'department', prefix: 'dept_', label: '部署', defaults: ['未設定'] },
         dept: { type: 'department', prefix: 'dept_', label: '部署', defaults: ['未設定'] }
@@ -17627,7 +17633,7 @@
             throw new Error(cfg.label + '「' + nName + '」は既に登録されています');
           }
           var hitS = curRows.find(function (r) { return String(r.name || '').trim() === oName; });
-          if (!hitS && masterType !== 'machineGroup' && masterType !== 'hitchType') {
+          if (!hitS && masterType !== 'machineGroup' && masterType !== 'hitchType' && masterType !== 'machineMaker') {
             throw new Error(cfg.label + '「' + oName + '」が見つかりません');
           }
           if (hitS) {
@@ -17965,6 +17971,7 @@
             showMaterial: orFlag(kObj.showMaterial, oObj && oObj.showMaterial, incM.showMaterial),
             showPesticide: orFlag(kObj.showPesticide, oObj && oObj.showPesticide, incM.showPesticide),
             showField: orFlag(kObj.showField, oObj && oObj.showField, incM.showField),
+            showMapPin: orFlag(kObj.showMapPin, oObj && oObj.showMapPin, incM.showMapPin),
             showFuel: orFlag(kObj.showFuel, oObj && oObj.showFuel, incM.showFuel),
             showRidgePolygon: orFlag(kObj.showRidgePolygon, oObj && oObj.showRidgePolygon, incM.showRidgePolygon),
             showMaintenance: orFlag(kObj.showMaintenance, oObj && oObj.showMaintenance, incM.showMaintenance),

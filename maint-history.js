@@ -1734,12 +1734,15 @@
             <input type="text" id="maint_mst_number" value="${esc(m.machineNumber || '')}" placeholder="1" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
           </div>
         </div>
-        <div id="maint_mst_maker_wrap" style="display:${(window.MachineTaxonomy && MachineTaxonomy.isTractor && MachineTaxonomy.isTractor(m.type || '')) ? 'block' : 'none'}; margin-bottom:8px;">
-          <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">🏭 メーカー（トラクター）</label>
-          <select id="maint_mst_maker" onchange="refreshMaintMasterLinkPicker_()" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
-            ${(window.MachineTaxonomy && MachineTaxonomy.renderTractorMakerOptionsHtml) ? MachineTaxonomy.renderTractorMakerOptionsHtml(m.maker || '') : '<option value="">メーカーを選択...</option>'}
-          </select>
-          <div style="font-size:10px; color:#888; margin-top:2px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+        <div id="maint_mst_maker_wrap" style="margin-bottom:8px;">
+          <label style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:3px;">🏭 メーカー</label>
+          <div style="display:flex; gap:4px; align-items:center;">
+            <select id="maint_mst_maker" onchange="refreshMaintMasterLinkPicker_()" style="flex:1; box-sizing:border-box; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px;">
+              ${(window.MachineTaxonomy && MachineTaxonomy.renderMachineMakerOptionsHtml) ? MachineTaxonomy.renderMachineMakerOptionsHtml(m.maker || '', window.pdlMachineMakers) : '<option value="">メーカーを選択...</option>'}
+            </select>
+            <button type="button" onclick="addMaintMasterMachineMaker_()" style="padding:7px 9px; border:1px solid #ccc; border-radius:6px; background:#fff; cursor:pointer; flex-shrink:0;" title="メーカーを追加">➕</button>
+          </div>
+          <div style="font-size:10px; color:#888; margin-top:2px;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
@@ -1869,6 +1872,7 @@
       containerId: 'maint_mst_link_wrap',
       checkboxClass: 'maint-mst-link-chk',
       type: typeEl ? typeEl.value : '',
+      maker: makerEl ? makerEl.value : '',
       hitch: hitchEl ? hitchEl.value : '',
       selfId: window._maintMasterEditingId || '',
       selectedIds: selectedIds,
@@ -1877,6 +1881,39 @@
       onChangeFnName: 'refreshMaintMasterLinkPicker_',
       onChangeExpr: 'refreshMaintMasterLinkPicker_()'
     });
+  }
+
+  async function addMaintMasterMachineMaker_() {
+    const raw = prompt('新しい農機メーカー名を入力してください（例：ニプロ、クボタ、コバシ）:');
+    if (raw == null) return;
+    const t = String(raw).trim();
+    if (!t) return;
+    const curList = Array.isArray(window.pdlMachineMakers) ? window.pdlMachineMakers.slice() : [];
+    if (!curList.includes(t)) {
+      curList.push(t);
+      window.pdlMachineMakers = curList;
+    }
+    const sel = document.getElementById('maint_mst_maker');
+    if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+      sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(t, window.pdlMachineMakers);
+      sel.value = t;
+    }
+    refreshMaintMasterLinkPicker_();
+    try {
+      if (typeof callGAS === 'function') {
+        const userName = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : (localStorage.getItem('passionMapUserName') || '');
+        const updated = await callGAS('manageMaster', { masterType: 'machineMaker', manageAction: 'add', value: t, userName });
+        if (Array.isArray(updated) && updated.length) {
+          window.pdlMachineMakers = updated;
+          if (sel && window.MachineTaxonomy && typeof MachineTaxonomy.renderMachineMakerOptionsHtml === 'function') {
+            sel.innerHTML = MachineTaxonomy.renderMachineMakerOptionsHtml(t, window.pdlMachineMakers);
+            sel.value = t;
+          }
+        }
+      }
+    } catch (e) {
+      // オフライン等でも入力内容は保持
+    }
   }
 
   function updateLocalMachineCache_(updatedMachine) {
@@ -1989,7 +2026,7 @@
         const model2 = String((document.getElementById('maint_mst_model2') || {}).value || '').trim();
         const machineNumber = String((document.getElementById('maint_mst_number') || {}).value || '').trim();
         const fuel = String((document.getElementById('maint_mst_fuel') || {}).value || '').trim();
-        const maker = (window.MachineTaxonomy && MachineTaxonomy.isTractor(type)) ? String((document.getElementById('maint_mst_maker') || {}).value || '').trim() : '';
+        const maker = String((document.getElementById('maint_mst_maker') || {}).value || '').trim();
         const hitch = String((document.getElementById('maint_mst_hitch') || {}).value || '').trim();
         const targetMachineIds = (window.MachineTaxonomy && typeof MachineTaxonomy.collectLinkPickerIds === 'function')
           ? MachineTaxonomy.collectLinkPickerIds('maint_mst_link_wrap', 'maint-mst-link-chk')
@@ -2097,4 +2134,5 @@
   window.saveMaintMachineMaster_ = saveMaintMachineMaster_;
   window.onMaintMasterHubChange_ = onMaintMasterHubChange_;
   window.refreshMaintMasterLinkPicker_ = refreshMaintMasterLinkPicker_;
+  window.addMaintMasterMachineMaker_ = addMaintMasterMachineMaker_;
 })();

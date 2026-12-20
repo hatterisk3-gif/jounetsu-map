@@ -438,6 +438,31 @@
     });
   });
 
+  var MACHINE_MAKERS = [
+    { id: 'kubota', name: 'クボタ', group: 'tractor' },
+    { id: 'yanmar', name: 'ヤンマー', group: 'tractor' },
+    { id: 'iseki', name: 'イセキ', group: 'tractor' },
+    { id: 'mitsubishi', name: '三菱', group: 'tractor' },
+    { id: 'niplo', name: 'ニプロ（松山）', group: 'implement' },
+    { id: 'kobashi', name: 'コバシ', group: 'implement' },
+    { id: 'sasaki', name: 'ササキ', group: 'implement' },
+    { id: 'takakita', name: 'タカキタ', group: 'implement' },
+    { id: 'star', name: 'スター農機', group: 'implement' },
+    { id: 'sugano', name: 'スガノ', group: 'implement' },
+    { id: 'taisho', name: 'タイショー', group: 'implement' },
+    { id: 'johnishi', name: 'ジョーニシ', group: 'implement' },
+    { id: 'kyoritsu', name: '共立（やまびこ）', group: 'implement' },
+    { id: 'maruyama', name: '丸山製作所', group: 'implement' },
+    { id: 'zenoah', name: 'ゼノア', group: 'implement' },
+    { id: 'orec', name: 'オーレック', group: 'implement' },
+    { id: 'minoru', name: 'みのる産業', group: 'implement' },
+    { id: 'agritechno', name: 'アグリテクノサーチ', group: 'implement' },
+    { id: 'kawabe', name: 'カワベ', group: 'implement' },
+    { id: 'honda', name: 'ホンダ', group: 'implement' },
+    { id: 'makita', name: 'マキタ', group: 'implement' },
+    { id: 'other', name: 'その他・海外メーカー', group: 'other' }
+  ];
+
   var TRACTOR_MAKERS = [
     { id: 'kubota', name: 'クボタ' },
     { id: 'yanmar', name: 'ヤンマー' },
@@ -445,6 +470,32 @@
     { id: 'mitsubishi', name: '三菱' },
     { id: 'other', name: 'その他・海外メーカー' }
   ];
+
+  function getKnownCustomMakers_(extraMakers) {
+    var out = [];
+    var seen = {};
+    var add = function (v) {
+      var s = String(v || '').trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      out.push(s);
+    };
+    if (Array.isArray(extraMakers)) extraMakers.forEach(add);
+    try {
+      if (typeof global.pdlMachineMakers !== 'undefined' && Array.isArray(global.pdlMachineMakers)) {
+        global.pdlMachineMakers.forEach(add);
+      }
+    } catch (e) { }
+    try {
+      if (typeof window !== 'undefined' && Array.isArray(window.pdlMachineMakers)) {
+        window.pdlMachineMakers.forEach(add);
+      }
+    } catch (e) { }
+    getKnownMachines_().forEach(function (m) {
+      if (m && m.maker) add(m.maker);
+    });
+    return out;
+  }
 
   function getMakerGroupId(makerName) {
     var m = String(makerName || '').trim();
@@ -457,19 +508,51 @@
     return 'other';
   }
 
-  function renderTractorMakerOptionsHtml(selectedMaker) {
+  function renderMachineMakerOptionsHtml(selectedMaker, extraMakers) {
     var cur = String(selectedMaker || '').trim();
     var html = '<option value="">メーカーを選択...</option>';
     var found = !cur;
-    TRACTOR_MAKERS.forEach(function (m) {
-      var sel = cur === m.name ? ' selected' : '';
-      if (sel) found = true;
-      html += '<option value="' + escapeHtml_(m.name) + '"' + sel + '>' + escapeHtml_(m.name) + '</option>';
+    var presetSeen = {};
+    MACHINE_MAKERS.forEach(function (m) { presetSeen[m.name] = true; });
+
+    var tractorGroup = MACHINE_MAKERS.filter(function (m) { return m.group === 'tractor'; });
+    var implementGroup = MACHINE_MAKERS.filter(function (m) { return m.group === 'implement'; });
+    var otherGroup = MACHINE_MAKERS.filter(function (m) { return m.group === 'other'; });
+
+    var renderGroup = function (label, items) {
+      if (!items.length) return;
+      html += '<optgroup label="' + escapeHtml_(label) + '">';
+      items.forEach(function (m) {
+        var sel = cur === m.name ? ' selected' : '';
+        if (sel) found = true;
+        html += '<option value="' + escapeHtml_(m.name) + '"' + sel + '>' + escapeHtml_(m.name) + '</option>';
+      });
+      html += '</optgroup>';
+    };
+
+    renderGroup('総合農機メーカー', tractorGroup);
+    renderGroup('作業機・管理機・その他メーカー', implementGroup);
+
+    var customItems = [];
+    getKnownCustomMakers_(extraMakers).forEach(function (name) {
+      if (!presetSeen[name]) {
+        customItems.push({ name: name });
+      }
     });
+    if (customItems.length) {
+      renderGroup('追加登録メーカー', customItems);
+    }
+
+    renderGroup('その他', otherGroup);
+
     if (!found && cur) {
       html += '<option value="' + escapeHtml_(cur) + '" selected>' + escapeHtml_(cur) + '</option>';
     }
     return html;
+  }
+
+  function renderTractorMakerOptionsHtml(selectedMaker, extraMakers) {
+    return renderMachineMakerOptionsHtml(selectedMaker, extraMakers);
   }
 
   function renderHitchTypeOptionsHtml(hitchList, selectedValue, opts) {
@@ -552,13 +635,14 @@
     var typeVal = opts.typeEl ? String(opts.typeEl.value || '').trim() : String(opts.type || '').trim();
     var isTrac = isTractor(typeVal);
     if (opts.makerWrapEl) {
-      opts.makerWrapEl.style.display = isTrac ? '' : 'none';
+      opts.makerWrapEl.style.display = '';
     }
-    var makerVal = isTrac && opts.makerEl ? String(opts.makerEl.value || '').trim() : '';
+    var makerVal = opts.makerEl ? String(opts.makerEl.value || '').trim() : '';
+    var hitchMakerFilter = isTrac ? makerVal : '';
     if (opts.hitchEl) {
       var curHitch = String(opts.hitchEl.value || '').trim();
       var list = Array.isArray(opts.hitchList) ? opts.hitchList : DEFAULT_HITCH_TYPES;
-      opts.hitchEl.innerHTML = renderHitchTypeOptionsHtml(list, curHitch, { maker: makerVal });
+      opts.hitchEl.innerHTML = renderHitchTypeOptionsHtml(list, curHitch, { maker: hitchMakerFilter });
       if (curHitch && Array.from(opts.hitchEl.options).some(function (o) { return o.value === curHitch; })) {
         opts.hitchEl.value = curHitch;
       }
@@ -834,6 +918,10 @@
     var containerId = String(opts.containerId || '');
     var checkboxClass = String(opts.checkboxClass || 'mt-link-check');
     var role = getLinkRole({ type: opts.type || '', name: opts.type || '' });
+    var selfMaker = String(opts.maker || '').trim();
+    var selfMakerBadgeHtml = selfMaker
+      ? ' <span style="display:inline-block; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:10px; padding:1px 7px; font-size:11px; font-weight:bold; white-space:nowrap;">🏭 ' + escapeHtml_(selfMaker) + '</span>'
+      : '';
     var hitch = String(opts.hitch || '').trim();
     var selfId = String(opts.selfId || '').trim();
     var selectedArr = parseLinkedMachineIds(opts.selectedIds);
@@ -866,7 +954,11 @@
     var bannerHtml = '';
     if (hitch) {
       if (hitchMatches.length) {
-        var namesText = hitchMatches.map(getMachineLabelForLink_).join('、');
+        var namesText = hitchMatches.map(function (m) {
+          var lbl = getMachineLabelForLink_(m);
+          var mm = String((m && m.maker) || '').trim();
+          return mm ? (lbl + '（' + mm + '）') : lbl;
+        }).join('、');
         var uncheckedMatch = hitchMatches.some(function (m) { return !selectedSet[String(m.id)]; });
         bannerHtml = '<div style="background:#E8F5E9; border:1px solid #A5D6A7; border-radius:6px; padding:7px 9px; margin-bottom:8px; font-size:12px; color:#1B5E20;">'
           + '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">'
@@ -903,17 +995,19 @@
       var mRole = getLinkRole(m);
       var icon = mRole === 'tractor' ? '🚜' : '⚙️';
       var label = getMachineLabelForLink_(m);
+      var mMaker = String(m.maker || '').trim();
       var mh = getMachineHitchValue_(m);
       var isHitchMatch = !!(hitch && mh && mh === hitch);
       var loc = String(m.location || m.signName || '').trim();
       var bg = checked ? '#EDE7F6' : (isHitchMatch ? '#F1F8E9' : '#fff');
       var bd = checked ? '#7E57C2' : (isHitchMatch ? '#81C784' : '#D1C4E9');
       var changeAttr = onChangeExpr ? ' onchange="' + escapeHtml_(onChangeExpr) + '"' : '';
-      return '<label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:16px; border:1px solid ' + bd + '; background:' + bg + '; font-size:12px; cursor:pointer; font-weight:' + (checked ? 'bold' : 'normal') + '; line-height:1.3;">'
+      return '<label style="display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; padding:5px 10px; border-radius:16px; border:1px solid ' + bd + '; background:' + bg + '; font-size:12px; cursor:pointer; font-weight:' + (checked ? 'bold' : 'normal') + '; line-height:1.3;">'
         + '<input type="checkbox" class="' + escapeHtml_(checkboxClass) + '" value="' + escapeHtml_(mid) + '" data-hitch="' + escapeHtml_(mh) + '" data-role="' + escapeHtml_(mRole) + '"' + (checked ? ' checked' : '') + changeAttr + '>'
         + '<span>' + icon + ' ' + escapeHtml_(label) + '</span>'
-        + (mh ? '<span style="font-size:10px; color:#5E35B1; background:#F3E5F5; padding:1px 5px; border-radius:8px;">🔗' + escapeHtml_(mh) + '</span>' : '')
-        + (isHitchMatch ? '<span style="font-size:10px; color:#2E7D32; font-weight:bold;">✓規格一致</span>' : '')
+        + (mMaker ? '<span style="font-size:10px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; padding:1px 6px; border-radius:8px; font-weight:bold; white-space:nowrap;">🏭 ' + escapeHtml_(mMaker) + '</span>' : '')
+        + (mh ? '<span style="font-size:10px; color:#5E35B1; background:#F3E5F5; padding:1px 5px; border-radius:8px; white-space:nowrap;">🔗' + escapeHtml_(mh) + '</span>' : '')
+        + (isHitchMatch ? '<span style="font-size:10px; color:#2E7D32; font-weight:bold; white-space:nowrap;">✓規格一致</span>' : '')
         + (loc ? '<span style="font-size:10px; color:#888;">(' + escapeHtml_(loc) + ')</span>' : '')
         + '</label>';
     };
@@ -940,13 +1034,13 @@
     var shouldExpand = (role === 'tractor' || role === 'rotary' || !!hitch || selectedArr.length > 0);
     if (shouldExpand) {
       return '<div style="background:#F3E5F5; border:1px solid #D1C4E9; border-radius:8px; padding:10px;">'
-        + '<div style="font-size:12px; font-weight:bold; color:#4527A0; margin-bottom:6px;">' + escapeHtml_(title) + '</div>'
+        + '<div style="font-size:12px; font-weight:bold; color:#4527A0; margin-bottom:6px; display:flex; align-items:center; flex-wrap:wrap; gap:6px;"><span>' + escapeHtml_(title) + '</span>' + selfMakerBadgeHtml + '</div>'
         + '<div style="font-size:11px; color:#666; margin-bottom:8px;">相手側にも自動で双方向リンクされます（ヒッチ規格が同じ相手も自動候補になります）</div>'
         + bodyHtml
         + '</div>';
     }
     return '<details style="background:#FAFAFA; border:1px solid #E0E0E0; border-radius:8px; padding:8px 10px;">'
-      + '<summary style="font-size:12px; font-weight:bold; color:#5E35B1; cursor:pointer;">🔗 適合トラクター・ロータリーをリンク登録（任意）</summary>'
+      + '<summary style="font-size:12px; font-weight:bold; color:#5E35B1; cursor:pointer;">🔗 適合トラクター・ロータリーをリンク登録（任意）' + selfMakerBadgeHtml + '</summary>'
       + '<div style="margin-top:8px;">' + bodyHtml + '</div>'
       + '</details>';
   }
@@ -1010,9 +1104,13 @@
   function buildCompatibilityBadgeHtml(machine, allMachines, opts) {
     if (!machine || machine.isVehicle || machine.isTool || machine._kind === 'vehicle') return '';
     opts = opts || {};
+    var maker = String(machine.maker || '').trim();
     var compat = getCompatibleMachines(machine, allMachines);
-    if (!compat.hitch && !compat.all.length) return '';
+    if (!maker && !compat.hitch && !compat.all.length) return '';
     var parts = [];
+    if (maker) {
+      parts.push('<span style="display:inline-block; background:#E3F2FD; color:#1565C0; border:1px solid #BBDEFB; border-radius:6px; padding:1px 6px; font-size:10px; font-weight:bold;">🏭 ' + escapeHtml_(maker) + '</span>');
+    }
     if (compat.hitch) {
       parts.push('<span style="display:inline-block; background:#F3E5F5; color:#4527A0; border:1px solid #D1C4E9; border-radius:6px; padding:1px 6px; font-size:10px; font-weight:bold;">🔗 規格: ' + escapeHtml_(compat.hitch) + '</span>');
     }
@@ -1041,12 +1139,15 @@
     VEHICLE_MAIN_CATS: VEHICLE_MAIN_CATS,
     DEFAULT_VEHICLE_TYPES: DEFAULT_VEHICLE_TYPES,
     HITCH_TYPE_GROUPS: HITCH_TYPE_GROUPS,
+    MACHINE_MAKERS: MACHINE_MAKERS,
     TRACTOR_MAKERS: TRACTOR_MAKERS,
     DEFAULT_HITCH_TYPES: DEFAULT_HITCH_TYPES,
     getMakerGroupId: getMakerGroupId,
+    renderMachineMakerOptionsHtml: renderMachineMakerOptionsHtml,
     renderTractorMakerOptionsHtml: renderTractorMakerOptionsHtml,
     renderHitchTypeOptionsHtml: renderHitchTypeOptionsHtml,
     syncTractorMakerAndHitchUi: syncTractorMakerAndHitchUi,
+    syncMakerAndHitchUi: syncTractorMakerAndHitchUi,
     normalizeMainCategory: normalizeMainCategory,
     getMainCategoryOptions: getMainCategoryOptions,
     getKindFromItem: getKindFromItem,

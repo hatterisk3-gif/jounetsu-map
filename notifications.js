@@ -188,6 +188,12 @@
     return base;
   }
 
+  function syncSoundEnabledPref(enabled) {
+    try {
+      localStorage.setItem('pmSoundEnabled', enabled === false ? '0' : '1');
+    } catch (e) {}
+  }
+
   let _audioCtx = null;
   let _audioUnlockBound = false;
   let _audioGestureArmed = false;
@@ -225,6 +231,10 @@
   }
 
   function unlockAudioContextOnce() {
+    if (global.PassionMapChime && typeof global.PassionMapChime.unlock === 'function') {
+      global.PassionMapChime.unlock();
+      return;
+    }
     if (_audioUnlockBound) return;
     _audioUnlockBound = true;
 
@@ -367,7 +377,11 @@
   }
 
   function playNotificationChime(kind) {
-    // 既存呼び出し元との互換性のため kind 引数は受け取るが、全通知種別で1種類に統一
+    // 共通音源 PassionMapChime（boot-splash.js）の1秒通知音を優先利用
+    if (global.PassionMapChime && typeof global.PassionMapChime.playNotification === 'function') {
+      global.PassionMapChime.playNotification({ kind: kind });
+      return;
+    }
     void kind;
     try {
       const nowMs = Date.now();
@@ -381,7 +395,9 @@
       } else {
         Promise.resolve(ctx.resume())
           .then(function () {
-            scheduleFieldChime(ctx);
+            if (ctx.state === 'running') {
+              scheduleFieldChime(ctx);
+            }
           })
           .catch(function () {});
       }
@@ -4287,6 +4303,7 @@
         });
         state.personalDraft = cloneJson((savedRes && savedRes.personalSettings) || ps);
         if (state.config) state.config.personalSettings = cloneJson(state.personalDraft);
+        syncSoundEnabledPref(state.personalDraft.soundEnabled);
         state.statusBox = { kind: 'clear', html: '✅ 個人通知設定を保存しました！' };
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ 個人設定の保存に失敗しました: ' + esc(err.message || err) };
@@ -4689,6 +4706,7 @@
       ensureDraftRules(state.draft);
       ensureDraftReminders(state.draft);
       state.personalDraft = cloneJson(ensurePersonalDraft(cfg.personalSettings));
+      syncSoundEnabledPref(state.personalDraft.soundEnabled);
       state.shippingDeadlinesDraft = cloneJson(state.shippingDeadlines || []);
     } catch (err) {
       state.config = { isAdmin: false, fields: [], members: [], deliveries: [], channelsStatus: {} };

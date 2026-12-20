@@ -13,6 +13,8 @@
     <link rel="apple-touch-icon" href="icon_index.png">
     <link rel="icon" href="icon_index.png">
     <link rel="manifest" href="manifest_portal.json">
+    <link rel="preload" as="image" href="splash_icon_index.png">
+    <script src="boot-splash.js?v=1788600000637" data-splash-icon="splash_icon_index.png" data-splash-subtitle="総合案内所"></script>
 
     <style>
         html, body { background-color: #1a1a1a; }
@@ -800,7 +802,7 @@
 
     <script src="api-client.js?v=1788600000635"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000635"></script>
+    <script src="supabase-bridge.js?v=1788600000637"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')

@@ -301,10 +301,13 @@
           <option value="電気200V">電気200V</option>
         </select>
       </div>
-      <div class="form-group" id="regMakerWrap" style="display:none;">
-        <label>🏭 メーカー（トラクター）</label>
-        <select id="regMaker" onchange="refreshMachineModalLinkPicker_()"></select>
-        <div style="font-size:11px; color:#888; margin-top:4px;">メーカーを選ぶと、対応するヒッチ規格に絞り込まれます</div>
+      <div class="form-group" id="regMakerWrap">
+        <label>🏭 メーカー</label>
+        <div style="display:flex; gap:5px;">
+          <select id="regMaker" style="flex:1;" onchange="refreshMachineModalLinkPicker_()"></select>
+          <button type="button" onclick="addNewItem('MachineMaker')" style="padding:8px; border-radius:4px; border:1px solid #ccc;" title="メーカーを追加">➕</button>
+        </div>
+        <div style="font-size:11px; color:#888; margin-top:4px;">メーカー名を設定すると、リンク登録の候補や一覧に表示されます（トラクターはヒッチ規格も絞り込まれます）</div>
       </div>
       <div class="form-group">
         <label>🔗 ヒッチ規格</label>
@@ -479,12 +482,12 @@
 
   <script
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly&callback=initMap" async defer></script>
-  <script src="machine-taxonomy.js?v=1788600000625" defer></script>
+  <script src="machine-taxonomy.js?v=1788600000637" defer></script>
   <script src="map-loading.js?v=1788600000621" defer></script>
   <script src="api-client.js?v=1788600000635" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000635" defer></script>
-  <script src="machine.js?v=1788600000635" defer></script>
+  <script src="supabase-bridge.js?v=1788600000637" defer></script>
+  <script src="machine.js?v=1788600000637" defer></script>
   <script src="tracking.js?v=1788600000635" defer></script>
   <script>
     function openMachineActionSheet(id) {
