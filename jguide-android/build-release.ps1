@@ -6,9 +6,9 @@ $repoRoot = Split-Path $scriptDir -Parent
 $androidDir = Join-Path $scriptDir 'android'
 $releaseApk = Join-Path $androidDir 'app\build\outputs\apk\sideload\release\app-sideload-release.apk'
 $playAab = Join-Path $androidDir 'app\build\outputs\bundle\playRelease\app-play-release.aab'
-$destApk = Join-Path $repoRoot 'downloads\jounetsu-pguide.apk'
+$destApk = Join-Path $repoRoot 'downloads\jounetsu-jguide.apk'
 
-$keys = Join-Path $env:USERPROFILE '.android\jounetsu-pguide'
+$keys = Join-Path $env:USERPROFILE '.android\jounetsu-jguide'
 $key = Join-Path $keys 'release.p12'
 $passFile = Join-Path $keys 'password.txt'
 
@@ -31,25 +31,25 @@ if (-not $apksigner) {
 try {
     if (-not (Test-Path $key)) {
         New-Item -ItemType Directory -Force -Path $keys | Out-Null
-        $env:JOUNETSUPGUIDE_KEY_PASS = [guid]::NewGuid().ToString('N')
+        $env:JOUNETSUJGUIDE_KEY_PASS = [guid]::NewGuid().ToString('N')
         & keytool -genkeypair `
             -keystore $key `
             -storetype PKCS12 `
-            '-storepass:env' JOUNETSUPGUIDE_KEY_PASS `
-            -alias jounetsupguide `
+            '-storepass:env' JOUNETSUJGUIDE_KEY_PASS `
+            -alias jounetsujguide `
             -keyalg RSA `
             -keysize 3072 `
             -validity 10000 `
-            -dname "CN=JounetsuPGuide, O=JounetsuMAP, C=JP"
+            -dname "CN=JounetsuJGuide, O=JounetsuMAP, C=JP"
         if ($LASTEXITCODE -ne 0) { throw "keytool failed: $LASTEXITCODE" }
-        Set-Content -Path $passFile -Value $env:JOUNETSUPGUIDE_KEY_PASS -Encoding ASCII -NoNewline
+        Set-Content -Path $passFile -Value $env:JOUNETSUJGUIDE_KEY_PASS -Encoding ASCII -NoNewline
         Write-Host "Generated new release keystore at $key"
     }
 
     if (-not (Test-Path $passFile)) {
         throw "Release keystore password file not found: $passFile"
     }
-    $env:JOUNETSUPGUIDE_KEY_PASS = [System.IO.File]::ReadAllText($passFile).Trim()
+    $env:JOUNETSUJGUIDE_KEY_PASS = [System.IO.File]::ReadAllText($passFile).Trim()
 
     Push-Location $androidDir
     try {
@@ -74,5 +74,5 @@ try {
         Write-Host "Play AAB ready: $playAab"
     }
 } finally {
-    $env:JOUNETSUPGUIDE_KEY_PASS = $null
+    $env:JOUNETSUJGUIDE_KEY_PASS = $null
 }

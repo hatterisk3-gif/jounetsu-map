@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000645',
+    date: '2026-12-21',
+    tags: ['JGuide', 'お知らせ・システム'],
+    message: '情熱ガイドをJGuideに改名し、総合案内所のインストールを修正'
+  },
+  {
     id: '1788600000644',
     date: '2026-12-21',
     tags: ['Find Hub', '作業画面'],

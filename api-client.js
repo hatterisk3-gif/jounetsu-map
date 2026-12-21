@@ -615,12 +615,16 @@
           }, 700);
         };
 
+        var returnScheme = /jguide|pguide/i.test(String((global.location && global.location.pathname) || ''))
+          ? 'jounetsujguide'
+          : 'jounetsumap';
         var authUrl = 'https://jounetsu-map.pages.dev/app-google-auth.html'
           + '?client_id=' + encodeURIComponent(clientId)
           + '&scope=' + encodeURIComponent(scope)
           + '&prompt=' + encodeURIComponent(promptMode)
           + '&hint=' + encodeURIComponent(hintEmail)
-          + '&state=' + encodeURIComponent(state);
+          + '&state=' + encodeURIComponent(state)
+          + '&return_scheme=' + encodeURIComponent(returnScheme);
 
         try {
           global.PassionMapAndroidAuth.openGoogleAuth(authUrl);
@@ -2611,7 +2615,7 @@
     var installed = getInstalledApkInfo_();
     var hasInstallBox = !!document.getElementById('androidApkInstallBox');
     var path = String((window.location && window.location.pathname) || '').toLowerCase();
-    if (path.indexOf('pguide') >= 0) return;
+    if (path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0) return;
     if (!installed.inAndroidApp && !hasInstallBox) return;
     setTimeout(function () {
       checkForUpdate();

@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "com.jounetsumap.pguide"
+    namespace = "com.jounetsumap.jguide"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.jounetsumap.pguide"
+        applicationId "com.jounetsumap.jguide"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0"
@@ -33,15 +33,15 @@ android {
     }
     signingConfigs {
         release {
-            def keyDir = new File(System.getProperty("user.home"), ".android/jounetsu-pguide")
+            def keyDir = new File(System.getProperty("user.home"), ".android/jounetsu-jguide")
             def ksFile = new File(keyDir, "release.p12")
             def passFile = new File(keyDir, "password.txt")
-            def ksPass = System.getenv("JOUNETSUPGUIDE_KEY_PASS") ?: (passFile.exists() ? passFile.getText("UTF-8").trim() : "")
+            def ksPass = System.getenv("JOUNETSUJGUIDE_KEY_PASS") ?: (passFile.exists() ? passFile.getText("UTF-8").trim() : "")
             if (ksFile.exists() && !ksPass.isEmpty()) {
                 storeFile ksFile
                 storeType "PKCS12"
                 storePassword ksPass
-                keyAlias "jounetsupguide"
+                keyAlias "jounetsujguide"
                 keyPassword ksPass
             }
         }

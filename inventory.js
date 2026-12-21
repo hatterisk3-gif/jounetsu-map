@@ -6,7 +6,7 @@
  */
 (function (global) {
   'use strict';
-  if (typeof window !== 'undefined' && /pguide/i.test(String(location.pathname || ''))) {
+  if (typeof window !== 'undefined' && /jguide|pguide/i.test(String(location.pathname || ''))) {
     window.INVENTORY_ALLOW_EDIT = true;
   }
 

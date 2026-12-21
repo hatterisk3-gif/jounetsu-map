@@ -1,4 +1,4 @@
-# 情熱ガイド Play ストア提出メモ
+# JGuide Play ストア提出メモ
 
 今回の配布は総合案内所の APK です。Play 申請時は次を使います。
 
@@ -6,7 +6,7 @@
 
 - サイドロード APK: `assembleSideloadRelease`（`REQUEST_INSTALL_PACKAGES` あり）
 - Play 提出 AAB: `bundlePlayRelease`（`REQUEST_INSTALL_PACKAGES` なし）
-- 手順: `pguide-android/build-release.ps1`
+- 手順: `jguide-android/build-release.ps1`
 
 ## データセーフティ記入の目安
 

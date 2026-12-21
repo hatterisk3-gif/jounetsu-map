@@ -96,6 +96,10 @@
       var promptMode = params.get('prompt') || '';
       var hintEmail = params.get('hint') || '';
       var state = params.get('state') || '';
+      var returnScheme = params.get('return_scheme') || 'jounetsumap';
+      if (returnScheme !== 'jounetsumap' && returnScheme !== 'jounetsujguide') {
+        returnScheme = 'jounetsumap';
+      }
       var statusEl = document.getElementById('statusMsg');
       var autoTried = false;
 
@@ -105,7 +109,7 @@
 
       function returnToApp(hashParams) {
         if (state) hashParams.set('state', state);
-        window.location.replace('jounetsumap://google-auth#' + hashParams.toString());
+        window.location.replace(returnScheme + '://google-auth#' + hashParams.toString());
       }
 
       window.cancelAndReturn = function () {

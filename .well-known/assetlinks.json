@@ -18,5 +18,15 @@
         "BD:90:BC:A5:F3:9A:2F:63:F3:70:13:D1:C8:C7:AF:EA:4B:FE:81:C7:C9:EB:96:FC:4C:D2:0B:4F:74:64:69:D3"
       ]
     }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jounetsumap.jguide",
+      "sha256_cert_fingerprints": [
+        "B1:14:AD:CE:45:59:00:84:8F:C2:99:BA:8A:B6:7B:1A:98:B1:A7:3A:D3:1A:34:45:CD:17:FF:F5:0A:36:49:F0"
+      ]
+    }
   }
 ]

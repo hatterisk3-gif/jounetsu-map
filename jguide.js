@@ -898,7 +898,7 @@
       $('pgLoginBtn').disabled = false;
     };
     $('pgPortalLoginBtn').onclick = function () {
-      location.href = 'index.html?next=pguide.html';
+      location.href = 'index.html?next=jguide.html';
     };
     $('pgSheetClose').onclick = closeSheet;
     $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) closeSheet(); };
@@ -997,14 +997,14 @@
     await loadCore();
     try { await loadWeather(); } catch (e) { state.weather = { label: '取得失敗' }; }
     setTab('home');
-    if (global.PGuideApkUpdater) PGuideApkUpdater.checkForUpdate();
+    if (global.JGuideApkUpdater) JGuideApkUpdater.checkForUpdate();
   }
 
   async function boot() {
     bind();
     var params = new URLSearchParams(location.search);
     if (params.get('fromPortal') === '1') {
-      history.replaceState({}, '', 'pguide.html');
+      history.replaceState({}, '', 'jguide.html');
     }
     try {
       if (await restoreSession()) {

@@ -557,15 +557,15 @@
         <div id="otherLinksPanel" class="other-links" hidden>
             <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
         </div>
-        <div id="pguideApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(21,101,192,0.14); border:1px solid rgba(100,181,246,0.5); text-align:center;">
-            <div id="pguideApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
-            <a id="btnPguideApkDownload" href="downloads/jounetsu-pguide.apk?v=1.0" download="jounetsu-pguide.apk" class="btn" style="background-color:#1565C0; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
-                <span id="btnPguideApkDownloadLabel">📱 情熱ガイド (PGuide) をインストール</span>
+        <div id="jguideApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(21,101,192,0.14); border:1px solid rgba(100,181,246,0.5); text-align:center;">
+            <div id="jguideApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
+            <a id="btnJguideApkDownload" href="downloads/jounetsu-jguide.apk?v=1.0" download="jounetsu-jguide.apk" class="btn" style="background-color:#1565C0; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
+                <span id="btnJguideApkDownloadLabel">📱 JGuide をインストール</span>
             </a>
-            <div id="pguideApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
-                Android専用 (v1.0) ／ 最新版が出るとこの案内とアプリ内で通知します<br>（初回のみ「提供元不明のアプリ」を許可）
+            <div id="jguideApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
+                Android専用 (v1.0) ／ ダウンロード後に通知をタップしてインストール<br>（初回のみ「提供元不明のアプリ」を許可）
             </div>
-            <div style="margin-top:8px;"><a href="pguide.html" style="color:#90caf9; font-size:12px;">ブラウザで情熱ガイドを開く</a></div>
+            <div style="margin-top:8px;"><a href="jguide.html" style="color:#90caf9; font-size:12px;">ブラウザでJGuideを開く</a></div>
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
             <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
@@ -883,10 +883,10 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000643"></script>
+    <script src="api-client.js?v=1788600000645"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
     <script src="supabase-bridge.js?v=1788600000644"></script>
-    <script src="pguide-apk.js?v=1788600000643"></script>
+    <script src="jguide-apk.js?v=1788600000645"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -2279,8 +2279,8 @@
 
       function updateLoginDisplay() {
         const userId = (localStorage.getItem('passionMapUserId') || '').trim();
-        if (userId && (urlParams.get('next') || '') === 'pguide.html') {
-          location.href = 'pguide.html';
+        if (userId && ((urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
+          location.href = 'jguide.html';
           return;
         }
         const userName = localStorage.getItem('passionMapUserName') || '';
@@ -2516,8 +2516,8 @@
         updatePortalBootSplashLabel();
         handlePortalLineCallback_();
         syncPortalRoleFromServer_();
-        if (isLoggedInPortal() && (urlParams.get('next') || '') === 'pguide.html') {
-          location.href = 'pguide.html';
+        if (isLoggedInPortal() && ((urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
+          location.href = 'jguide.html';
           return;
         }
         if (!isLoggedInPortal()) {

@@ -1,4 +1,4 @@
-package com.jounetsumap.pguide;
+package com.jounetsumap.jguide;
 
 import android.Manifest;
 import android.app.AlertDialog;
@@ -52,8 +52,8 @@ public class MainActivity extends BridgeActivity {
     private static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
     private static final String ALLOWED_ORIGIN_PREFIX = "https://jounetsu-map.pages.dev/";
     private static final String ALLOWED_APK_HOST = "jounetsu-map.pages.dev";
-    private static final String ALLOWED_APK_PATH = "/downloads/jounetsu-pguide.apk";
-    private static final String ACTION_INSTALL_RESULT = "com.jounetsumap.pguide.ACTION_INSTALL_RESULT";
+    private static final String ALLOWED_APK_PATH = "/downloads/jounetsu-jguide.apk";
+    private static final String ACTION_INSTALL_RESULT = "com.jounetsumap.jguide.ACTION_INSTALL_RESULT";
     private static final int REQ_INSTALL_PERMISSION = 9301;
 
     private volatile boolean trustedOrigin = false;
@@ -280,7 +280,7 @@ public class MainActivity extends BridgeActivity {
 
     private void handleGoogleAuthIntent(Intent intent) {
         Uri data = intent != null ? intent.getData() : null;
-        if (data != null && "jounetsupguide".equals(data.getScheme()) && "google-auth".equals(data.getHost())) {
+        if (data != null && "jounetsujguide".equals(data.getScheme()) && "google-auth".equals(data.getHost())) {
             googleAuthPending = false;
             String fragment = data.getFragment();
             if (fragment == null) {
@@ -329,7 +329,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private String sanitizeFileName(String rawName, boolean isApk) {
-        String fallback = isApk ? "jounetsu-pguide.apk" : "download";
+        String fallback = isApk ? "jounetsu-jguide.apk" : "download";
         if (rawName == null) {
             return fallback;
         }
@@ -390,7 +390,7 @@ public class MainActivity extends BridgeActivity {
                     request.addRequestHeader("User-Agent", userAgent);
                 }
                 request.setTitle(safeName);
-                request.setDescription("情熱ガイド APKをダウンロード中...");
+                request.setDescription("JGuide APKをダウンロード中...");
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
                 activeApkDownloadId = dm.enqueue(request);
@@ -455,7 +455,7 @@ public class MainActivity extends BridgeActivity {
             pendingInstallDownloadId = downloadId;
             new AlertDialog.Builder(this)
                 .setTitle("インストールの許可が必要です")
-                .setMessage("APKを「ダウンロード」フォルダに保存しました。\n\n情熱ガイドからそのままインストールするには「この提供元のアプリを許可」をオンにしてください。")
+                .setMessage("APKを「ダウンロード」フォルダに保存しました。\n\nJGuideからそのままインストールするには「この提供元のアプリを許可」をオンにしてください。")
                 .setPositiveButton("設定を開く", (d, w) -> {
                     try {
                         startActivityForResult(

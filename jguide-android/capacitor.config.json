@@ -1,9 +1,9 @@
 {
-  "appId": "com.jounetsumap.pguide",
-  "appName": "情熱ガイド",
+  "appId": "com.jounetsumap.jguide",
+  "appName": "JGuide",
   "webDir": "www",
   "server": {
-    "url": "https://jounetsu-map.pages.dev/pguide.html",
+    "url": "https://jounetsu-map.pages.dev/jguide.html",
     "cleartext": false,
     "allowNavigation": [
       "jounetsu-map.pages.dev",
