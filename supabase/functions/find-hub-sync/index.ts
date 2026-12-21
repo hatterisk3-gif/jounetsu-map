@@ -60,6 +60,7 @@ interface TrackerItem {
   assetId: string;
   assetName: string;
   icon: string;
+  photo: string;
   shareUrl: string;
   lat: number | null;
   lng: number | null;
@@ -166,6 +167,12 @@ function normalizeAssetType(v: unknown): TrackerItem["assetType"] {
   return "unlinked";
 }
 
+function cleanPhotoUrl(v: unknown): string {
+  const s = cleanStr(v, 1200);
+  if (!s || !/^https?:\/\//i.test(s)) return "";
+  return s;
+}
+
 function cleanTrackerItem(raw: unknown): TrackerItem | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -187,6 +194,7 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
     assetId: cleanStr(r.assetId, 80),
     assetName: cleanStr(r.assetName, 120),
     icon: cleanStr(r.icon, 16),
+    photo: cleanPhotoUrl(r.photo),
     shareUrl: cleanStr(r.shareUrl, 500),
     lat: valid ? lat : null,
     lng: valid ? lng : null,
@@ -701,6 +709,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         assetId: "",
         assetName: "",
         icon: "",
+        photo: "",
         shareUrl: dev.shareUrl,
         lat: dev.lat,
         lng: dev.lng,

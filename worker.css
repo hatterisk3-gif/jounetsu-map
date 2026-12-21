@@ -70,7 +70,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -1622,7 +1622,7 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   display: none;
 }
 
-/* 天気・台風・お知らせ・予定（検索バーの下・中央チップ） */
+/* 天気・雨雲・Find・メニュー（検索バーの下・中央チップ） */
 .worker-top-bar {
   position: relative;
   z-index: 2;
@@ -1636,6 +1636,107 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   /* バッジ(top:-6px)が上に飛び出す分の余白 */
   padding-top: 8px;
   pointer-events: none;
+}
+
+.worker-more-menu-wrap {
+  position: relative;
+  pointer-events: auto;
+  display: inline-flex;
+}
+
+#workerMoreMenuDropdown {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 168px;
+  background: #fff;
+  border: 1px solid #cfd8dc;
+  border-radius: 10px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2);
+  z-index: 6000;
+  padding: 6px;
+  box-sizing: border-box;
+}
+
+#workerMoreMenuDropdown.is-open {
+  display: block;
+}
+
+.worker-more-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  font-weight: bold;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.worker-more-menu-item:last-child {
+  margin-bottom: 0;
+}
+
+.worker-more-menu-badge,
+#workerMoreMenuDropdown .invm-chip-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.worker-account-btn {
+  position: relative;
+  overflow: visible;
+}
+
+.worker-account-btn [data-account-name] {
+  display: inline-block;
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+#accountActivityNoticeBadge,
+#workerMoreMenuBadge,
+#workerMoreMenuDropdown .worker-more-menu-badge,
+#workerMoreMenuDropdown .invm-chip-badge {
+  z-index: 3;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-weight: bold;
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+}
+
+#accountActivityNoticeBadge,
+#workerMoreMenuBadge {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  background: #d32f2f;
+  color: #fff;
+  font-size: 10px;
+}
+
+#workerMoreMenuBadge.is-stocktake {
+  background: #EF6C00;
+}
+
+#weatherGearBadge.worker-more-menu-badge {
+  background: #d32f2f;
+  color: #fff;
+  font-size: 10px;
 }
 
 .worker-top-bar .map-action-btn {
@@ -1672,12 +1773,9 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
 }
 
 /* お知らせ・更新情報の未読バッジ（数字が見切れないよう確保） */
-.worker-top-bar #activityNoticeBadge,
-.worker-top-bar [data-release-notes-badge] {
+#activityNoticeBadge,
+#accountMenuDropdown [data-release-notes-badge] {
   z-index: 3;
-  position: absolute;
-  top: -6px;
-  right: -4px;
   background: #d32f2f;
   color: #fff;
   font-size: 10px;
@@ -1718,7 +1816,7 @@ button.worker-map-weather-hud {
   gap: 8px;
   max-width: 100%;
   min-height: 28px;
-  margin: -2px 0 0 0;
+  margin: -4px 0 0 0;
   padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -1871,14 +1969,32 @@ html.mp-studio-open .worker-map-weather-hud {
   }
 
   .worker-top-bar .map-action-btn {
-    flex: 1 1 0;
+    flex: 0 1 auto;
     width: auto;
-    height: 32px;
-    min-height: 32px;
-    padding: 0 4px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
     justify-content: center;
     /* 未読バッジ(absolute/top:-6px)を切らない */
     overflow: visible;
+  }
+
+  .worker-more-menu-wrap {
+    flex: 0 0 auto;
+  }
+
+  .worker-more-menu-wrap .map-action-btn {
+    width: auto;
+    min-width: 78px;
+  }
+
+  .worker-top-bar .worker-top-chip-label {
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  #mainControlRow .worker-account-btn [data-account-name] {
+    max-width: 5.5em;
   }
 
   .worker-top-chip-emoji {
@@ -1905,6 +2021,14 @@ html.mp-studio-open .worker-map-weather-hud {
 }
 
 @media (max-width: 360px) {
+  .worker-top-bar .map-action-btn {
+    padding: 0 7px;
+  }
+
+  .worker-more-menu-wrap .map-action-btn {
+    min-width: 70px;
+  }
+
   button.worker-map-weather-hud {
     padding: 3px 7px;
     gap: 4px;

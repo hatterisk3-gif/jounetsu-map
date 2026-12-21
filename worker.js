@@ -3947,6 +3947,9 @@ function initMap() {
     try {
       document.body.classList.toggle('ridge-measuring-mode', !!hidden);
     } catch (e) { }
+    if (hidden && typeof window.closeWorkerMoreMenu_ === 'function') {
+      window.closeWorkerMoreMenu_();
+    }
   };
 
   window.openRidgeMeasureTool = () => {
@@ -15372,10 +15375,136 @@ window.setMapSelectingMode_ = (isSelecting) => {
     else bar.classList.remove('map-selecting-mode');
   }
   if (topBar) topBar.classList.toggle('is-hidden', !!isSelecting);
+  if (isSelecting && typeof window.closeWorkerMoreMenu_ === 'function') {
+    window.closeWorkerMoreMenu_();
+  }
   if (typeof window.syncWorkerMapSelectPlusBtn_ === 'function') {
     window.syncWorkerMapSelectPlusBtn_(!!isSelecting);
   }
 };
+
+window.parseWorkerBadgeCount_ = (el) => {
+  if (!el) return 0;
+  const hidden = el.style.display === 'none' || el.hidden;
+  if (hidden) return 0;
+  const raw = String(el.textContent || '').trim();
+  if (!raw) return 0;
+  if (raw.indexOf('+') >= 0) return 99;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+window.syncWorkerMoreMenuBadge_ = () => {
+  const badge = document.getElementById('workerMoreMenuBadge');
+  if (!badge) return 0;
+  const gear = document.getElementById('weatherGearBadge');
+  const inv = document.querySelector('#btnInventory [data-inventory-badge]');
+  const gearCount = window.parseWorkerBadgeCount_(gear);
+  const invCount = window.parseWorkerBadgeCount_(inv);
+  const total = gearCount + invCount;
+  const stocktakeOnly = total > 0 && gearCount === 0 && inv && inv.classList.contains('is-stocktake');
+  badge.classList.toggle('is-stocktake', !!stocktakeOnly);
+  if (total > 0) {
+    badge.style.display = 'inline-block';
+    badge.textContent = total > 99 ? '99+' : String(total);
+  } else {
+    badge.style.display = 'none';
+    badge.textContent = '';
+  }
+  return total;
+};
+
+window.positionWorkerMoreMenuDropdown_ = (menu, anchorEl) => {
+  if (!menu) return;
+  const btn = anchorEl || document.getElementById('btnWorkerMoreMenu');
+  menu.style.position = 'fixed';
+  menu.style.zIndex = '200000';
+  menu.style.right = 'auto';
+  menu.style.bottom = 'auto';
+  if (!btn || typeof btn.getBoundingClientRect !== 'function') {
+    menu.style.top = '96px';
+    menu.style.left = '8px';
+    return;
+  }
+  const rect = btn.getBoundingClientRect();
+  menu.style.top = Math.round(rect.bottom + 6) + 'px';
+  const mw = Math.max(menu.offsetWidth || 168, 168);
+  const preferLeft = rect.left < (window.innerWidth * 0.45);
+  let left = preferLeft ? Math.round(rect.left) : Math.round(rect.right - mw);
+  const maxLeft = Math.max(8, window.innerWidth - mw - 8);
+  if (left < 8) left = 8;
+  if (left > maxLeft) left = maxLeft;
+  menu.style.left = left + 'px';
+};
+
+window.closeWorkerMoreMenu_ = () => {
+  const menu = document.getElementById('workerMoreMenuDropdown');
+  const btn = document.getElementById('btnWorkerMoreMenu');
+  if (menu) {
+    menu.classList.remove('is-open');
+    menu.style.display = 'none';
+    menu.style.position = '';
+    menu.style.top = '';
+    menu.style.left = '';
+    menu.style.right = '';
+    menu.style.bottom = '';
+    menu.style.zIndex = '';
+  }
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+};
+
+window.toggleWorkerMoreMenu_ = (ev) => {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const menu = document.getElementById('workerMoreMenuDropdown');
+  const btn = document.getElementById('btnWorkerMoreMenu');
+  if (!menu) return;
+  if (typeof window.closeAccountMenu === 'function') window.closeAccountMenu();
+  const open = !menu.classList.contains('is-open');
+  if (!open) {
+    window.closeWorkerMoreMenu_();
+    return;
+  }
+  menu.classList.add('is-open');
+  menu.style.display = 'block';
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  const anchor = (ev && (ev.currentTarget || ev.target)) || btn;
+  window.positionWorkerMoreMenuDropdown_(menu, anchor);
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  window.syncWorkerMoreMenuBadge_();
+};
+
+window.bindWorkerMoreMenuBadgeWatch_ = () => {
+  if (window._workerMoreMenuBadgeWatchBound) {
+    window.syncWorkerMoreMenuBadge_();
+    return;
+  }
+  window._workerMoreMenuBadgeWatchBound = true;
+  const sync = () => window.syncWorkerMoreMenuBadge_();
+  const gear = document.getElementById('weatherGearBadge');
+  const inv = document.querySelector('#btnInventory [data-inventory-badge]');
+  if (typeof MutationObserver === 'function') {
+    const obs = new MutationObserver(sync);
+    if (gear) obs.observe(gear, { attributes: true, childList: true, characterData: true, subtree: true });
+    if (inv) obs.observe(inv, { attributes: true, childList: true, characterData: true, subtree: true, attributeFilter: ['style', 'class'] });
+  }
+  sync();
+  setTimeout(sync, 400);
+  setTimeout(sync, 1600);
+};
+
+document.addEventListener('click', () => {
+  if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  window.bindWorkerMoreMenuBadgeWatch_();
+});
+setTimeout(() => {
+  if (typeof window.bindWorkerMoreMenuBadgeWatch_ === 'function') window.bindWorkerMoreMenuBadgeWatch_();
+}, 300);
 
 window.openMapSelect = () => {
   backupSelectedPolyIds = [...selectedPolyIds];
@@ -53797,6 +53926,7 @@ window.setBulkWorkMemoModalClass_ = (mode, opts) => {
   if (effective === 'map-picking') {
     modalEl.classList.add('bulk-work-memo-open', 'bulk-work-memo-map-picking');
     document.body.classList.add('bulk-work-memo-map-picking');
+    if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
   }
   if (effective !== 'map-picking') {
     const mapUi = document.getElementById('mapSelectUI');
@@ -69320,15 +69450,18 @@ window.countUnreadActivityNotices_ = () => {
 
 window.refreshActivityNoticeBadge_ = () => {
   const count = window.countUnreadActivityNotices_();
-  const badge = document.getElementById('activityNoticeBadge');
-  if (!badge) return count;
-  if (count > 0) {
-    badge.style.display = 'inline-block';
-    badge.textContent = count > 99 ? '99+' : String(count);
-  } else {
-    badge.style.display = 'none';
-    badge.textContent = '';
-  }
+  const applyBadge = (badge) => {
+    if (!badge) return;
+    if (count > 0) {
+      badge.style.display = 'inline-block';
+      badge.textContent = count > 99 ? '99+' : String(count);
+    } else {
+      badge.style.display = 'none';
+      badge.textContent = '';
+    }
+  };
+  applyBadge(document.getElementById('activityNoticeBadge'));
+  applyBadge(document.getElementById('accountActivityNoticeBadge'));
   return count;
 };
 

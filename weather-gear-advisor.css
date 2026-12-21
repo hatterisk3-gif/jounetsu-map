@@ -5,7 +5,7 @@
 /* 作業画面・スケジュール画面のフローティングバナー */
 .wga-banner-stack {
   position: fixed;
-  top: max(158px, calc(env(safe-area-inset-top, 0px) + 150px));
+  top: max(148px, calc(env(safe-area-inset-top, 0px) + 140px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 5150;
@@ -722,7 +722,7 @@ html.mp-studio-open .wga-banner-stack {
 
 @media (max-width: 600px) {
   .wga-banner-stack {
-    top: max(142px, calc(env(safe-area-inset-top, 0px) + 132px));
+    top: max(136px, calc(env(safe-area-inset-top, 0px) + 126px));
     width: calc(100vw - 16px);
   }
   .wga-modal-dialog {

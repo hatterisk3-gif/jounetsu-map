@@ -384,6 +384,7 @@
       window.closeAccountMenu();
       return;
     }
+    if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
     menu.style.display = 'block';
     if (menu.parentElement !== document.body) document.body.appendChild(menu);
     // 横スクロールバー内だと absolute が切れるため fixed ではみ出して表示
@@ -404,6 +405,7 @@
 
   document.addEventListener('click', function () {
     window.closeAccountMenu();
+    if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
   });
 
   document.addEventListener('DOMContentLoaded', function () {

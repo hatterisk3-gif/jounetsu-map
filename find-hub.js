@@ -96,6 +96,7 @@
     webhookUrl: '',
     supabaseUrl: '',
     isAdmin: false,
+    assetsLoaded: false,
     revealedToken: '',
     testTokenInput: '',
     testResult: null,
@@ -348,6 +349,49 @@
       if (String(list[i].id) === String(assetId)) return list[i];
     }
     return null;
+  }
+
+  function isHttpPhotoUrl_(url) {
+    return /^https?:\/\//i.test(String(url || '').trim());
+  }
+
+  function isPreviewPhotoUrl_(url) {
+    var s = String(url || '').trim();
+    return isHttpPhotoUrl_(s) || s.indexOf('data:image/') === 0;
+  }
+
+  function getAssetPhotoUrl_(assetType, assetId) {
+    var asset = findAssetRecord_(assetType, assetId);
+    return (asset && isHttpPhotoUrl_(asset.photo)) ? String(asset.photo).trim() : '';
+  }
+
+  function getTrackerPhotoUrl_(t) {
+    if (t && isHttpPhotoUrl_(t.photo)) return String(t.photo).trim();
+    return getAssetPhotoUrl_(t && t.assetType, t && t.assetId);
+  }
+
+  function getDraftOwnPhotoUrl_(d) {
+    if (!d || d.clearPhoto) return '';
+    if (isPreviewPhotoUrl_(d.photoPreview)) return String(d.photoPreview).trim();
+    if (isHttpPhotoUrl_(d.photo)) return String(d.photo).trim();
+    return '';
+  }
+
+  function getDraftPreviewPhotoUrl_(d) {
+    return getDraftOwnPhotoUrl_(d) || getAssetPhotoUrl_(d && d.assetType, d && d.assetId);
+  }
+
+  function readPhotoFileAsDataUrl_(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) {
+        reject(new Error('写真ファイルがありません'));
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(reader.error || new Error('写真の読み込みに失敗しました')); };
+      reader.readAsDataURL(file);
+    });
   }
 
   function getCategoryMeta_(assetType) {
@@ -790,7 +834,7 @@
       rowsHtml += '<div class="fh-iw-row"><span>状態</span><strong>' + escHtml_(asset.status) + '</strong></div>';
     }
 
-    var photoUrl = (asset && asset.photo && /^https?:\/\//i.test(asset.photo)) ? asset.photo : '';
+    var photoUrl = getTrackerPhotoUrl_(t);
     var subText = (asset && asset.sub) ? asset.sub : (t.assetType === 'unlinked' ? '資産未紐付け' : '');
 
     return '<div class="fh-iw-card" data-fh-iw-id="' + escHtml_(t.id) + '">' +
@@ -919,6 +963,7 @@
       }
       if (res && res.assets) {
         state_.assets = res.assets;
+        state_.assetsLoaded = true;
       }
       if (res && typeof res.isAdmin === 'boolean') state_.isAdmin = res.isAdmin;
       if (res && res.webhookUrl) state_.webhookUrl = res.webhookUrl;
@@ -1212,6 +1257,10 @@
         assetName: '',
         assetQuery: '',
         icon: '',
+        photo: '',
+        photoBase64: '',
+        photoPreview: '',
+        clearPhoto: false,
         shareUrl: '',
         latText: '',
         batteryText: '',
@@ -1228,6 +1277,10 @@
       assetName: tracker.assetName || '',
       assetQuery: '',
       icon: tracker.icon || '',
+      photo: tracker.photo || '',
+      photoBase64: '',
+      photoPreview: tracker.photo || '',
+      clearPhoto: false,
       shareUrl: tracker.shareUrl || '',
       latText: isValidCoords_(tracker.lat, tracker.lng)
         ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
@@ -1325,6 +1378,37 @@
 
     var selectedAsset = findAssetRecord_(d.assetType, d.assetId);
     var canImportAssetCoords = selectedAsset && isValidCoords_(selectedAsset.lat, selectedAsset.lng);
+    var previewPhoto = getDraftPreviewPhotoUrl_(d);
+    var ownPhoto = getDraftOwnPhotoUrl_(d);
+    var assetPhoto = getAssetPhotoUrl_(d.assetType, d.assetId);
+    var linkedAsset = d.assetType && d.assetType !== 'unlinked' && d.assetId;
+    var photoHint = 'このタグの識別用写真として保存します';
+    if (linkedAsset && !ownPhoto && assetPhoto) {
+      photoHint = '紐付け資産の写真を表示中';
+    } else if (linkedAsset && !assetPhoto) {
+      photoHint = 'この写真を紐付け資産にも登録します';
+    } else if (linkedAsset && assetPhoto) {
+      photoHint = '資産の既存写真はそのまま残します';
+    }
+    var photoFieldHtml =
+      '<div class="fh-field">' +
+        '<label>写真（識別用・1枚）</label>' +
+        '<div class="fh-photo-box">' +
+          (previewPhoto
+            ? '<img class="fh-photo-preview" src="' + escHtml_(previewPhoto) + '" alt="">'
+            : '<div class="fh-photo-empty">写真未登録</div>') +
+          '<div class="fh-photo-actions">' +
+            '<label class="fh-btn fh-photo-pick">📸 撮影' +
+              '<input id="fhFieldPhotoCamera" type="file" accept="image/*" capture="environment" hidden>' +
+            '</label>' +
+            '<label class="fh-btn fh-photo-pick">🖼️ 選択' +
+              '<input id="fhFieldPhotoFile" type="file" accept="image/*" hidden>' +
+            '</label>' +
+            (ownPhoto ? '<button type="button" class="fh-btn" id="fhClearPhotoBtn">写真を外す</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="fh-hint">' + escHtml_(photoHint) + '</div>' +
+      '</div>';
 
     var iconFieldHtml = '';
     if (!isWorkerPage_()) {
@@ -1392,6 +1476,7 @@
           '</div>'
         : '') +
       iconFieldHtml +
+      photoFieldHtml +
       '<div class="fh-field">' +
         '<label for="fhFieldCoords">位置座標（緯度, 経度 または Googleマップ共有URLをそのまま貼付）</label>' +
         '<input id="fhFieldCoords" class="fh-input" type="text" placeholder="例: 33.912345, 134.661234 または https://maps.google.com/..." value="' + escHtml_(d.latText) + '">' +
@@ -1449,6 +1534,7 @@
         var hasPos = isValidCoords_(t.lat, t.lng);
         var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
         var title = getDisplayTitle_(t);
+        var photoUrl = getTrackerPhotoUrl_(t);
         var subParts = [];
         if (t.assetName && t.findDeviceName && t.assetName !== t.findDeviceName) {
           subParts.push('タグ: ' + t.findDeviceName);
@@ -1459,6 +1545,7 @@
         if (t.memo) subParts.push('📝' + t.memo);
 
         return '<div class="fh-item-card' + (t.assetType === 'unlinked' ? ' is-unlinked' : '') + '">' +
+          (photoUrl ? '<img class="fh-item-thumb" src="' + escHtml_(photoUrl) + '" alt="">' : '') +
           '<div class="fh-item-main">' +
             '<div class="fh-item-title">' +
               '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
@@ -1677,6 +1764,44 @@
       };
     }
 
+    var applyPhotoFile = function (file) {
+      if (!file) return;
+      readFormIntoDraft_();
+      readPhotoFileAsDataUrl_(file).then(function (dataUrl) {
+        if (!state_.formDraft) state_.formDraft = defaultDraft_();
+        state_.formDraft.photoBase64 = dataUrl;
+        state_.formDraft.photoPreview = dataUrl;
+        state_.formDraft.clearPhoto = false;
+        renderModalContent_();
+      }).catch(function (err) {
+        showToast_((err && err.message) || '写真の読み込みに失敗しました', 'error');
+      });
+    };
+    var cameraInput = document.getElementById('fhFieldPhotoCamera');
+    var fileInput = document.getElementById('fhFieldPhotoFile');
+    if (cameraInput) {
+      cameraInput.onchange = function () {
+        applyPhotoFile(cameraInput.files && cameraInput.files[0]);
+      };
+    }
+    if (fileInput) {
+      fileInput.onchange = function () {
+        applyPhotoFile(fileInput.files && fileInput.files[0]);
+      };
+    }
+    var clearPhotoBtn = document.getElementById('fhClearPhotoBtn');
+    if (clearPhotoBtn) {
+      clearPhotoBtn.onclick = function () {
+        readFormIntoDraft_();
+        if (!state_.formDraft) return;
+        state_.formDraft.photo = '';
+        state_.formDraft.photoBase64 = '';
+        state_.formDraft.photoPreview = '';
+        state_.formDraft.clearPhoto = true;
+        renderModalContent_();
+      };
+    }
+
     var saveBtn = document.getElementById('fhFormSaveBtn');
     if (saveBtn) {
       saveBtn.onclick = saveFormTracker_;
@@ -1719,6 +1844,7 @@
         assetId: d.assetType === 'unlinked' ? '' : String(d.assetId || '').trim(),
         assetName: d.assetType === 'unlinked' ? '' : String(d.assetName || '').trim(),
         icon: String(d.icon || '').trim().slice(0, ICON_MAX_LEN),
+        photo: d.clearPhoto ? '' : String(d.photo || '').trim(),
         shareUrl: String(d.shareUrl || '').trim(),
         lat: coords ? coords.lat : null,
         lng: coords ? coords.lng : null,
@@ -1726,11 +1852,14 @@
         memo: String(d.memo || '').trim(),
         enabled: !!d.enabled
       };
+      if (d.clearPhoto) payload.clearPhoto = true;
+      if (d.photoBase64 && !d.clearPhoto) payload.photoBase64 = d.photoBase64;
       var res = await global.callGAS('findHub_saveTracker', { item: payload });
       if (res && Array.isArray(res.items)) state_.trackers = res.items;
       state_.formOpen = false;
       state_.editingId = '';
       state_.formDraft = null;
+      await refreshScheduleFindHub({ includeAssets: true, showToast: false });
       if (state_.active) {
         ensureMapBar_();
         renderMarkers_();
@@ -2162,7 +2291,7 @@
   async function openFindHubManagerModal(initialTab, editTrackerId) {
     var modal = ensureModal_();
     state_.modalTab = initialTab === 'webhook' ? 'webhook' : 'list';
-    if (!state_.loadedOnce) {
+    if (!state_.loadedOnce || !state_.assetsLoaded) {
       modal.style.display = 'flex';
       var body = document.getElementById('fhModalBody');
       if (body) body.innerHTML = '<div class="fh-empty">読み込み中...</div>';

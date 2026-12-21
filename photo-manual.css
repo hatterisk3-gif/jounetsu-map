@@ -46,17 +46,8 @@ html.pm-lock body {
   pointer-events: none;
 }
 
-@media (max-width: 720px) {
-  .worker-top-bar #btnWorkerManuals {
-    flex: 0 0 auto;
-    padding: 0 8px;
-  }
-}
-
-@media (max-width: 420px) {
-  .worker-top-bar #btnWorkerManuals .worker-top-chip-label {
-    display: none;
-  }
+#workerMoreMenuDropdown #btnWorkerManuals {
+  position: relative;
 }
 
 /* ---------- 共通モーダル・シート ---------- */

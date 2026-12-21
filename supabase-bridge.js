@@ -25932,6 +25932,50 @@
       return 'unlinked';
     }
 
+    function fhPhotoUrl_(v) {
+      var s = fhStr_(v, 1200);
+      if (!s || !/^https?:\/\//i.test(s)) return '';
+      return s;
+    }
+
+    function fhAssetTable_(assetType) {
+      if (assetType === 'vehicle') return 'vehicles';
+      if (assetType === 'machine') return 'machines';
+      if (assetType === 'tool') return 'tools';
+      if (assetType === 'material') return 'materials';
+      return '';
+    }
+
+    function fhPhotoCategory_(assetType) {
+      if (assetType === 'vehicle') return 'vehicle_photos';
+      if (assetType === 'machine') return 'machine_photos';
+      if (assetType === 'tool') return 'tool_photos';
+      if (assetType === 'material') return 'material_photos';
+      return 'other';
+    }
+
+    function fhPushPhotoUrl_(list, raw) {
+      var s = fhPhotoUrl_(raw);
+      if (s && list.indexOf(s) < 0) list.push(s);
+    }
+
+    function fhSplitPhotoTokens_(raw) {
+      var out = [];
+      String(raw || '').split(',').forEach(function (part) {
+        fhPushPhotoUrl_(out, part);
+      });
+      return out;
+    }
+
+    function fhAssetPhotoFromRow_(assetType, row) {
+      if (!row) return '';
+      if (assetType === 'vehicle') return fhPhotoUrl_(mapVehicleRowToObj_(row).photo);
+      if (assetType === 'machine') return fhPhotoUrl_(mapMachineRowToObj_(row).photo);
+      if (assetType === 'tool') return fhPhotoUrl_(mapToolRowToObj_(row).url);
+      if (assetType === 'material') return fhPhotoUrl_(invRowToItem_(row).photo);
+      return '';
+    }
+
     function fhCleanItem_(raw) {
       if (!raw || typeof raw !== 'object') return null;
       var id = fhStr_(raw.id, 60);
@@ -25952,6 +25996,7 @@
         assetId: fhStr_(raw.assetId, 80),
         assetName: fhStr_(raw.assetName, 120),
         icon: fhStr_(raw.icon, 16),
+        photo: fhPhotoUrl_(raw.photo),
         shareUrl: fhStr_(raw.shareUrl, 500),
         lat: valid ? lat : null,
         lng: valid ? lng : null,
@@ -26091,6 +26136,86 @@
         }
       } catch (e) {
         // 車両・農機テーブルへの位置反映はベストエフォート
+      }
+    }
+
+    async function fhFindAssetRow_(orgId, assetType, assetId) {
+      var table = fhAssetTable_(assetType);
+      var id = fhStr_(assetId, 80);
+      if (!table || !id) return null;
+      var encOrg = encodeURIComponent(orgId);
+      var encId = encodeURIComponent(id);
+      var rows = await restFetch(
+        'rest/v1/' + table + '?org_id=eq.' + encOrg + '&legacy_id=eq.' + encId + '&limit=1'
+      );
+      if (Array.isArray(rows) && rows.length) return rows[0];
+      if (FIND_HUB_UUID_RE_.test(id)) {
+        rows = await restFetch(
+          'rest/v1/' + table + '?org_id=eq.' + encOrg + '&id=eq.' + encId + '&limit=1'
+        );
+        if (Array.isArray(rows) && rows.length) return rows[0];
+      }
+      return null;
+    }
+
+    async function fhUploadTrackerPhoto_(photoBase64, category, linkedTable, linkedRecordId) {
+      var s = String(photoBase64 || '').trim();
+      if (!s) return '';
+      if (/^https?:\/\//i.test(s)) return fhPhotoUrl_(s);
+      var dataUrl = s.indexOf('data:') === 0 ? s : ('data:image/jpeg;base64,' + s);
+      var uploaded = await uploadToR2(dataUrl, {
+        category: category || 'other',
+        linkedTable: linkedTable || undefined,
+        linkedRecordId: linkedRecordId || undefined
+      });
+      return fhPhotoUrl_(uploaded && uploaded.publicUrl);
+    }
+
+    async function fhSyncEmptyAssetPhoto_(orgId, assetType, assetId, photoUrl, knownRow) {
+      var url = fhPhotoUrl_(photoUrl);
+      var table = fhAssetTable_(assetType);
+      if (!url || !table || !assetId) return false;
+      try {
+        var row = knownRow || await fhFindAssetRow_(orgId, assetType, assetId);
+        if (!row || !row.id) return false;
+        if (fhAssetPhotoFromRow_(assetType, row)) return false;
+
+        var meta = (row.meta && typeof row.meta === 'object') ? Object.assign({}, row.meta) : {};
+        var photos = [];
+        fhPushPhotoUrl_(photos, url);
+
+        if (assetType === 'vehicle') {
+          var vehicle = mapVehicleRowToObj_(row);
+          fhSplitPhotoTokens_(vehicle.photo2).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          (Array.isArray(row.photos) ? row.photos : []).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          meta.photo = url;
+        } else if (assetType === 'machine') {
+          var machine = mapMachineRowToObj_(row);
+          fhSplitPhotoTokens_(machine.photo2).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          (Array.isArray(row.photos) ? row.photos : []).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          meta.photo = url;
+        } else if (assetType === 'tool') {
+          (Array.isArray(row.photos) ? row.photos : []).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          meta.photoUrl = url;
+        } else if (assetType === 'material') {
+          fhPushPhotoUrl_(photos, meta.photo2);
+          (Array.isArray(row.photos) ? row.photos : []).forEach(function (u) { fhPushPhotoUrl_(photos, u); });
+          meta.photo1 = url;
+        } else {
+          return false;
+        }
+
+        await restFetch(
+          'rest/v1/' + table + '?id=eq.' + encodeURIComponent(row.id),
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ photos: photos, meta: meta })
+          }
+        );
+        return true;
+      } catch (e) {
+        return false;
       }
     }
 
@@ -26271,6 +26396,35 @@
         throw new Error('タグ名または紐付け資産を指定してください');
       }
 
+      var nextAssetType = fhNormAssetType_(src.assetType !== undefined ? src.assetType : prev.assetType);
+      var nextAssetId = nextAssetType === 'unlinked'
+        ? ''
+        : fhStr_(src.assetId !== undefined ? src.assetId : prev.assetId, 80);
+      var assetRow = null;
+      var assetPhoto = '';
+      if (nextAssetId) {
+        assetRow = await fhFindAssetRow_(orgId, nextAssetType, nextAssetId).catch(function () { return null; });
+        assetPhoto = fhAssetPhotoFromRow_(nextAssetType, assetRow);
+      }
+
+      var photoVal = fhPhotoUrl_(prev.photo);
+      var photoBase64 = String(src.photoBase64 || params.photoBase64 || '').trim();
+      if (src.clearPhoto === true || params.clearPhoto === true) {
+        photoVal = '';
+      } else if (photoBase64) {
+        var fillEmptyAsset = !!(nextAssetId && !assetPhoto);
+        var uploadedPhoto = await fhUploadTrackerPhoto_(
+          photoBase64,
+          fillEmptyAsset ? fhPhotoCategory_(nextAssetType) : 'other',
+          fillEmptyAsset ? fhAssetTable_(nextAssetType) : undefined,
+          fillEmptyAsset ? nextAssetId : id
+        );
+        if (!uploadedPhoto) throw new Error('写真のアップロードに失敗しました');
+        photoVal = uploadedPhoto;
+      } else if (src.photo !== undefined) {
+        photoVal = fhPhotoUrl_(src.photo);
+      }
+
       var cleaned = fhCleanItem_({
         id: id,
         findDeviceId: src.findDeviceId !== undefined ? src.findDeviceId : prev.findDeviceId,
@@ -26279,6 +26433,7 @@
         assetId: src.assetId !== undefined ? src.assetId : prev.assetId,
         assetName: assetName,
         icon: src.icon !== undefined ? src.icon : prev.icon,
+        photo: photoVal,
         shareUrl: src.shareUrl !== undefined ? src.shareUrl : prev.shareUrl,
         lat: hasValid ? lat : null,
         lng: hasValid ? lng : null,
@@ -26312,6 +26467,9 @@
       await findHubWriteTrackers_(orgId, items, userName);
       if (hasValid) {
         await findHubSyncAssetCoords_(orgId, cleaned.assetType, cleaned.assetId, cleaned.lat, cleaned.lng);
+      }
+      if (cleaned.photo && cleaned.assetId && cleaned.assetType !== 'unlinked') {
+        await fhSyncEmptyAssetPhoto_(orgId, cleaned.assetType, cleaned.assetId, cleaned.photo, assetRow);
       }
       return { item: cleaned, items: items };
     });

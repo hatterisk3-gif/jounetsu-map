@@ -37,15 +37,15 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000635">
+  <link rel="stylesheet" href="worker.css?v=1788600000644">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
-  <link rel="stylesheet" href="inventory.css?v=1788600000530">
+  <link rel="stylesheet" href="inventory.css?v=1788600000644">
   <link rel="stylesheet" href="notifications.css?v=1788600000641">
-  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000635">
-  <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000640">
+  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000644">
+  <link rel="stylesheet" href="photo-manual.css?v=1788600000644">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000644">
   <style>
     @keyframes workerBootSpin {
       to {
@@ -777,13 +777,19 @@
         更新</button>
       <div class="worker-account-wrap" style="position:relative; display:inline-block;">
         <button type="button" class="worker-account-btn" onclick="toggleAccountMenu(event)"
-          style="background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">👤
-          <span data-account-name>マイページ</span> ▾</button>
+          style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;">👤
+          <span data-account-name>マイページ</span> ▾<span id="accountActivityNoticeBadge"
+            style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box; text-align:center; pointer-events:none;">0</span></button>
         <div id="accountMenuDropdown" onclick="event.stopPropagation()"
           style="display:none; position:absolute; right:0; top:calc(100% + 6px); min-width:150px; background:#fff; border:1px solid #cfd8dc; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:6000; padding:6px;">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
             style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">👤
             マイページ</button>
+          <button type="button" id="btnActivityNotice" onclick="closeAccountMenu(); openWorkerActivityNoticeModal_();"
+            title="お知らせ"
+            style="position:relative; width:100%; background:#EDE7F6; color:#5E35B1; border:1px solid #7E57C2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
+            お知らせ<span id="activityNoticeBadge"
+              style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
           <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
             style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
             通知設定</button>
@@ -826,34 +832,40 @@
         style="display:none;">
         <span class="worker-top-chip-emoji">🌀</span><span class="worker-top-chip-label">台風</span>
       </button>
-      <button type="button" id="btnWeatherGearPrep" class="map-action-btn"
-        onclick="window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
-        title="服装・装備＆明日の作業準備" style="position:relative; color:#01579B; background:#E1F5FE; border:2px solid #0288D1;">
-        <span class="worker-top-chip-emoji">🧥</span><span class="worker-top-chip-label">装備</span><span
-          id="weatherGearBadge"
-          style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
-      </button>
-      <button type="button" id="btnActivityNotice" class="map-action-btn" onclick="openWorkerActivityNoticeModal_()"
-        title="お知らせ" style="position:relative; color:#5E35B1; background:#EDE7F6; border:2px solid #7E57C2;">
-        <span class="worker-top-chip-emoji">🔔</span><span class="worker-top-chip-label">お知らせ</span><span
-          id="activityNoticeBadge"
-          style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
-      </button>
-      <button type="button" id="btnScheduleList" class="map-action-btn" onclick="openScheduleList()" title="予定"
-        style="color:#E65100; background:#FFF8E1; border:2px solid #FFB300;">
-        <span class="worker-top-chip-emoji">📅</span><span class="worker-top-chip-label">予定</span>
-      </button>
-      <button type="button" id="btnInventory" class="map-action-btn" data-inventory-settings="false"
-        onclick="window.openInventoryManager && openInventoryManager()"
-        title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:2px solid #43A047;">
-        <span class="worker-top-chip-emoji">📦</span><span class="worker-top-chip-label">在庫管理</span><span
-          class="invm-chip-badge" data-inventory-badge style="display:none;">0</span>
-      </button>
-      <button type="button" id="btnWorkerManuals" class="map-action-btn"
-        onclick="window.openWorkerManualViewer && openWorkerManualViewer()"
-        title="現場マニュアル（閲覧・印刷）" style="color:#BF360C; background:#FFF3E0; border:2px solid #FB8C00;">
-        <span class="worker-top-chip-emoji">📖</span><span class="worker-top-chip-label">マニュアル</span>
-      </button>
+      <div class="worker-more-menu-wrap">
+        <button type="button" id="btnWorkerMoreMenu" class="map-action-btn" onclick="toggleWorkerMoreMenu_(event)"
+          title="服装・在庫・マニュアル・予定" aria-haspopup="true" aria-expanded="false"
+          style="position:relative; color:#37474F; background:#ECEFF1; border:2px solid #78909C;">
+          <span class="worker-top-chip-emoji" aria-hidden="true">☰</span><span class="worker-top-chip-label">メニュー</span><span
+            id="workerMoreMenuBadge"
+            style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
+        </button>
+        <div id="workerMoreMenuDropdown" onclick="event.stopPropagation()" role="menu"
+          aria-labelledby="btnWorkerMoreMenu">
+          <button type="button" id="btnWeatherGearPrep" class="worker-more-menu-item" role="menuitem"
+            onclick="closeWorkerMoreMenu_(); window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
+            title="服装・装備＆明日の作業準備" style="color:#01579B; background:#E1F5FE; border:1px solid #0288D1;">
+            <span>🧥 服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
+          </button>
+          <button type="button" id="btnInventory" class="worker-more-menu-item" role="menuitem"
+            data-inventory-settings="false"
+            onclick="closeWorkerMoreMenu_(); window.openInventoryManager && openInventoryManager()"
+            title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:1px solid #43A047;">
+            <span>📦 在庫</span><span class="invm-chip-badge worker-more-menu-badge" data-inventory-badge
+              style="display:none;">0</span>
+          </button>
+          <button type="button" id="btnWorkerManuals" class="worker-more-menu-item" role="menuitem"
+            onclick="closeWorkerMoreMenu_(); window.openWorkerManualViewer && openWorkerManualViewer()"
+            title="現場マニュアル（閲覧・印刷）" style="color:#BF360C; background:#FFF3E0; border:1px solid #FB8C00;">
+            <span>📖 マニュアル</span>
+          </button>
+          <button type="button" id="btnScheduleList" class="worker-more-menu-item" role="menuitem"
+            onclick="closeWorkerMoreMenu_(); openScheduleList()" title="予定"
+            style="color:#E65100; background:#FFF8E1; border:1px solid #FFB300;">
+            <span>📅 予定</span>
+          </button>
+        </div>
+      </div>
     </div>
     <button type="button" id="workerMapWeatherHud" class="worker-map-weather-hud" onclick="openWeatherModal()"
       title="地図で表示中の地点の天気（気温・湿度・風速・降水量）※タップで詳細予報" aria-live="polite">
@@ -973,23 +985,23 @@
   <script src="map-loading.js?v=1788600000621"></script>
   <script src="machine-taxonomy.js?v=1788600000637"></script>
   <script src="weather-agri.js?v=1788600000625"></script>
-  <script src="api-client.js?v=1788600000643"></script>
+  <script src="api-client.js?v=1788600000645"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000643"></script>
+  <script src="supabase-bridge.js?v=1788600000644"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000621"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000643"></script>
+  <script src="worker.js?v=1788600000644"></script>
   <script src="rain-radar.js?v=1788600000571"></script>
-  <script src="find-hub.js?v=1788600000640"></script>
-  <script src="inventory.js?v=1788600000643"></script>
+  <script src="find-hub.js?v=1788600000644"></script>
+  <script src="inventory.js?v=1788600000645"></script>
   <script src="notifications.js?v=1788600000641"></script>
   <script src="weather-gear-advisor.js?v=1788600000635"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000643"></script>
-  <script src="tracking.js?v=1788600000635"></script>
+  <script src="release-notes.js?v=1788600000644"></script>
+  <script src="tracking.js?v=1788600000644"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {

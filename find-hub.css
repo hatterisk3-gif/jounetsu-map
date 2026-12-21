@@ -455,6 +455,60 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   background: #f1f5f9;
 }
 
+.fh-photo-box {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.fh-photo-preview,
+.fh-photo-empty {
+  width: 88px;
+  height: 88px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+
+.fh-photo-preview {
+  object-fit: cover;
+}
+
+.fh-photo-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.fh-photo-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.fh-photo-pick {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fh-photo-pick input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .fh-iw-title-wrap {
   min-width: 0;
   flex: 1;
@@ -797,6 +851,16 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
 .fh-item-card.is-unlinked {
   border-color: #fdba74;
   background: #fffaf5;
+}
+
+.fh-item-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  flex-shrink: 0;
 }
 
 .fh-item-main {

@@ -49,17 +49,8 @@ html.invm-lock body {
   background: #EF6C00;
 }
 
-@media (max-width: 720px) {
-  .worker-top-bar #btnInventory {
-    flex: 0 0 auto;
-    padding: 0 8px;
-  }
-}
-
-@media (max-width: 420px) {
-  .worker-top-bar #btnInventory .worker-top-chip-label {
-    display: none;
-  }
+#workerMoreMenuDropdown #btnInventory {
+  position: relative;
 }
 
 .mobile-bottom-bar #btnInventory {
