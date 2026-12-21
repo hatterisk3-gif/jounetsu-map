@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>情熱ガイド PGuide</title>
+  <meta name="theme-color" content="#0d0f0e">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="stylesheet" href="pguide.css?v=1788600000643">
+  <link rel="stylesheet" href="inventory.css?v=1788600000643">
+  <link rel="stylesheet" href="notifications.css?v=1788600000643">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000643">
+</head>
+<body>
+  <div id="pgLogin">
+    <div class="pg-login-card">
+      <h1>PG<span>uide</span></h1>
+      <p>情熱ガイドにログインします。情熱MAPと同じアカウントとデータを使います。</p>
+      <div id="pgLoginError" class="pg-error"></div>
+      <label class="pg-label" for="pgLoginOrg">農園コード（任意）</label>
+      <input class="pg-input" id="pgLoginOrg" type="text" autocomplete="organization" placeholder="空欄可">
+      <label class="pg-label" for="pgLoginId">スタッフID または メール</label>
+      <input class="pg-input" id="pgLoginId" type="text" autocomplete="username">
+      <label class="pg-label" for="pgLoginPw">パスワード</label>
+      <input class="pg-input" id="pgLoginPw" type="password" autocomplete="current-password">
+      <button type="button" class="pg-btn" id="pgLoginBtn">ログインする</button>
+      <button type="button" class="pg-btn secondary" id="pgPortalLoginBtn">Google / LINE でログイン</button>
+      <div class="pg-linkrow"><a href="privacy.html">プライバシーポリシー</a> ／ <a href="index.html">総合案内所</a></div>
+    </div>
+  </div>
+
+  <div id="pgApp">
+    <header class="pg-top">
+      <button type="button" class="pg-iconbtn" id="pgInfoBtn" aria-label="更新情報">ⓘ</button>
+      <div class="pg-logo">PG<span>uide</span></div>
+      <button type="button" class="pg-iconbtn" id="pgBellBtn" aria-label="アクティビティ通知">
+        🔔<span class="pg-badge" id="pgBellBadge" hidden>0</span>
+      </button>
+      <button type="button" class="pg-iconbtn" id="pgMeBtn" aria-label="マイページ">👤</button>
+    </header>
+    <main class="pg-main" id="pgMain"></main>
+    <nav class="pg-bottom" aria-label="メインメニュー">
+      <button type="button" data-tab="log"><span class="ico">📝</span>ログ</button>
+      <button type="button" data-tab="map"><span class="ico">🗺️</span>マップ</button>
+      <button type="button" data-tab="home" class="is-home is-on"><span class="ico">🏠</span>ホーム</button>
+      <button type="button" data-tab="garage"><span class="ico">🚜</span>ガレージ</button>
+      <button type="button" data-tab="stock"><span class="ico">📦</span>ストック</button>
+    </nav>
+  </div>
+
+  <div class="pg-sheet" id="pgSheet" role="dialog" aria-modal="true">
+    <div class="pg-sheet-card">
+      <div class="pg-sheet-head">
+        <h2 id="pgSheetTitle">詳細</h2>
+        <button type="button" class="pg-close" id="pgSheetClose" aria-label="閉じる">×</button>
+      </div>
+      <div id="pgSheetBody"></div>
+    </div>
+  </div>
+  <div class="pg-toast" id="pgToast" role="status"></div>
+
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry&language=ja"></script>
+  <script src="api-client.js?v=1788600000643"></script>
+  <script src="supabase-config.js?v=1"></script>
+  <script src="supabase-bridge.js?v=1788600000643"></script>
+  <script src="inventory.js?v=1788600000643"></script>
+  <script src="notifications.js?v=1"></script>
+  <script src="find-hub.js?v=1788600000643"></script>
+  <script src="release-notes.js?v=1788600000643"></script>
+  <script src="pguide-apk.js?v=1788600000643"></script>
+  <script src="pguide.js?v=1788600000643"></script>
+</body>
+</html>

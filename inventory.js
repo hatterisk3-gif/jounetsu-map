@@ -6,6 +6,9 @@
  */
 (function (global) {
   'use strict';
+  if (typeof window !== 'undefined' && /pguide/i.test(String(location.pathname || ''))) {
+    window.INVENTORY_ALLOW_EDIT = true;
+  }
 
   const BARCODE_PONYFILL_URL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.min.js';
   const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
@@ -18,7 +21,7 @@
   const OP_LABEL = { add: '補充', use: '使う', count: '数える' };
   const OP_ICON = { add: '＋', use: '−', count: '🔢' };
   const LOG_KIND = { '入庫': 'add', '初期入庫': 'add', '出庫': 'use', '棚卸': 'count', '発注': 'order' };
-  const CATEGORY_ICON = { '農薬': '🧪', '肥料': '🌱', '資材': '🧰' };
+  const CATEGORY_ICON = { '農薬': '🧪', '肥料': '🌱', '資材': '🧰', '種苗': '🌾', '燃料': '⛽' };
   const VOL_UNITS = ['ml', 'L', 'cc', 'g', 'kg', 'm', '袋', '本', '個', '枚', '巻'];
   const STOCK_UNITS = ['本', '袋', '個', '箱', '缶', '枚', '巻', 'ケース', 'セット', 'kg', 'L'];
   const DEFAULT_MESSAGE = 'いつもお世話になっております。\n下記の資材の発注をお願いいたします。';
@@ -161,7 +164,7 @@
 
   function defaultSettings() {
     return {
-      categories: ['農薬', '肥料', '資材'],
+      categories: ['農薬', '肥料', '資材', '種苗', '燃料'],
       suppliers: [],
       order: { autoSend: true, ccSelf: true, senderName: '', senderEmail: '', companyName: '', message: DEFAULT_MESSAGE }
     };

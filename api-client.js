@@ -2610,6 +2610,8 @@
   function autoStart_() {
     var installed = getInstalledApkInfo_();
     var hasInstallBox = !!document.getElementById('androidApkInstallBox');
+    var path = String((window.location && window.location.pathname) || '').toLowerCase();
+    if (path.indexOf('pguide') >= 0) return;
     if (!installed.inAndroidApp && !hasInstallBox) return;
     setTimeout(function () {
       checkForUpdate();

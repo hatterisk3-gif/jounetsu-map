@@ -1,0 +1,21 @@
+{
+  "appId": "com.jounetsumap.pguide",
+  "appName": "情熱ガイド",
+  "webDir": "www",
+  "server": {
+    "url": "https://jounetsu-map.pages.dev/pguide.html",
+    "cleartext": false,
+    "allowNavigation": [
+      "jounetsu-map.pages.dev",
+      "*.supabase.co",
+      "*.r2.dev",
+      "accounts.google.com",
+      "script.google.com",
+      "maps.googleapis.com",
+      "api.open-meteo.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

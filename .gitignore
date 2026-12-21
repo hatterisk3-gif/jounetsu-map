@@ -25,6 +25,11 @@ android-app/android/.gradle/
 android-app/android/build/
 android-app/android/app/build/
 android-app/android/local.properties
+pguide-android/node_modules/
+pguide-android/android/.gradle/
+pguide-android/android/build/
+pguide-android/android/app/build/
+pguide-android/android/local.properties
 
 # Android リリース署名鍵
 *.jks

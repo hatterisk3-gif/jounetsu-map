@@ -18990,7 +18990,7 @@
   //   メール送信は Edge Function order-mailer。最低在庫割れ・入荷待ち・発注間隔はサーバー側でも再判定する。
   // ========================================================================
   var INV_SETTINGS_KEY_ = 'inventory_settings';
-  var INV_DEFAULT_CATEGORIES_ = ['農薬', '肥料', '資材'];
+  var INV_DEFAULT_CATEGORIES_ = ['農薬', '肥料', '資材', '種苗', '燃料'];
   var INV_DEFAULT_ORDER_MESSAGE_ = 'いつもお世話になっております。\n下記の資材の発注をお願いいたします。';
   var INV_OP_BY_KEY_ = { add: '入庫', use: '出庫', count: '棚卸' };
   var INV_OP_LABEL_ = { '入庫': '補充', '初期入庫': '初期在庫', '出庫': '使う', '棚卸': '数える', '発注': '発注' };
@@ -19156,6 +19156,9 @@
     (Array.isArray(src.categories) ? src.categories : INV_DEFAULT_CATEGORIES_).forEach(function (c) {
       var s = String(c == null ? '' : c).trim().slice(0, 30);
       if (s && categories.indexOf(s) < 0) categories.push(s);
+    });
+    INV_DEFAULT_CATEGORIES_.forEach(function (c) {
+      if (categories.indexOf(c) < 0) categories.push(c);
     });
     var suppliers = [];
     var seen = {};
@@ -28035,6 +28038,279 @@
     });
     updateButtonLabel_();
   }
+
+  function invParseQty_(raw) {
+    var s = String(raw == null ? '' : raw).replace(/[０-９．]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+    });
+    var m = s.match(/-?\d+(?:\.\d+)?/);
+    var n = m ? Number(m[0]) : NaN;
+    return isFinite(n) ? n : 0;
+  }
+
+  function invCollectWorkUsages_(data) {
+    data = data || {};
+    var usages = [];
+    var seen = {};
+    function add(name, qty) {
+      var nm = String(name || '').trim();
+      var q = invParseQty_(qty);
+      if (!nm || !(q > 0)) return;
+      var key = invNormName_(nm);
+      if (!key) return;
+      if (seen[key] != null) {
+        usages[seen[key]].qty += q;
+        return;
+      }
+      seen[key] = usages.length;
+      usages.push({ name: nm, qty: q });
+    }
+    if (Array.isArray(data.usedPesticides)) {
+      data.usedPesticides.forEach(function (p) { add(p && (p.name || p.農薬名), p && p.amount); });
+    }
+    if (Array.isArray(data.usedMaterials)) {
+      data.usedMaterials.forEach(function (m) {
+        if (typeof m === 'string') {
+          var parts = m.split(/[:：]/);
+          add(parts[0], parts[1] || 0);
+        } else if (m && typeof m === 'object') {
+          add(m.name || m.資材名, m.qty != null ? m.qty : (m.amount != null ? m.amount : m.num));
+        }
+      });
+    } else if (typeof data.usedMaterials === 'string' && data.usedMaterials) {
+      var text = data.usedMaterials;
+      ['【使用資材】', '【使用薬剤】'].forEach(function (head) {
+        var idx = text.indexOf(head);
+        if (idx < 0) return;
+        var rest = text.slice(idx + head.length);
+        var next = rest.search(/\n【/);
+        var block = next >= 0 ? rest.slice(0, next) : rest;
+        block.split(/\n/).forEach(function (line) {
+          var s = String(line || '').replace(/^[・\-\s]+/, '').trim();
+          if (!s) return;
+          var parts = s.split(/[:：]/);
+          add(parts[0], parts[1] || 0);
+        });
+      });
+    }
+    add(data.fertilizerName, data.fertilizerAmount);
+    add(data.fuelName, data.fuelAmount);
+    return usages;
+  }
+
+  async function invFindMaterialByName_(orgId, name) {
+    var want = invNormName_(name);
+    if (!want) return null;
+    var rows = await restSelectAll_('materials', 'org_id=eq.' + encodeURIComponent(orgId) + '&order=created_at.asc');
+    for (var i = 0; i < rows.length; i++) {
+      if (invNormName_(rows[i].name) === want) return rows[i];
+    }
+    return null;
+  }
+
+  async function invDeductWorkRecord_(orgId, recordId, data, userName) {
+    var usages = invCollectWorkUsages_(data);
+    var unmatched = [];
+    var deducted = [];
+    for (var i = 0; i < usages.length; i++) {
+      var row = await invFindMaterialByName_(orgId, usages[i].name);
+      if (!row) {
+        unmatched.push(usages[i].name);
+        continue;
+      }
+      await invApplyMove_(orgId, row, '出庫', usages[i].qty, userName, {
+        note: '作業記録からの自動引き落とし',
+        workRecordId: String(recordId || ''),
+        autoFromWork: true
+      });
+      deducted.push({ name: row.name, qty: usages[i].qty });
+    }
+    return { unmatched: unmatched, deducted: deducted };
+  }
+
+  async function invRestoreWorkRecord_(orgId, recordId, userName) {
+    var key = String(recordId || '').trim();
+    if (!key) return;
+    var logs = await restSelectAll_(
+      'inventory_logs',
+      'org_id=eq.' + encodeURIComponent(orgId) + '&order=changed_at.asc'
+    );
+    for (var i = 0; i < logs.length; i++) {
+      var log = logs[i];
+      var p = (log && log.payload && typeof log.payload === 'object') ? log.payload : {};
+      if (!p.autoFromWork || String(p.workRecordId || '') !== key || p.reversed) continue;
+      if (String(log.operation || '') !== '出庫') continue;
+      var row = await invLoadMaterialRow_(orgId, log.item_legacy_id);
+      if (!row) continue;
+      await invApplyMove_(orgId, row, '入庫', Number(log.qty_delta) || 0, userName, {
+        note: '作業記録削除による在庫戻し',
+        workRecordId: key,
+        reverseOf: log.id
+      });
+      try {
+        await restFetch('rest/v1/inventory_logs?id=eq.' + encodeURIComponent(log.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ payload: Object.assign({}, p, { reversed: true }) })
+        });
+      } catch (e) {}
+    }
+  }
+
+  function invAttachWorkStockResult_(result, stock) {
+    if (result && typeof result === 'object') {
+      result.inventoryUnmatched = (stock && stock.unmatched) || [];
+      result.inventoryDeducted = (stock && stock.deducted) || [];
+    }
+    return result;
+  }
+
+  (function wrapWorkRecordInventory_() {
+    var origSave = registeredHandlers_.saveRecord;
+    var origUpdate = registeredHandlers_.updateRecordItem;
+    var origDelete = registeredHandlers_.deleteRecordItem;
+    var origDeleteById = registeredHandlers_.deleteWorkRecordById;
+    if (typeof origSave === 'function') {
+      registerAction('saveRecord', async function (params) {
+        var result = await origSave(params);
+        var data = (params && params.data) || {};
+        var recordId = '';
+        if (Array.isArray(result) && result.length) recordId = String(result[0].id || '');
+        if (String((params && params.recordType) || '') === 'work' || data.workName) {
+          try {
+            var orgId = await resolveCurrentOrgId_();
+            var stock = await invDeductWorkRecord_(orgId, recordId, data, String((params && params.author) || ''));
+            return invAttachWorkStockResult_(result, stock);
+          } catch (e) {
+            return invAttachWorkStockResult_(result, { unmatched: [], deducted: [] });
+          }
+        }
+        return result;
+      });
+    }
+    if (typeof origUpdate === 'function') {
+      registerAction('updateRecordItem', async function (params) {
+        var orgId = await resolveCurrentOrgId_();
+        var recordId = String((params && params.recordId) || '').trim();
+        try { await invRestoreWorkRecord_(orgId, recordId, String((params && params.userName) || '')); } catch (e) {}
+        var result = await origUpdate(params);
+        try {
+          var stock = await invDeductWorkRecord_(orgId, recordId, (params && params.data) || {}, String((params && params.userName) || ''));
+          return invAttachWorkStockResult_(result, stock);
+        } catch (e2) {
+          return result;
+        }
+      });
+    }
+    if (typeof origDelete === 'function') {
+      registerAction('deleteRecordItem', async function (params) {
+        var orgId = await resolveCurrentOrgId_();
+        try { await invRestoreWorkRecord_(orgId, String((params && params.recordId) || ''), String((params && params.userName) || '')); } catch (e) {}
+        return await origDelete(params);
+      });
+    }
+    if (typeof origDeleteById === 'function') {
+      registerAction('deleteWorkRecordById', async function (params) {
+        var orgId = await resolveCurrentOrgId_();
+        try { await invRestoreWorkRecord_(orgId, String((params && params.recordId) || ''), String((params && params.userName) || '')); } catch (e) {}
+        return await origDeleteById(params);
+      });
+    }
+  })();
+
+  registerAction('pguide_getReportBundle', async function (params) {
+    params = params || {};
+    var year = Number(params.year) || new Date().getFullYear();
+    var orgId = await resolveCurrentOrgId_();
+    var encOrg = encodeURIComponent(orgId);
+    var lots = await restSelectAll_('lots', 'org_id=eq.' + encOrg + '&order=generated_at.desc').catch(function () { return []; });
+    var thisYear = {};
+    var lastYear = {};
+    (lots || []).forEach(function (lot) {
+      var crop = String(lot.crop_name || '').trim() || '未設定';
+      var y = String(lot.generated_at || '').slice(0, 4);
+      var qty = Number(lot.initial_containers);
+      if (!isFinite(qty)) qty = 0;
+      var unitQty = Number(lot.unit_qty);
+      if (isFinite(unitQty) && unitQty > 0) qty = qty * unitQty;
+      if (y === String(year)) thisYear[crop] = (thisYear[crop] || 0) + qty;
+      if (y === String(year - 1)) lastYear[crop] = (lastYear[crop] || 0) + qty;
+    });
+    var crops = {};
+    Object.keys(thisYear).forEach(function (c) { crops[c] = true; });
+    Object.keys(lastYear).forEach(function (c) { crops[c] = true; });
+    var yieldCompare = Object.keys(crops).sort().map(function (crop) {
+      return { crop: crop, thisYear: Math.round((thisYear[crop] || 0) * 100) / 100, lastYear: Math.round((lastYear[crop] || 0) * 100) / 100 };
+    });
+
+    var salesYen = 0;
+    var expenseYen = 0;
+    try {
+      if (registeredHandlers_.shipAcc_getBundle) {
+        var bundle = await registeredHandlers_.shipAcc_getBundle({ ym: 'ALL' });
+        (bundle.sales || []).forEach(function (s) { salesYen += Number(s.amount || s.total || s.yen) || 0; });
+        (bundle.expenses || []).forEach(function (s) { expenseYen += Number(s.amount || s.total || s.yen) || 0; });
+      }
+    } catch (eShip) {}
+
+    var costRows = [];
+    try {
+      var masters = await restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.cost&is_active=eq.true');
+      var byCat = {};
+      (masters || []).forEach(function (r) {
+        var d = (r.data && typeof r.data === 'object') ? r.data : {};
+        var cat = String(d.category || 'その他');
+        var yen = Number(d.unitPrice) || 0;
+        byCat[cat] = (byCat[cat] || 0) + yen;
+      });
+      costRows = Object.keys(byCat).map(function (label) {
+        return { label: label, yen: Math.round(byCat[label]) };
+      });
+    } catch (eCost) {}
+
+    try {
+      var logs = await restSelectAll_('inventory_logs', 'org_id=eq.' + encOrg + '&operation=eq.出庫&order=changed_at.desc');
+      var used = 0;
+      (logs || []).forEach(function (l) {
+        var y = String(l.changed_at || '').slice(0, 4);
+        if (y === String(year)) used += Number(l.qty_delta) || 0;
+      });
+      costRows.push({ label: '今年の資材出庫数量', yen: Math.round(used * 100) / 100 });
+    } catch (eInv) {}
+
+    var fuelLogs = await restSelectAll_('asset_logs', 'org_id=eq.' + encOrg + '&log_kind=in.(machine_fuel,refuel)').catch(function () { return []; });
+    var fuelQty = 0;
+    (fuelLogs || []).forEach(function (r) {
+      var y = String(r.log_date || r.created_at || '').slice(0, 4);
+      if (y === String(year)) fuelQty += Number(r.fuel_amount) || 0;
+    });
+    costRows.push({ label: '今年の給油量', yen: Math.round(fuelQty * 100) / 100 });
+
+    return {
+      success: true,
+      year: year,
+      salesYen: Math.round(salesYen),
+      expenseYen: Math.round(expenseYen),
+      profitYen: Math.round(salesYen - expenseYen),
+      yieldCompare: yieldCompare,
+      costRows: costRows
+    };
+  });
+
+  registerAction('deleteMyAccount', async function () {
+    try {
+      var res = await restFetch('rest/v1/rpc/deactivate_own_account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      if (res && res.success) return res;
+      if (Array.isArray(res) && res[0]) return res[0];
+      return res || { success: false, message: 'アカウントを削除できませんでした' };
+    } catch (e) {
+      return { success: false, message: (e && e.message) || 'アカウント削除の準備がまだです。管理者に連絡してください。' };
+    }
+  });
 
   global.PassionMapSupabaseBridge = {
     configure: configure,

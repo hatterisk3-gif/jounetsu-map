@@ -41166,7 +41166,7 @@ window.renderUsedItems = (workName) => {
   }
 
   if (matchMats.length > 0) {
-    html += `<div style="font-size:11px; font-weight:bold; color:#e65100; margin-top:12px; margin-bottom:4px;">📦 使用した資材 (※在庫からは引かれません)</div>`;
+    html += `<div style="font-size:11px; font-weight:bold; color:#e65100; margin-top:12px; margin-bottom:4px;">📦 使用した資材 (※名前が在庫と一致すると自動で引き落とします)</div>`;
     matchMats.forEach(m => {
       const unitStr = m.stockUnit ? m.stockUnit : (m.unit || '個');
       html += `
