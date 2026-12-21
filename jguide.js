@@ -29,7 +29,12 @@
     userId: '',
     userName: '',
     role: '',
+    rawRole: '',
     orgName: '',
+    devOrgs: [],
+    devHomeOrgId: '',
+    devOrgQuery: '',
+    devOrgSwitching: false,
     init: null,
     schedule: null,
     inventory: null,
@@ -62,8 +67,17 @@
     mapSelected: null,
     mapPolygons: {},
     mapFindMarkers: [],
+    mapLabelMarkers: [],
+    mapSignMarkers: [],
     mapBounds: null,
     mapUserMarker: null,
+    mapQuery: '',
+    mapColorMode: 'crop',
+    mapCropColors: {},
+    mapCropColorIdx: 0,
+    mapStatusColors: {},
+    mapStatusColorIdx: 0,
+    mapRainOn: false,
     sheetMode: '',
     activeMoveItem: null,
     activeMoveOp: '入庫',
@@ -315,14 +329,48 @@
     return rows[0];
   }
 
+  function isDeveloper() {
+    var r = String(state.role || '').trim().toLowerCase();
+    var rr = String(state.rawRole || '').trim().toLowerCase();
+    var lr = '';
+    try { lr = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase(); } catch (e) {}
+    if (rr === 'developer' || lr === 'developer' || r === 'developer' || r === '開発者') return true;
+    try {
+      if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.getSession === 'function') {
+        var sess = PassionMapSupabaseBridge.getSession();
+        if (sess && String(sess.rawRole || '').trim().toLowerCase() === 'developer') return true;
+      }
+    } catch (e2) {}
+    return false;
+  }
+
+  function getOrgCtx() {
+    if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.getOrgContext === 'function') {
+      try {
+        var ctx = PassionMapSupabaseBridge.getOrgContext();
+        if (ctx) return ctx;
+      } catch (e) {}
+    }
+    var slug = '';
+    var name = '';
+    try {
+      slug = localStorage.getItem('passionMapOrgId') || '';
+      name = state.orgName || localStorage.getItem('passionMapOrgName') || '';
+    } catch (e2) {}
+    return { orgId: '', orgSlug: slug, orgName: name, homeOrgId: '', homeOrgSlug: '', homeOrgName: '', isCrossOrg: false };
+  }
+
   function updateHeaderIdentity() {
     var orgEl = $('pgOrgSub');
     if (orgEl) {
-      var name = state.orgName || localStorage.getItem('passionMapOrgName') || '';
+      var ctx = getOrgCtx();
+      var name = ctx.orgName || state.orgName || localStorage.getItem('passionMapOrgName') || ctx.orgSlug || '';
       if (name) {
-        orgEl.textContent = name;
+        orgEl.textContent = ctx.isCrossOrg ? ('横断中: ' + name) : name;
+        orgEl.classList.toggle('is-cross', !!ctx.isCrossOrg);
         orgEl.hidden = false;
       } else {
+        orgEl.classList.remove('is-cross');
         orgEl.hidden = true;
       }
     }
@@ -342,6 +390,15 @@
       badge.textContent = n > 99 ? '99+' : String(n);
     } else {
       badge.hidden = true;
+    }
+    var mapBadge = $('pgMapBellBadge');
+    if (mapBadge) {
+      if (n > 0) {
+        mapBadge.hidden = false;
+        mapBadge.textContent = n > 99 ? '99+' : String(n);
+      } else {
+        mapBadge.hidden = true;
+      }
     }
   }
 
@@ -398,11 +455,13 @@
     state.userId = result.userId || id;
     state.userName = result.name || id;
     state.role = result.role || '作業員';
+    state.rawRole = result.rawRole || '';
     state.orgName = result.orgName || localStorage.getItem('passionMapOrgName') || '';
     localStorage.setItem('passionMapUserId', state.userId);
     localStorage.setItem('passionMapUserPw', pw);
     localStorage.setItem('passionMapUserName', state.userName);
     localStorage.setItem('passionMapUserRole', state.role);
+    if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
     if (result.orgSlug) localStorage.setItem('passionMapOrgId', result.orgSlug);
     if (result.orgName) localStorage.setItem('passionMapOrgName', result.orgName);
     updateHeaderIdentity();
@@ -412,24 +471,30 @@
     var id = localStorage.getItem('passionMapUserId') || '';
     var pw = localStorage.getItem('passionMapUserPw') || '';
     state.orgName = localStorage.getItem('passionMapOrgName') || '';
+    state.rawRole = localStorage.getItem('passionMapUserRawRole') || '';
     if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.restoreSession === 'function') {
       try { await PassionMapSupabaseBridge.restoreSession(); } catch (e) {}
+    }
+    // 既存 Supabase セッションを優先復元（開発者のカンパニー横断切替後のリロードで上書きしないため）
+    if (global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.hasSession && PassionMapSupabaseBridge.hasSession()) {
+      try {
+        var profile = await call('getMyPortalProfile', {});
+        if (profile && profile.success) {
+          state.userId = profile.userId;
+          state.userName = profile.userName;
+          state.role = profile.role;
+          state.rawRole = profile.rawRole || state.rawRole;
+          state.orgName = profile.orgName || state.orgName;
+          if (profile.rawRole) localStorage.setItem('passionMapUserRawRole', profile.rawRole);
+          if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
+          updateHeaderIdentity();
+          return true;
+        }
+      } catch (eProf) {}
     }
     if (id && pw) {
       await loginWith(id, pw, localStorage.getItem('passionMapOrgId') || '');
       return true;
-    }
-    if (global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.hasSession && PassionMapSupabaseBridge.hasSession()) {
-      var profile = await call('getMyPortalProfile', {});
-      if (profile && profile.success) {
-        state.userId = profile.userId;
-        state.userName = profile.userName;
-        state.role = profile.role;
-        state.orgName = profile.orgName || state.orgName;
-        if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
-        updateHeaderIdentity();
-        return true;
-      }
     }
     return false;
   }
@@ -454,6 +519,7 @@
     state.deliveries = Array.isArray(deliv) ? deliv : [];
     state.tools = (state.init && state.init.pdl && state.init.pdl.tools) || [];
     updateBell();
+    refreshMapHud();
   }
 
   async function loadStage2() {
@@ -499,7 +565,7 @@
       await loadStage1();
       await loadStage2();
       if (!isSheetOpen()) {
-        if (state.tab === 'map' && state.map) refreshMapMarkers();
+        if (state.tab === 'map') renderMap();
         else renderCurrentTab();
       }
       toast('最新データに更新しました');
@@ -814,87 +880,323 @@
   }
 
   /* ---------- MAP ---------- */
-  function renderMap() {
-    var fieldOpts = '<option value="">圃場を選んで移動...</option>' + fields().map(function (f) {
-      var c = cropOnField(f);
-      return '<option value="' + esc(f.id) + '">' + esc(f.name) + (c ? ('（' + esc(c) + '）') : '') + '</option>';
-    }).join('');
+  var MAP_CROP_PALETTE = ['#4CAF50', '#2196F3', '#FF9800', '#E91E63', '#00BCD4', '#8BC34A', '#795548', '#3F51B5', '#9C27B0', '#F44336'];
+  var MAP_STATUS_PALETTE = ['#4CAF50', '#2196F3', '#FF9800', '#E91E63', '#00BCD4', '#8BC34A', '#795548', '#3F51B5', '#9C27B0', '#009688'];
 
-    var html = '<div class="pg-map-wrap">';
-    html += '<div class="pg-map-toolbar">';
-    html += '<select class="pg-map-select" id="pgMapFieldSelect" aria-label="圃場選択">' + fieldOpts + '</select>';
-    html += '<div class="pg-map-btns">';
-    html += '<button type="button" class="pg-map-chip' + (state.mapType === 'hybrid' ? ' is-on' : '') + '" id="pgMapTypeBtn">' + (state.mapType === 'hybrid' ? '航空写真' : '地図') + '</button>';
-    html += '<button type="button" class="pg-map-chip" id="pgMapFitBtn">全体表示</button>';
-    html += '<button type="button" class="pg-map-chip" id="pgMapGpsBtn">現在地</button>';
-    html += '<button type="button" class="pg-map-chip' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn">Find (' + state.findTrackers.length + ')</button>';
-    html += '</div></div>';
+  function signs() {
+    var polys = (state.init && state.init.polygons) || [];
+    return polys.filter(function (p) {
+      return p && p.name && p.coords && p.coords.length === 1 && p.signFunction;
+    });
+  }
+
+  function restoreMapColorMode() {
+    try {
+      state.mapColorMode = localStorage.getItem('workerFieldColorMode') === 'status' ? 'status' : 'crop';
+    } catch (e) {
+      state.mapColorMode = state.mapColorMode === 'status' ? 'status' : 'crop';
+    }
+  }
+
+  function currentCropFromPhotos(photos) {
+    if (!photos || !photos.length) return null;
+    var sorted = photos.slice().sort(function (a, b) {
+      var da = normalizeYmd((a && a.data && a.data.workDate) || (a && a.date) || '');
+      var db = normalizeYmd((b && b.data && b.data.workDate) || (b && b.date) || '');
+      return String(db).localeCompare(String(da));
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      var ph = sorted[i];
+      var work = ph && ph.data && ph.data.workName;
+      if (!work) continue;
+      if (String(work).indexOf('定植') >= 0) return ph.data.crop || ph.data.cropName || '不明な作物';
+      if (String(work).indexOf('チッパー') >= 0 || String(work).indexOf('畝つぶし') >= 0) return null;
+    }
+    return null;
+  }
+
+  function getMapCropColor(cropName) {
+    if (!cropName) return '#8D6E63';
+    if (state.mapCropColors[cropName]) return state.mapCropColors[cropName];
+    var masterList = (state.init && state.init.pdl && state.init.pdl.crops) || [];
+    var master = masterList.find(function (c) {
+      return c && String(c.name || '').trim() === String(cropName).trim();
+    });
+    if (master && master.color) {
+      var hex = String(master.color).trim();
+      if (hex) {
+        state.mapCropColors[cropName] = hex;
+        return hex;
+      }
+    }
+    var color = MAP_CROP_PALETTE[state.mapCropColorIdx % MAP_CROP_PALETTE.length];
+    state.mapCropColors[cropName] = color;
+    state.mapCropColorIdx += 1;
+    return color;
+  }
+
+  function getMapStatusColor(statusStr) {
+    var s = String(statusStr || '').trim();
+    if (!s || s.indexOf('未使用') >= 0) return '#9E9E9E';
+    if (state.mapStatusColors[s]) return state.mapStatusColors[s];
+    var color = MAP_STATUS_PALETTE[state.mapStatusColorIdx % MAP_STATUS_PALETTE.length];
+    state.mapStatusColors[s] = color;
+    state.mapStatusColorIdx += 1;
+    return color;
+  }
+
+  function fieldBaseColor(field) {
+    var statusStr = String((field && field.status) || '').trim();
+    if (statusStr === '未使用（返却）' || statusStr === '未使用' || statusStr.indexOf('未使用') >= 0) return '#9E9E9E';
+    if (state.mapColorMode === 'status') return getMapStatusColor(statusStr);
+    return getMapCropColor(currentCropFromPhotos(field && field.photos));
+  }
+
+  function mapWeatherHudHtml() {
+    var w = state.weather || {};
+    var temp = w.temp != null ? (Math.round(w.temp * 10) / 10) + '℃' : '--℃';
+    var wind = w.wind != null ? w.wind + 'm/s' : '--m/s';
+    var pop = w.pop != null ? w.pop + '%' : '--%';
+    return '<button type="button" class="pg-map-hud" id="pgMapWeatherHud" title="天気（タップで詳細）">' +
+      '<span>🌡️</span><small>気温</small><span>' + esc(temp) + '</span>' +
+      '<span>💨</span><small>風</small><span>' + esc(wind) + '</span>' +
+      '<span>☔</span><small>降水</small><span>' + esc(pop) + '</span>' +
+      '</button>';
+  }
+
+  function refreshMapHud() {
+    var hud = $('pgMapWeatherHud');
+    if (!hud) return;
+    var wrap = document.createElement('div');
+    wrap.innerHTML = mapWeatherHudHtml();
+    if (wrap.firstChild) hud.replaceWith(wrap.firstChild);
+  }
+
+  var mapInitTimer = 0;
+
+  function jguideRainRadarIsOn() {
+    var btn = document.getElementById('btnRainRadar');
+    if (btn) return btn.classList.contains('is-radar-active');
+    var bar = document.getElementById('mainMapRainRadarBar');
+    return !!(bar && bar.style.display === 'block');
+  }
+
+  function jguideFieldPolygonsForRadar() {
+    var result = [];
+    Object.keys(state.mapPolygons || {}).forEach(function (id) {
+      var entry = state.mapPolygons[id];
+      if (!entry || !entry.path || entry.path.length < 3) return;
+      result.push({
+        name: String((entry.field && entry.field.name) || '圃場'),
+        path: entry.path.map(function (p) {
+          return { lat: Number(p.lat), lng: Number(p.lng) };
+        })
+      });
+    });
+    return result;
+  }
+
+  function syncJguideRainChrome() {
+    var btn = document.getElementById('btnRainRadar');
+    var on = btn ? btn.classList.contains('is-radar-active') : !!state.mapRainOn;
+    if (btn) state.mapRainOn = on;
+    var wrap = document.querySelector('.pg-map-wrap');
+    if (wrap) wrap.classList.toggle('is-radar', on);
+    if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    document.body.classList.toggle('jg-radar-on', on && state.tab === 'map');
+    if (!on) return;
+    var bar = document.getElementById('mainMapRainRadarBar');
+    if (!bar) return;
+    var h = bar.getBoundingClientRect().height;
+    if (h > 48) {
+      document.documentElement.style.setProperty('--pg-radar-lift', Math.ceil(h + 16) + 'px');
+    }
+  }
+
+  function suspendJguideRainRadar() {
+    var wasOn = !!state.mapRainOn || jguideRainRadarIsOn();
+    if (wasOn && state.map && typeof global.toggleMainMapRainRadar === 'function') {
+      global.toggleMainMapRainRadar(false);
+    }
+    state.mapRainOn = wasOn;
+    state.map = null;
+    document.body.classList.remove('jg-radar-on');
+  }
+
+  function restoreJguideRainRadar() {
+    if (!state.mapRainOn || typeof global.toggleMainMapRainRadar !== 'function') {
+      syncJguideRainChrome();
+      return;
+    }
+    global.toggleMainMapRainRadar(true);
+    syncJguideRainChrome();
+  }
+
+  function renderMap() {
+    restoreMapColorMode();
+    state.map = null;
+    var rainOn = !!state.mapRainOn;
+    var findCount = (state.findTrackers || []).length;
+    var bellN = (state.deliveries || []).length;
+    var html = '<div class="pg-map-wrap' + (state.mapSelected ? ' has-card' : '') + (rainOn ? ' is-radar' : '') + '">';
     html += '<div id="pgMap"></div>';
+    html += '<div class="pg-map-panel">';
+    html += '<div class="pg-map-row">';
+    html += '<div class="pg-map-search pg-map-search--field">';
+    html += '<input type="text" id="pgMapSearch" placeholder="🔍 圃場・看板を検索..." value="' + esc(state.mapQuery) + '" autocomplete="off">';
+    html += '<div class="pg-map-suggest" id="pgMapSuggestions"></div>';
+    html += '</div>';
+    html += '<div class="pg-map-search pg-map-search--addr">';
+    html += '<input type="text" id="pgMapAddrSearch" placeholder="🌍 住所・短縮URL..." autocomplete="off">';
+    html += '</div>';
+    html += '<button type="button" class="pg-map-toolbtn" id="pgMapReloadBtn">🔄 更新</button>';
+    html += '<button type="button" class="pg-map-toolbtn is-bell" id="pgMapBellBtn" aria-label="通知">🔔';
+    html += '<span class="pg-map-bell-badge" id="pgMapBellBadge"' + (bellN ? '' : ' hidden') + '>' + (bellN > 99 ? '99+' : String(bellN || 0)) + '</span>';
+    html += '</button>';
+    html += '<button type="button" class="pg-map-toolbtn is-account" id="pgMapMeBtn">👤 マイページ</button>';
+    html += '</div>';
+    html += '<div class="pg-map-chips">';
+    html += '<button type="button" class="pg-map-chip is-weather" id="pgMapWeatherBtn"><span>☁️</span><span>天気</span></button>';
+    html += '<button type="button" class="pg-map-chip is-rain' + (rainOn ? ' is-radar-active' : '') + '" id="btnRainRadar" title="雨雲レーダー" aria-pressed="' + (rainOn ? 'true' : 'false') + '"><span aria-hidden="true">🌧️</span><span>雨雲</span></button>';
+    html += '<button type="button" class="pg-map-chip is-find' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn"><span>📡</span><span>Find</span>';
+    html += '<span class="pg-map-find-badge" id="pgMapFindBadge"' + (findCount ? '' : ' hidden') + '>' + findCount + '</span></button>';
+    html += '<button type="button" class="pg-map-chip is-type' + (state.mapType === 'hybrid' ? ' is-on' : '') + '" id="pgMapTypeBtn">' + (state.mapType === 'hybrid' ? '航空写真' : '地図') + '</button>';
+    html += '</div>';
+    html += mapWeatherHudHtml();
+    html += '</div>';
+    html += '<div class="pg-map-fabs">';
+    html += '<button type="button" class="pg-map-fab is-view" id="pgMapFitBtn" title="全体表示">🔭</button>';
+    html += '<button type="button" class="pg-map-fab is-gps" id="pgMapGpsBtn" title="現在地">📍</button>';
+    html += '<button type="button" class="pg-map-fab is-plus" id="pgMapAddBtn" title="記録を追加">＋</button>';
+    html += '</div>';
+    html += '<div class="pg-map-legend" id="pgMapLegend"></div>';
     html += '<div id="pgMapCardHost"></div>';
     html += '</div>';
 
     $('pgMain').innerHTML = html;
-    setTimeout(initMap, 30);
+    clearTimeout(mapInitTimer);
+    mapInitTimer = setTimeout(initMap, 30);
+  }
+
+  function updateMapLabelVisibility() {
+    var show = !!(state.map && state.map.getZoom() >= 16);
+    (state.mapLabelMarkers || []).forEach(function (m) { m.setVisible(show); });
+  }
+
+  function renderSignMarkers() {
+    (state.mapSignMarkers || []).forEach(function (m) { m.setMap(null); });
+    state.mapSignMarkers = [];
+    if (!state.map) return false;
+    var added = false;
+    signs().forEach(function (s) {
+      var c = s.coords[0] || {};
+      var lat = Number(c.lat || c.latitude);
+      var lng = Number(c.lng || c.longitude);
+      if (!isFinite(lat) || !isFinite(lng)) return;
+      var marker = new google.maps.Marker({
+        map: state.map,
+        position: { lat: lat, lng: lng },
+        title: s.name,
+        clickable: true,
+        label: {
+          text: s.name,
+          color: '#333',
+          fontSize: '13px',
+          fontWeight: 'bold',
+          className: 'signboard-label'
+        }
+      });
+      marker.addListener('click', function () {
+        selectMapSign(s, lat, lng);
+      });
+      state.mapSignMarkers.push(marker);
+      if (state.mapBounds) state.mapBounds.extend({ lat: lat, lng: lng });
+      added = true;
+    });
+    return added;
   }
 
   function initMap() {
+    if (state.tab !== 'map') return;
     var el = $('pgMap');
     if (!el) return;
     if (!global.google || !google.maps) {
-      el.innerHTML = '<div class="pg-empty" style="padding-top:120px;">地図を読み込めませんでした。<br>通信状況を確認して再読み込みしてください。</div>';
+      el.innerHTML = '<div class="pg-empty" style="padding-top:120px;color:#333;">地図を読み込めませんでした。<br>通信状況を確認して再読み込みしてください。</div>';
       return;
     }
     var center = firstCoord();
     state.map = new google.maps.Map(el, {
       center: center,
       zoom: 15,
+      maxZoom: 45,
       mapTypeId: state.mapType,
-      disableDefaultUI: true,
-      zoomControl: true,
-      gestureHandling: 'greedy'
+      gestureHandling: 'greedy',
+      mapTypeControl: false,
+      fullscreenControl: false,
+      streetViewControl: true,
+      rotateControl: false,
+      cameraControl: true,
+      zoomControl: false,
+      styles: [{ featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] }]
     });
     state.mapPolygons = {};
     state.mapFindMarkers = [];
+    state.mapLabelMarkers = [];
+    state.mapSignMarkers = [];
+    state.mapUserMarker = null;
     state.mapBounds = new google.maps.LatLngBounds();
     var has = false;
 
     fields().forEach(function (f) {
       var path = polygonPath(f);
       if (path.length < 3) return;
+      var color = fieldBaseColor(f);
       var poly = new google.maps.Polygon({
         paths: path,
         map: state.map,
-        strokeColor: '#3ddc84',
-        fillColor: '#3ddc84',
-        fillOpacity: 0.22,
-        strokeWeight: 2
+        strokeColor: color,
+        fillColor: color,
+        fillOpacity: 0.5,
+        strokeOpacity: 1,
+        strokeWeight: 3,
+        zIndex: 1
       });
       state.mapPolygons[String(f.id)] = { poly: poly, field: f, path: path };
       path.forEach(function (p) { state.mapBounds.extend(p); has = true; });
       var mid = polygonCenter(path);
-      var crop = cropOnField(f);
       if (mid) {
-        new google.maps.Marker({
+        var label = new google.maps.Marker({
           map: state.map,
           position: mid,
-          clickable: false,
+          clickable: true,
+          visible: false,
+          zIndex: 2,
           label: {
-            text: (f.name || '') + (crop ? ('\n' + crop) : ''),
+            text: f.name || '',
             color: '#fff',
-            fontSize: '11px',
-            fontWeight: '700'
+            fontSize: '14px',
+            fontWeight: 'bold',
+            className: 'polygon-label'
           },
           icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
         });
+        label.addListener('click', function () { selectMapField(f.id); });
+        state.mapLabelMarkers.push(label);
       }
       poly.addListener('click', function () {
         selectMapField(f.id);
       });
     });
 
+    var hasSign = renderSignMarkers();
     var hasFind = renderFindMarkers();
-    if (has || hasFind) state.map.fitBounds(state.mapBounds);
+    if (has || hasSign || hasFind) state.map.fitBounds(state.mapBounds);
+    state.map.addListener('zoom_changed', updateMapLabelVisibility);
+    state.map.addListener('click', hideMapSuggestions);
+    updateMapLabelVisibility();
+    updateMapLegend();
     if (state.mapSelected) renderMapCard();
+    restoreJguideRainRadar();
   }
 
   function renderFindMarkers() {
@@ -933,20 +1235,50 @@
 
   function refreshMapMarkers() {
     renderFindMarkers();
-    var btn = $('pgMapFindBtn');
-    if (btn) btn.textContent = 'Find (' + state.findTrackers.length + ')';
+    var badge = $('pgMapFindBadge');
+    var findCount = (state.findTrackers || []).length;
+    if (badge) {
+      badge.textContent = String(findCount);
+      badge.hidden = !findCount;
+    }
+    refreshMapHud();
+    updateBell();
+  }
+
+  function applyFieldPolygonColors() {
+    Object.keys(state.mapPolygons || {}).forEach(function (k) {
+      var entry = state.mapPolygons[k];
+      var color = fieldBaseColor(entry.field);
+      entry.poly.setOptions({
+        fillColor: color,
+        strokeColor: color,
+        fillOpacity: 0.5,
+        strokeOpacity: 1,
+        strokeWeight: 3
+      });
+    });
+    if (state.mapSelected && state.mapSelected.type === 'field' && state.mapSelected.field) {
+      highlightPolygon(state.mapSelected.field.id);
+    }
   }
 
   function highlightPolygon(fieldId) {
     Object.keys(state.mapPolygons || {}).forEach(function (k) {
       var entry = state.mapPolygons[k];
       var selected = String(k) === String(fieldId);
+      var color = fieldBaseColor(entry.field);
       entry.poly.setOptions({
-        strokeColor: selected ? '#ffbe3b' : '#3ddc84',
-        strokeWeight: selected ? 3.5 : 2,
-        fillOpacity: selected ? 0.36 : 0.22
+        strokeColor: selected ? '#E65100' : color,
+        fillColor: selected ? '#FFEB3B' : color,
+        strokeWeight: selected ? 3.5 : 3,
+        fillOpacity: selected ? 0.55 : 0.5
       });
     });
+  }
+
+  function setMapWrapCard(on) {
+    var wrap = document.querySelector('.pg-map-wrap');
+    if (wrap) wrap.classList.toggle('has-card', !!on);
   }
 
   function selectMapField(fieldId) {
@@ -954,11 +1286,24 @@
     if (!entry) return;
     state.mapSelected = { type: 'field', field: entry.field, center: polygonCenter(entry.path) };
     highlightPolygon(fieldId);
-    var sel = $('pgMapFieldSelect');
-    if (sel) sel.value = String(fieldId);
+    hideMapSuggestions();
+    var search = $('pgMapSearch');
+    if (search) search.value = entry.field.name || '';
+    state.mapQuery = entry.field.name || '';
     if (state.map && state.mapSelected.center) {
       state.map.panTo(state.mapSelected.center);
-      if (state.map.getZoom() < 16) state.map.setZoom(16);
+      if (state.map.getZoom() < 18) state.map.setZoom(18);
+    }
+    renderMapCard();
+  }
+
+  function selectMapSign(sign, lat, lng) {
+    state.mapSelected = { type: 'sign', sign: sign, lat: lat, lng: lng };
+    highlightPolygon('');
+    hideMapSuggestions();
+    if (state.map) {
+      state.map.panTo({ lat: lat, lng: lng });
+      if (state.map.getZoom() < 18) state.map.setZoom(18);
     }
     renderMapCard();
   }
@@ -967,36 +1312,157 @@
     var host = $('pgMapCardHost');
     if (!host) return;
     var s = state.mapSelected;
-    if (!s) { host.innerHTML = ''; return; }
+    if (!s) {
+      host.innerHTML = '';
+      setMapWrapCard(false);
+      return;
+    }
     var html = '<div class="pg-map-card">';
     if (s.type === 'field' && s.field) {
       var f = s.field;
-      var crop = cropOnField(f);
+      var crop = currentCropFromPhotos(f.photos) || cropOnField(f);
       var lastLog = workRecords().find(function (r) { return String(r.fieldId) === String(f.id); });
       var c = s.center || { lat: 35.68, lng: 139.76 };
-      var gmap = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(c.lat + ',' + c.lng);
+      var gmap = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(c.lat + ',' + c.lng) + '&travelmode=driving';
       html += '<div class="pg-map-card-head"><div><b>' + esc(f.name) + '</b>';
       html += '<small>' + (crop ? ('作物: ' + esc(crop)) : '作物未設定') +
         (lastLog ? (' ／ 直近: ' + esc(lastLog.ymd || lastLog.date) + ' ' + esc(lastLog.workName)) : '') + '</small></div>';
       html += '<button type="button" class="pg-close" id="pgMapCardClose" aria-label="閉じる">×</button></div>';
       html += '<div class="pg-map-card-actions">';
-      html += '<button type="button" class="pg-btn" id="pgMapAddLogBtn" data-fid="' + esc(f.id) + '">＋ 作業記録</button>';
-      html += '<button type="button" class="pg-btn secondary" id="pgMapOpenLogBtn" data-fid="' + esc(f.id) + '">履歴を見る</button>';
-      html += '<a class="pg-btn secondary" href="' + gmap + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmap) + '">地図アプリ</a>';
+      html += '<a class="pg-map-act is-nav" href="' + gmap + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmap) + '">🚗 ナビ開始</a>';
+      html += '<button type="button" class="pg-map-act is-log" id="pgMapAddLogBtn" data-fid="' + esc(f.id) + '">🚜 作業記録</button>';
+      html += '<button type="button" class="pg-map-act is-hist" id="pgMapOpenLogBtn" data-fid="' + esc(f.id) + '">📋 履歴を見る</button>';
+      html += '<button type="button" class="pg-map-act is-add" id="pgMapAddLogBtn2" data-fid="' + esc(f.id) + '">＋ 記録を追加</button>';
+      html += '</div>';
+    } else if (s.type === 'sign' && s.sign) {
+      var sg = s.sign;
+      var gmapS = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(s.lat + ',' + s.lng) + '&travelmode=driving';
+      html += '<div class="pg-map-card-head"><div><b>🪧 ' + esc(sg.name) + '</b>';
+      html += '<small>' + esc(sg.signFunction || '看板') + '</small></div>';
+      html += '<button type="button" class="pg-close" id="pgMapCardClose" aria-label="閉じる">×</button></div>';
+      html += '<div class="pg-map-card-actions">';
+      html += '<a class="pg-map-act is-nav" href="' + gmapS + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmapS) + '">🚗 ナビ開始</a>';
       html += '</div>';
     } else if (s.type === 'find' && s.tracker) {
       var t = s.tracker;
-      var gmapF = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.lat + ',' + s.lng);
+      var gmapF = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(s.lat + ',' + s.lng) + '&travelmode=driving';
       html += '<div class="pg-map-card-head"><div><b>📍 ' + esc(t.name || t.trackerName || 'Find タグ') + '</b>';
       html += '<small>' + esc(t.assetName || t.linkedAssetName || 'トラッカー位置') +
         (t.updatedAt || t.recordedAt ? (' ／ 更新: ' + esc(String(t.updatedAt || t.recordedAt).slice(0, 16).replace('T', ' '))) : '') + '</small></div>';
       html += '<button type="button" class="pg-close" id="pgMapCardClose" aria-label="閉じる">×</button></div>';
-      html += '<div class="pg-map-card-actions" style="grid-template-columns:1fr;">';
-      html += '<a class="pg-btn" href="' + gmapF + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmapF) + '">Googleマップで経路を開く</a>';
+      html += '<div class="pg-map-card-actions">';
+      html += '<a class="pg-map-act is-find" href="' + gmapF + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmapF) + '">🚗 ナビ開始</a>';
       html += '</div>';
     }
     html += '</div>';
     host.innerHTML = html;
+    setMapWrapCard(true);
+  }
+
+  function updateMapLegend() {
+    var box = $('pgMapLegend');
+    if (!box) return;
+    var mode = state.mapColorMode === 'status' ? 'status' : 'crop';
+    var html = '<div class="pg-map-legend-modes">';
+    html += '<button type="button" class="is-crop' + (mode === 'crop' ? ' is-on' : '') + '" data-map-color="crop">🌾 作物</button>';
+    html += '<button type="button" class="is-status' + (mode === 'status' ? ' is-on' : '') + '" data-map-color="status">🚜 稼働状況</button>';
+    html += '</div>';
+    if (mode === 'status') {
+      html += '<div class="pg-map-legend-title">🚜 稼働状況の色分け</div>';
+      var statusMap = {};
+      var hasUnused = false;
+      fields().forEach(function (f) {
+        var statusStr = String(f.status || '').trim();
+        if (!statusStr || statusStr.indexOf('未使用') >= 0) {
+          hasUnused = true;
+          return;
+        }
+        statusMap[statusStr] = getMapStatusColor(statusStr);
+      });
+      if (hasUnused || !Object.keys(statusMap).length) {
+        html += '<div class="pg-map-legend-item"><div class="pg-map-legend-dot" style="background:#9E9E9E;"></div><span>未使用</span></div>';
+      }
+      Object.keys(statusMap).forEach(function (label) {
+        html += '<div class="pg-map-legend-item"><div class="pg-map-legend-dot" style="background:' + statusMap[label] + ';"></div><span>' + esc(label) + '</span></div>';
+      });
+    } else {
+      html += '<div class="pg-map-legend-title">🌾 作物色分け</div>';
+      html += '<div class="pg-map-legend-item"><div class="pg-map-legend-dot" style="background:#8D6E63;"></div><span>未定植</span></div>';
+      fields().forEach(function (f) {
+        getMapCropColor(currentCropFromPhotos(f.photos));
+      });
+      Object.keys(state.mapCropColors).forEach(function (crop) {
+        html += '<div class="pg-map-legend-item"><div class="pg-map-legend-dot" style="background:' + state.mapCropColors[crop] + ';"></div><span>' + esc(crop) + '</span></div>';
+      });
+    }
+    box.innerHTML = html;
+  }
+
+  function setMapColorMode(mode) {
+    state.mapColorMode = mode === 'status' ? 'status' : 'crop';
+    try { localStorage.setItem('workerFieldColorMode', state.mapColorMode); } catch (e) {}
+    applyFieldPolygonColors();
+    updateMapLegend();
+  }
+
+  function hideMapSuggestions() {
+    var sug = $('pgMapSuggestions');
+    if (sug) {
+      sug.classList.remove('is-open');
+      sug.innerHTML = '';
+    }
+  }
+
+  function renderMapSuggestions(query) {
+    var sug = $('pgMapSuggestions');
+    if (!sug) return;
+    var q = String(query || '').trim().toLowerCase();
+    if (!q) {
+      hideMapSuggestions();
+      return;
+    }
+    var html = '';
+    fields().forEach(function (f) {
+      if (String(f.name || '').toLowerCase().indexOf(q) < 0) return;
+      html += '<button type="button" data-map-fid="' + esc(f.id) + '">🌿 ' + esc(f.name) + '</button>';
+    });
+    signs().forEach(function (s) {
+      if (String(s.name || '').toLowerCase().indexOf(q) < 0) return;
+      html += '<button type="button" data-map-sid="' + esc(s.id) + '">🪧 ' + esc(s.name) + '</button>';
+    });
+    sug.innerHTML = html;
+    sug.classList.toggle('is-open', !!html);
+  }
+
+  function searchMapAddress() {
+    var inp = $('pgMapAddrSearch');
+    var q = inp ? String(inp.value || '').trim() : '';
+    if (!q) return;
+    if (!state.map || !global.google || !google.maps || !google.maps.Geocoder) {
+      toast('住所検索を利用できません', true);
+      return;
+    }
+    var geo = new google.maps.Geocoder();
+    geo.geocode({ address: q }, function (results, status) {
+      if (status === 'OK' && results && results[0] && results[0].geometry) {
+        state.map.panTo(results[0].geometry.location);
+        state.map.setZoom(16);
+      } else {
+        toast('住所が見つかりませんでした', true);
+      }
+    });
+  }
+
+  function openMapWeatherSheet() {
+    var w = state.weather || {};
+    var html = '<div class="pg-detail-grid">';
+    html += '<dt>天気</dt><dd>' + esc(w.label || '取得中') + '</dd>';
+    html += '<dt>気温</dt><dd>' + (w.temp != null ? esc(Math.round(w.temp * 10) / 10) + '℃' : '--') + '</dd>';
+    html += '<dt>最高 / 最低</dt><dd>' + (w.max != null ? Math.round(w.max) + '°' : '--') + ' / ' + (w.min != null ? Math.round(w.min) + '°' : '--') + '</dd>';
+    html += '<dt>風速</dt><dd>' + (w.wind != null ? esc(w.wind) + ' m/s' : '--') + '</dd>';
+    html += '<dt>降水確率</dt><dd>' + (w.pop != null ? esc(w.pop) + '%' : '--') + '</dd>';
+    html += '</div>';
+    openSheet('天気', html, 'weather');
   }
 
   function locateUserOnMap() {
@@ -1016,10 +1482,10 @@
             icon: {
               path: google.maps.SymbolPath.CIRCLE,
               scale: 8,
-              fillColor: '#56b6f7',
+              fillColor: '#4285F4',
               fillOpacity: 1,
               strokeColor: '#fff',
-              strokeWeight: 2.5
+              strokeWeight: 2
             }
           });
         } else {
@@ -1177,7 +1643,9 @@
 
   function renderCurrentTab() {
     var main = $('pgMain');
+    var app = $('pgApp');
     if (main) main.classList.toggle('is-map', state.tab === 'map');
+    if (app) app.classList.toggle('is-map-tab', state.tab === 'map');
     if (state.tab === 'home') renderHome();
     else if (state.tab === 'log') renderLog();
     else if (state.tab === 'map') renderMap();
@@ -1187,6 +1655,7 @@
 
   function setTab(tab) {
     if (state.tab !== tab) nativeHaptic('tap');
+    if (state.tab === 'map' && tab !== 'map') suspendJguideRainRadar();
     state.tab = tab;
     document.querySelectorAll('.pg-bottom button').forEach(function (btn) {
       var on = btn.getAttribute('data-tab') === tab;
@@ -1832,10 +2301,28 @@
       : (pf.mode === 'pwa' ? 'ホーム画面アプリ (PWA)'
         : (pf.mode === 'map-apk' ? '情熱MAPアプリ内' : 'Webブラウザ'));
 
+    var ctx = getOrgCtx();
+    var displayOrgName = ctx.orgName || state.orgName || ctx.orgSlug || '';
+
     var html = '<div class="pg-me-hero"><div class="pg-me-avatar">' + esc(initial) + '</div><div>';
     html += '<b>' + esc(state.userName || 'スタッフ') + '</b>';
-    html += '<small>' + esc(state.userId) + ' ／ ' + esc(state.role) + (state.orgName ? (' ／ ' + esc(state.orgName)) : '') + '</small>';
+    html += '<small>' + esc(state.userId) + ' ／ ' + esc(state.role) + (displayOrgName ? (' ／ ' + esc(displayOrgName)) : '') + '</small>';
     html += '</div></div>';
+
+    if (isDeveloper() && global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.listAccessibleOrganizations === 'function') {
+      var canHome = !!ctx.isCrossOrg && !!(state.devHomeOrgId || ctx.homeOrgId);
+      html += '<div class="pg-dev-org-card' + (ctx.isCrossOrg ? ' is-cross' : '') + '">';
+      html += '<div class="pg-dev-org-card-head"><b>🏢 カンパニー横断切替</b>';
+      html += '<span class="pg-pill ' + (ctx.isCrossOrg ? 'is-warn' : 'is-purple') + '">' + (ctx.isCrossOrg ? '横断アクセス中' : 'ホーム') + '</span></div>';
+      html += '<div class="pg-dev-org-name">' + esc(displayOrgName || 'カンパニー') + '</div>';
+      html += '<p class="pg-muted">' + (ctx.orgSlug ? ('code: ' + esc(ctx.orgSlug)) : '開発者用アカウント切替') + '</p>';
+      html += '<div class="pg-dev-org-actions">';
+      html += '<button type="button" class="pg-btn is-purple" id="pgOpenOrgSwitcherBtn">カンパニーを切替</button>';
+      if (canHome) {
+        html += '<button type="button" class="pg-btn secondary" id="pgMeReturnHomeOrgBtn">🏠 ホームへ戻る</button>';
+      }
+      html += '</div></div>';
+    }
 
     html += '<div class="pg-app-card">';
     html += '<div class="pg-app-card-head"><b>アプリ情報</b><span class="pg-pill is-green">' + esc(modeLabel) + '</span></div>';
@@ -1861,8 +2348,114 @@
     openSheet('マイページ', html, 'me');
   }
 
+  function renderOrgSwitcherListHtml() {
+    var q = String(state.devOrgQuery || '').trim().toLowerCase();
+    var ctx = getOrgCtx();
+    var filtered = (state.devOrgs || []).filter(function (o) {
+      if (!q) return true;
+      return String(o.name || '').toLowerCase().indexOf(q) >= 0 ||
+        String(o.slug || '').toLowerCase().indexOf(q) >= 0;
+    });
+    if (!filtered.length) return '<div class="pg-empty">該当するカンパニーがありません</div>';
+    return filtered.map(function (o) {
+      var isCur = (ctx.orgId && o.id === ctx.orgId) || (!ctx.orgId && ctx.orgSlug && o.slug === ctx.orgSlug);
+      var badges = '';
+      if (isCur) badges += '<span class="pg-pill is-warn">現在</span>';
+      if (o.isHome) badges += '<span class="pg-pill is-green">ホーム</span>';
+      var memberTxt = (o.memberCount != null) ? (' ／ ' + o.memberCount + '人') : '';
+      return '<button type="button" class="pg-item pg-org-item' + (isCur ? ' is-current' : '') + '" data-dev-org-id="' + esc(o.id) + '">' +
+        '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(o.name || o.slug) + '</b>' + badges + '</div>' +
+        '<small>code: ' + esc(o.slug) + esc(memberTxt) + '</small></div>' +
+        '<span class="pg-item-chev">›</span></button>';
+    }).join('');
+  }
+
+  async function openOrgSwitcher(forceReload) {
+    if (!global.PassionMapSupabaseBridge || typeof PassionMapSupabaseBridge.listAccessibleOrganizations !== 'function') {
+      toast('カンパニー切替機能を利用できません', true);
+      return;
+    }
+    var ctx = getOrgCtx();
+    var canHome = !!ctx.isCrossOrg && !!(state.devHomeOrgId || ctx.homeOrgId);
+    var html = '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip" id="pgBackToMeBtn">← マイページ</button>';
+    if (canHome) html += '<button type="button" class="pg-chip is-warn is-on" id="pgOrgReturnHomeBtn">🏠 ホームへ戻る</button>';
+    html += '<button type="button" class="pg-chip" id="pgOrgReloadBtn">再読込</button>';
+    html += '</div>';
+    html += searchBarHtml('pgDevOrgSearch', state.devOrgQuery, 'カンパニー名・コードで検索');
+    html += '<div class="pg-list" id="pgDevOrgList">';
+    html += (!forceReload && state.devOrgs.length) ? renderOrgSwitcherListHtml() : '<div class="pg-empty">読み込み中...</div>';
+    html += '</div>';
+    openSheet('カンパニー横断切替', html, 'org-switcher');
+
+    if (forceReload || !state.devOrgs.length) {
+      try {
+        var res = await PassionMapSupabaseBridge.listAccessibleOrganizations();
+        if (!res || res.success === false) {
+          var errBox = $('pgDevOrgList');
+          if (errBox) errBox.innerHTML = '<div class="pg-error">' + esc((res && res.message) || '一覧の取得に失敗しました') + '</div>';
+          return;
+        }
+        state.devOrgs = Array.isArray(res.organizations) ? res.organizations : [];
+        state.devHomeOrgId = String(res.homeOrgId || state.devHomeOrgId || '');
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function' && (res.homeOrgId || res.homeOrgSlug)) {
+          global.PassionMapOrg.setHomeOrg(res.homeOrgSlug || '', res.homeOrgId || '', res.homeOrgName || '');
+        }
+        if (state.sheetMode === 'org-switcher' && $('pgDevOrgList')) {
+          $('pgDevOrgList').innerHTML = renderOrgSwitcherListHtml();
+        }
+      } catch (e) {
+        var failBox = $('pgDevOrgList');
+        if (failBox) failBox.innerHTML = '<div class="pg-error">' + esc((e && e.message) || '一覧の取得に失敗しました') + '</div>';
+      }
+    }
+  }
+
+  async function executeOrgSwitch(targetOrgId) {
+    if (state.devOrgSwitching || !targetOrgId) return;
+    if (!global.PassionMapSupabaseBridge || typeof PassionMapSupabaseBridge.switchOrganization !== 'function') {
+      toast('カンパニー切替機能を利用できません', true);
+      return;
+    }
+    var ctx = getOrgCtx();
+    if (ctx.orgId && targetOrgId === ctx.orgId) {
+      closeSheet();
+      return;
+    }
+    state.devOrgSwitching = true;
+    var listEl = $('pgDevOrgList');
+    if (listEl) listEl.innerHTML = '<div class="pg-empty">カンパニーを切り替えています...</div>';
+    try {
+      var sw = await PassionMapSupabaseBridge.switchOrganization(targetOrgId);
+      if (!sw || sw.success === false) {
+        toast((sw && sw.message) || 'カンパニー切替に失敗しました', true);
+        if (listEl) listEl.innerHTML = renderOrgSwitcherListHtml();
+        state.devOrgSwitching = false;
+        return;
+      }
+      if (sw.orgSlug && global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+        global.PassionMapOrg.setCurrentOrg(sw.orgSlug, sw.orgId || '', sw.orgName || '', true);
+      }
+      if (sw.homeOrgId || sw.homeOrgSlug) {
+        state.devHomeOrgId = String(sw.homeOrgId || state.devHomeOrgId || '');
+        if (global.PassionMapOrg && typeof global.PassionMapOrg.setHomeOrg === 'function') {
+          global.PassionMapOrg.setHomeOrg(sw.homeOrgSlug || '', sw.homeOrgId || '', sw.homeOrgName || '');
+        }
+      }
+      if (sw.orgSlug) localStorage.setItem('passionMapOrgId', sw.orgSlug);
+      if (sw.orgName) localStorage.setItem('passionMapOrgName', sw.orgName);
+      nativeHaptic('confirm');
+      toast('「' + (sw.orgName || sw.orgSlug || '') + '」へ切り替えました');
+      location.reload();
+    } catch (err) {
+      toast((err && err.message) || 'カンパニー切替に失敗しました', true);
+      if (listEl) listEl.innerHTML = renderOrgSwitcherListHtml();
+      state.devOrgSwitching = false;
+    }
+  }
+
   function logout() {
-    ['passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole', 'passionMapSupabaseSession'].forEach(function (k) {
+    ['passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole', 'passionMapUserRawRole', 'passionMapSupabaseSession'].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
     if (global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.clearSession) {
@@ -1885,6 +2478,27 @@
 
   /* ---------- Event Binding ---------- */
   function bind() {
+    global.getAppMainGoogleMap = function () {
+      var m = state.map;
+      if (m && typeof m.getCenter === 'function' && m.overlayMapTypes) return m;
+      return null;
+    };
+    global.collectAppFieldPolygonsForRadar = jguideFieldPolygonsForRadar;
+    if (typeof global.showMapSyncToast !== 'function') {
+      global.showMapSyncToast = function (msg, kind) {
+        toast(msg, kind === 'error');
+      };
+    }
+    document.addEventListener('click', function (ev) {
+      var node = ev.target;
+      if (!node || !node.closest) return;
+      if (!node.closest('#rrMainCloseBtn, #rrModalMainMapBtn')) return;
+      setTimeout(syncJguideRainChrome, 0);
+    }, true);
+    window.addEventListener('resize', function () {
+      if (state.tab === 'map' && state.mapRainOn) syncJguideRainChrome();
+    });
+
     // Login form (Enter submit)
     $('pgLoginForm').onsubmit = async function (ev) {
       ev.preventDefault();
@@ -1987,6 +2601,16 @@
       }
 
       // Map controls
+      if (el.closest('#pgMapReloadBtn')) { refreshAll(); return; }
+      if (el.closest('#pgMapMeBtn')) { openMe(); return; }
+      if (el.closest('#pgMapBellBtn')) { openBell(); return; }
+      if (el.closest('#pgMapWeatherBtn') || el.closest('#pgMapWeatherHud')) { openMapWeatherSheet(); return; }
+      if (el.closest('#btnRainRadar')) {
+        if (typeof global.toggleMainMapRainRadar === 'function') global.toggleMainMapRainRadar();
+        else toast('雨雲レーダーを読み込めませんでした', true);
+        syncJguideRainChrome();
+        return;
+      }
       if (el.closest('#pgMapTypeBtn')) {
         state.mapType = state.mapType === 'hybrid' ? 'roadmap' : 'hybrid';
         if (state.map) state.map.setMapTypeId(state.mapType);
@@ -2002,11 +2626,34 @@
         return;
       }
       if (el.closest('#pgMapGpsBtn')) { locateUserOnMap(); return; }
+      if (el.closest('#pgMapAddBtn')) {
+        var fid = (state.mapSelected && state.mapSelected.type === 'field' && state.mapSelected.field)
+          ? state.mapSelected.field.id : '';
+        openLogForm(fid ? { fieldId: fid } : undefined);
+        return;
+      }
       if (el.closest('#pgMapFindBtn')) {
         state.mapShowFind = !state.mapShowFind;
         var fb = $('pgMapFindBtn');
         if (fb) fb.classList.toggle('is-on', state.mapShowFind);
         renderFindMarkers();
+        return;
+      }
+      var colorBtn = el.closest('[data-map-color]');
+      if (colorBtn) {
+        setMapColorMode(colorBtn.getAttribute('data-map-color'));
+        return;
+      }
+      var sugField = el.closest('[data-map-fid]');
+      if (sugField) { selectMapField(sugField.getAttribute('data-map-fid')); return; }
+      var sugSign = el.closest('[data-map-sid]');
+      if (sugSign) {
+        var sid = sugSign.getAttribute('data-map-sid');
+        var sign = signs().find(function (s) { return String(s.id) === String(sid); });
+        if (sign && sign.coords && sign.coords[0]) {
+          var sc = sign.coords[0];
+          selectMapSign(sign, Number(sc.lat || sc.latitude), Number(sc.lng || sc.longitude));
+        }
         return;
       }
       if (el.closest('#pgMapCardClose')) {
@@ -2015,7 +2662,7 @@
         renderMapCard();
         return;
       }
-      var mapAdd = el.closest('#pgMapAddLogBtn');
+      var mapAdd = el.closest('#pgMapAddLogBtn') || el.closest('#pgMapAddLogBtn2');
       if (mapAdd) { openLogForm({ fieldId: mapAdd.getAttribute('data-fid') }); return; }
       var mapLog = el.closest('#pgMapOpenLogBtn');
       if (mapLog) {
@@ -2137,6 +2784,9 @@
         state.stockQuery = ev.target.value;
         var sbox = $('pgStockList');
         if (sbox) sbox.innerHTML = renderStockItemsHtml(filteredStockItems());
+      } else if (id === 'pgMapSearch') {
+        state.mapQuery = ev.target.value;
+        renderMapSuggestions(state.mapQuery);
       }
     };
 
@@ -2145,8 +2795,18 @@
       if (id === 'pgLogFieldFilter') {
         state.logFilterField = ev.target.value;
         renderLog();
-      } else if (id === 'pgMapFieldSelect') {
-        if (ev.target.value) selectMapField(ev.target.value);
+      }
+    };
+
+    $('pgMain').onkeydown = function (ev) {
+      if (ev.key === 'Enter' && ev.target && ev.target.id === 'pgMapAddrSearch') {
+        ev.preventDefault();
+        searchMapAddress();
+      }
+      if (ev.key === 'Enter' && ev.target && ev.target.id === 'pgMapSearch') {
+        ev.preventDefault();
+        var first = document.querySelector('#pgMapSuggestions [data-map-fid], #pgMapSuggestions [data-map-sid]');
+        if (first) first.click();
       }
     };
 
@@ -2163,6 +2823,25 @@
       if (el.closest('#pgNotifySetBtn')) { if (global.PassionMapNotifications) PassionMapNotifications.openSettings(); return; }
       if (el.closest('#pgMeCalBtn')) { state.calFilter = 'mine'; openCalendar(false); return; }
       if (el.closest('#pgMeLogBtn')) { closeSheet(); setTab('log'); return; }
+      if (el.closest('#pgOpenOrgSwitcherBtn')) { openOrgSwitcher(false); return; }
+      if (el.closest('#pgBackToMeBtn')) { openMe(); return; }
+      if (el.closest('#pgOrgReloadBtn')) { openOrgSwitcher(true); return; }
+      if (el.closest('#pgMeReturnHomeOrgBtn') || el.closest('#pgOrgReturnHomeBtn')) {
+        var homeCtx = getOrgCtx();
+        var hid = state.devHomeOrgId || homeCtx.homeOrgId;
+        if (hid) executeOrgSwitch(hid);
+        return;
+      }
+      if (el.closest('[data-clear-search="pgDevOrgSearch"]')) {
+        state.devOrgQuery = '';
+        openOrgSwitcher(false);
+        return;
+      }
+      var orgPick = el.closest('[data-dev-org-id]');
+      if (orgPick) {
+        executeOrgSwitch(orgPick.getAttribute('data-dev-org-id'));
+        return;
+      }
       if (el.closest('#pgMeInstallBtn')) { openInstallGuideSheet(); return; }
       if (el.closest('#pgMeShareBtn')) {
         if (global.JGuideApkUpdater && JGuideApkUpdater.copyOrShareLink) {
@@ -2287,6 +2966,10 @@
         });
         var box = $('pgManualList');
         if (box) box.innerHTML = renderManualListHtml(list);
+      } else if (id === 'pgDevOrgSearch') {
+        state.devOrgQuery = ev.target.value;
+        var obox = $('pgDevOrgList');
+        if (obox) obox.innerHTML = renderOrgSwitcherListHtml();
       }
     };
 

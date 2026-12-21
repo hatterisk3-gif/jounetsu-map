@@ -376,9 +376,13 @@
   }
 
   function resolveMainGoogleMap_() {
-    const m = global.map;
-    if (m && typeof m.getCenter === 'function' && m.overlayMapTypes) {
-      return m;
+    const candidates = [global.map];
+    if (typeof global.getAppMainGoogleMap === 'function') {
+      try { candidates.push(global.getAppMainGoogleMap()); } catch (e) {}
+    }
+    for (let i = 0; i < candidates.length; i++) {
+      const m = candidates[i];
+      if (m && typeof m.getCenter === 'function' && m.overlayMapTypes) return m;
     }
     return null;
   }
@@ -430,6 +434,12 @@
   }
 
   function collectFieldPolygonsForRadar_() {
+    if (typeof global.collectAppFieldPolygonsForRadar === 'function') {
+      try {
+        const extra = global.collectAppFieldPolygonsForRadar();
+        if (Array.isArray(extra) && extra.length) return extra;
+      } catch (e) {}
+    }
     const result = [];
     const loaded = global.loadedPolygons;
     if (loaded && typeof loaded === 'object') {
