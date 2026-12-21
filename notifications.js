@@ -416,7 +416,6 @@
     saving: false,
     savingPersonal: false,
     busyAction: '',
-    playingBootPresetId: '',
     statusBox: null,
     localPushSubscribed: false,
     localPushEndpoint: '',
@@ -2365,15 +2364,7 @@
     return el;
   }
 
-  function stopBootSoundPreview() {
-    state.playingBootPresetId = '';
-    if (global.PassionMapChime && typeof global.PassionMapChime.stopBoot === 'function') {
-      try { global.PassionMapChime.stopBoot(); } catch (e) {}
-    }
-  }
-
   function closeNotificationSettingsModal() {
-    stopBootSoundPreview();
     const el = document.getElementById('pmNotifyModal');
     if (el) el.style.display = 'none';
   }
@@ -2649,44 +2640,15 @@
         ? ps.reminders.map(function (r) { return renderReminderEditorCard(r, { scope: 'personal', disabled: false, members: [] }); }).join('')
         : '<div class="pm-notify-subbox pm-notify-note" style="text-align:center; padding:16px;">個人リマインダーはまだ登録されていません。<br>上の「🚚 出荷前を追加」からかんたんに登録できます。</div>';
 
-      let bootSoundBoxHtml = '';
-      if (global.PassionMapChime && typeof global.PassionMapChime.getBootPresets === 'function') {
-        const bootPresets = global.PassionMapChime.getBootPresets();
-        const selectedPresetId = typeof global.PassionMapChime.getBootPresetId === 'function'
-          ? global.PassionMapChime.getBootPresetId()
-          : 'classic_chime';
-        const bootItemsHtml = bootPresets.map(function (p) {
-          const isSelected = p.id === selectedPresetId;
-          const isPlaying = state.playingBootPresetId === p.id;
-          const recBadge = p.recommended ? '<span class="pm-boot-sound-rec">おすすめ</span>' : '';
-          const previewBtn = p.type !== 'silent'
-            ? '<button type="button" class="pm-notify-btn is-sm' + (isPlaying ? ' is-primary' : '') + '" data-pm-boot-preview="' + esc(p.id) + '">' + (isPlaying ? '⏹ 停止' : '▶ 試聴') + '</button>'
-            : '';
-          return (
-            '<div class="pm-boot-sound-item' + (isSelected ? ' is-selected' : '') + '">' +
-            '  <label class="pm-boot-sound-choice">' +
-            '    <input type="radio" name="pmBootSoundPreset" value="' + esc(p.id) + '" data-pm-boot-preset="' + esc(p.id) + '"' + (isSelected ? ' checked' : '') + '>' +
-            '    <span class="pm-boot-sound-meta">' +
-            '      <span class="pm-boot-sound-title">' + esc(p.label) + recBadge + '</span>' +
-            '      <span class="pm-boot-sound-desc">' + esc(p.desc || '') + '</span>' +
-            '    </span>' +
-            '  </label>' +
-            previewBtn +
-            '</div>'
-          );
-        }).join('');
-        const webBootEnabled = typeof global.PassionMapChime.isWebBootEnabled === 'function'
-          ? Boolean(global.PassionMapChime.isWebBootEnabled())
-          : true;
-        bootSoundBoxHtml =
-          '  <div class="pm-notify-subbox pm-boot-sound-box">' +
-          '    <div class="pm-notify-label" style="margin-bottom:6px;">🎵 アプリ起動音（聴き比べ・変更）</div>' +
-          '    <label class="pm-notify-switch" style="margin-bottom:2px;"><input type="checkbox" id="pmWebBootEnabled" data-pm-web-boot-toggle' + (webBootEnabled ? ' checked' : '') + '> 🌐 Web / PWA でも起動画面・起動音を表示する（初回のみ）</label>' +
-          '    <div class="pm-boot-sound-list">' + bootItemsHtml + '</div>' +
-          '    <div class="pm-boot-sound-footer">' +
-          '      <button type="button" class="pm-notify-btn is-sm" data-pm-act="preview-boot-splash">🎬 選択中の音で起動画面をプレビュー</button>' +
-          '      <div class="pm-notify-note">選択した起動音はこの端末にすぐ保存されます（アプリ・PWA・Webの初回起動時に再生されます。自動再生が制限されるブラウザでは初回タップ時に再生されます）。</div>' +
-          '    </div>' +
+      let bootSplashBoxHtml = '';
+      if (global.PassionMapChime && typeof global.PassionMapChime.isWebBootEnabled === 'function') {
+        const webBootEnabled = Boolean(global.PassionMapChime.isWebBootEnabled());
+        bootSplashBoxHtml =
+          '  <div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '    <div class="pm-notify-label" style="margin-bottom:6px;">🎬 アプリ起動画面</div>' +
+          '    <label class="pm-notify-switch" style="margin-bottom:8px;"><input type="checkbox" id="pmWebBootEnabled" data-pm-web-boot-toggle' + (webBootEnabled ? ' checked' : '') + '> 🌐 Web / PWA でも起動画面を表示する（初回のみ）</label>' +
+          '    <button type="button" class="pm-notify-btn is-sm" data-pm-act="preview-boot-splash">🎬 起動画面をプレビュー</button>' +
+          '    <div class="pm-notify-note" style="margin-top:6px;">Androidアプリでは毎回、Web / PWA では上の設定が ON のとき初回だけ表示します。設定はこの端末に保存されます。</div>' +
           '  </div>';
       }
 
@@ -2701,7 +2663,7 @@
         '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalBrowserNotif"' + (ps.browserNotifEnabled ? ' checked' : '') + '> 🖥️ 画面表示中もブラウザ通知（OS通知）を出す</label>' +
         '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalMuteOrg"' + (ps.muteOrgReminders ? ' checked' : '') + '> 🔕 組織の一斉リマインダーをミュートする（※緊急の「今すぐ一斉送信」は届きます）</label>' +
         '  </div>' +
-        bootSoundBoxHtml +
+        bootSplashBoxHtml +
         '  <div class="pm-notify-label">リマインダーを追加</div>' +
         presetBar +
         '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
@@ -3681,7 +3643,6 @@
       btn.addEventListener('click', function () {
         const nextKey = btn.getAttribute('data-pm-rule-tab');
         if (!nextKey || nextKey === state.activeRuleKey) return;
-        stopBootSoundPreview();
         syncDraftFromDom(root);
         state.activeRuleKey = nextKey;
         state.statusBox = null;
@@ -3694,48 +3655,6 @@
         syncDraftFromDom(root);
         if (global.PassionMapChime && typeof global.PassionMapChime.setWebBootEnabled === 'function') {
           global.PassionMapChime.setWebBootEnabled(chk.checked);
-        }
-      });
-    });
-
-    root.querySelectorAll('input[data-pm-boot-preset]').forEach(function (radio) {
-      radio.addEventListener('change', function () {
-        if (!radio.checked) return;
-        const presetId = radio.getAttribute('data-pm-boot-preset');
-        syncDraftFromDom(root);
-        if (state.playingBootPresetId && state.playingBootPresetId !== presetId) {
-          stopBootSoundPreview();
-        }
-        if (global.PassionMapChime && typeof global.PassionMapChime.setBootPresetId === 'function') {
-          global.PassionMapChime.setBootPresetId(presetId);
-        }
-        renderModal();
-      });
-    });
-
-    root.querySelectorAll('[data-pm-boot-preview]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const presetId = btn.getAttribute('data-pm-boot-preview');
-        if (!presetId) return;
-        syncDraftFromDom(root);
-        if (state.playingBootPresetId === presetId) {
-          stopBootSoundPreview();
-          renderModal();
-          return;
-        }
-        state.playingBootPresetId = presetId;
-        renderModal();
-        if (global.PassionMapChime && typeof global.PassionMapChime.previewBootPreset === 'function') {
-          global.PassionMapChime.previewBootPreset(presetId, {
-            onEnded: function () {
-              if (state.playingBootPresetId !== presetId) return;
-              state.playingBootPresetId = '';
-              const modalEl = document.getElementById('pmNotifyModal');
-              if (modalEl && modalEl.style.display !== 'none') {
-                renderModal();
-              }
-            }
-          });
         }
       });
     });
@@ -4355,9 +4274,8 @@
     }
 
     if (act === 'preview-boot-splash') {
-      stopBootSoundPreview();
       if (global.PassionMapChime && typeof global.PassionMapChime.replayBootSplash === 'function') {
-        global.PassionMapChime.replayBootSplash({ ignoreMute: true });
+        global.PassionMapChime.replayBootSplash();
       }
       renderModal();
       return;

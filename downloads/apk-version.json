@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
-  "apkUrl": "downloads/jounetsu-map.apk?v=1.6",
-  "fileName": "jounetsu-map-v1.6.apk",
-  "notes": "リリース署名ビルド化・アプリ内更新インストーラーおよびセキュリティ設定を強化しました。"
+  "versionCode": 8,
+  "versionName": "1.7",
+  "apkUrl": "downloads/jounetsu-map.apk?v=1.7",
+  "fileName": "jounetsu-map-v1.7.apk",
+  "notes": "以前のアプリが入っていても、アンインストールせずに上書き更新できるようにしました。"
 }
