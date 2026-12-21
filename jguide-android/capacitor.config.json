@@ -4,6 +4,7 @@
   "webDir": "www",
   "server": {
     "url": "https://jounetsu-map.pages.dev/jguide.html",
+    "errorPath": "index.html",
     "cleartext": false,
     "allowNavigation": [
       "jounetsu-map.pages.dev",
@@ -16,6 +17,7 @@
     ]
   },
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": false,
+    "backgroundColor": "#0a0f0c"
   }
 }

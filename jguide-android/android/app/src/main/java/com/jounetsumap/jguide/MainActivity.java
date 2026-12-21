@@ -12,27 +12,42 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.PackageInfoCompat;
 import androidx.core.graphics.Insets;
+import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -55,10 +70,20 @@ public class MainActivity extends BridgeActivity {
     private static final String ALLOWED_APK_PATH = "/downloads/jounetsu-jguide.apk";
     private static final String ACTION_INSTALL_RESULT = "com.jounetsumap.jguide.ACTION_INSTALL_RESULT";
     private static final int REQ_INSTALL_PERMISSION = 9301;
+    private static final int BG_DARK = Color.parseColor("#0A0F0C");
+    private static final long LOADING_TIMEOUT_MS = 6000L;
+    private static final long DOUBLE_BACK_EXIT_MS = 2000L;
 
     private volatile boolean trustedOrigin = false;
     private boolean googleAuthPending = false;
     private boolean resumed = false;
+    private boolean pageLoadedOnce = false;
+    private boolean overlayDismissed = false;
+    private long lastBackPressMs = 0L;
+    private String pendingShortcut = null;
+    private View loadingOverlay = null;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable overlayTimeoutRunnable = this::hideLoadingOverlay;
     private final ExecutorService installExecutor = Executors.newSingleThreadExecutor();
     private long activeApkDownloadId = -1L;
     private long pendingInstallDownloadId = -1L;
@@ -91,9 +116,11 @@ public class MainActivity extends BridgeActivity {
                 status = -1;
             }
             if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                emitNativeDownloadState("failed");
                 Toast.makeText(MainActivity.this, "APKのダウンロードに失敗しました", Toast.LENGTH_LONG).show();
                 return;
             }
+            emitNativeDownloadState("completed");
             if (resumed && !isFinishing() && !isDestroyed()) {
                 startInstall(id);
             } else {
@@ -116,6 +143,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(
             this,
@@ -129,7 +157,7 @@ public class MainActivity extends BridgeActivity {
         }
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
-            contentView.setBackgroundColor(Color.parseColor("#121212"));
+            contentView.setBackgroundColor(BG_DARK);
             ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, windowInsets) -> {
                 Insets bars = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
@@ -140,6 +168,17 @@ public class MainActivity extends BridgeActivity {
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(contentView);
+            if (contentView instanceof FrameLayout) {
+                loadingOverlay = createLoadingOverlay();
+                ((FrameLayout) contentView).addView(
+                    loadingOverlay,
+                    new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                );
+                mainHandler.postDelayed(overlayTimeoutRunnable, LOADING_TIMEOUT_MS);
+            }
         }
         ContextCompat.registerReceiver(
             this,
@@ -148,6 +187,30 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.RECEIVER_EXPORTED
         );
         downloadReceiverRegistered = true;
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) {
+                    finish();
+                    return;
+                }
+                if (isTrustedOrigin()) {
+                    wv.evaluateJavascript(
+                        "window.__jgHandleAndroidBack ? window.__jgHandleAndroidBack() : false;",
+                        value -> {
+                            if ("true".equals(value)) {
+                                return;
+                            }
+                            handleFallbackBack(wv);
+                        }
+                    );
+                } else {
+                    handleFallbackBack(wv);
+                }
+            }
+        });
 
         if (getBridge() != null) {
             getBridge().addWebViewListener(new WebViewListener() {
@@ -164,17 +227,22 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onPageLoaded(WebView webView) {
                     updateTrustedOrigin(webView != null ? webView.getUrl() : null);
+                    pageLoadedOnce = true;
+                    hideLoadingOverlay();
+                    flushPendingShortcut();
                 }
             });
         }
 
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
+            webView.setBackgroundColor(BG_DARK);
             webView.getSettings().setAllowFileAccess(false);
             webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
             updateTrustedOrigin(webView.getUrl());
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
             webView.addJavascriptInterface(new AndroidDownloadBridge(), "PassionMapAndroidDownload");
+            webView.addJavascriptInterface(new JGuideNativeBridge(), "JGuideNative");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
                 if (url == null) {
                     return;
@@ -206,6 +274,154 @@ public class MainActivity extends BridgeActivity {
         Intent launch = getIntent();
         handleInstallResult(launch);
         handleGoogleAuthIntent(launch);
+        handleShortcutIntent(launch);
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            getResources().getDisplayMetrics()
+        );
+    }
+
+    private View createLoadingOverlay() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG_DARK);
+        root.setClickable(true);
+        root.setFocusable(true);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_splash_logo);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(120), dp(120));
+        col.addView(logo, logoLp);
+
+        TextView title = new TextView(this);
+        title.setText("JGuide");
+        title.setTextColor(Color.parseColor("#F1F6F3"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        titleLp.topMargin = dp(4);
+        col.addView(title, titleLp);
+
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#3DDC84")));
+        }
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        spLp.topMargin = dp(18);
+        col.addView(spinner, spLp);
+
+        TextView hint = new TextView(this);
+        hint.setText("現場データを読み込み中...");
+        hint.setTextColor(Color.parseColor("#8EA095"));
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        hintLp.topMargin = dp(10);
+        col.addView(hint, hintLp);
+
+        FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        );
+        root.addView(col, colLp);
+        return root;
+    }
+
+    private void hideLoadingOverlay() {
+        runOnUiThread(() -> {
+            if (overlayDismissed || loadingOverlay == null) {
+                return;
+            }
+            overlayDismissed = true;
+            mainHandler.removeCallbacks(overlayTimeoutRunnable);
+            final View overlay = loadingOverlay;
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(240L)
+                .withEndAction(() -> {
+                    overlay.setVisibility(View.GONE);
+                    ViewGroup parent = (ViewGroup) overlay.getParent();
+                    if (parent != null) {
+                        parent.removeView(overlay);
+                    }
+                    loadingOverlay = null;
+                })
+                .start();
+        });
+    }
+
+    private void handleFallbackBack(WebView wv) {
+        String url = wv.getUrl() != null ? wv.getUrl().toLowerCase(Locale.ROOT) : "";
+        boolean onJguide = url.contains("jguide");
+        if (wv.canGoBack() && !onJguide) {
+            wv.goBack();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastBackPressMs < DOUBLE_BACK_EXIT_MS) {
+            finish();
+        } else {
+            lastBackPressMs = now;
+            Toast.makeText(this, "もう一度押すと JGuide を終了します", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void handleShortcutIntent(Intent intent) {
+        Uri data = intent != null ? intent.getData() : null;
+        if (data == null || !"jounetsujguide".equals(data.getScheme()) || !"open".equals(data.getHost())) {
+            return;
+        }
+        String target = data.getLastPathSegment();
+        if (target == null || target.trim().isEmpty()) {
+            return;
+        }
+        pendingShortcut = target.trim();
+        if (pageLoadedOnce) {
+            flushPendingShortcut();
+        }
+    }
+
+    private void flushPendingShortcut() {
+        if (pendingShortcut == null || !isTrustedOrigin()) {
+            return;
+        }
+        final String target = pendingShortcut;
+        pendingShortcut = null;
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) {
+            return;
+        }
+        final String quoted = JSONObject.quote(target);
+        webView.post(() -> webView.evaluateJavascript(
+            "window.__jgHandleNativeShortcut && window.__jgHandleNativeShortcut(" + quoted + ");",
+            null
+        ));
+    }
+
+    private void emitNativeDownloadState(final String stateName) {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) {
+            return;
+        }
+        final String quoted = JSONObject.quote(stateName != null ? stateName : "");
+        webView.post(() -> webView.evaluateJavascript(
+            "try{window.dispatchEvent(new CustomEvent('jg:native-download-state',{detail:{state:" + quoted + "}}));}catch(e){}",
+            null
+        ));
     }
 
     @Override
@@ -236,6 +452,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(overlayTimeoutRunnable);
         installExecutor.shutdownNow();
         if (downloadReceiverRegistered) {
             try {
@@ -255,6 +472,7 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         handleGoogleAuthIntent(intent);
+        handleShortcutIntent(intent);
     }
 
     @Override
@@ -394,6 +612,7 @@ public class MainActivity extends BridgeActivity {
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
                 activeApkDownloadId = dm.enqueue(request);
+                emitNativeDownloadState("downloading");
                 Toast.makeText(
                     MainActivity.this,
                     "APKのダウンロードを開始しました（完了後にインストール画面が開きます）",
@@ -679,6 +898,79 @@ public class MainActivity extends BridgeActivity {
                     } catch (Exception ignored) {
                         googleAuthPending = false;
                     }
+                }
+            });
+        }
+    }
+
+    private class JGuideNativeBridge {
+        @JavascriptInterface
+        public void notifyAppReady() {
+            hideLoadingOverlay();
+        }
+
+        @JavascriptInterface
+        public void haptic(final String kind) {
+            runOnUiThread(() -> {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) {
+                    return;
+                }
+                int feedback;
+                if ("confirm".equals(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    feedback = HapticFeedbackConstants.CONFIRM;
+                } else if ("warn".equals(kind)) {
+                    feedback = HapticFeedbackConstants.LONG_PRESS;
+                } else {
+                    feedback = HapticFeedbackConstants.KEYBOARD_TAP;
+                }
+                wv.performHapticFeedback(feedback);
+            });
+        }
+
+        @JavascriptInterface
+        public void shareLink(final String title, final String text, final String url) {
+            if (!isTrustedOrigin() || url == null || url.trim().isEmpty()) {
+                return;
+            }
+            final String safeUrl = url.trim();
+            if (!safeUrl.startsWith("https://")) {
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    String body = (text != null && !text.trim().isEmpty()) ? (text.trim() + "\n" + safeUrl) : safeUrl;
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    if (title != null && !title.trim().isEmpty()) {
+                        send.putExtra(Intent.EXTRA_SUBJECT, title.trim());
+                    }
+                    send.putExtra(Intent.EXTRA_TEXT, body);
+                    startActivity(Intent.createChooser(send, "JGuide を共有"));
+                } catch (Exception ignored) {
+                    Toast.makeText(MainActivity.this, "共有メニューを開けませんでした", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openMaps(final String url) {
+            if (!isTrustedOrigin() || url == null) {
+                return;
+            }
+            final String trimmed = url.trim();
+            if (!trimmed.startsWith("https://www.google.com/maps/")
+                && !trimmed.startsWith("https://maps.google.com/")
+                && !trimmed.startsWith("geo:")) {
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    Intent mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    mapIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(mapIntent);
+                } catch (Exception e) {
+                    openInExternalBrowser(trimmed);
                 }
             });
         }

@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000646',
+    date: '2026-12-21',
+    tags: ['お知らせ・システム', '作業画面', 'マップ・圃場'],
+    message: 'JGuideインストール動線・UI/UX刷新＆Android APK v1.1更新'
+  },
+  {
     id: '1788600000645',
     date: '2026-12-21',
     tags: ['JGuide', 'お知らせ・システム'],

@@ -4,9 +4,11 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = $PSScriptRoot
 $repoRoot = Split-Path $scriptDir -Parent
 $androidDir = Join-Path $scriptDir 'android'
-$releaseApk = Join-Path $androidDir 'app\build\outputs\apk\sideload\release\app-sideload-release.apk'
-$playAab = Join-Path $androidDir 'app\build\outputs\bundle\playRelease\app-play-release.aab'
+$buildBase = Join-Path $env:LOCALAPPDATA 'jounetsu-jguide-build'
+$releaseApk = Join-Path $buildBase 'app\outputs\apk\sideload\release\app-sideload-release.apk'
+$playAab = Join-Path $buildBase 'app\outputs\bundle\playRelease\app-play-release.aab'
 $destApk = Join-Path $repoRoot 'downloads\jounetsu-jguide.apk'
+$initScript = Join-Path $env:TEMP ("jguide-redirect-build-" + [guid]::NewGuid().ToString('N') + '.gradle')
 
 $keys = Join-Path $env:USERPROFILE '.android\jounetsu-jguide'
 $key = Join-Path $keys 'release.p12'
@@ -29,6 +31,13 @@ if (-not $apksigner) {
 }
 
 try {
+    # Sync Capacitor config & offline HTML into Android assets before build
+    $assetsDir = Join-Path $androidDir 'app\src\main\assets'
+    $assetsPublicDir = Join-Path $assetsDir 'public'
+    New-Item -ItemType Directory -Force -Path $assetsPublicDir | Out-Null
+    Copy-Item -Force (Join-Path $scriptDir 'capacitor.config.json') (Join-Path $assetsDir 'capacitor.config.json')
+    Copy-Item -Force (Join-Path $scriptDir 'www\index.html') (Join-Path $assetsPublicDir 'index.html')
+
     if (-not (Test-Path $key)) {
         New-Item -ItemType Directory -Force -Path $keys | Out-Null
         $env:JOUNETSUJGUIDE_KEY_PASS = [guid]::NewGuid().ToString('N')
@@ -51,9 +60,22 @@ try {
     }
     $env:JOUNETSUJGUIDE_KEY_PASS = [System.IO.File]::ReadAllText($passFile).Trim()
 
+    # Build outside OneDrive to avoid AccessDeniedException ACL issues on app/build
+    $gradleInit = @"
+gradle.allprojects { proj ->
+    def base = new File(System.getenv("LOCALAPPDATA"), "jounetsu-jguide-build")
+    if (proj.name == "android") {
+        proj.layout.buildDirectory.set(new File(base, "root"))
+    } else {
+        proj.layout.buildDirectory.set(new File(base, proj.name))
+    }
+}
+"@
+    Set-Content -Path $initScript -Value $gradleInit -Encoding ASCII
+
     Push-Location $androidDir
     try {
-        & .\gradlew.bat assembleSideloadRelease bundlePlayRelease
+        & .\gradlew.bat --init-script $initScript assembleSideloadRelease bundlePlayRelease
         if ($LASTEXITCODE -ne 0) { throw "gradlew release build failed: $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -75,4 +97,7 @@ try {
     }
 } finally {
     $env:JOUNETSUJGUIDE_KEY_PASS = $null
+    if (Test-Path $initScript) {
+        Remove-Item -Force -Path $initScript -ErrorAction SilentlyContinue
+    }
 }

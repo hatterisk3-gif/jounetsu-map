@@ -18,8 +18,8 @@
 
     <style>
         html, body { background-color: #1a1a1a; }
-        body { font-family: sans-serif; background-color: #1a1a1a; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-        .container { position: relative; text-align: center; background: #222; padding: 40px; padding-top: 52px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); width: 85%; max-width: 400px; overflow: visible; max-height: 90vh; }
+        body { font-family: sans-serif; background-color: #1a1a1a; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100dvh; margin: 0; padding: 16px 0; box-sizing: border-box; }
+        .container { position: relative; text-align: center; background: #222; padding: 34px 24px 26px; padding-top: 54px; border-radius: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); width: 92%; max-width: 420px; overflow: visible; box-sizing: border-box; }
         h1 { color: #4CAF50; margin-bottom: 12px; font-size: 24px; }
         .btn { display: block; width: 100%; padding: 15px; margin-bottom: 10px; border-radius: 8px; font-size: 16px; font-weight: bold; text-decoration: none; color: white; box-sizing: border-box; transition: opacity 0.2s; border: none; cursor: pointer; }
         .btn:active { opacity: 0.7; }
@@ -490,6 +490,194 @@
             flex-shrink: 0;
             accent-color: #4CAF50;
         }
+        /* JGuide インストールカード & 手順モーダル */
+        .jguide-card {
+            margin-top: 14px;
+            padding: 14px;
+            border-radius: 14px;
+            background: linear-gradient(150deg, rgba(16, 40, 26, 0.96) 0%, rgba(14, 22, 18, 0.96) 100%);
+            border: 1px solid rgba(61, 220, 132, 0.42);
+            text-align: left;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+        }
+        .jguide-card-head {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 8px;
+        }
+        .jguide-card-mark {
+            width: 38px;
+            height: 38px;
+            flex-shrink: 0;
+        }
+        .jguide-card-mark svg { width: 100%; height: 100%; display: block; }
+        .jguide-card-titles { flex: 1; min-width: 0; }
+        .jguide-card-title-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .jguide-card-title {
+            font-size: 17px;
+            font-weight: 900;
+            color: #fff;
+            letter-spacing: -0.01em;
+        }
+        .jguide-card-title span { color: #3ddc84; }
+        .jguide-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 800;
+            background: rgba(61, 220, 132, 0.16);
+            border: 1px solid rgba(61, 220, 132, 0.38);
+            color: #3ddc84;
+        }
+        .jguide-ver-badge {
+            display: none;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 800;
+            background: rgba(255, 255, 255, 0.1);
+            color: #dce7e0;
+        }
+        .jguide-card-desc {
+            font-size: 12px;
+            color: #b7c9be;
+            line-height: 1.45;
+            margin: 0 0 9px;
+        }
+        .jguide-feature-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+        .jguide-feature-chips span {
+            font-size: 11px;
+            font-weight: 700;
+            color: #d6ebe0;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(154, 196, 170, 0.18);
+            border-radius: 999px;
+            padding: 3px 8px;
+        }
+        .jguide-primary-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            padding: 13px 14px;
+            margin-bottom: 6px;
+            border-radius: 11px;
+            border: 0;
+            background: linear-gradient(135deg, #27be69 0%, #198d4c 100%);
+            color: #fff;
+            font-size: 14px;
+            font-weight: 800;
+            text-decoration: none;
+            box-sizing: border-box;
+        }
+        .jguide-primary-btn:active { opacity: 0.86; }
+        .jguide-pwa-btn {
+            display: block;
+            width: 100%;
+            padding: 9px 12px;
+            margin-bottom: 6px;
+            border-radius: 10px;
+            border: 1px solid rgba(61, 220, 132, 0.42);
+            background: rgba(61, 220, 132, 0.12);
+            color: #9bf2be;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            box-sizing: border-box;
+        }
+        .jguide-pwa-btn[hidden] { display: none; }
+        .jguide-note {
+            font-size: 11px;
+            color: #9fb4a7;
+            line-height: 1.45;
+            margin-bottom: 9px;
+            text-align: center;
+        }
+        .jguide-sub-actions {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+        .jguide-sub-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 8px 6px;
+            border-radius: 9px;
+            border: 1px solid rgba(154, 196, 170, 0.24);
+            background: rgba(255, 255, 255, 0.06);
+            color: #e4efe8;
+            font-size: 11px;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .jguide-sub-btn:active { opacity: 0.78; }
+        .jg-guide-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 4px;
+            padding: 4px;
+            border-radius: 10px;
+            background: #141916;
+            border: 1px solid #35413a;
+            margin-bottom: 11px;
+        }
+        .jg-guide-tab {
+            border: 0;
+            border-radius: 7px;
+            padding: 7px 4px;
+            background: transparent;
+            color: #9fb0a5;
+            font-size: 11px;
+            font-weight: 800;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .jg-guide-tab.is-on {
+            background: rgba(61, 220, 132, 0.18);
+            color: #3ddc84;
+            box-shadow: inset 0 0 0 1px rgba(61, 220, 132, 0.35);
+        }
+        .jg-guide-lead { margin: 0 0 10px; font-size: 12px; line-height: 1.5; color: #cfd8d2; }
+        .jg-guide-steps { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+        .jg-guide-steps li {
+            display: flex; align-items: flex-start; gap: 9px;
+            padding: 9px 10px; border-radius: 10px;
+            background: rgba(255, 255, 255, 0.04); border: 1px solid #35413a;
+        }
+        .jg-step-num {
+            width: 22px; height: 22px; border-radius: 50%;
+            background: rgba(61, 220, 132, 0.18); color: #3ddc84;
+            font-size: 11px; font-weight: 900;
+            display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px;
+        }
+        .jg-guide-steps li b { display: block; font-size: 12px; color: #fff; }
+        .jg-guide-steps li small { display: block; font-size: 11px; color: #a7b8ae; line-height: 1.45; margin-top: 2px; }
+        .jg-guide-steps code { font-size: 10px; background: rgba(0,0,0,0.35); padding: 1px 4px; border-radius: 4px; color: #b7f5d0; word-break: break-all; }
+        .jg-guide-warn { margin-bottom: 9px; padding: 9px 10px; border-radius: 9px; background: rgba(255,190,59,0.14); border: 1px solid rgba(255,190,59,0.4); color: #ffe3a3; font-size: 11px; line-height: 1.45; }
+        .jg-guide-tip { margin-bottom: 9px; padding: 8px 10px; border-radius: 9px; background: rgba(86,182,247,0.12); border: 1px solid rgba(86,182,247,0.32); color: #bfe4ff; font-size: 11px; line-height: 1.45; }
+        .jg-guide-btn { display: flex; align-items: center; justify-content: center; width: 100%; padding: 11px 12px; border-radius: 10px; border: 0; font-size: 13px; font-weight: 800; cursor: pointer; margin-top: 7px; box-sizing: border-box; }
+        .jg-guide-btn.is-primary { background: linear-gradient(135deg, #27be69 0%, #198d4c 100%); color: #fff; }
+        .jg-guide-btn.is-sub { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid #49574e; }
+        .jg-guide-url { margin-top: 7px; padding: 6px 8px; border-radius: 7px; background: #141916; border: 1px solid #35413a; color: #9fb0a5; font-size: 11px; text-align: center; word-break: break-all; }
     </style>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000608" defer></script>
@@ -557,15 +745,43 @@
         <div id="otherLinksPanel" class="other-links" hidden>
             <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
         </div>
-        <div id="jguideApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(21,101,192,0.14); border:1px solid rgba(100,181,246,0.5); text-align:center;">
-            <div id="jguideApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
-            <a id="btnJguideApkDownload" href="downloads/jounetsu-jguide.apk?v=1.0" download="jounetsu-jguide.apk" class="btn" style="background-color:#1565C0; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
-                <span id="btnJguideApkDownloadLabel">📱 JGuide をインストール</span>
-            </a>
-            <div id="jguideApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
-                Android専用 (v1.0) ／ ダウンロード後に通知をタップしてインストール<br>（初回のみ「提供元不明のアプリ」を許可）
+        <div id="jguideApkInstallBox" class="jguide-card">
+            <div class="jguide-card-head">
+                <div class="jguide-card-mark" aria-hidden="true">
+                    <svg viewBox="0 0 36 36" fill="none">
+                        <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(61,220,132,0.16)" stroke="rgba(61,220,132,0.48)" stroke-width="1.5"/>
+                        <path d="M18 27V15M18 15C18 11.2 21.3 8.8 25.5 8.8C25.5 13 22.8 16.2 18 15ZM18 18.2C18 15 15.1 12.6 10.8 12.6C10.8 16.5 13.7 19.3 18 18.2Z" stroke="#3ddc84" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </div>
+                <div class="jguide-card-titles">
+                    <div class="jguide-card-title-row">
+                        <span class="jguide-card-title">JG<span>uide</span></span>
+                        <span id="jguidePlatformPill" class="jguide-pill">現場アプリ</span>
+                        <span id="jguideApkUpdateBadge" class="jguide-ver-badge"></span>
+                    </div>
+                </div>
             </div>
-            <div style="margin-top:8px;"><a href="jguide.html" style="color:#90caf9; font-size:12px;">ブラウザでJGuideを開く</a></div>
+            <p class="jguide-card-desc">作業ログ・圃場マップ・農機点検・在庫を片手で素早く記録できる軽量アプリです。</p>
+            <div class="jguide-feature-chips">
+                <span>📝 作業ログ</span>
+                <span>🗺️ 圃場マップ</span>
+                <span>🚜 農機点検</span>
+                <span>📦 在庫</span>
+            </div>
+            <a id="btnJguideApkDownload" href="downloads/jounetsu-jguide.apk?v=1.1" download="jounetsu-jguide-v1.1.apk" class="jguide-primary-btn">
+                <span id="btnJguideApkDownloadLabel">JGuide アプリ (APK) をインストール (v1.1)</span>
+            </a>
+            <button type="button" id="btnJguidePwaInstall" class="jguide-pwa-btn" hidden>
+                ＋ ホーム画面に追加（APK不要・すぐ使える）
+            </button>
+            <div id="jguideApkInstallNote" class="jguide-note">
+                Android専用 (v1.1) ／ ダウンロード後に通知をタップしてインストール（初回のみ「提供元不明のアプリ」を許可）
+            </div>
+            <div class="jguide-sub-actions">
+                <a href="jguide.html" class="jguide-sub-btn">🚀 Web版</a>
+                <button type="button" id="btnJguideInstallGuide" class="jguide-sub-btn">📖 導入手順</button>
+                <button type="button" id="btnJguideShareLink" class="jguide-sub-btn">🔗 URL共有</button>
+            </div>
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
             <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
@@ -883,10 +1099,20 @@
         </div>
     </div>
 
+    <div id="jguideInstallModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="jguideInstallModalTitle">
+        <div class="account-modal-card" onclick="event.stopPropagation()">
+            <div class="account-modal-header">
+                <h2 id="jguideInstallModalTitle">📲 JGuide 導入手順</h2>
+                <button type="button" class="account-modal-close" id="jguideInstallModalClose" aria-label="閉じる">×</button>
+            </div>
+            <div id="jguideInstallModalBody"></div>
+        </div>
+    </div>
+
     <script src="api-client.js?v=1788600000645"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
     <script src="supabase-bridge.js?v=1788600000644"></script>
-    <script src="jguide-apk.js?v=1788600000645"></script>
+    <script src="jguide-apk.js?v=1788600000646"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')

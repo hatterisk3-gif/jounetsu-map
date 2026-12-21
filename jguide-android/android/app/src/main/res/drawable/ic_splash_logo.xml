@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Rounded emblem within Android 12+ splash safe circle (160dp) -->
+    <path
+        android:pathData="M112,86 L176,86 A26,26 0 0,1 202,112 L202,176 A26,26 0 0,1 176,202 L112,202 A26,26 0 0,1 86,176 L86,112 A26,26 0 0,1 112,86 Z"
+        android:fillColor="#112419"
+        android:strokeColor="#663DDC84"
+        android:strokeWidth="3.5" />
+    <!-- Compass ring -->
+    <path
+        android:pathData="M144,104 A40,40 0 1,0 144,184 A40,40 0 1,0 144,104 Z"
+        android:fillColor="#1A3DDC84"
+        android:strokeColor="#883DDC84"
+        android:strokeWidth="3" />
+    <!-- Stem -->
+    <path
+        android:pathData="M144,170 L144,132"
+        android:strokeColor="#3DDC84"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+    <!-- Right leaf -->
+    <path
+        android:pathData="M144,135 C144,119 155,112 171,112 C171,128 160,138 144,135 Z"
+        android:fillColor="#6CF0A9" />
+    <!-- Left leaf -->
+    <path
+        android:pathData="M144,148 C144,134 134,126 118,126 C118,141 129,151 144,148 Z"
+        android:fillColor="#3DDC84" />
+    <!-- Base bar -->
+    <path
+        android:pathData="M130,171 L158,171"
+        android:strokeColor="#3DDC84"
+        android:strokeWidth="4.8"
+        android:strokeLineCap="round" />
+</vector>

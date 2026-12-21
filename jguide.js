@@ -9,12 +9,27 @@
   };
   var STOCK_CATS = ['種苗', '肥料', '農薬', '燃料'];
   var WORK_PRESETS = ['播種', '定植', '防除', '施肥', '除草', 'かん水', '収穫', '給油', '点検'];
+  var INSP_SUMMARY_PRESETS = ['異常なし', 'オイル補充', 'グリスアップ', '要整備'];
+  var WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+  var INSTALL_BANNER_DISMISS_KEY = 'jgHideInstallBanner';
+
+  var SVG = {
+    sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>',
+    rain: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="16" y1="13" x2="16" y2="21"/><line x1="8" y1="13" x2="8" y2="21"/><line x1="12" y1="15" x2="12" y2="23"/><path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/></svg>',
+    log: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
+    wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+    search: '<svg class="pg-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
+  };
 
   var state = {
     tab: 'home',
     userId: '',
     userName: '',
     role: '',
+    orgName: '',
     init: null,
     schedule: null,
     inventory: null,
@@ -25,54 +40,205 @@
     cultivation: [],
     manuals: [],
     deliveries: [],
+    inspections: [],
+    inspectionsLoaded: false,
     weather: null,
     report: null,
+    reportYear: new Date().getFullYear(),
     findTrackers: [],
+    homeTaskMode: 'mine',
+    logSubTab: 'work',
     logFilterField: '',
-    stockCat: '種苗',
+    logQuery: '',
+    garageSubTab: 'machine',
+    garageQuery: '',
+    stockCat: 'すべて',
+    stockQuery: '',
+    manualQuery: '',
+    calFilter: 'all',
     map: null,
-    mapReady: false
+    mapType: 'hybrid',
+    mapShowFind: true,
+    mapSelected: null,
+    mapPolygons: {},
+    mapFindMarkers: [],
+    mapBounds: null,
+    mapUserMarker: null,
+    sheetMode: '',
+    activeMoveItem: null,
+    activeMoveOp: '入庫',
+    syncing: false,
+    stage2Done: false,
+    appReady: false,
+    pendingShortcut: ''
   };
 
+  function nativeHaptic(kind) {
+    try {
+      if (global.JGuideNative && typeof global.JGuideNative.haptic === 'function') {
+        global.JGuideNative.haptic(kind || 'tap');
+      }
+    } catch (e) {}
+  }
+
+  function nativeNotifyReady() {
+    try {
+      if (global.JGuideNative && typeof global.JGuideNative.notifyAppReady === 'function') {
+        global.JGuideNative.notifyAppReady();
+      }
+    } catch (e) {}
+  }
+
+  function openExternalMap(url) {
+    if (global.JGuideNative && typeof global.JGuideNative.openMaps === 'function') {
+      try {
+        global.JGuideNative.openMaps(url);
+        return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function runShortcut(target) {
+    var t = String(target || '').trim();
+    if (!t) return;
+    if (t === 'new-log') {
+      setTab('home');
+      openLogForm();
+    } else if (t === 'map' || t === 'stock' || t === 'garage' || t === 'log' || t === 'home') {
+      setTab(t);
+    }
+  }
+
   function $(id) { return document.getElementById(id); }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+
+  function fmtNum(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return '0';
+    return v.toLocaleString('ja-JP');
+  }
+
   function isAdmin() {
     var r = String(state.role || '');
     return r === '管理者' || r === 'admin' || r === 'owner' || r === '経営者' || r === 'developer' || r === '開発者';
   }
+
   function todayYmd() {
     var d = new Date();
     var z = function (n) { return (n < 10 ? '0' : '') + n; };
     return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate());
   }
-  function toast(msg) {
+
+  function todayLabel() {
+    var d = new Date();
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEKDAYS[d.getDay()] + '）';
+  }
+
+  function greetingText() {
+    var h = new Date().getHours();
+    if (h < 10) return 'おはようございます';
+    if (h < 17) return 'こんにちは';
+    return 'おつかれさまです';
+  }
+
+  function normalizeYmd(val) {
+    var s = String(val || '').trim();
+    var m = s.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (!m) return '';
+    var z = function (n) { return (Number(n) < 10 ? '0' : '') + Number(n); };
+    return m[1] + '-' + z(m[2]) + '-' + z(m[3]);
+  }
+
+  function dayDiffFromToday(ymd) {
+    var norm = normalizeYmd(ymd);
+    if (!norm) return null;
+    var t = normalizeYmd(todayYmd()).split('-').map(Number);
+    var p = norm.split('-').map(Number);
+    var dt = new Date(t[0], t[1] - 1, t[2]).getTime();
+    var dp = new Date(p[0], p[1] - 1, p[2]).getTime();
+    return Math.round((dp - dt) / 86400000);
+  }
+
+  function relativeDateBadge(dateStr) {
+    var diff = dayDiffFromToday(dateStr);
+    if (diff === null) return '';
+    if (diff < 0) return '<span class="pg-pill is-danger">期限超過</span>';
+    if (diff === 0) return '<span class="pg-pill is-green">今日</span>';
+    if (diff === 1) return '<span class="pg-pill is-warn">明日</span>';
+    if (diff <= 7) return '<span class="pg-pill is-blue">' + diff + '日後</span>';
+    return '';
+  }
+
+  function workPillClass(workName) {
+    var w = String(workName || '');
+    if (/防除|農薬|消毒/.test(w)) return 'is-danger';
+    if (/施肥|追肥|元肥/.test(w)) return 'is-warn';
+    if (/かん水|灌水|水/.test(w)) return 'is-blue';
+    if (/収穫/.test(w)) return 'is-purple';
+    if (/播種|定植|育苗/.test(w)) return 'is-green';
+    return '';
+  }
+
+  function toast(msg, isError) {
     var el = $('pgToast');
+    if (!el) return;
     el.textContent = msg;
+    el.classList.toggle('is-err', !!isError);
     el.classList.add('is-on');
     clearTimeout(toast._t);
     toast._t = setTimeout(function () { el.classList.remove('is-on'); }, 3200);
   }
+
   function call(action, params) {
     return global.callGAS(action, params || {});
   }
-  function openSheet(title, html) {
+
+  function openSheet(title, html, mode) {
+    state.sheetMode = mode || '';
     $('pgSheetTitle').textContent = title;
     $('pgSheetBody').innerHTML = html;
+    $('pgSheetBody').scrollTop = 0;
     $('pgSheet').classList.add('is-open');
   }
-  function closeSheet() { $('pgSheet').classList.remove('is-open'); }
+
+  function closeSheet() {
+    state.sheetMode = '';
+    $('pgSheet').classList.remove('is-open');
+  }
+
+  function isSheetOpen() {
+    return $('pgSheet').classList.contains('is-open');
+  }
 
   function fields() {
     var polys = (state.init && state.init.polygons) || [];
     return polys.filter(function (p) { return p && p.name && !(p.coords && p.coords.length === 1 && p.signFunction); });
   }
+
   function fieldById(id) {
     return fields().find(function (f) { return String(f.id) === String(id); }) || null;
   }
+
+  function polygonPath(f) {
+    return ((f && f.coords) || []).map(function (c) {
+      return { lat: Number(c.lat || c.latitude), lng: Number(c.lng || c.longitude) };
+    }).filter(function (c) { return isFinite(c.lat) && isFinite(c.lng); });
+  }
+
+  function polygonCenter(path) {
+    if (!path || !path.length) return null;
+    var sumLat = 0;
+    var sumLng = 0;
+    path.forEach(function (p) { sumLat += p.lat; sumLng += p.lng; });
+    return { lat: sumLat / path.length, lng: sumLng / path.length };
+  }
+
   function workRecords() {
     var out = [];
     fields().forEach(function (f) {
@@ -84,11 +250,16 @@
           fieldId: f.id,
           fieldName: f.name,
           date: d.workDate || ph.date || '',
+          ymd: normalizeYmd(d.workDate || ph.date || ''),
           workName: d.workName || '',
           crop: d.crop || d.cropName || '',
           author: ph.author || '',
           materials: d.usedMaterials || '',
           pesticides: Array.isArray(d.usedPesticides) ? d.usedPesticides : [],
+          fertilizerName: d.fertilizerName || '',
+          fertilizerAmount: d.fertilizerAmount || '',
+          fuelName: d.fuelName || '',
+          fuelAmount: d.fuelAmount || '',
           comment: d.comment || d.notes || '',
           planting: d.plantingRecord || null,
           sowing: d.sowingRecord || d.sowingLink || null,
@@ -96,9 +267,10 @@
         });
       });
     });
-    out.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    out.sort(function (a, b) { return String(b.ymd || b.date).localeCompare(String(a.ymd || a.date)); });
     return out;
   }
+
   function cropOnField(field) {
     var recs = (state.cultivation || []).filter(function (r) {
       var d = r.data || r;
@@ -112,22 +284,134 @@
     return logs.length ? logs[0].crop : (field.condition || '');
   }
 
+  function allInventoryItems() {
+    return ((state.inventory && state.inventory.items) || []).slice();
+  }
+
+  function isLowStock(it) {
+    var min = Number(it && it.minStock) || 0;
+    var stock = Number(it && it.stock) || 0;
+    return min > 0 && stock <= min;
+  }
+
+  function lowStockItems() {
+    return allInventoryItems().filter(isLowStock);
+  }
+
+  function machineList() {
+    return Object.keys(state.machines || {}).map(function (k) { return state.machines[k]; });
+  }
+
+  function vehicleList() {
+    return Object.keys(state.vehicles || {}).map(function (k) { return state.vehicles[k]; });
+  }
+
+  function latestInspectionFor(machineId) {
+    var rows = (state.inspections || []).filter(function (r) {
+      return String(r.machineId || '') === String(machineId);
+    });
+    if (!rows.length) return null;
+    rows.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    return rows[0];
+  }
+
+  function updateHeaderIdentity() {
+    var orgEl = $('pgOrgSub');
+    if (orgEl) {
+      var name = state.orgName || localStorage.getItem('passionMapOrgName') || '';
+      if (name) {
+        orgEl.textContent = name;
+        orgEl.hidden = false;
+      } else {
+        orgEl.hidden = true;
+      }
+    }
+    var meBtn = $('pgMeBtn');
+    if (meBtn && state.userName) {
+      var initial = String(state.userName).trim().slice(0, 1).toUpperCase();
+      meBtn.textContent = initial;
+    }
+  }
+
+  function updateBell() {
+    var n = (state.deliveries || []).length;
+    var badge = $('pgBellBadge');
+    if (!badge) return;
+    if (n > 0) {
+      badge.hidden = false;
+      badge.textContent = n > 99 ? '99+' : String(n);
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  function renderInstallBanner() {
+    var banner = $('pgInstallBanner');
+    if (!banner || !global.JGuideApkUpdater || typeof JGuideApkUpdater.getPlatform !== 'function') return;
+    try {
+      if (sessionStorage.getItem(INSTALL_BANNER_DISMISS_KEY) === '1') {
+        banner.hidden = true;
+        return;
+      }
+    } catch (e) {}
+    var pf = JGuideApkUpdater.getPlatform();
+    if (pf.mode !== 'browser') {
+      banner.hidden = true;
+      return;
+    }
+    var titleEl = $('pgInstallBannerTitle');
+    var descEl = $('pgInstallBannerDesc');
+    var btnEl = $('pgInstallBannerBtn');
+    if (pf.isIos) {
+      if (titleEl) titleEl.textContent = 'ホーム画面に追加できます';
+      if (descEl) descEl.textContent = pf.isLineInApp ? 'Safariで開いて「ホーム画面に追加」を選択' : '共有ボタン（□↑）→「ホーム画面に追加」でアプリ化';
+      if (btnEl) btnEl.textContent = '手順';
+    } else if (pf.isAndroid) {
+      if (titleEl) titleEl.textContent = 'JGuide をアプリとして導入';
+      if (descEl) descEl.textContent = JGuideApkUpdater.canPromptPwa() ? 'ワンタップ追加 or Android版APKをインストール' : 'Android専用APKまたはホーム画面追加が使えます';
+      if (btnEl) btnEl.textContent = '導入する';
+    } else {
+      if (titleEl) titleEl.textContent = 'アプリとしてインストール可能';
+      if (descEl) descEl.textContent = 'スマホ導入手順やデスクトップ追加を確認できます';
+      if (btnEl) btnEl.textContent = '手順';
+    }
+    banner.hidden = false;
+  }
+
+  function openInstallGuideSheet(activeTab) {
+    if (!global.JGuideApkUpdater || typeof JGuideApkUpdater.buildInstallGuideHtml !== 'function') {
+      toast('導入手順を読み込めませんでした', true);
+      return;
+    }
+    var renderTab = function (tab) {
+      openSheet('JGuide をインストール', JGuideApkUpdater.buildInstallGuideHtml(tab), 'install');
+      var root = $('pgSheetBody').querySelector('[data-jg-guide-root]');
+      JGuideApkUpdater.bindGuideContainer(root, renderTab);
+    };
+    renderTab(activeTab);
+  }
+
+  /* ---------- Auth ---------- */
   async function loginWith(id, pw, orgId) {
     var result = await call('login', { orgId: orgId || localStorage.getItem('passionMapOrgId') || 'default', userId: id, password: pw });
     if (!result || !result.success) throw new Error((result && result.message) || 'ログインできませんでした');
     state.userId = result.userId || id;
     state.userName = result.name || id;
     state.role = result.role || '作業員';
+    state.orgName = result.orgName || localStorage.getItem('passionMapOrgName') || '';
     localStorage.setItem('passionMapUserId', state.userId);
     localStorage.setItem('passionMapUserPw', pw);
     localStorage.setItem('passionMapUserName', state.userName);
     localStorage.setItem('passionMapUserRole', state.role);
     if (result.orgSlug) localStorage.setItem('passionMapOrgId', result.orgSlug);
+    if (result.orgName) localStorage.setItem('passionMapOrgName', result.orgName);
+    updateHeaderIdentity();
   }
 
   async function restoreSession() {
     var id = localStorage.getItem('passionMapUserId') || '';
     var pw = localStorage.getItem('passionMapUserPw') || '';
+    state.orgName = localStorage.getItem('passionMapOrgName') || '';
     if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.restoreSession === 'function') {
       try { await PassionMapSupabaseBridge.restoreSession(); } catch (e) {}
     }
@@ -141,44 +425,90 @@
         state.userId = profile.userId;
         state.userName = profile.userName;
         state.role = profile.role;
+        state.orgName = profile.orgName || state.orgName;
+        if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
+        updateHeaderIdentity();
         return true;
       }
     }
     return false;
   }
 
-  async function loadCore() {
-    var init = await call('getInitData', { forceRefresh: true });
-    state.init = init || {};
-    try { state.schedule = await call('getScheduleData', {}); } catch (e) { state.schedule = { activeSchedules: [] }; }
-    try { state.inventory = await call('inventory_getAll', {}); } catch (e2) { state.inventory = { items: [] }; }
-    try {
-      var mac = await call('machine_loadAll', {});
-      state.machines = (mac && mac.machines) || {};
-    } catch (e3) { state.machines = {}; }
-    try {
-      var veh = await call('vehicle_loadAll', {});
-      state.vehicles = (veh && veh.vehicles) || {};
-    } catch (e4) { state.vehicles = {}; }
-    state.tools = ((state.init.pdl && state.init.pdl.tools) || []);
-    try {
-      var sow = await call('getSowingRecordsForPhoto', { limit: 120 });
-      state.sowing = (sow && sow.records) || [];
-    } catch (e5) { state.sowing = []; }
-    try {
-      var cult = await call('getCultivationBundle', { withSchedules: false });
-      state.cultivation = (cult && cult.records) || [];
-    } catch (e6) { state.cultivation = (state.init.pdl && state.init.pdl.cultivationRecords) || []; }
-    try {
-      var man = await call('getManualList', {});
-      state.manuals = (man && man.manuals) || [];
-    } catch (e7) { state.manuals = []; }
-    try { state.deliveries = await call('notifications_getDeliveries', {}); } catch (e8) { state.deliveries = []; }
-    try {
-      var fh = await call('findHub_getBundle', { includeAssets: true });
-      state.findTrackers = (fh && fh.trackers) || [];
-    } catch (e9) { state.findTrackers = []; }
+  /* ---------- Data Loading (Parallel 2-Stage) ---------- */
+  function settledVal(res, fallback) {
+    return (res && res.status === 'fulfilled' && res.value != null) ? res.value : fallback;
+  }
+
+  async function loadStage1() {
+    var results = await Promise.allSettled([
+      call('getInitData', { forceRefresh: true }),
+      call('getScheduleData', {}),
+      call('inventory_getAll', {}),
+      call('notifications_getDeliveries', {}),
+      loadWeather()
+    ]);
+    state.init = settledVal(results[0], state.init || {});
+    state.schedule = settledVal(results[1], { activeSchedules: [] });
+    state.inventory = settledVal(results[2], { items: [] });
+    var deliv = settledVal(results[3], []);
+    state.deliveries = Array.isArray(deliv) ? deliv : [];
+    state.tools = (state.init && state.init.pdl && state.init.pdl.tools) || [];
     updateBell();
+  }
+
+  async function loadStage2() {
+    var results = await Promise.allSettled([
+      call('machine_loadAll', {}),
+      call('vehicle_loadAll', {}),
+      call('getSowingRecordsForPhoto', { limit: 120 }),
+      call('getCultivationBundle', { withSchedules: false }),
+      call('getManualList', {}),
+      call('findHub_getBundle', { includeAssets: true }),
+      call('machine_loadInspectionRecords', { limit: 80 })
+    ]);
+    var mac = settledVal(results[0], {});
+    state.machines = mac.machines || {};
+    var veh = settledVal(results[1], {});
+    state.vehicles = veh.vehicles || {};
+    var sow = settledVal(results[2], {});
+    state.sowing = sow.records || [];
+    var cult = settledVal(results[3], {});
+    state.cultivation = cult.records || ((state.init && state.init.pdl && state.init.pdl.cultivationRecords) || []);
+    var man = settledVal(results[4], {});
+    state.manuals = man.manuals || [];
+    var fh = settledVal(results[5], {});
+    state.findTrackers = fh.trackers || [];
+    var insp = settledVal(results[6], {});
+    var inspRows = Array.isArray(insp) ? insp : (insp.records || []);
+    state.inspections = inspRows;
+    state.inspectionsLoaded = true;
+    state.stage2Done = true;
+  }
+
+  async function loadCore() {
+    await loadStage1();
+    await loadStage2();
+  }
+
+  async function refreshAll() {
+    if (state.syncing) return;
+    state.syncing = true;
+    var btn = $('pgSyncBtn');
+    if (btn) btn.classList.add('is-spinning');
+    try {
+      await loadStage1();
+      await loadStage2();
+      if (!isSheetOpen()) {
+        if (state.tab === 'map' && state.map) refreshMapMarkers();
+        else renderCurrentTab();
+      }
+      toast('最新データに更新しました');
+    } catch (e) {
+      toast('更新に失敗しました', true);
+    } finally {
+      state.syncing = false;
+      if (btn) btn.classList.remove('is-spinning');
+    }
   }
 
   function firstCoord() {
@@ -200,121 +530,264 @@
           navigator.geolocation.getCurrentPosition(
             function (p) { resolve({ lat: p.coords.latitude, lng: p.coords.longitude }); },
             function () { resolve(pos); },
-            { timeout: 4000, maximumAge: 300000 }
+            { timeout: 3500, maximumAge: 300000 }
           );
         });
       } catch (e) {}
     }
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng +
-      '&current=temperature_2m,weather_code,wind_speed_10m&wind_speed_unit=ms&timezone=Asia%2FTokyo';
+      '&current=temperature_2m,weather_code,wind_speed_10m' +
+      '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+      '&forecast_days=1&wind_speed_unit=ms&timezone=Asia%2FTokyo';
     var res = await fetch(url);
     var data = await res.json();
     var cur = (data && data.current) || {};
+    var daily = (data && data.daily) || {};
     state.weather = {
       temp: cur.temperature_2m,
       wind: cur.wind_speed_10m,
       code: cur.weather_code,
-      label: WEATHER_LABEL[cur.weather_code] || '天気'
+      label: WEATHER_LABEL[cur.weather_code] || '天気',
+      max: Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[0] : null,
+      min: Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[0] : null,
+      pop: Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : null
     };
   }
 
-  function myTasks() {
-    var list = ((state.schedule && state.schedule.activeSchedules) || []).slice();
-    var name = String(state.userName || '').toLowerCase();
-    var mine = list.filter(function (item) {
-      if (item.compDate || item.isCompleted) return false;
-      var person = String(item.person || '').toLowerCase();
-      var taskMatch = Array.isArray(item.taskUsers) && item.taskUsers.some(function (u) {
-        var v = (typeof u === 'string') ? u : ((u && (u.userName || u.userId)) || '');
-        return String(v).toLowerCase().indexOf(name) >= 0;
-      });
-      return !name || person.indexOf(name) >= 0 || taskMatch;
+  function weatherIconSvg(code) {
+    var c = Number(code);
+    if (c >= 51) return SVG.rain;
+    if (c === 3 || c === 45 || c === 48) return SVG.cloud;
+    return SVG.sun;
+  }
+
+  function weatherAdvice(w) {
+    if (!w || w.temp == null) return { text: '取得中', cls: '' };
+    var code = Number(w.code);
+    var wind = Number(w.wind) || 0;
+    var pop = Number(w.pop) || 0;
+    if (code >= 95) return { text: '雷雨警戒', cls: 'is-warn' };
+    if (code >= 61 || code >= 80) return { text: '雨天・滑り注意', cls: 'is-rain' };
+    if (wind >= 6) return { text: '強風・散布注意', cls: 'is-warn' };
+    if (pop >= 60) return { text: '傘・雨具推奨', cls: 'is-rain' };
+    if (Number(w.temp) >= 31) return { text: '熱中症注意', cls: 'is-warn' };
+    return { text: '作業日和', cls: '' };
+  }
+
+  function pendingSchedules(mode) {
+    var list = ((state.schedule && state.schedule.activeSchedules) || []).filter(function (item) {
+      return !item.compDate && !item.isCompleted;
     });
-    var src = mine.length ? mine : list.filter(function (item) { return !item.compDate && !item.isCompleted; });
-    src.sort(function (a, b) { return String(a.schedDateYmd || a.date || '').localeCompare(String(b.schedDateYmd || b.date || '')); });
-    return src.slice(0, 8);
-  }
-
-  function updateBell() {
-    var n = (state.deliveries || []).length;
-    var badge = $('pgBellBadge');
-    if (n > 0) {
-      badge.hidden = false;
-      badge.textContent = n > 99 ? '99+' : String(n);
-    } else {
-      badge.hidden = true;
+    if (mode === 'mine') {
+      var name = String(state.userName || '').toLowerCase();
+      var mine = list.filter(function (item) {
+        var person = String(item.person || '').toLowerCase();
+        var taskMatch = Array.isArray(item.taskUsers) && item.taskUsers.some(function (u) {
+          var v = (typeof u === 'string') ? u : ((u && (u.userName || u.userId)) || '');
+          return String(v).toLowerCase().indexOf(name) >= 0;
+        });
+        return !name || person.indexOf(name) >= 0 || taskMatch;
+      });
+      list = mine;
     }
+    list.sort(function (a, b) {
+      return String(a.schedDateYmd || a.date || '').localeCompare(String(b.schedDateYmd || b.date || ''));
+    });
+    return list;
   }
 
+  function searchBarHtml(id, value, placeholder) {
+    return '<div class="pg-search-wrap">' + SVG.search +
+      '<input class="pg-search" id="' + id + '" type="search" value="' + esc(value) + '" placeholder="' + esc(placeholder) + '">' +
+      (value ? '<button type="button" class="pg-search-clear" data-clear-search="' + id + '" aria-label="検索をクリア">×</button>' : '') +
+      '</div>';
+  }
+
+  function renderSkeletonHome() {
+    $('pgMain').innerHTML =
+      '<div class="pg-skel pg-skel-hero"></div>' +
+      '<div class="pg-skel pg-skel-row"></div>' +
+      '<div class="pg-skel pg-skel-card"></div>' +
+      '<div class="pg-skel pg-skel-card"></div>';
+  }
+
+  /* ---------- HOME ---------- */
   function renderHome() {
     var w = state.weather || {};
-    var tasks = myTasks();
-    var html = '';
-    html += '<section class="pg-card"><h2>今日の天気</h2>';
-    html += '<div class="pg-kpis">';
-    html += '<div class="pg-kpi"><b>' + esc(w.label || '取得中') + '</b><span>天気</span></div>';
-    html += '<div class="pg-kpi"><b>' + (w.temp != null ? esc(w.temp) + '℃' : '--') + '</b><span>気温</span></div>';
-    html += '<div class="pg-kpi"><b>' + (w.wind != null ? esc(w.wind) + ' m/s' : '--') + '</b><span>風速</span></div>';
+    var adv = weatherAdvice(w);
+    var mineList = pendingSchedules('mine');
+    var allList = pendingSchedules('all');
+    var tasks = (state.homeTaskMode === 'mine' ? mineList : allList).slice(0, 8);
+    var lows = lowStockItems();
+    var recent7 = workRecords().filter(function (r) {
+      var d = dayDiffFromToday(r.ymd || r.date);
+      return d !== null && d >= -7 && d <= 0;
+    }).length;
+
+    var html = '<div class="pg-view">';
+    html += '<div class="pg-greet"><div>';
+    html += '<div class="pg-greet-date">' + esc(todayLabel()) + '</div>';
+    html += '<h1 class="pg-greet-name">' + esc(greetingText()) + '、' + esc(state.userName || 'スタッフ') + 'さん</h1>';
+    html += '</div></div>';
+
+    // Weather Hero
+    html += '<section class="pg-weather-hero">';
+    html += '<div class="pg-weather-top"><div class="pg-weather-main">';
+    html += '<div class="pg-weather-ico">' + weatherIconSvg(w.code) + '</div>';
+    html += '<div><div class="pg-weather-temp">' + (w.temp != null ? esc(Math.round(w.temp * 10) / 10) + '℃' : '--') + '</div>';
+    html += '<div class="pg-weather-cond">' + esc(w.label || '天気取得中') + '</div></div></div>';
+    html += '<span class="pg-weather-advice ' + adv.cls + '">' + esc(adv.text) + '</span></div>';
+    html += '<div class="pg-weather-stats">';
+    html += '<div class="pg-wstat"><span>最高 / 最低</span><b>' + (w.max != null ? Math.round(w.max) + '°' : '--') + ' / ' + (w.min != null ? Math.round(w.min) + '°' : '--') + '</b></div>';
+    html += '<div class="pg-wstat"><span>風速</span><b>' + (w.wind != null ? esc(w.wind) + ' m/s' : '--') + '</b></div>';
+    html += '<div class="pg-wstat"><span>降水確率</span><b>' + (w.pop != null ? esc(w.pop) + '%' : '--') + '</b></div>';
     html += '</div></section>';
-    html += '<section class="pg-card"><h2>直近のやること</h2><div class="pg-list">';
-    if (!tasks.length) html += '<div class="pg-empty">直近の予定はありません</div>';
+
+    // Quick Actions
+    html += '<section class="pg-quick-grid" aria-label="クイック操作">';
+    html += '<button type="button" class="pg-quick-btn" data-qa="log"><span class="pg-quick-ico">' + SVG.log + '</span>作業記録</button>';
+    html += '<button type="button" class="pg-quick-btn" data-qa="stock"><span class="pg-quick-ico is-amber">' + SVG.box + '</span>在庫入出庫</button>';
+    html += '<button type="button" class="pg-quick-btn" data-qa="garage"><span class="pg-quick-ico is-blue">' + SVG.wrench + '</span>農機点検</button>';
+    html += '<button type="button" class="pg-quick-btn" data-qa="cal"><span class="pg-quick-ico is-purple">' + SVG.cal + '</span>予定追加</button>';
+    html += '</section>';
+
+    // Low Stock Alert
+    if (lows.length) {
+      html += '<button type="button" class="pg-alert-strip" data-goto-low="1">';
+      html += '<span style="font-size:18px;">⚠️</span>';
+      html += '<div>在庫が少なめな品目が ' + lows.length + ' 件あります<small>' +
+        esc(lows.slice(0, 2).map(function (it) { return it.name; }).join('、')) +
+        (lows.length > 2 ? ' ほか' : '') + '</small></div>';
+      html += '<span class="pg-alert-arrow">›</span></button>';
+    }
+
+    // Tasks
+    html += '<section class="pg-card">';
+    html += '<div class="pg-card-head"><h2>直近のやること</h2>';
+    html += '<div class="pg-row" style="gap:4px;">';
+    html += '<button type="button" class="pg-chip is-mini' + (state.homeTaskMode === 'mine' ? ' is-on' : '') + '" data-hometask="mine">自分 ' + mineList.length + '</button>';
+    html += '<button type="button" class="pg-chip is-mini' + (state.homeTaskMode === 'all' ? ' is-on' : '') + '" data-hometask="all">全体 ' + allList.length + '</button>';
+    html += '</div></div>';
+    html += '<div class="pg-list">';
+    if (!tasks.length) {
+      html += '<div class="pg-empty">' + (state.homeTaskMode === 'mine' ? 'あなたの担当予定はありません' : '直近の予定はありません') + '</div>';
+    }
     tasks.forEach(function (t) {
-      html += '<button type="button" class="pg-item" data-open-cal="1"><div class="pg-grow"><b>' +
-        esc(t.workName || t.work || '予定') + '</b><small>' +
-        esc(t.schedDate || t.date || '') + ' ／ ' + esc(t.fieldName || t.field || '') +
-        (t.person ? (' ／ 担当: ' + esc(t.person)) : '') + '</small></div></button>';
+      var idx = allList.indexOf(t);
+      var dStr = t.schedDateYmd || t.schedDate || t.date || '';
+      html += '<button type="button" class="pg-item" data-task-idx="' + idx + '">';
+      html += '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(t.workName || t.work || '予定') + '</b>' + relativeDateBadge(dStr) + '</div>';
+      html += '<small>' + esc(dStr) + (t.fieldName ? (' ／ ' + esc(t.fieldName)) : '') + (t.person ? (' ／ 担当: ' + esc(t.person)) : '') + '</small></div>';
+      html += '<span class="pg-item-chev">›</span></button>';
     });
     html += '</div></section>';
+
+    // Shortcut Grid
     html += '<section class="pg-home-links">';
-    html += '<button type="button" data-home="manual">📖 マニュアル<small>作業手順を確認</small></button>';
-    html += '<button type="button" data-home="report">📊 データ / レポート<small>分析・収支・収量</small></button>';
-    html += '<button type="button" data-home="calendar">📅 タスク / カレンダー<small>予定と担当</small></button>';
-    html += '<button type="button" data-home="log">📝 作業ログ<small>記録の確認と登録</small></button>';
+    html += '<button type="button" class="pg-home-tile" data-home="manual"><div class="pg-ht-top"><span class="pg-ht-title">📖 マニュアル</span><span class="pg-ht-count">' + state.manuals.length + '</span></div><small>作業手順・注意事項</small></button>';
+    html += '<button type="button" class="pg-home-tile" data-home="report"><div class="pg-ht-top"><span class="pg-ht-title">📊 レポート</span></div><small>収支・収量・コスト</small></button>';
+    html += '<button type="button" class="pg-home-tile" data-home="calendar"><div class="pg-ht-top"><span class="pg-ht-title">📅 カレンダー</span><span class="pg-ht-count">' + allList.length + '</span></div><small>予定の確認・追加</small></button>';
+    html += '<button type="button" class="pg-home-tile" data-home="log"><div class="pg-ht-top"><span class="pg-ht-title">📝 作業ログ</span><span class="pg-ht-count">' + recent7 + '</span></div><small>直近7日の記録数</small></button>';
     html += '</section>';
+    html += '</div>';
+
     $('pgMain').innerHTML = html;
   }
 
+  /* ---------- LOG ---------- */
   function renderLog() {
-    var recs = workRecords();
-    if (state.logFilterField) recs = recs.filter(function (r) { return r.fieldId === state.logFilterField || r.fieldName === state.logFilterField; });
-    var html = '<section class="pg-card"><div class="pg-row"><h2 class="pg-grow">作業ログ</h2>';
-    html += '<button type="button" class="pg-btn" id="pgNewLogBtn" style="width:auto;margin:0;padding:8px 12px;">＋ 登録</button></div>';
-    html += '<p class="pg-muted">いつ・どの畑に・どの農薬や肥料をどれだけ使ったか、播種日・定植日を確認できます。</p>';
+    var html = '<div class="pg-view"><section class="pg-card">';
+    html += '<div class="pg-card-head"><h2>作業ログ</h2>';
+    html += '<button type="button" class="pg-btn sm" id="pgNewLogBtn">' + (state.logSubTab === 'sow' ? '＋ 播種登録' : '＋ 記録する') + '</button></div>';
+    html += searchBarHtml('pgLogSearch', state.logQuery, '作業・作物・資材・圃場で検索');
+
+    html += '<div class="pg-row" style="margin-bottom:10px;">';
+    html += '<select class="pg-select" id="pgLogFieldFilter" style="padding:8px 10px;font-size:13px;">';
+    html += '<option value="">すべての圃場</option>' + fieldOptions(state.logFilterField) + '</select>';
     if (state.logFilterField) {
-      var f = fieldById(state.logFilterField);
-      html += '<p class="pg-note">圃場フィルタ: ' + esc((f && f.name) || state.logFilterField) +
-        ' <button type="button" class="pg-chip" id="pgClearLogFilter">解除</button></p>';
+      html += '<button type="button" class="pg-chip" id="pgClearLogFilter">解除</button>';
     }
+    html += '</div>';
+
     html += '<div class="pg-chiprow">';
-    html += '<button type="button" class="pg-chip is-on" data-logtab="work">作業</button>';
-    html += '<button type="button" class="pg-chip" data-logtab="sow">育苗・播種</button>';
-    html += '<button type="button" class="pg-chip" data-logtab="plant">定植・生産</button>';
-    html += '</div><div class="pg-list" id="pgLogList">';
-    html += renderWorkLogItems(recs);
-    html += '</div></section>';
+    html += '<button type="button" class="pg-chip' + (state.logSubTab === 'work' ? ' is-on' : '') + '" data-logtab="work">作業</button>';
+    html += '<button type="button" class="pg-chip' + (state.logSubTab === 'sow' ? ' is-on' : '') + '" data-logtab="sow">育苗・播種</button>';
+    html += '<button type="button" class="pg-chip' + (state.logSubTab === 'plant' ? ' is-on' : '') + '" data-logtab="plant">定植・生産</button>';
+    html += '</div>';
+
+    html += '<div class="pg-list" id="pgLogList">' + renderLogBodyHtml() + '</div>';
+    html += '</section></div>';
     $('pgMain').innerHTML = html;
+  }
+
+  function renderLogBodyHtml() {
+    if (state.logSubTab === 'sow') return renderSowItems();
+    if (state.logSubTab === 'plant') return renderPlantItems();
+    var recs = workRecords();
+    var q = state.logQuery.trim().toLowerCase();
+    if (state.logFilterField) {
+      recs = recs.filter(function (r) { return String(r.fieldId) === String(state.logFilterField) || r.fieldName === state.logFilterField; });
+    }
+    if (q) {
+      recs = recs.filter(function (r) {
+        var pest = (r.pesticides || []).map(function (p) { return p.name || ''; }).join(' ');
+        var hay = [r.workName, r.fieldName, r.crop, r.author, r.materials, r.comment, pest].join(' ').toLowerCase();
+        return hay.indexOf(q) >= 0;
+      });
+    }
+    return renderWorkLogItems(recs);
   }
 
   function renderWorkLogItems(recs) {
-    if (!recs.length) return '<div class="pg-empty">記録はまだありません</div>';
-    return recs.slice(0, 80).map(function (r) {
-      var pest = (r.pesticides || []).map(function (p) { return (p.name || '') + (p.amount ? (' ' + p.amount + (p.unit || '')) : ''); }).join('、');
-      return '<button type="button" class="pg-item" data-logid="' + esc(r.id) + '" data-field="' + esc(r.fieldId) + '"><div class="pg-grow"><b>' +
-        esc(r.workName || '作業') + ' ／ ' + esc(r.fieldName) + '</b><small>' +
-        esc(r.date) + ' ／ ' + esc(r.crop || '作物未設定') + ' ／ ' + esc(r.author) +
-        (r.materials ? ('<br>資材: ' + esc(String(r.materials).replace(/\n/g, ' '))) : '') +
-        (pest ? ('<br>農薬: ' + esc(pest)) : '') +
-        '</small></div></button>';
-    }).join('');
+    if (!recs.length) return '<div class="pg-empty">該当する記録はありません</div>';
+    var html = '';
+    var lastDate = '';
+    recs.slice(0, 100).forEach(function (r) {
+      var groupKey = r.ymd || String(r.date || '日付未設定').slice(0, 10);
+      if (groupKey !== lastDate) {
+        lastDate = groupKey;
+        html += '<div class="pg-date-head">' + esc(groupKey) + '</div>';
+      }
+      var tags = [];
+      if (r.crop) tags.push('<span class="pg-tag">🌱 ' + esc(r.crop) + '</span>');
+      (r.pesticides || []).forEach(function (p) {
+        if (p && p.name) tags.push('<span class="pg-tag">' + esc(p.name) + (p.amount ? (' ' + esc(p.amount) + esc(p.unit || '')) : '') + '</span>');
+      });
+      if (r.materials) {
+        String(r.materials).replace(/【使用資材】/g, '').split(/[\n・]/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3).forEach(function (m) {
+          tags.push('<span class="pg-tag">' + esc(m) + '</span>');
+        });
+      }
+      html += '<button type="button" class="pg-item" data-logid="' + esc(r.id) + '" data-field="' + esc(r.fieldId) + '">';
+      html += '<div class="pg-grow"><div class="pg-item-title-row">';
+      html += '<span class="pg-pill ' + workPillClass(r.workName) + '">' + esc(r.workName || '作業') + '</span>';
+      html += '<b>' + esc(r.fieldName) + '</b></div>';
+      html += '<small>' + esc(r.author || '記録者未設定') + (r.comment ? (' ／ ' + esc(String(r.comment).slice(0, 48))) : '') + '</small>';
+      if (tags.length) html += '<div class="pg-tag-list">' + tags.join('') + '</div>';
+      html += '</div><span class="pg-item-chev">›</span></button>';
+    });
+    return html;
   }
 
   function renderSowItems() {
-    if (!state.sowing.length) return '<div class="pg-empty">播種記録はまだありません</div>';
-    return state.sowing.map(function (r) {
-      return '<div class="pg-item"><div class="pg-grow"><b>' + esc(r.cropName || r.tag) + '</b><small>播種日 ' +
-        esc(r.sowingDate) + ' ／ ' + esc(r.variety || '') + ' ／ ' + esc(r.nurseryName || '') +
-        ' ／ ' + esc(r.trays) + '枚</small></div></div>';
-    }).join('');
+    var q = state.logQuery.trim().toLowerCase();
+    var list = (state.sowing || []).filter(function (r) {
+      if (!q) return true;
+      return [r.cropName, r.variety, r.tag, r.nurseryName, r.sowingDate].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    var html = '';
+    if (!list.length) html += '<div class="pg-empty">播種記録はまだありません</div>';
+    list.forEach(function (r) {
+      html += '<div class="pg-item"><div class="pg-grow">';
+      html += '<div class="pg-item-title-row"><span class="pg-pill is-green">播種</span><b>' + esc(r.cropName || r.tag || '作物') + '</b></div>';
+      html += '<small>播種日 ' + esc(r.sowingDate || '-') +
+        (r.variety ? (' ／ ' + esc(r.variety)) : '') +
+        (r.nurseryName ? (' ／ ' + esc(r.nurseryName)) : '') +
+        (r.trays != null ? (' ／ ' + esc(r.trays) + '枚') : '') + '</small>';
+      html += '</div></div>';
+    });
+    html += '<button type="button" class="pg-btn" id="pgNewSowBtn">＋ 播種を登録</button>';
+    return html;
   }
 
   function renderPlantItems() {
@@ -324,35 +797,69 @@
         return { data: { cropName: r.crop, fieldName: r.fieldName, plantingDate: r.date } };
       });
     }
+    var q = state.logQuery.trim().toLowerCase();
+    recs = recs.filter(function (r) {
+      if (!q) return true;
+      var d = r.data || r;
+      return [d.cropName, d.crop, d.fieldName, d.field, d.plantingDate].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
     if (!recs.length) return '<div class="pg-empty">定植からの生産記録はまだありません</div>';
     return recs.map(function (r) {
       var d = r.data || r;
-      return '<div class="pg-item"><div class="pg-grow"><b>' + esc(d.cropName || d.crop || '作物') +
-        ' ／ ' + esc(d.fieldName || d.field || '') + '</b><small>定植日 ' +
-        esc(d.plantingDate || d.plantDate || d.teishokuDate || '') +
+      return '<div class="pg-item"><div class="pg-grow">' +
+        '<div class="pg-item-title-row"><span class="pg-pill is-green">定植</span><b>' + esc(d.cropName || d.crop || '作物') + ' ／ ' + esc(d.fieldName || d.field || '') + '</b></div>' +
+        '<small>定植日 ' + esc(d.plantingDate || d.plantDate || d.teishokuDate || '-') +
         (d.sowingDate ? (' ／ 播種日 ' + esc(d.sowingDate)) : '') + '</small></div></div>';
     }).join('');
   }
 
+  /* ---------- MAP ---------- */
   function renderMap() {
-    $('pgMain').innerHTML = '<section class="pg-card"><h2>圃場マップ</h2><p class="pg-muted">全圃場、Findの台車・農機位置、植わっている作物を確認できます。圃場をタップするとその畑のログへ移ります。</p><div id="pgMap"></div></section>';
+    var fieldOpts = '<option value="">圃場を選んで移動...</option>' + fields().map(function (f) {
+      var c = cropOnField(f);
+      return '<option value="' + esc(f.id) + '">' + esc(f.name) + (c ? ('（' + esc(c) + '）') : '') + '</option>';
+    }).join('');
+
+    var html = '<div class="pg-map-wrap">';
+    html += '<div class="pg-map-toolbar">';
+    html += '<select class="pg-map-select" id="pgMapFieldSelect" aria-label="圃場選択">' + fieldOpts + '</select>';
+    html += '<div class="pg-map-btns">';
+    html += '<button type="button" class="pg-map-chip' + (state.mapType === 'hybrid' ? ' is-on' : '') + '" id="pgMapTypeBtn">' + (state.mapType === 'hybrid' ? '航空写真' : '地図') + '</button>';
+    html += '<button type="button" class="pg-map-chip" id="pgMapFitBtn">全体表示</button>';
+    html += '<button type="button" class="pg-map-chip" id="pgMapGpsBtn">現在地</button>';
+    html += '<button type="button" class="pg-map-chip' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn">Find (' + state.findTrackers.length + ')</button>';
+    html += '</div></div>';
+    html += '<div id="pgMap"></div>';
+    html += '<div id="pgMapCardHost"></div>';
+    html += '</div>';
+
+    $('pgMain').innerHTML = html;
     setTimeout(initMap, 30);
   }
 
   function initMap() {
     var el = $('pgMap');
-    if (!el || !global.google || !google.maps) {
-      if (el) el.innerHTML = '<div class="pg-empty">地図を読み込めませんでした</div>';
+    if (!el) return;
+    if (!global.google || !google.maps) {
+      el.innerHTML = '<div class="pg-empty" style="padding-top:120px;">地図を読み込めませんでした。<br>通信状況を確認して再読み込みしてください。</div>';
       return;
     }
     var center = firstCoord();
-    state.map = new google.maps.Map(el, { center: center, zoom: 15, mapTypeId: 'hybrid', disableDefaultUI: true, zoomControl: true });
-    var bounds = new google.maps.LatLngBounds();
+    state.map = new google.maps.Map(el, {
+      center: center,
+      zoom: 15,
+      mapTypeId: state.mapType,
+      disableDefaultUI: true,
+      zoomControl: true,
+      gestureHandling: 'greedy'
+    });
+    state.mapPolygons = {};
+    state.mapFindMarkers = [];
+    state.mapBounds = new google.maps.LatLngBounds();
     var has = false;
+
     fields().forEach(function (f) {
-      var path = (f.coords || []).map(function (c) {
-        return { lat: Number(c.lat || c.latitude), lng: Number(c.lng || c.longitude) };
-      }).filter(function (c) { return isFinite(c.lat) && isFinite(c.lng); });
+      var path = polygonPath(f);
       if (path.length < 3) return;
       var poly = new google.maps.Polygon({
         paths: path,
@@ -362,131 +869,342 @@
         fillOpacity: 0.22,
         strokeWeight: 2
       });
-      path.forEach(function (p) { bounds.extend(p); has = true; });
+      state.mapPolygons[String(f.id)] = { poly: poly, field: f, path: path };
+      path.forEach(function (p) { state.mapBounds.extend(p); has = true; });
+      var mid = polygonCenter(path);
       var crop = cropOnField(f);
-      var mid = path[0];
-      new google.maps.Marker({
-        map: state.map,
-        position: mid,
-        label: { text: (f.name || '') + (crop ? (' / ' + crop) : ''), color: '#fff', fontSize: '11px', fontWeight: '700' },
-        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
-      });
+      if (mid) {
+        new google.maps.Marker({
+          map: state.map,
+          position: mid,
+          clickable: false,
+          label: {
+            text: (f.name || '') + (crop ? ('\n' + crop) : ''),
+            color: '#fff',
+            fontSize: '11px',
+            fontWeight: '700'
+          },
+          icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
+        });
+      }
       poly.addListener('click', function () {
-        state.logFilterField = f.id;
-        setTab('log');
+        selectMapField(f.id);
       });
     });
+
+    var hasFind = renderFindMarkers();
+    if (has || hasFind) state.map.fitBounds(state.mapBounds);
+    if (state.mapSelected) renderMapCard();
+  }
+
+  function renderFindMarkers() {
+    (state.mapFindMarkers || []).forEach(function (m) { m.setMap(null); });
+    state.mapFindMarkers = [];
+    if (!state.map || !state.mapShowFind) return false;
+    var added = false;
     (state.findTrackers || []).forEach(function (t) {
       var lat = Number(t.lat || t.latitude);
       var lng = Number(t.lng || t.longitude);
       if (!isFinite(lat) || !isFinite(lng)) return;
-      new google.maps.Marker({
+      var marker = new google.maps.Marker({
         map: state.map,
         position: { lat: lat, lng: lng },
         title: t.name || t.trackerName || 'Find',
-        label: { text: 'Find', color: '#fff', fontSize: '10px' }
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: '#ffbe3b',
+          fillOpacity: 1,
+          strokeColor: '#0a0f0c',
+          strokeWeight: 2
+        }
       });
-      bounds.extend({ lat: lat, lng: lng });
-      has = true;
+      marker.addListener('click', function () {
+        state.mapSelected = { type: 'find', tracker: t, lat: lat, lng: lng };
+        highlightPolygon('');
+        renderMapCard();
+      });
+      state.mapFindMarkers.push(marker);
+      if (state.mapBounds) state.mapBounds.extend({ lat: lat, lng: lng });
+      added = true;
     });
-    if (has) state.map.fitBounds(bounds);
-    state.mapReady = true;
+    return added;
   }
 
-  function machineList() {
-    return Object.keys(state.machines || {}).map(function (k) { return state.machines[k]; });
-  }
-  function vehicleList() {
-    return Object.keys(state.vehicles || {}).map(function (k) { return state.vehicles[k]; });
+  function refreshMapMarkers() {
+    renderFindMarkers();
+    var btn = $('pgMapFindBtn');
+    if (btn) btn.textContent = 'Find (' + state.findTrackers.length + ')';
   }
 
+  function highlightPolygon(fieldId) {
+    Object.keys(state.mapPolygons || {}).forEach(function (k) {
+      var entry = state.mapPolygons[k];
+      var selected = String(k) === String(fieldId);
+      entry.poly.setOptions({
+        strokeColor: selected ? '#ffbe3b' : '#3ddc84',
+        strokeWeight: selected ? 3.5 : 2,
+        fillOpacity: selected ? 0.36 : 0.22
+      });
+    });
+  }
+
+  function selectMapField(fieldId) {
+    var entry = state.mapPolygons[String(fieldId)];
+    if (!entry) return;
+    state.mapSelected = { type: 'field', field: entry.field, center: polygonCenter(entry.path) };
+    highlightPolygon(fieldId);
+    var sel = $('pgMapFieldSelect');
+    if (sel) sel.value = String(fieldId);
+    if (state.map && state.mapSelected.center) {
+      state.map.panTo(state.mapSelected.center);
+      if (state.map.getZoom() < 16) state.map.setZoom(16);
+    }
+    renderMapCard();
+  }
+
+  function renderMapCard() {
+    var host = $('pgMapCardHost');
+    if (!host) return;
+    var s = state.mapSelected;
+    if (!s) { host.innerHTML = ''; return; }
+    var html = '<div class="pg-map-card">';
+    if (s.type === 'field' && s.field) {
+      var f = s.field;
+      var crop = cropOnField(f);
+      var lastLog = workRecords().find(function (r) { return String(r.fieldId) === String(f.id); });
+      var c = s.center || { lat: 35.68, lng: 139.76 };
+      var gmap = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(c.lat + ',' + c.lng);
+      html += '<div class="pg-map-card-head"><div><b>' + esc(f.name) + '</b>';
+      html += '<small>' + (crop ? ('作物: ' + esc(crop)) : '作物未設定') +
+        (lastLog ? (' ／ 直近: ' + esc(lastLog.ymd || lastLog.date) + ' ' + esc(lastLog.workName)) : '') + '</small></div>';
+      html += '<button type="button" class="pg-close" id="pgMapCardClose" aria-label="閉じる">×</button></div>';
+      html += '<div class="pg-map-card-actions">';
+      html += '<button type="button" class="pg-btn" id="pgMapAddLogBtn" data-fid="' + esc(f.id) + '">＋ 作業記録</button>';
+      html += '<button type="button" class="pg-btn secondary" id="pgMapOpenLogBtn" data-fid="' + esc(f.id) + '">履歴を見る</button>';
+      html += '<a class="pg-btn secondary" href="' + gmap + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmap) + '">地図アプリ</a>';
+      html += '</div>';
+    } else if (s.type === 'find' && s.tracker) {
+      var t = s.tracker;
+      var gmapF = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.lat + ',' + s.lng);
+      html += '<div class="pg-map-card-head"><div><b>📍 ' + esc(t.name || t.trackerName || 'Find タグ') + '</b>';
+      html += '<small>' + esc(t.assetName || t.linkedAssetName || 'トラッカー位置') +
+        (t.updatedAt || t.recordedAt ? (' ／ 更新: ' + esc(String(t.updatedAt || t.recordedAt).slice(0, 16).replace('T', ' '))) : '') + '</small></div>';
+      html += '<button type="button" class="pg-close" id="pgMapCardClose" aria-label="閉じる">×</button></div>';
+      html += '<div class="pg-map-card-actions" style="grid-template-columns:1fr;">';
+      html += '<a class="pg-btn" href="' + gmapF + '" target="_blank" rel="noopener" data-open-maps="' + esc(gmapF) + '">Googleマップで経路を開く</a>';
+      html += '</div>';
+    }
+    html += '</div>';
+    host.innerHTML = html;
+  }
+
+  function locateUserOnMap() {
+    if (!navigator.geolocation || !state.map) {
+      toast('位置情報を取得できません', true);
+      return;
+    }
+    toast('現在地を取得中...');
+    navigator.geolocation.getCurrentPosition(
+      function (p) {
+        var pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+        if (!state.mapUserMarker) {
+          state.mapUserMarker = new google.maps.Marker({
+            map: state.map,
+            position: pos,
+            title: '現在地',
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 8,
+              fillColor: '#56b6f7',
+              fillOpacity: 1,
+              strokeColor: '#fff',
+              strokeWeight: 2.5
+            }
+          });
+        } else {
+          state.mapUserMarker.setPosition(pos);
+        }
+        state.map.panTo(pos);
+        if (state.map.getZoom() < 16) state.map.setZoom(16);
+      },
+      function () { toast('現在地を取得できませんでした', true); },
+      { timeout: 6000, enableHighAccuracy: true }
+    );
+  }
+
+  /* ---------- GARAGE ---------- */
   function renderGarage() {
-    var html = '<section class="pg-card"><div class="pg-row"><h2 class="pg-grow">ガレージ</h2>';
-    if (isAdmin()) html += '<button type="button" class="pg-btn" id="pgNewAssetBtn" style="width:auto;margin:0;padding:8px 12px;">＋ 登録</button>';
-    html += '</div><p class="pg-muted">農機・車両・道具の登録と点検記録ができます。</p>';
-    html += '<div class="pg-chiprow"><button type="button" class="pg-chip is-on" data-gar="machine">農機</button>';
-    html += '<button type="button" class="pg-chip" data-gar="vehicle">車両</button>';
-    html += '<button type="button" class="pg-chip" data-gar="tool">道具</button>';
-    html += '<button type="button" class="pg-chip" data-gar="insp">点検履歴</button></div>';
-    html += '<div class="pg-list" id="pgGarageList">' + renderGarageItems('machine') + '</div></section>';
+    var ms = machineList();
+    var vs = vehicleList();
+    var ts = state.tools || [];
+    var html = '<div class="pg-view"><section class="pg-card">';
+    html += '<div class="pg-card-head"><h2>ガレージ</h2>';
+    if (isAdmin()) html += '<button type="button" class="pg-btn sm" id="pgNewAssetBtn">＋ 登録</button>';
+    html += '</div>';
+    html += searchBarHtml('pgGarageSearch', state.garageQuery, '名称・型式・種別で検索');
+    html += '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip' + (state.garageSubTab === 'machine' ? ' is-on' : '') + '" data-gar="machine">農機 (' + ms.length + ')</button>';
+    html += '<button type="button" class="pg-chip' + (state.garageSubTab === 'vehicle' ? ' is-on' : '') + '" data-gar="vehicle">車両 (' + vs.length + ')</button>';
+    html += '<button type="button" class="pg-chip' + (state.garageSubTab === 'tool' ? ' is-on' : '') + '" data-gar="tool">道具 (' + ts.length + ')</button>';
+    html += '<button type="button" class="pg-chip' + (state.garageSubTab === 'insp' ? ' is-on' : '') + '" data-gar="insp">点検履歴 (' + state.inspections.length + ')</button>';
+    html += '</div>';
+    html += '<div class="pg-list" id="pgGarageList">' + renderGarageItems(state.garageSubTab) + '</div>';
+    html += '</section></div>';
     $('pgMain').innerHTML = html;
   }
 
   function renderGarageItems(kind) {
+    var q = state.garageQuery.trim().toLowerCase();
     if (kind === 'machine') {
-      var ms = machineList();
-      if (!ms.length) return '<div class="pg-empty">農機はまだ登録されていません</div>';
+      var ms = machineList().filter(function (m) {
+        if (!q) return true;
+        return [m.displayName, m.name, m.model, m.type, m.machineType, m.fuel, m.fuelType, m.status].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!ms.length) return '<div class="pg-empty">該当する農機はありません</div>';
       return ms.map(function (m) {
-        return '<button type="button" class="pg-item" data-insp="' + esc(m.id) + '" data-inspname="' + esc(m.displayName || m.name || m.model || '') + '" data-insptype="' + esc(m.type || m.machineType || '') + '"><div class="pg-grow"><b>' +
-          esc(m.displayName || m.name || m.model || '農機') + '</b><small>' + esc(m.type || m.machineType || '') +
-          ' ／ ' + esc(m.fuel || m.fuelType || '') + ' ／ ' + esc(m.status || '') + '</small></div></button>';
+        var name = m.displayName || m.name || m.model || '農機';
+        var last = latestInspectionFor(m.id);
+        return '<button type="button" class="pg-item" data-insp="' + esc(m.id) + '" data-inspname="' + esc(name) + '" data-insptype="' + esc(m.type || m.machineType || '') + '">' +
+          '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(name) + '</b>' +
+          (m.status ? '<span class="pg-pill is-green">' + esc(m.status) + '</span>' : '') + '</div>' +
+          '<small>' + esc(m.type || m.machineType || '農機') + (m.fuel || m.fuelType ? (' ／ ' + esc(m.fuel || m.fuelType)) : '') +
+          (last ? (' ／ 最終点検: ' + esc(last.date || '-')) : ' ／ 点検記録なし') + '</small></div>' +
+          '<span class="pg-item-chev">›</span></button>';
       }).join('');
     }
     if (kind === 'vehicle') {
-      var vs = vehicleList();
-      if (!vs.length) return '<div class="pg-empty">車両はまだ登録されていません</div>';
-      return vs.map(function (v) {
-        return '<div class="pg-item"><div class="pg-grow"><b>' + esc(v.name || v.model || v.plateNumber || '車両') +
-          '</b><small>' + esc(v.vehicleType || '') + ' ／ ' + esc(v.status || '') + '</small></div></div>';
+      var vs = vehicleList().filter(function (v) {
+        if (!q) return true;
+        return [v.name, v.model, v.plateNumber, v.vehicleType, v.status].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!vs.length) return '<div class="pg-empty">該当する車両はありません</div>';
+      return vs.map(function (v, idx) {
+        return '<button type="button" class="pg-item" data-veh-idx="' + idx + '">' +
+          '<div class="pg-grow"><b>' + esc(v.name || v.model || v.plateNumber || '車両') + '</b>' +
+          '<small>' + esc(v.vehicleType || '車両') + (v.plateNumber ? (' ／ ' + esc(v.plateNumber)) : '') + (v.status ? (' ／ ' + esc(v.status)) : '') + '</small></div>' +
+          '<span class="pg-item-chev">›</span></button>';
       }).join('');
     }
     if (kind === 'tool') {
-      var ts = state.tools || [];
-      if (!ts.length) return '<div class="pg-empty">道具はまだ登録されていません</div>';
+      var ts = (state.tools || []).filter(function (t) {
+        if (!q) return true;
+        return [t.name, t.category, t.status, t.note].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!ts.length) return '<div class="pg-empty">該当する道具はありません</div>';
       return ts.map(function (t) {
-        return '<div class="pg-item"><div class="pg-grow"><b>' + esc(t.name || '道具') +
-          '</b><small>' + esc(t.status || '') + '</small></div></div>';
+        return '<div class="pg-item"><div class="pg-grow"><b>' + esc(t.name || '道具') + '</b>' +
+          '<small>' + esc(t.category || '') + (t.status ? (' ／ ' + esc(t.status)) : '') + '</small></div></div>';
       }).join('');
     }
-    return '<div class="pg-empty">農機を選ぶと点検を記録できます。履歴は各農機から確認します。</div>';
+    var rows = (state.inspections || []).filter(function (r) {
+      if (!q) return true;
+      return [r.machineName, r.inspectionType, r.summary, r.inspector, r.comment].join(' ').toLowerCase().indexOf(q) >= 0;
+    }).slice().sort(function (a, b) {
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+    if (!rows.length) return '<div class="pg-empty">点検履歴はまだありません</div>';
+    return rows.slice(0, 60).map(function (r) {
+      var warn = /要整備|異常|故障/.test(String(r.summary || '')) || Number(r.abnormalCount) > 0;
+      return '<div class="pg-item"><div class="pg-grow">' +
+        '<div class="pg-item-title-row"><span class="pg-pill ' + (warn ? 'is-danger' : 'is-green') + '">' + esc(r.inspectionType || '点検') + '</span>' +
+        '<b>' + esc(r.machineName || r.machineId || '農機') + '</b></div>' +
+        '<small>' + esc(r.date || '-') + (r.inspector ? (' ／ ' + esc(r.inspector)) : '') +
+        (r.hourMeter !== '' && r.hourMeter != null ? (' ／ ' + esc(r.hourMeter) + 'h') : '') +
+        ' ／ ' + esc(r.summary || '-') + '</small></div></div>';
+    }).join('');
   }
 
-  function stockItems() {
-    var items = ((state.inventory && state.inventory.items) || []).slice();
-    if (state.stockCat && state.stockCat !== 'すべて') {
+  /* ---------- STOCK ---------- */
+  function filteredStockItems() {
+    var items = allInventoryItems();
+    var q = state.stockQuery.trim().toLowerCase();
+    if (state.stockCat === '残少') {
+      items = items.filter(isLowStock);
+    } else if (state.stockCat && state.stockCat !== 'すべて') {
       items = items.filter(function (it) { return String(it.category || '') === state.stockCat; });
+    }
+    if (q) {
+      items = items.filter(function (it) {
+        return [it.name, it.category, it.maker, it.note].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
     }
     return items;
   }
 
   function renderStock() {
-    var html = '<section class="pg-card"><div class="pg-row"><h2 class="pg-grow">ストック</h2>';
-    html += '<button type="button" class="pg-btn" id="pgInvFullBtn" style="width:auto;margin:0;padding:8px 12px;">詳細管理</button></div>';
-    html += '<p class="pg-muted">種苗・肥料・農薬・燃料の一覧、購入時の入庫、出庫、棚卸しができます。</p><div class="pg-chiprow">';
-    ['すべて'].concat(STOCK_CATS).forEach(function (c) {
+    var lowCount = lowStockItems().length;
+    var items = filteredStockItems();
+    var html = '<div class="pg-view"><section class="pg-card">';
+    html += '<div class="pg-card-head"><h2>ストック</h2>';
+    html += '<button type="button" class="pg-btn sm secondary" id="pgInvFullBtn">詳細管理</button></div>';
+    html += searchBarHtml('pgStockSearch', state.stockQuery, '品名・分類・メーカーで検索');
+    html += '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip' + (state.stockCat === 'すべて' ? ' is-on' : '') + '" data-stockcat="すべて">すべて</button>';
+    html += '<button type="button" class="pg-chip is-warn' + (state.stockCat === '残少' ? ' is-on' : '') + '" data-stockcat="残少">⚠ 残少' + (lowCount ? ' (' + lowCount + ')' : '') + '</button>';
+    STOCK_CATS.forEach(function (c) {
       html += '<button type="button" class="pg-chip' + (state.stockCat === c ? ' is-on' : '') + '" data-stockcat="' + esc(c) + '">' + esc(c) + '</button>';
     });
-    html += '</div><div class="pg-list">';
-    var items = stockItems();
-    if (!items.length) html += '<div class="pg-empty">この分類の在庫はまだありません</div>';
-    items.forEach(function (it) {
-      html += '<button type="button" class="pg-item" data-stockid="' + esc(it.id) + '"><div class="pg-grow"><b>' +
-        esc(it.name) + '</b><small>' + esc(it.category || '未分類') + ' ／ 残 ' + esc(it.stock) +
-        esc(it.stockUnit || '') + (it.minStock ? (' ／ 最低 ' + esc(it.minStock)) : '') + '</small></div></button>';
-    });
+    html += '</div><div class="pg-list" id="pgStockList">';
+    html += renderStockItemsHtml(items);
     html += '</div>';
     if (isAdmin()) html += '<button type="button" class="pg-btn" id="pgNewStockBtn">＋ 品目を登録</button>';
-    html += '<button type="button" class="pg-btn secondary" id="pgStockInBtn">購入時の入庫登録</button></section>';
+    html += '<button type="button" class="pg-btn secondary" id="pgStockInBtn">購入時の入庫登録（詳細画面）</button>';
+    html += '</section></div>';
     $('pgMain').innerHTML = html;
   }
 
-  function setTab(tab) {
-    state.tab = tab;
-    document.querySelectorAll('.pg-bottom button').forEach(function (btn) {
-      btn.classList.toggle('is-on', btn.getAttribute('data-tab') === tab);
-    });
-    if (tab === 'home') renderHome();
-    else if (tab === 'log') renderLog();
-    else if (tab === 'map') renderMap();
-    else if (tab === 'garage') renderGarage();
-    else if (tab === 'stock') renderStock();
+  function renderStockItemsHtml(items) {
+    if (!items.length) return '<div class="pg-empty">該当する在庫品目はありません</div>';
+    return items.map(function (it) {
+      var stock = Number(it.stock) || 0;
+      var min = Number(it.minStock) || 0;
+      var isZero = stock <= 0;
+      var low = isLowStock(it);
+      var pct = min > 0 ? Math.min(100, Math.round((stock / (min * 2)) * 100)) : (stock > 0 ? 100 : 0);
+      var barCls = isZero ? 'is-zero' : (low ? 'is-low' : '');
+      var qtyCls = isZero ? 'is-zero' : (low ? 'is-low' : '');
+      return '<button type="button" class="pg-item" data-stockid="' + esc(it.id) + '">' +
+        '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(it.name) + '</b>' +
+        (isZero ? '<span class="pg-pill is-danger">在庫切れ</span>' : (low ? '<span class="pg-pill is-warn">残少</span>' : '')) + '</div>' +
+        '<small>' + esc(it.category || '未分類') + (min > 0 ? (' ／ 最低 ' + fmtNum(min) + esc(it.stockUnit || '')) : '') + '</small>' +
+        (min > 0 ? '<div class="pg-bar"><i class="' + barCls + '" style="width:' + pct + '%"></i></div>' : '') +
+        '</div>' +
+        '<div class="pg-item-right"><div class="pg-stock-qty ' + qtyCls + '">' + fmtNum(stock) + '<small>' + esc(it.stockUnit || '') + '</small></div></div>' +
+        '</button>';
+    }).join('');
   }
 
+  function renderCurrentTab() {
+    var main = $('pgMain');
+    if (main) main.classList.toggle('is-map', state.tab === 'map');
+    if (state.tab === 'home') renderHome();
+    else if (state.tab === 'log') renderLog();
+    else if (state.tab === 'map') renderMap();
+    else if (state.tab === 'garage') renderGarage();
+    else if (state.tab === 'stock') renderStock();
+  }
+
+  function setTab(tab) {
+    if (state.tab !== tab) nativeHaptic('tap');
+    state.tab = tab;
+    document.querySelectorAll('.pg-bottom button').forEach(function (btn) {
+      var on = btn.getAttribute('data-tab') === tab;
+      btn.classList.toggle('is-on', on);
+      if (on) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    renderCurrentTab();
+    if (tab !== 'map') window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  /* ---------- Form Helpers ---------- */
   function fieldOptions(selected) {
     return fields().map(function (f) {
       return '<option value="' + esc(f.id) + '"' + (String(f.id) === String(selected) ? ' selected' : '') + '>' + esc(f.name) + '</option>';
     }).join('');
   }
+
   function memberOptions() {
     var members = ((state.init && state.init.pdl && state.init.pdl.userLocations) || []);
     return members.map(function (m) {
@@ -494,28 +1212,65 @@
     }).join('');
   }
 
-  function openLogForm(fieldId) {
-    var html = '<label class="pg-label">日付</label><input class="pg-input" id="pgLogDate" type="date" value="' + todayYmd() + '">';
-    html += '<label class="pg-label">圃場</label><select class="pg-select" id="pgLogField">' + fieldOptions(fieldId || state.logFilterField) + '</select>';
-    html += '<label class="pg-label">作業</label><select class="pg-select" id="pgLogWork">' +
-      WORK_PRESETS.map(function (w) { return '<option>' + w + '</option>'; }).join('') + '</select>';
-    html += '<label class="pg-label">作物</label><input class="pg-input" id="pgLogCrop" placeholder="例: キャベツ">';
-    html += '<label class="pg-label">農薬名</label><input class="pg-input" id="pgLogPest" placeholder="使った農薬">';
-    html += '<label class="pg-label">農薬の量</label><input class="pg-input" id="pgLogPestAmt" type="number" step="0.01" placeholder="0">';
-    html += '<label class="pg-label">肥料名</label><input class="pg-input" id="pgLogFert" placeholder="使った肥料">';
-    html += '<label class="pg-label">肥料の量</label><input class="pg-input" id="pgLogFertAmt" type="number" step="0.01" placeholder="0">';
-    html += '<label class="pg-label">燃料・その他資材</label><input class="pg-input" id="pgLogMat" placeholder="例: 軽油">';
-    html += '<label class="pg-label">燃料・資材の量</label><input class="pg-input" id="pgLogMatAmt" type="number" step="0.01" placeholder="0">';
-    html += '<label class="pg-label">メモ</label><textarea class="pg-textarea" id="pgLogMemo"></textarea>';
-    html += '<p class="pg-muted">保存すると、名前が一致した在庫から自動で引き落とします。</p>';
-    html += '<button type="button" class="pg-btn" id="pgSaveLogBtn">記録する</button>';
-    openSheet('作業記録を登録', html);
+  function invDatalistHtml(id, cat) {
+    var items = allInventoryItems().filter(function (it) { return !cat || it.category === cat; });
+    var opts = items.map(function (it) { return '<option value="' + esc(it.name) + '">'; }).join('');
+    return '<datalist id="' + id + '">' + opts + '</datalist>';
+  }
+
+  function cropDatalistHtml() {
+    var seen = {};
+    workRecords().forEach(function (r) { if (r.crop) seen[r.crop] = true; });
+    (state.cultivation || []).forEach(function (r) {
+      var d = r.data || r;
+      if (d.cropName || d.crop) seen[d.cropName || d.crop] = true;
+    });
+    return '<datalist id="pgCropList">' + Object.keys(seen).map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>';
+  }
+
+  /* ---------- Sheets: Work Log ---------- */
+  function openLogForm(prefill) {
+    var pf = (prefill && typeof prefill === 'object') ? prefill : {};
+    var selectedField = pf.fieldId || state.logFilterField || '';
+    var workVal = pf.workName || WORK_PRESETS[0];
+
+    var html = '<label class="pg-label">作業種別（ワンタップ選択）</label>';
+    html += '<div class="pg-chiprow is-wrap" id="pgWorkChips">';
+    WORK_PRESETS.forEach(function (w) {
+      html += '<button type="button" class="pg-chip' + (w === workVal ? ' is-on' : '') + '" data-workchip="' + esc(w) + '">' + esc(w) + '</button>';
+    });
+    html += '</div>';
+    html += '<input class="pg-input" id="pgLogWork" value="' + esc(workVal) + '" placeholder="作業名">';
+
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">日付</label><input class="pg-input" id="pgLogDate" type="date" value="' + esc(pf.date || todayYmd()) + '"></div>';
+    html += '<div><label class="pg-label">作物</label><input class="pg-input" id="pgLogCrop" list="pgCropList" value="' + esc(pf.crop || '') + '" placeholder="例: キャベツ"></div>';
+    html += '</div>';
+
+    html += '<label class="pg-label">圃場</label><select class="pg-select" id="pgLogField">' + fieldOptions(selectedField) + '</select>';
+
+    html += '<div class="pg-grid-qty"><div><label class="pg-label">農薬名</label><input class="pg-input" id="pgLogPest" list="pgInvPest" value="' + esc(pf.pestName || '') + '" placeholder="在庫品名と一致で自動減算"></div>' +
+      '<div><label class="pg-label">量</label><input class="pg-input" id="pgLogPestAmt" type="number" step="0.01" value="' + esc(pf.pestAmt || '') + '" placeholder="0"></div></div>';
+
+    html += '<div class="pg-grid-qty"><div><label class="pg-label">肥料名</label><input class="pg-input" id="pgLogFert" list="pgInvFert" value="' + esc(pf.fertName || '') + '" placeholder="使った肥料"></div>' +
+      '<div><label class="pg-label">量</label><input class="pg-input" id="pgLogFertAmt" type="number" step="0.01" value="' + esc(pf.fertAmt || '') + '" placeholder="0"></div></div>';
+
+    html += '<div class="pg-grid-qty"><div><label class="pg-label">燃料・その他資材</label><input class="pg-input" id="pgLogMat" list="pgInvOther" value="' + esc(pf.matName || '') + '" placeholder="例: 軽油"></div>' +
+      '<div><label class="pg-label">量</label><input class="pg-input" id="pgLogMatAmt" type="number" step="0.01" value="' + esc(pf.matAmt || '') + '" placeholder="0"></div></div>';
+
+    html += '<label class="pg-label">メモ</label><textarea class="pg-textarea" id="pgLogMemo" placeholder="生育状況・天候・気づきなど">' + esc(pf.comment || '') + '</textarea>';
+    html += '<p class="pg-muted" style="margin-top:8px;">保存すると名前が一致した在庫から自動で引き落とします。</p>';
+    html += '<button type="button" class="pg-btn" id="pgSaveLogBtn">記録を保存</button>';
+    html += cropDatalistHtml() + invDatalistHtml('pgInvPest', '農薬') + invDatalistHtml('pgInvFert', '肥料') + invDatalistHtml('pgInvOther', '');
+    openSheet('作業記録を登録', html, 'log-form');
   }
 
   async function saveLog() {
     var fieldId = $('pgLogField').value;
     var field = fieldById(fieldId);
-    if (!field) { toast('圃場を選んでください'); return; }
+    if (!field) { toast('圃場を選んでください', true); return; }
+    var workName = $('pgLogWork').value.trim();
+    if (!workName) { toast('作業名を入力してください', true); return; }
     var pestName = $('pgLogPest').value.trim();
     var fertName = $('pgLogFert').value.trim();
     var matName = $('pgLogMat').value.trim();
@@ -528,7 +1283,7 @@
     if (matName) mats.push(matName + ': ' + (matAmt || 0));
     var data = {
       workDate: $('pgLogDate').value,
-      workName: $('pgLogWork').value,
+      workName: workName,
       crop: $('pgLogCrop').value.trim(),
       comment: $('pgLogMemo').value.trim(),
       usedPesticides: usedPesticides,
@@ -538,7 +1293,9 @@
       fuelName: matName,
       fuelAmount: matAmt
     };
-    $('pgSaveLogBtn').disabled = true;
+    var btn = $('pgSaveLogBtn');
+    btn.disabled = true;
+    btn.textContent = '保存中...';
     try {
       var res = await call('saveRecord', {
         id: fieldId,
@@ -548,125 +1305,275 @@
         data: data
       });
       closeSheet();
-      await loadCore();
-      renderLog();
+      await loadStage1();
+      state.logSubTab = 'work';
+      if (state.tab === 'log') renderLog();
+      else renderCurrentTab();
       var unmatched = res && res.inventoryUnmatched;
-      if (unmatched && unmatched.length) toast('記録しました。在庫に無い品: ' + unmatched.join('、'));
+      nativeHaptic('confirm');
+      if (unmatched && unmatched.length) toast('記録しました（在庫未登録: ' + unmatched.join('、') + '）');
       else toast('記録し、一致した在庫を引き落としました');
     } catch (e) {
-      toast((e && e.message) || '保存に失敗しました');
-      $('pgSaveLogBtn').disabled = false;
+      toast((e && e.message) || '保存に失敗しました', true);
+      btn.disabled = false;
+      btn.textContent = '記録を保存';
+    }
+  }
+
+  function openLogDetail(rec) {
+    if (!rec) return;
+    var pestStr = (rec.pesticides || []).map(function (p) { return (p.name || '') + (p.amount ? (' ' + p.amount + (p.unit || '')) : ''); }).join('、');
+    var html = '<dl class="pg-detail-grid">';
+    html += '<dt>日付</dt><dd>' + esc(rec.ymd || rec.date || '-') + '</dd>';
+    html += '<dt>圃場</dt><dd>' + esc(rec.fieldName || '-') + '</dd>';
+    html += '<dt>作業</dt><dd><span class="pg-pill ' + workPillClass(rec.workName) + '">' + esc(rec.workName || '作業') + '</span></dd>';
+    html += '<dt>作物</dt><dd>' + esc(rec.crop || '-') + '</dd>';
+    html += '<dt>記録者</dt><dd>' + esc(rec.author || '-') + '</dd>';
+    if (pestStr) html += '<dt>農薬</dt><dd>' + esc(pestStr) + '</dd>';
+    if (rec.materials) html += '<dt>資材</dt><dd>' + esc(String(rec.materials).replace(/\n/g, ' / ')) + '</dd>';
+    if (rec.comment) html += '<dt>メモ</dt><dd>' + esc(rec.comment) + '</dd>';
+    html += '</dl>';
+    html += '<button type="button" class="pg-btn secondary" id="pgDupLogBtn" data-id="' + esc(rec.id) + '">同じ内容でもう1件記録</button>';
+    html += '<button type="button" class="pg-btn danger" id="pgDelLogBtn" data-id="' + esc(rec.id) + '" data-field="' + esc(rec.fieldId) + '">この記録を削除</button>';
+    openSheet(rec.workName || '作業記録', html, 'log-detail');
+  }
+
+  async function deleteLog(id, fieldId) {
+    if (!confirm('この記録を削除しますか？ 引き落とした在庫は戻します。')) return;
+    try {
+      await call('deleteRecordItem', { id: fieldId, recordId: id, userName: state.userName });
+      closeSheet();
+      await loadStage1();
+      renderCurrentTab();
+      toast('記録を削除し、在庫を戻しました');
+    } catch (e) {
+      toast((e && e.message) || '削除できませんでした', true);
     }
   }
 
   function openSowForm() {
     var html = '<label class="pg-label">播種日</label><input class="pg-input" id="pgSowDate" type="date" value="' + todayYmd() + '">';
-    html += '<label class="pg-label">作物</label><input class="pg-input" id="pgSowCrop">';
-    html += '<label class="pg-label">品種</label><input class="pg-input" id="pgSowVar">';
-    html += '<label class="pg-label">TAG</label><input class="pg-input" id="pgSowTag">';
-    html += '<label class="pg-label">枚数</label><input class="pg-input" id="pgSowTrays" type="number" value="1">';
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">作物</label><input class="pg-input" id="pgSowCrop" list="pgCropList" placeholder="例: キャベツ"></div>';
+    html += '<div><label class="pg-label">品種</label><input class="pg-input" id="pgSowVar" placeholder="例: 彩音"></div>';
+    html += '</div>';
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">TAG</label><input class="pg-input" id="pgSowTag" placeholder="管理番号など"></div>';
+    html += '<div><label class="pg-label">枚数</label><input class="pg-input" id="pgSowTrays" type="number" value="1"></div>';
+    html += '</div>';
     html += '<button type="button" class="pg-btn" id="pgSaveSowBtn">播種を記録</button>';
-    openSheet('育苗・播種記録', html);
+    html += cropDatalistHtml();
+    openSheet('育苗・播種記録', html, 'sow-form');
   }
 
   async function saveSow() {
+    var crop = $('pgSowCrop').value.trim();
+    if (!crop) { toast('作物を入力してください', true); return; }
+    var btn = $('pgSaveSowBtn');
+    btn.disabled = true;
     try {
       await call('saveSowingRecord', {
         userName: state.userName,
         sowingRecord: {
           sowingDate: $('pgSowDate').value,
-          cropName: $('pgSowCrop').value.trim(),
+          cropName: crop,
           variety: $('pgSowVar').value.trim(),
           tag: $('pgSowTag').value.trim(),
           trays: Number($('pgSowTrays').value) || 0
         }
       });
       closeSheet();
-      await loadCore();
-      renderLog();
+      await loadStage2();
+      state.logSubTab = 'sow';
+      if (state.tab === 'log') renderLog();
       toast('播種記録を保存しました');
     } catch (e) {
-      toast((e && e.message) || '保存に失敗しました');
+      toast((e && e.message) || '保存に失敗しました', true);
+      btn.disabled = false;
     }
   }
 
+  /* ---------- Sheets: Manuals ---------- */
   function openManuals() {
-    var html = '<div class="pg-list">';
-    if (!state.manuals.length) html += '<div class="pg-empty">マニュアルはまだありません</div>';
-    state.manuals.forEach(function (m) {
-      html += '<button type="button" class="pg-item" data-manual="' + esc(m.id) + '"><div class="pg-grow"><b>' +
-        esc(m.title) + '</b><small>' + esc(m.summary || m.category || '') + '</small></div></button>';
+    var q = state.manualQuery.trim().toLowerCase();
+    var list = (state.manuals || []).filter(function (m) {
+      if (!q) return true;
+      return [m.title, m.summary, m.category, (m.crops || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
     });
+    var html = searchBarHtml('pgManualSearch', state.manualQuery, 'マニュアルを検索');
+    html += '<div class="pg-list" id="pgManualList">';
+    html += renderManualListHtml(list);
     html += '</div>';
-    openSheet('マニュアル', html);
+    openSheet('マニュアル', html, 'manuals');
+  }
+
+  function renderManualListHtml(list) {
+    if (!list.length) return '<div class="pg-empty">該当するマニュアルはありません</div>';
+    return list.map(function (m) {
+      var isAlert = m.manualType === 'damage_alert';
+      return '<button type="button" class="pg-item" data-manual="' + esc(m.id) + '">' +
+        '<div class="pg-grow"><div class="pg-item-title-row">' +
+        (isAlert ? '<span class="pg-pill is-warn">注意喚起</span>' : (m.category ? '<span class="pg-pill">' + esc(m.category) + '</span>' : '')) +
+        '<b>' + esc(m.title) + '</b></div>' +
+        '<small>' + esc(m.summary || ((m.steps || []).length + ' ステップ')) + '</small></div>' +
+        '<span class="pg-item-chev">›</span></button>';
+    }).join('');
   }
 
   function openManualDetail(id) {
-    var m = state.manuals.find(function (x) { return String(x.id) === String(id); });
+    var m = (state.manuals || []).find(function (x) { return String(x.id) === String(id); });
     if (!m) return;
-    var html = '<p class="pg-muted">' + esc(m.summary || '') + '</p>';
-    if (m.notice) html += '<p class="pg-note">' + esc(m.notice) + '</p>';
+    var html = '<button type="button" class="pg-chip" id="pgBackManuals" style="margin-bottom:10px;">← 一覧へ戻る</button>';
+    if (m.summary) html += '<p class="pg-muted">' + esc(m.summary) + '</p>';
+    if (m.notice) html += '<div class="pg-note">⚠️ ' + esc(m.notice) + '</div>';
+    html += '<div class="pg-list">';
     (m.steps || []).forEach(function (s, i) {
-      html += '<div class="pg-item"><div class="pg-grow"><b>手順 ' + (i + 1) + '</b><small>' +
-        esc(typeof s === 'string' ? s : (s.text || s.title || '')) + '</small></div></div>';
+      var text = typeof s === 'string' ? s : (s.text || s.title || s.body || '');
+      html += '<div class="pg-item"><span class="jg-step-num">' + (i + 1) + '</span><div class="pg-grow"><b>手順 ' + (i + 1) + '</b><small>' + esc(text) + '</small></div></div>';
     });
-    openSheet(m.title || 'マニュアル', html);
+    html += '</div>';
+    var photos = (m.photos || []).map(function (p) { return typeof p === 'string' ? p : (p && (p.url || p.src || p.dataUrl)) || ''; }).filter(Boolean);
+    if (photos.length) {
+      html += '<div class="pg-photo-grid">';
+      photos.slice(0, 8).forEach(function (u) {
+        html += '<img src="' + esc(u) + '" alt="マニュアル写真" loading="lazy">';
+      });
+      html += '</div>';
+    }
+    openSheet(m.title || 'マニュアル', html, 'manual-detail');
   }
 
-  async function openReports() {
-    openSheet('データ / レポート', '<div class="pg-empty">集計しています...</div>');
+  /* ---------- Sheets: Reports ---------- */
+  function formatReportMetric(label, val) {
+    var num = Number(val) || 0;
+    if (/給油/.test(label)) return fmtNum(num) + ' L';
+    if (/数量|出庫/.test(label)) return fmtNum(num);
+    return '¥' + fmtNum(Math.round(num));
+  }
+
+  async function openReports(year) {
+    var y = Number(year) || state.reportYear || new Date().getFullYear();
+    state.reportYear = y;
+    var thisYear = new Date().getFullYear();
+    openSheet('データ / レポート', '<div class="pg-skel pg-skel-card"></div><div class="pg-skel pg-skel-card"></div>', 'report');
     try {
-      state.report = await call('pguide_getReportBundle', { year: new Date().getFullYear() });
+      state.report = await call('pguide_getReportBundle', { year: y });
     } catch (e) {
       state.report = { success: false, message: (e && e.message) || '集計できませんでした' };
     }
     var r = state.report || {};
-    var html = '';
-    if (!r.success) {
-      html = '<p class="pg-error">' + esc(r.message || 'レポートを取得できませんでした') + '</p>';
-    } else {
-      html += '<div class="pg-kpis">';
-      html += '<div class="pg-kpi"><b>' + esc(r.salesYen || 0) + '</b><span>売上(円)</span></div>';
-      html += '<div class="pg-kpi"><b>' + esc(r.expenseYen || 0) + '</b><span>経費(円)</span></div>';
-      html += '<div class="pg-kpi"><b>' + esc(r.profitYen || 0) + '</b><span>収支(円)</span></div>';
-      html += '</div>';
-      html += '<h3>昨年との収量比較</h3><table class="pg-table"><tr><th>作物</th><th>今年</th><th>昨年</th></tr>';
-      (r.yieldCompare || []).forEach(function (row) {
-        html += '<tr><td>' + esc(row.crop) + '</td><td>' + esc(row.thisYear) + '</td><td>' + esc(row.lastYear) + '</td></tr>';
-      });
-      if (!(r.yieldCompare || []).length) html += '<tr><td colspan="3">収量データがありません</td></tr>';
-      html += '</table>';
-      html += '<h3>農機・資材コスト</h3><table class="pg-table"><tr><th>区分</th><th>金額</th></tr>';
-      (r.costRows || []).forEach(function (row) {
-        html += '<tr><td>' + esc(row.label) + '</td><td>' + esc(row.yen) + '円</td></tr>';
-      });
-      html += '</table>';
-    }
-    openSheet('データ / レポート', html);
-  }
-
-  function openCalendar() {
-    var list = ((state.schedule && state.schedule.activeSchedules) || []).filter(function (t) { return !t.compDate && !t.isCompleted; });
-    var html = '<div class="pg-list">';
-    if (!list.length) html += '<div class="pg-empty">未完了の予定はありません</div>';
-    list.slice(0, 40).forEach(function (t) {
-      html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(t.workName || '予定') + '</b><small>' +
-        esc(t.schedDate || t.date || '') + ' ／ ' + esc(t.fieldName || '') +
-        ' ／ 担当: ' + esc(t.person || '未設定') + '</small></div></div>';
+    var html = '<div class="pg-chiprow">';
+    [thisYear, thisYear - 1].forEach(function (yr) {
+      html += '<button type="button" class="pg-chip' + (yr === y ? ' is-on' : '') + '" data-repyear="' + yr + '">' + yr + '年</button>';
     });
     html += '</div>';
-    html += '<label class="pg-label">作業</label><select class="pg-select" id="pgCalWork">' +
-      WORK_PRESETS.map(function (w) { return '<option>' + w + '</option>'; }).join('') + '</select>';
+
+    if (!r.success) {
+      html += '<p class="pg-error">' + esc(r.message || 'レポートを取得できませんでした') + '</p>';
+    } else {
+      var profit = Number(r.profitYen) || 0;
+      html += '<div class="pg-kpis">';
+      html += '<div class="pg-kpi"><b>¥' + fmtNum(r.salesYen || 0) + '</b><span>売上</span></div>';
+      html += '<div class="pg-kpi"><b>¥' + fmtNum(r.expenseYen || 0) + '</b><span>経費</span></div>';
+      html += '<div class="pg-kpi"><b class="' + (profit >= 0 ? 'is-plus' : 'is-minus') + '">¥' + fmtNum(profit) + '</b><span>収支</span></div>';
+      html += '</div>';
+
+      var yc = r.yieldCompare || [];
+      html += '<h3 style="font-size:14px;margin:12px 0 6px;">昨年との収量比較</h3>';
+      if (!yc.length) {
+        html += '<div class="pg-empty">収量データがありません</div>';
+      } else {
+        var maxVal = 1;
+        yc.forEach(function (row) {
+          maxVal = Math.max(maxVal, Number(row.thisYear) || 0, Number(row.lastYear) || 0);
+        });
+        html += '<div class="pg-ybars">';
+        yc.forEach(function (row) {
+          var tw = Math.round(((Number(row.thisYear) || 0) / maxVal) * 100);
+          var lw = Math.round(((Number(row.lastYear) || 0) / maxVal) * 100);
+          html += '<div><div class="pg-ybar-head"><b>' + esc(row.crop) + '</b><span>' + y + '年: ' + fmtNum(row.thisYear) + ' ／ 昨年: ' + fmtNum(row.lastYear) + '</span></div>';
+          html += '<div class="pg-ybar-track"><i class="pg-ybar-fill" style="width:' + tw + '%"></i></div>';
+          html += '<div class="pg-ybar-track"><i class="pg-ybar-fill is-last" style="width:' + lw + '%"></i></div></div>';
+        });
+        html += '</div>';
+      }
+
+      html += '<h3 style="font-size:14px;margin:14px 0 6px;">農機・資材コスト / 使用量</h3>';
+      html += '<table class="pg-table"><tr><th>区分</th><th class="is-num">数値</th></tr>';
+      (r.costRows || []).forEach(function (row) {
+        html += '<tr><td>' + esc(row.label) + '</td><td class="is-num">' + esc(formatReportMetric(String(row.label || ''), row.yen)) + '</td></tr>';
+      });
+      if (!(r.costRows || []).length) html += '<tr><td colspan="2" style="color:var(--muted);">データがありません</td></tr>';
+      html += '</table>';
+    }
+    openSheet('データ / レポート（' + y + '年）', html, 'report');
+  }
+
+  /* ---------- Sheets: Calendar / Tasks ---------- */
+  function openTaskDetail(task) {
+    if (!task) return;
+    var dStr = task.schedDateYmd || task.schedDate || task.date || '';
+    var html = '<dl class="pg-detail-grid">';
+    html += '<dt>作業</dt><dd><b>' + esc(task.workName || task.work || '予定') + '</b></dd>';
+    html += '<dt>日付</dt><dd>' + esc(dStr || '-') + ' ' + relativeDateBadge(dStr) + '</dd>';
+    html += '<dt>圃場</dt><dd>' + esc(task.fieldName || task.field || '-') + '</dd>';
+    html += '<dt>作物</dt><dd>' + esc(task.cropName || task.crop || '-') + '</dd>';
+    html += '<dt>担当</dt><dd>' + esc(task.person || '未設定') + '</dd>';
+    if (task.notes || task.comment) html += '<dt>メモ</dt><dd>' + esc(task.notes || task.comment) + '</dd>';
+    html += '</dl>';
+    var matchedField = fields().find(function (f) {
+      return String(f.id) === String(task.polyId || '') || f.name === (task.fieldName || task.field || '');
+    });
+    html += '<button type="button" class="pg-btn" id="pgTaskToLogBtn" ' +
+      'data-work="' + esc(task.workName || task.work || '') + '" ' +
+      'data-field="' + esc(matchedField ? matchedField.id : '') + '" ' +
+      'data-crop="' + esc(task.cropName || task.crop || '') + '">この予定から作業ログを登録</button>';
+    html += '<button type="button" class="pg-btn secondary" id="pgTaskAllCalBtn">カレンダー一覧を見る</button>';
+    openSheet('予定の詳細', html, 'task-detail');
+  }
+
+  function openCalendar(expandForm) {
+    var all = pendingSchedules('all');
+    var list = pendingSchedules(state.calFilter === 'mine' ? 'mine' : 'all');
+    var html = '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip' + (state.calFilter === 'all' ? ' is-on' : '') + '" data-calfilter="all">全体 (' + all.length + ')</button>';
+    html += '<button type="button" class="pg-chip' + (state.calFilter === 'mine' ? ' is-on' : '') + '" data-calfilter="mine">自分担当</button>';
+    html += '</div>';
+
+    html += '<details class="pg-adv-toggle"' + (expandForm ? ' open' : '') + ' style="margin-bottom:12px;">';
+    html += '<summary style="color:var(--accent);">＋ 新しい予定を追加</summary>';
+    html += '<div class="pg-adv-body">';
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">作業</label><select class="pg-select" id="pgCalWork">' + WORK_PRESETS.map(function (w) { return '<option>' + w + '</option>'; }).join('') + '</select></div>';
+    html += '<div><label class="pg-label">日付</label><input class="pg-input" id="pgCalDate" type="date" value="' + todayYmd() + '"></div>';
+    html += '</div>';
     html += '<label class="pg-label">圃場</label><select class="pg-select" id="pgCalField"><option value="">指定なし</option>' + fieldOptions() + '</select>';
-    html += '<label class="pg-label">日付</label><input class="pg-input" id="pgCalDate" type="date" value="' + todayYmd() + '">';
-    html += '<label class="pg-label">担当者</label><select class="pg-select" id="pgCalPerson"><option value="">未設定</option>' + memberOptions() + '</select>';
-    html += '<label class="pg-label">作物</label><input class="pg-input" id="pgCalCrop">';
-    html += '<button type="button" class="pg-btn" id="pgSaveCalBtn">予定を追加</button>';
-    openSheet('タスク / カレンダー', html);
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">担当者</label><select class="pg-select" id="pgCalPerson"><option value="">未設定</option>' + memberOptions() + '</select></div>';
+    html += '<div><label class="pg-label">作物</label><input class="pg-input" id="pgCalCrop" list="pgCropList"></div>';
+    html += '</div>';
+    html += '<button type="button" class="pg-btn" id="pgSaveCalBtn">予定を追加する</button>';
+    html += cropDatalistHtml();
+    html += '</div></details>';
+
+    html += '<div class="pg-list">';
+    if (!list.length) html += '<div class="pg-empty">未完了の予定はありません</div>';
+    list.slice(0, 50).forEach(function (t) {
+      var idx = all.indexOf(t);
+      var dStr = t.schedDateYmd || t.schedDate || t.date || '';
+      html += '<button type="button" class="pg-item" data-cal-idx="' + idx + '">' +
+        '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(t.workName || '予定') + '</b>' + relativeDateBadge(dStr) + '</div>' +
+        '<small>' + esc(dStr) + (t.fieldName ? (' ／ ' + esc(t.fieldName)) : '') + ' ／ 担当: ' + esc(t.person || '未設定') + '</small></div>' +
+        '<span class="pg-item-chev">›</span></button>';
+    });
+    html += '</div>';
+    openSheet('タスク / カレンダー', html, 'calendar');
   }
 
   async function saveCalendar() {
     var field = fieldById($('pgCalField').value);
+    var btn = $('pgSaveCalBtn');
+    btn.disabled = true;
     try {
       await call('addWorkSchedule', {
         workName: $('pgCalWork').value,
@@ -682,56 +1589,103 @@
       if (state.tab === 'home') renderHome();
       toast('予定を追加しました');
     } catch (e) {
-      toast((e && e.message) || '予定を追加できませんでした');
+      toast((e && e.message) || '予定を追加できませんでした', true);
+      btn.disabled = false;
     }
   }
 
-  function openStockItem(id) {
-    var it = ((state.inventory && state.inventory.items) || []).find(function (x) { return String(x.id) === String(id); });
-    if (!it) return;
-    var html = '<p class="pg-muted">' + esc(it.category || '') + ' ／ 残 ' + esc(it.stock) + esc(it.stockUnit || '') + '</p>';
-    html += '<label class="pg-label">個数</label><input class="pg-input" id="pgMoveQty" type="number" step="0.01" value="1">';
-    html += '<label class="pg-label">メモ</label><input class="pg-input" id="pgMoveNote">';
-    html += '<button type="button" class="pg-btn" data-move="入庫" data-id="' + esc(it.id) + '">入庫</button>';
-    html += '<button type="button" class="pg-btn secondary" data-move="出庫" data-id="' + esc(it.id) + '">出庫</button>';
-    html += '<button type="button" class="pg-btn ghost" data-move="棚卸" data-id="' + esc(it.id) + '">棚卸し</button>';
-    openSheet(it.name, html);
+  /* ---------- Sheets: Stock ---------- */
+  function updateMovePreview() {
+    var item = state.activeMoveItem;
+    var el = $('pgMovePreview');
+    var qtyEl = $('pgMoveQty');
+    if (!item || !el || !qtyEl) return;
+    var cur = Number(item.stock) || 0;
+    var qty = Number(qtyEl.value) || 0;
+    var op = state.activeMoveOp || '入庫';
+    var next = op === '入庫' ? (cur + qty) : (op === '出庫' ? (cur - qty) : qty);
+    next = Math.round(next * 100) / 100;
+    el.textContent = fmtNum(next) + (item.stockUnit || '');
+    el.classList.toggle('is-warn', next < 0);
+    var submit = $('pgMoveSubmitBtn');
+    if (submit) submit.textContent = op + 'を記録する';
   }
 
-  async function moveStock(id, op) {
+  function openStockItem(id) {
+    var it = allInventoryItems().find(function (x) { return String(x.id) === String(id); });
+    if (!it) return;
+    state.activeMoveItem = it;
+    state.activeMoveOp = '入庫';
+    var html = '<p class="pg-muted">' + esc(it.category || '未分類') + ' ／ 現在残 <b>' + fmtNum(it.stock) + esc(it.stockUnit || '') + '</b>' +
+      (it.minStock ? ('（最低 ' + fmtNum(it.minStock) + esc(it.stockUnit || '') + '）') : '') + '</p>';
+    html += '<div class="pg-seg" id="pgMoveSeg">';
+    html += '<button type="button" class="is-on" data-moveop="入庫">入庫（＋）</button>';
+    html += '<button type="button" data-moveop="出庫">出庫（−）</button>';
+    html += '<button type="button" data-moveop="棚卸">棚卸（＝）</button>';
+    html += '</div>';
+    html += '<label class="pg-label">数量（' + esc(it.stockUnit || '単位') + '）</label>';
+    html += '<input class="pg-input" id="pgMoveQty" type="number" step="0.01" value="1">';
+    html += '<div class="pg-chiprow" style="margin-top:8px;">';
+    [1, 5, 10, 20].forEach(function (n) {
+      html += '<button type="button" class="pg-chip" data-qtyadd="' + n + '">＋' + n + '</button>';
+    });
+    html += '</div>';
+    html += '<div class="pg-preview-box"><span>変更後の残数</span><b id="pgMovePreview"></b></div>';
+    html += '<label class="pg-label">メモ（任意）</label><input class="pg-input" id="pgMoveNote" placeholder="購入先・使用理由など">';
+    html += '<button type="button" class="pg-btn" id="pgMoveSubmitBtn">入庫を記録する</button>';
+    openSheet(it.name, html, 'stock-move');
+    updateMovePreview();
+  }
+
+  async function moveStock() {
+    var it = state.activeMoveItem;
+    if (!it) return;
+    var op = state.activeMoveOp || '入庫';
+    var qty = Number($('pgMoveQty').value);
+    if (!isFinite(qty) || qty < 0) { toast('正しい数量を入力してください', true); return; }
+    var btn = $('pgMoveSubmitBtn');
+    btn.disabled = true;
     try {
       await call('inventory_move', {
-        id: id,
+        id: it.id,
         op: op,
-        qty: Number($('pgMoveQty').value),
+        qty: qty,
         note: $('pgMoveNote').value.trim(),
         userName: state.userName
       });
       state.inventory = await call('inventory_getAll', {});
       closeSheet();
-      renderStock();
+      renderCurrentTab();
+      nativeHaptic('confirm');
       toast(op + 'を記録しました');
     } catch (e) {
-      toast((e && e.message) || '在庫を更新できませんでした');
+      toast((e && e.message) || '在庫を更新できませんでした', true);
+      btn.disabled = false;
     }
   }
 
   function openNewStock() {
-    var html = '<label class="pg-label">品名</label><input class="pg-input" id="pgStockName">';
+    var html = '<label class="pg-label">品名</label><input class="pg-input" id="pgStockName" placeholder="例: 軽油 / ○○肥料">';
     html += '<label class="pg-label">分類</label><select class="pg-select" id="pgStockCat">' +
       STOCK_CATS.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select>';
-    html += '<label class="pg-label">初期在庫</label><input class="pg-input" id="pgStockQty" type="number" value="0">';
-    html += '<label class="pg-label">単位</label><input class="pg-input" id="pgStockUnit" value="個">';
-    html += '<button type="button" class="pg-btn" id="pgSaveStockBtn">登録する</button>';
-    openSheet('品目を登録', html);
+    html += '<div class="pg-grid-2">';
+    html += '<div><label class="pg-label">初期在庫</label><input class="pg-input" id="pgStockQty" type="number" step="0.01" value="0"></div>';
+    html += '<div><label class="pg-label">単位</label><input class="pg-input" id="pgStockUnit" value="個"></div>';
+    html += '</div>';
+    html += '<button type="button" class="pg-btn" id="pgSaveStockBtn">品目を登録する</button>';
+    openSheet('品目を登録', html, 'stock-new');
   }
 
   async function saveStockItem() {
+    var name = $('pgStockName').value.trim();
+    if (!name) { toast('品名を入力してください', true); return; }
+    var btn = $('pgSaveStockBtn');
+    btn.disabled = true;
     try {
       await call('inventory_saveItem', {
         userName: state.userName,
         item: {
-          name: $('pgStockName').value.trim(),
+          name: name,
           category: $('pgStockCat').value,
           stock: Number($('pgStockQty').value) || 0,
           stockUnit: $('pgStockUnit').value.trim() || '個'
@@ -742,23 +1696,49 @@
       renderStock();
       toast('品目を登録しました');
     } catch (e) {
-      toast((e && e.message) || '登録できませんでした');
+      toast((e && e.message) || '登録できませんでした', true);
+      btn.disabled = false;
     }
   }
 
-  function openInspect(id, name, type) {
-    var html = '<p class="pg-muted">' + esc(name) + '</p>';
-    html += '<label class="pg-label">点検種別</label><select class="pg-select" id="pgInspType"><option>始動前点検</option><option>定期点検</option><option>給油時点検</option></select>';
-    html += '<label class="pg-label">アワメータ</label><input class="pg-input" id="pgInspHour" type="number" step="0.1">';
-    html += '<label class="pg-label">結果</label><input class="pg-input" id="pgInspSummary" placeholder="異常なし など">';
-    html += '<label class="pg-label">コメント</label><textarea class="pg-textarea" id="pgInspComment"></textarea>';
-    html += '<button type="button" class="pg-btn" id="pgSaveInspBtn" data-id="' + esc(id) + '" data-name="' + esc(name) + '" data-type="' + esc(type) + '">点検を記録</button>';
-    html += '<button type="button" class="pg-btn secondary" id="pgLoadInspBtn" data-id="' + esc(id) + '">この農機の履歴</button>';
-    openSheet('点検記録', html);
+  /* ---------- Sheets: Garage ---------- */
+  function openInspect(id, name, type, initialTab) {
+    var tab = initialTab || 'form';
+    var html = '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip' + (tab === 'form' ? ' is-on' : '') + '" data-insptab="form" data-id="' + esc(id) + '" data-name="' + esc(name) + '" data-type="' + esc(type) + '">点検を記録</button>';
+    html += '<button type="button" class="pg-chip' + (tab === 'history' ? ' is-on' : '') + '" data-insptab="history" data-id="' + esc(id) + '" data-name="' + esc(name) + '" data-type="' + esc(type) + '">この農機の履歴</button>';
+    html += '</div>';
+    if (tab === 'form') {
+      html += '<label class="pg-label">点検種別</label><select class="pg-select" id="pgInspType"><option>始動前点検</option><option>定期点検</option><option>給油時点検</option></select>';
+      html += '<label class="pg-label">アワメータ（任意）</label><input class="pg-input" id="pgInspHour" type="number" step="0.1" placeholder="例: 245.5">';
+      html += '<label class="pg-label">結果（ワンタップ入力）</label>';
+      html += '<div class="pg-chiprow is-wrap">';
+      INSP_SUMMARY_PRESETS.forEach(function (s) {
+        html += '<button type="button" class="pg-chip" data-insppreset="' + esc(s) + '">' + esc(s) + '</button>';
+      });
+      html += '</div>';
+      html += '<input class="pg-input" id="pgInspSummary" value="異常なし" placeholder="異常なし など">';
+      html += '<label class="pg-label">コメント</label><textarea class="pg-textarea" id="pgInspComment" placeholder="気づいた点があれば入力"></textarea>';
+      html += '<button type="button" class="pg-btn" id="pgSaveInspBtn" data-id="' + esc(id) + '" data-name="' + esc(name) + '" data-type="' + esc(type) + '">点検を記録する</button>';
+    } else {
+      var rows = (state.inspections || []).filter(function (r) { return String(r.machineId) === String(id); })
+        .sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+      html += '<div class="pg-list">';
+      if (!rows.length) html += '<div class="pg-empty">この農機の点検履歴はありません</div>';
+      rows.slice(0, 40).forEach(function (r) {
+        html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(r.inspectionType || '点検') + ' ／ ' + esc(r.summary || '-') + '</b>' +
+          '<small>' + esc(r.date || '-') + (r.inspector ? (' ／ ' + esc(r.inspector)) : '') +
+          (r.hourMeter !== '' && r.hourMeter != null ? (' ／ ' + esc(r.hourMeter) + 'h') : '') +
+          (r.comment ? ('<br>' + esc(r.comment)) : '') + '</small></div></div>';
+      });
+      html += '</div>';
+    }
+    openSheet(name || '農機点検', html, 'inspect');
   }
 
   async function saveInspect() {
     var btn = $('pgSaveInspBtn');
+    btn.disabled = true;
     try {
       await call('machine_saveInspection', {
         machineId: btn.getAttribute('data-id'),
@@ -771,42 +1751,34 @@
         inspector: state.userName,
         date: todayYmd()
       });
+      try {
+        var res = await call('machine_loadInspectionRecords', { limit: 80 });
+        state.inspections = Array.isArray(res) ? res : ((res && res.records) || []);
+      } catch (e2) {}
       closeSheet();
+      if (state.tab === 'garage') renderGarage();
+      nativeHaptic('confirm');
       toast('点検記録を保存しました');
     } catch (e) {
-      toast((e && e.message) || '点検を保存できませんでした');
-    }
-  }
-
-  async function loadInspectHistory(id) {
-    try {
-      var res = await call('machine_loadInspectionRecords', { limit: 50 });
-      var rows = ((res && res.records) || res || []).filter(function (r) { return !id || String(r.machineId) === String(id); });
-      var html = '<div class="pg-list">';
-      if (!rows.length) html += '<div class="pg-empty">点検履歴はありません</div>';
-      rows.slice(0, 40).forEach(function (r) {
-        html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(r.machineName || r.machineId) +
-          '</b><small>' + esc(r.date || '') + ' ／ ' + esc(r.inspectionType || '') + ' ／ ' + esc(r.summary || '') + '</small></div></div>';
-      });
-      html += '</div>';
-      openSheet('点検履歴', html);
-    } catch (e) {
-      toast('点検履歴を取得できませんでした');
+      toast((e && e.message) || '点検を保存できませんでした', true);
+      btn.disabled = false;
     }
   }
 
   function openNewAsset() {
     var html = '<label class="pg-label">種類</label><select class="pg-select" id="pgAssetKind"><option value="machine">農機</option><option value="vehicle">車両</option><option value="tool">道具</option></select>';
-    html += '<label class="pg-label">名称 / 型式</label><input class="pg-input" id="pgAssetName">';
-    html += '<label class="pg-label">燃料（農機）</label><input class="pg-input" id="pgAssetFuel" placeholder="軽油 など">';
+    html += '<label class="pg-label">名称 / 型式</label><input class="pg-input" id="pgAssetName" placeholder="例: クボタ KL34">';
+    html += '<label class="pg-label">燃料（農機の場合）</label><input class="pg-input" id="pgAssetFuel" placeholder="軽油 など">';
     html += '<button type="button" class="pg-btn" id="pgSaveAssetBtn">登録する</button>';
-    openSheet('ガレージに登録', html);
+    openSheet('ガレージに登録', html, 'asset-new');
   }
 
   async function saveAsset() {
     var kind = $('pgAssetKind').value;
     var name = $('pgAssetName').value.trim();
-    if (!name) { toast('名称を入力してください'); return; }
+    if (!name) { toast('名称を入力してください', true); return; }
+    var btn = $('pgSaveAssetBtn');
+    btn.disabled = true;
     try {
       if (kind === 'machine') {
         await call('machine_saveMachine', { model: name, name: name, fuel: $('pgAssetFuel').value.trim(), userName: state.userName });
@@ -817,44 +1789,76 @@
       }
       await loadCore();
       closeSheet();
+      state.garageSubTab = kind;
       renderGarage();
       toast('登録しました');
     } catch (e) {
-      toast((e && e.message) || '登録できませんでした');
+      toast((e && e.message) || '登録できませんでした', true);
+      btn.disabled = false;
     }
   }
 
+  /* ---------- Sheets: Info / Notifications / Me ---------- */
   function openInfo() {
     var list = global.PASSION_MAP_RELEASES || [];
     var html = '<div class="pg-list">';
     list.slice(0, 30).forEach(function (r) {
-      html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(r.date || '') + '</b><small>' +
-        esc(String(r.message || '').replace(/^Manual:\s*/, '')) + '</small></div></div>';
+      var tags = (r.tags || []).map(function (tg) { return '<span class="pg-tag">' + esc(tg) + '</span>'; }).join('');
+      html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(r.date || '') + '</b>' +
+        '<small>' + esc(String(r.message || '').replace(/^Manual:\s*/, '')) + '</small>' +
+        (tags ? '<div class="pg-tag-list">' + tags + '</div>' : '') + '</div></div>';
     });
     html += '</div>';
-    openSheet('更新情報', html);
+    openSheet('更新情報', html, 'info');
   }
 
   function openBell() {
     var html = '<div class="pg-list">';
     if (!(state.deliveries || []).length) html += '<div class="pg-empty">新しい通知はありません</div>';
     (state.deliveries || []).forEach(function (d) {
-      html += '<div class="pg-item"><div class="pg-grow"><b>' + esc(d.title || '通知') + '</b><small>' +
-        esc(d.body || '') + '</small></div></div>';
+      var at = d.created_at ? String(d.created_at).slice(0, 16).replace('T', ' ') : '';
+      html += '<div class="pg-item"><div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(d.title || '通知') + '</b>' +
+        (at ? '<small style="margin-left:auto;">' + esc(at) + '</small>' : '') + '</div>' +
+        '<small>' + esc(d.body || '') + '</small></div></div>';
     });
-    html += '</div><button type="button" class="pg-btn secondary" id="pgNotifySetBtn">通知設定</button>';
-    openSheet('アクティビティ通知', html);
+    html += '</div><button type="button" class="pg-btn secondary" id="pgNotifySetBtn">通知設定を開く</button>';
+    openSheet('アクティビティ通知', html, 'bell');
   }
 
   function openMe() {
-    var html = '<p><b>' + esc(state.userName) + '</b><br><span class="pg-muted">' +
-      esc(state.userId) + ' ／ ' + esc(state.role) + '</span></p>';
+    var initial = String(state.userName || '?').trim().slice(0, 1).toUpperCase();
+    var pf = (global.JGuideApkUpdater && JGuideApkUpdater.getPlatform) ? JGuideApkUpdater.getPlatform() : { mode: 'browser', versionName: '' };
+    var modeLabel = pf.mode === 'jguide-apk' ? ('Androidアプリ v' + (pf.versionName || '1.0'))
+      : (pf.mode === 'pwa' ? 'ホーム画面アプリ (PWA)'
+        : (pf.mode === 'map-apk' ? '情熱MAPアプリ内' : 'Webブラウザ'));
+
+    var html = '<div class="pg-me-hero"><div class="pg-me-avatar">' + esc(initial) + '</div><div>';
+    html += '<b>' + esc(state.userName || 'スタッフ') + '</b>';
+    html += '<small>' + esc(state.userId) + ' ／ ' + esc(state.role) + (state.orgName ? (' ／ ' + esc(state.orgName)) : '') + '</small>';
+    html += '</div></div>';
+
+    html += '<div class="pg-app-card">';
+    html += '<div class="pg-app-card-head"><b>アプリ情報</b><span class="pg-pill is-green">' + esc(modeLabel) + '</span></div>';
+    html += '<p class="pg-muted">' + (pf.mode === 'jguide-apk' ? '最新バージョンがあるか確認できます。' : 'アプリとして追加すると、通知や全画面起動でより快適になります。') + '</p>';
+    html += '<div class="pg-app-actions">';
+    if (pf.mode === 'jguide-apk') {
+      html += '<button type="button" class="pg-btn secondary" id="pgCheckUpdateBtn">最新を確認</button>';
+    } else {
+      html += '<button type="button" class="pg-btn" id="pgMeInstallBtn">導入手順を見る</button>';
+    }
+    html += '<button type="button" class="pg-btn secondary" id="pgMeShareBtn">URL を共有</button>';
+    html += '</div></div>';
+
     html += '<button type="button" class="pg-btn secondary" id="pgMeCalBtn">自分の担当予定</button>';
-    html += '<button type="button" class="pg-btn secondary" id="pgMeLogBtn">自分の作業記録</button>';
-    html += '<a class="pg-btn ghost" href="privacy.html" style="text-decoration:none;">プライバシーポリシー</a>';
-    html += '<button type="button" class="pg-btn danger" id="pgDeleteAccountBtn">アカウントを削除</button>';
-    html += '<button type="button" class="pg-btn" id="pgLogoutBtn">ログアウト</button>';
-    openSheet('マイページ', html);
+    html += '<button type="button" class="pg-btn secondary" id="pgMeLogBtn">作業ログを見る</button>';
+    html += '<a class="pg-btn ghost" href="index.html">総合案内所へ戻る</a>';
+    html += '<a class="pg-btn ghost" href="privacy.html">プライバシーポリシー</a>';
+    html += '<button type="button" class="pg-btn secondary" id="pgLogoutBtn">ログアウト</button>';
+
+    html += '<div class="pg-danger-zone"><p>危険な操作（取り消せません）</p>';
+    html += '<button type="button" class="pg-btn danger" id="pgDeleteAccountBtn">アカウントを削除</button></div>';
+
+    openSheet('マイページ', html, 'me');
   }
 
   function logout() {
@@ -875,12 +1879,15 @@
       toast('アカウントを削除しました');
       logout();
     } catch (e) {
-      toast((e && e.message) || 'アカウント削除に失敗しました');
+      toast((e && e.message) || 'アカウント削除に失敗しました', true);
     }
   }
 
+  /* ---------- Event Binding ---------- */
   function bind() {
-    $('pgLoginBtn').onclick = async function () {
+    // Login form (Enter submit)
+    $('pgLoginForm').onsubmit = async function (ev) {
+      ev.preventDefault();
       $('pgLoginError').textContent = '';
       var id = $('pgLoginId').value.trim();
       var pw = $('pgLoginPw').value;
@@ -888,120 +1895,444 @@
         $('pgLoginError').textContent = 'スタッフIDとパスワードを入力してください';
         return;
       }
-      $('pgLoginBtn').disabled = true;
+      var btn = $('pgLoginBtn');
+      btn.disabled = true;
+      btn.textContent = 'ログイン中...';
       try {
         await loginWith(id, pw, $('pgLoginOrg').value.trim());
         await enterApp();
       } catch (e) {
         $('pgLoginError').textContent = (e && e.message) || 'ログインできませんでした';
       }
-      $('pgLoginBtn').disabled = false;
+      btn.disabled = false;
+      btn.textContent = 'ログインする';
     };
+
+    $('pgLoginPwToggle').onclick = function () {
+      var inp = $('pgLoginPw');
+      var show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      this.setAttribute('aria-pressed', show ? 'true' : 'false');
+      this.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
+    };
+
     $('pgPortalLoginBtn').onclick = function () {
       location.href = 'index.html?next=jguide.html';
     };
+
+    $('pgLoginInstallBtn').onclick = function () {
+      openInstallGuideSheet();
+    };
+
+    // Sheet & Keyboard
     $('pgSheetClose').onclick = closeSheet;
     $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) closeSheet(); };
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && isSheetOpen()) closeSheet();
+    });
+
+    // Header actions
+    $('pgSyncBtn').onclick = refreshAll;
     $('pgInfoBtn').onclick = openInfo;
     $('pgBellBtn').onclick = openBell;
     $('pgMeBtn').onclick = openMe;
+
+    // Install banner
+    $('pgInstallBannerBtn').onclick = function () {
+      if (global.JGuideApkUpdater && JGuideApkUpdater.canPromptPwa()) {
+        JGuideApkUpdater.promptPwaInstall().then(function (outcome) {
+          if (outcome === 'accepted') {
+            $('pgInstallBanner').hidden = true;
+            toast('JGuide をホーム画面に追加しました');
+          } else {
+            openInstallGuideSheet('pwa');
+          }
+        });
+      } else {
+        openInstallGuideSheet();
+      }
+    };
+    $('pgInstallBannerClose').onclick = function () {
+      $('pgInstallBanner').hidden = true;
+      try { sessionStorage.setItem(INSTALL_BANNER_DISMISS_KEY, '1'); } catch (e) {}
+    };
+
+    // Bottom tabs
     document.querySelectorAll('.pg-bottom button').forEach(function (btn) {
       btn.onclick = function () { setTab(btn.getAttribute('data-tab')); };
     });
+
+    // Main delegated click
     $('pgMain').onclick = function (ev) {
-      var t = ev.target.closest('[data-home],[data-logtab],[data-logid],[data-gar],[data-insp],[data-stockcat],[data-stockid],[data-open-cal]');
-      if (!t) {
-        if (ev.target.id === 'pgNewLogBtn') openLogForm();
-        if (ev.target.id === 'pgClearLogFilter') { state.logFilterField = ''; renderLog(); }
-        if (ev.target.id === 'pgInvFullBtn' && global.InventoryUI) InventoryUI.open();
-        if (ev.target.id === 'pgNewStockBtn') openNewStock();
-        if (ev.target.id === 'pgStockInBtn' && global.InventoryUI) InventoryUI.open();
-        if (ev.target.id === 'pgNewAssetBtn') openNewAsset();
+      var el = ev.target;
+      if (el.closest('#pgNewLogBtn')) {
+        if (state.logSubTab === 'sow') openSowForm();
+        else openLogForm();
         return;
       }
-      if (t.hasAttribute('data-home')) {
-        var h = t.getAttribute('data-home');
+      if (el.closest('#pgNewSowBtn')) { openSowForm(); return; }
+      if (el.closest('#pgClearLogFilter')) { state.logFilterField = ''; renderLog(); return; }
+      if (el.closest('#pgInvFullBtn')) { if (global.InventoryUI) InventoryUI.open(); return; }
+      if (el.closest('#pgStockInBtn')) { if (global.InventoryUI) InventoryUI.open(); return; }
+      if (el.closest('#pgNewStockBtn')) { openNewStock(); return; }
+      if (el.closest('#pgNewAssetBtn')) { openNewAsset(); return; }
+
+      var clearBtn = el.closest('[data-clear-search]');
+      if (clearBtn) {
+        var tid = clearBtn.getAttribute('data-clear-search');
+        if (tid === 'pgLogSearch') { state.logQuery = ''; renderLog(); }
+        if (tid === 'pgGarageSearch') { state.garageQuery = ''; renderGarage(); }
+        if (tid === 'pgStockSearch') { state.stockQuery = ''; renderStock(); }
+        return;
+      }
+
+      // Map controls
+      if (el.closest('#pgMapTypeBtn')) {
+        state.mapType = state.mapType === 'hybrid' ? 'roadmap' : 'hybrid';
+        if (state.map) state.map.setMapTypeId(state.mapType);
+        var tb = $('pgMapTypeBtn');
+        if (tb) {
+          tb.textContent = state.mapType === 'hybrid' ? '航空写真' : '地図';
+          tb.classList.toggle('is-on', state.mapType === 'hybrid');
+        }
+        return;
+      }
+      if (el.closest('#pgMapFitBtn')) {
+        if (state.map && state.mapBounds) state.map.fitBounds(state.mapBounds);
+        return;
+      }
+      if (el.closest('#pgMapGpsBtn')) { locateUserOnMap(); return; }
+      if (el.closest('#pgMapFindBtn')) {
+        state.mapShowFind = !state.mapShowFind;
+        var fb = $('pgMapFindBtn');
+        if (fb) fb.classList.toggle('is-on', state.mapShowFind);
+        renderFindMarkers();
+        return;
+      }
+      if (el.closest('#pgMapCardClose')) {
+        state.mapSelected = null;
+        highlightPolygon('');
+        renderMapCard();
+        return;
+      }
+      var mapAdd = el.closest('#pgMapAddLogBtn');
+      if (mapAdd) { openLogForm({ fieldId: mapAdd.getAttribute('data-fid') }); return; }
+      var mapLog = el.closest('#pgMapOpenLogBtn');
+      if (mapLog) {
+        state.logFilterField = mapLog.getAttribute('data-fid');
+        state.logSubTab = 'work';
+        setTab('log');
+        return;
+      }
+      var extMap = el.closest('[data-open-maps]');
+      if (extMap && openExternalMap(extMap.getAttribute('data-open-maps'))) {
+        ev.preventDefault();
+        return;
+      }
+
+      // Quick actions & home
+      var qa = el.closest('[data-qa]');
+      if (qa) {
+        var q = qa.getAttribute('data-qa');
+        if (q === 'log') openLogForm();
+        if (q === 'stock') setTab('stock');
+        if (q === 'garage') setTab('garage');
+        if (q === 'cal') openCalendar(true);
+        return;
+      }
+      if (el.closest('[data-goto-low]')) {
+        state.stockCat = '残少';
+        setTab('stock');
+        return;
+      }
+      var ht = el.closest('[data-hometask]');
+      if (ht) {
+        state.homeTaskMode = ht.getAttribute('data-hometask');
+        renderHome();
+        return;
+      }
+      var taskBtn = el.closest('[data-task-idx]');
+      if (taskBtn) {
+        var all = pendingSchedules('all');
+        openTaskDetail(all[Number(taskBtn.getAttribute('data-task-idx'))]);
+        return;
+      }
+      var homeBtn = el.closest('[data-home]');
+      if (homeBtn) {
+        var h = homeBtn.getAttribute('data-home');
         if (h === 'manual') openManuals();
         if (h === 'report') openReports();
-        if (h === 'calendar') openCalendar();
+        if (h === 'calendar') openCalendar(false);
         if (h === 'log') setTab('log');
+        return;
       }
-      if (t.hasAttribute('data-open-cal')) openCalendar();
-      if (t.hasAttribute('data-logtab')) {
-        document.querySelectorAll('[data-logtab]').forEach(function (c) { c.classList.toggle('is-on', c === t); });
-        var kind = t.getAttribute('data-logtab');
-        var box = $('pgLogList');
-        if (kind === 'sow') {
-          box.innerHTML = renderSowItems();
-          box.insertAdjacentHTML('beforeend', '<button type="button" class="pg-btn" id="pgNewSowBtn">＋ 播種を登録</button>');
-        } else if (kind === 'plant') box.innerHTML = renderPlantItems();
-        else box.innerHTML = renderWorkLogItems(workRecords());
+
+      // Log tab
+      var lt = el.closest('[data-logtab]');
+      if (lt) {
+        state.logSubTab = lt.getAttribute('data-logtab');
+        renderLog();
+        return;
       }
-      if (t.id === 'pgNewSowBtn' || ev.target.id === 'pgNewSowBtn') openSowForm();
-      if (t.hasAttribute('data-logid')) {
-        var rec = workRecords().find(function (r) { return String(r.id) === t.getAttribute('data-logid'); });
-        if (rec) {
-          openSheet(rec.workName || '作業記録', '<p class="pg-muted">' + esc(rec.date) + ' ／ ' + esc(rec.fieldName) +
-            '</p><p>作物: ' + esc(rec.crop || '-') + '</p><p>記録者: ' + esc(rec.author) +
-            '</p><p>資材: ' + esc(String(rec.materials || '-')) + '</p><p>' + esc(rec.comment || '') + '</p>' +
-            '<button type="button" class="pg-btn danger" id="pgDelLogBtn" data-id="' + esc(rec.id) + '" data-field="' + esc(rec.fieldId) + '">この記録を削除</button>');
+      var logItem = el.closest('[data-logid]');
+      if (logItem) {
+        var rec = workRecords().find(function (r) { return String(r.id) === logItem.getAttribute('data-logid'); });
+        openLogDetail(rec);
+        return;
+      }
+
+      // Garage tab
+      var gar = el.closest('[data-gar]');
+      if (gar) {
+        state.garageSubTab = gar.getAttribute('data-gar');
+        if (state.garageSubTab === 'insp' && !state.inspectionsLoaded) {
+          call('machine_loadInspectionRecords', { limit: 80 }).then(function (res) {
+            state.inspections = Array.isArray(res) ? res : ((res && res.records) || []);
+            state.inspectionsLoaded = true;
+            if (state.tab === 'garage') renderGarage();
+          }).catch(function () {});
         }
+        renderGarage();
+        return;
       }
-      if (t.hasAttribute('data-gar')) {
-        document.querySelectorAll('[data-gar]').forEach(function (c) { c.classList.toggle('is-on', c === t); });
-        $('pgGarageList').innerHTML = renderGarageItems(t.getAttribute('data-gar'));
+      var insp = el.closest('[data-insp]');
+      if (insp) {
+        openInspect(insp.getAttribute('data-insp'), insp.getAttribute('data-inspname'), insp.getAttribute('data-insptype'), 'form');
+        return;
       }
-      if (t.hasAttribute('data-insp')) openInspect(t.getAttribute('data-insp'), t.getAttribute('data-inspname'), t.getAttribute('data-insptype'));
-      if (t.hasAttribute('data-stockcat')) { state.stockCat = t.getAttribute('data-stockcat'); renderStock(); }
-      if (t.hasAttribute('data-stockid')) openStockItem(t.getAttribute('data-stockid'));
+      var vehBtn = el.closest('[data-veh-idx]');
+      if (vehBtn) {
+        var v = vehicleList()[Number(vehBtn.getAttribute('data-veh-idx'))];
+        if (v) {
+          var vHtml = '<dl class="pg-detail-grid">' +
+            '<dt>名称</dt><dd>' + esc(v.name || v.model || '-') + '</dd>' +
+            '<dt>種別</dt><dd>' + esc(v.vehicleType || '-') + '</dd>' +
+            '<dt>ナンバー</dt><dd>' + esc(v.plateNumber || '-') + '</dd>' +
+            '<dt>状態</dt><dd>' + esc(v.status || '-') + '</dd>' +
+            '</dl>';
+          openSheet(v.name || v.model || '車両詳細', vHtml, 'vehicle');
+        }
+        return;
+      }
+
+      // Stock tab
+      var sc = el.closest('[data-stockcat]');
+      if (sc) { state.stockCat = sc.getAttribute('data-stockcat'); renderStock(); return; }
+      var si = el.closest('[data-stockid]');
+      if (si) { openStockItem(si.getAttribute('data-stockid')); }
     };
+
+    // Main input/change events (search & selects)
+    $('pgMain').oninput = function (ev) {
+      var id = ev.target && ev.target.id;
+      if (id === 'pgLogSearch') {
+        state.logQuery = ev.target.value;
+        var box = $('pgLogList');
+        if (box) box.innerHTML = renderLogBodyHtml();
+      } else if (id === 'pgGarageSearch') {
+        state.garageQuery = ev.target.value;
+        var gbox = $('pgGarageList');
+        if (gbox) gbox.innerHTML = renderGarageItems(state.garageSubTab);
+      } else if (id === 'pgStockSearch') {
+        state.stockQuery = ev.target.value;
+        var sbox = $('pgStockList');
+        if (sbox) sbox.innerHTML = renderStockItemsHtml(filteredStockItems());
+      }
+    };
+
+    $('pgMain').onchange = function (ev) {
+      var id = ev.target && ev.target.id;
+      if (id === 'pgLogFieldFilter') {
+        state.logFilterField = ev.target.value;
+        renderLog();
+      } else if (id === 'pgMapFieldSelect') {
+        if (ev.target.value) selectMapField(ev.target.value);
+      }
+    };
+
+    // Sheet delegated click
     $('pgSheetBody').onclick = function (ev) {
-      var t = ev.target;
-      if (t.id === 'pgSaveLogBtn') saveLog();
-      if (t.id === 'pgSaveSowBtn') saveSow();
-      if (t.id === 'pgSaveCalBtn') saveCalendar();
-      if (t.id === 'pgSaveStockBtn') saveStockItem();
-      if (t.id === 'pgSaveInspBtn') saveInspect();
-      if (t.id === 'pgLoadInspBtn') loadInspectHistory(t.getAttribute('data-id'));
-      if (t.id === 'pgSaveAssetBtn') saveAsset();
-      if (t.id === 'pgNotifySetBtn' && global.PassionMapNotifications) PassionMapNotifications.openSettings();
-      if (t.id === 'pgMeCalBtn') openCalendar();
-      if (t.id === 'pgMeLogBtn') { closeSheet(); setTab('log'); }
-      if (t.id === 'pgLogoutBtn') logout();
-      if (t.id === 'pgDeleteAccountBtn') deleteAccount();
-      if (t.hasAttribute('data-manual')) openManualDetail(t.getAttribute('data-manual'));
-      if (t.hasAttribute('data-move')) moveStock(t.getAttribute('data-id'), t.getAttribute('data-move'));
-      if (t.id === 'pgDelLogBtn') deleteLog(t.getAttribute('data-id'), t.getAttribute('data-field'));
-      var man = t.closest('[data-manual]');
-      if (man) openManualDetail(man.getAttribute('data-manual'));
+      var el = ev.target;
+      if (el.closest('#pgSaveLogBtn')) { saveLog(); return; }
+      if (el.closest('#pgSaveSowBtn')) { saveSow(); return; }
+      if (el.closest('#pgSaveCalBtn')) { saveCalendar(); return; }
+      if (el.closest('#pgSaveStockBtn')) { saveStockItem(); return; }
+      if (el.closest('#pgMoveSubmitBtn')) { moveStock(); return; }
+      if (el.closest('#pgSaveInspBtn')) { saveInspect(); return; }
+      if (el.closest('#pgSaveAssetBtn')) { saveAsset(); return; }
+      if (el.closest('#pgNotifySetBtn')) { if (global.PassionMapNotifications) PassionMapNotifications.openSettings(); return; }
+      if (el.closest('#pgMeCalBtn')) { state.calFilter = 'mine'; openCalendar(false); return; }
+      if (el.closest('#pgMeLogBtn')) { closeSheet(); setTab('log'); return; }
+      if (el.closest('#pgMeInstallBtn')) { openInstallGuideSheet(); return; }
+      if (el.closest('#pgMeShareBtn')) {
+        if (global.JGuideApkUpdater && JGuideApkUpdater.copyOrShareLink) {
+          JGuideApkUpdater.copyOrShareLink().then(function (r) {
+            if (r && !r.aborted) toast(r.ok ? 'URL を共有 / コピーしました' : 'コピーに失敗しました', !r.ok);
+          });
+        }
+        return;
+      }
+      if (el.closest('#pgCheckUpdateBtn')) {
+        if (global.JGuideApkUpdater && JGuideApkUpdater.checkForUpdate) {
+          toast('最新バージョンを確認中...');
+          JGuideApkUpdater.checkForUpdate().then(function (st) {
+            if (st && st.hasUpdate) toast('最新版 v' + (st.latest.versionName || '') + ' が見つかりました');
+            else toast('現在最新版を利用中です');
+          });
+        }
+        return;
+      }
+      if (el.closest('#pgLogoutBtn')) { logout(); return; }
+      if (el.closest('#pgDeleteAccountBtn')) { deleteAccount(); return; }
+      if (el.closest('#pgBackManuals')) { openManuals(); return; }
+      if (el.closest('#pgTaskAllCalBtn')) { openCalendar(false); return; }
+
+      var taskToLog = el.closest('#pgTaskToLogBtn');
+      if (taskToLog) {
+        openLogForm({
+          workName: taskToLog.getAttribute('data-work'),
+          fieldId: taskToLog.getAttribute('data-field'),
+          crop: taskToLog.getAttribute('data-crop')
+        });
+        return;
+      }
+
+      var dupBtn = el.closest('#pgDupLogBtn');
+      if (dupBtn) {
+        var rDup = workRecords().find(function (r) { return String(r.id) === dupBtn.getAttribute('data-id'); });
+        if (rDup) {
+          var p0 = (rDup.pesticides && rDup.pesticides[0]) || {};
+          openLogForm({
+            fieldId: rDup.fieldId,
+            workName: rDup.workName,
+            crop: rDup.crop,
+            pestName: p0.name || '',
+            pestAmt: p0.amount || '',
+            fertName: rDup.fertilizerName || '',
+            fertAmt: rDup.fertilizerAmount || '',
+            matName: rDup.fuelName || '',
+            matAmt: rDup.fuelAmount || '',
+            comment: rDup.comment || ''
+          });
+        }
+        return;
+      }
+
+      var delBtn = el.closest('#pgDelLogBtn');
+      if (delBtn) { deleteLog(delBtn.getAttribute('data-id'), delBtn.getAttribute('data-field')); return; }
+
+      var wc = el.closest('[data-workchip]');
+      if (wc) {
+        var wv = wc.getAttribute('data-workchip');
+        $('pgLogWork').value = wv;
+        document.querySelectorAll('[data-workchip]').forEach(function (c) { c.classList.toggle('is-on', c === wc); });
+        return;
+      }
+
+      var ip = el.closest('[data-insppreset]');
+      if (ip) { $('pgInspSummary').value = ip.getAttribute('data-insppreset'); return; }
+
+      var itab = el.closest('[data-insptab]');
+      if (itab) {
+        openInspect(itab.getAttribute('data-id'), itab.getAttribute('data-name'), itab.getAttribute('data-type'), itab.getAttribute('data-insptab'));
+        return;
+      }
+
+      var mop = el.closest('[data-moveop]');
+      if (mop) {
+        state.activeMoveOp = mop.getAttribute('data-moveop');
+        document.querySelectorAll('[data-moveop]').forEach(function (b) { b.classList.toggle('is-on', b === mop); });
+        updateMovePreview();
+        return;
+      }
+
+      var qaBtn = el.closest('[data-qtyadd]');
+      if (qaBtn) {
+        var inp = $('pgMoveQty');
+        var nextVal = (Number(inp.value) || 0) + Number(qaBtn.getAttribute('data-qtyadd'));
+        inp.value = String(Math.round(nextVal * 100) / 100);
+        updateMovePreview();
+        return;
+      }
+
+      var ry = el.closest('[data-repyear]');
+      if (ry) { openReports(Number(ry.getAttribute('data-repyear'))); return; }
+
+      var cf = el.closest('[data-calfilter]');
+      if (cf) { state.calFilter = cf.getAttribute('data-calfilter'); openCalendar(false); return; }
+
+      var calItem = el.closest('[data-cal-idx]');
+      if (calItem) {
+        openTaskDetail(pendingSchedules('all')[Number(calItem.getAttribute('data-cal-idx'))]);
+        return;
+      }
+
+      var clearMs = el.closest('[data-clear-search="pgManualSearch"]');
+      if (clearMs) { state.manualQuery = ''; openManuals(); return; }
+
+      var man = el.closest('[data-manual]');
+      if (man) { openManualDetail(man.getAttribute('data-manual')); }
     };
+
+    $('pgSheetBody').oninput = function (ev) {
+      var id = ev.target && ev.target.id;
+      if (id === 'pgMoveQty') {
+        updateMovePreview();
+      } else if (id === 'pgManualSearch') {
+        state.manualQuery = ev.target.value;
+        var q = state.manualQuery.trim().toLowerCase();
+        var list = (state.manuals || []).filter(function (m) {
+          if (!q) return true;
+          return [m.title, m.summary, m.category, (m.crops || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+        });
+        var box = $('pgManualList');
+        if (box) box.innerHTML = renderManualListHtml(list);
+      }
+    };
+
+    global.addEventListener('jg:pwa-install-available', renderInstallBanner);
+    global.addEventListener('jg:pwa-installed', renderInstallBanner);
   }
 
-  async function deleteLog(id, fieldId) {
-    if (!confirm('この記録を削除しますか？ 引き落とした在庫は戻します。')) return;
-    try {
-      await call('deleteRecordItem', { id: fieldId, recordId: id, userName: state.userName });
-      closeSheet();
-      await loadCore();
-      renderLog();
-      toast('記録を削除し、在庫を戻しました');
-    } catch (e) {
-      toast((e && e.message) || '削除できませんでした');
-    }
-  }
-
+  /* ---------- Boot ---------- */
   async function enterApp() {
     $('pgLogin').style.display = 'none';
     $('pgApp').classList.add('is-ready');
-    $('pgMain').innerHTML = '<div class="pg-empty">読み込み中...</div>';
-    await loadCore();
-    try { await loadWeather(); } catch (e) { state.weather = { label: '取得失敗' }; }
+    updateHeaderIdentity();
+    renderInstallBanner();
+    renderSkeletonHome();
+
+    await loadStage1();
+    state.appReady = true;
     setTab('home');
+    nativeNotifyReady();
+    if (state.pendingShortcut) {
+      var sc = state.pendingShortcut;
+      state.pendingShortcut = '';
+      setTimeout(function () { runShortcut(sc); }, 60);
+    }
+
     if (global.JGuideApkUpdater) JGuideApkUpdater.checkForUpdate();
+
+    loadStage2().then(function () {
+      if (isSheetOpen()) return;
+      if (state.tab === 'map') {
+        if (state.map) refreshMapMarkers();
+      } else if (state.tab === 'home') {
+        renderHome();
+      } else if (state.tab === 'garage' && !state.garageQuery) {
+        renderGarage();
+      } else if (state.tab === 'log' && state.logSubTab !== 'work' && !state.logQuery) {
+        renderLog();
+      }
+    }).catch(function () {});
   }
 
   async function boot() {
     bind();
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js?v=portal-share5-push1', { scope: '/' }).catch(function () {});
+    }
     var params = new URLSearchParams(location.search);
     if (params.get('fromPortal') === '1') {
       history.replaceState({}, '', 'jguide.html');
@@ -1015,7 +2346,42 @@
       $('pgLoginError').textContent = (e && e.message) || '';
     }
     $('pgLogin').style.display = 'flex';
+    nativeNotifyReady();
   }
+
+  global.__jgHandleAndroidBack = function () {
+    if (isSheetOpen()) {
+      closeSheet();
+      return true;
+    }
+    var invModal = document.getElementById('invModalOverlay') || document.getElementById('inventoryModal');
+    if (invModal && (invModal.classList.contains('is-open') || invModal.classList.contains('open') || invModal.style.display === 'flex' || invModal.style.display === 'block')) {
+      if (global.InventoryUI && typeof InventoryUI.close === 'function') {
+        InventoryUI.close();
+        return true;
+      }
+    }
+    if (state.tab === 'map' && state.mapSelected) {
+      state.mapSelected = null;
+      highlightPolygon('');
+      renderMapCard();
+      return true;
+    }
+    if (state.appReady && state.tab !== 'home') {
+      setTab('home');
+      return true;
+    }
+    return false;
+  };
+
+  global.__jgHandleNativeShortcut = function (target) {
+    if (!target) return;
+    if (state.appReady) {
+      runShortcut(target);
+    } else {
+      state.pendingShortcut = String(target);
+    }
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
