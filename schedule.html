@@ -9,7 +9,7 @@
   <link rel="icon" href="icon_schedule.png">
   <link rel="manifest" href="manifest_schedule.json">
   <link rel="preload" as="image" href="splash_icon_schedule.png">
-  <script src="boot-splash.js?v=1788600000637" data-splash-icon="splash_icon_schedule.png" data-splash-subtitle="予定確認"></script>
+  <script src="boot-splash.js?v=1788600000640" data-splash-icon="splash_icon_schedule.png" data-splash-subtitle="予定確認"></script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000635">
+  <link rel="stylesheet" href="schedule.css?v=1788600000640">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -30,9 +30,9 @@
   <link rel="stylesheet" href="photo-manual.css?v=1788600000554">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
   <link rel="stylesheet" href="cultivation-multi.css?v=1788600000600">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000635">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000640">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
-  <link rel="stylesheet" href="notifications.css?v=1788600000635">
+  <link rel="stylesheet" href="notifications.css?v=1788600000640">
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000635">
   <script type="importmap">
     {
@@ -88,6 +88,9 @@
             class="sched-account-item sched-account-item-work" style="display:none;">🚜 作業画面</button>
           <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
             class="sched-account-item sched-account-item-hub">🏠 総合案内所</button>
+          <button type="button" id="accountMenuDevOrgBtn"
+            class="sched-account-item sched-account-item-dev-org" style="display:none;"
+            title="開発者用: カンパニー横断切替">🛠️ <span data-dev-org-label>カンパニー切替</span></button>
           <button type="button" onclick="closeAccountMenu(); executeLogout();"
             class="sched-account-item sched-account-item-out">🚪 ログアウト</button>
         </div>
@@ -1552,7 +1555,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000637';
+    const cacheBust = '1788600000640';
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）

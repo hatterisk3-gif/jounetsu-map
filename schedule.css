@@ -369,6 +369,21 @@ html.mp-studio-open .schedule-map-weather-hud {
   border: 1px solid #80cbc4;
 }
 
+.sched-account-item-dev-org {
+  background: #ede7f6;
+  color: #4a148c;
+  border: 1px solid #b39ddb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sched-account-item-dev-org.is-cross {
+  background: #fff8e1;
+  color: #e65100;
+  border: 1px solid #ffb300;
+}
+
 .sched-account-item-out {
   background: #c62828;
   color: #fff;

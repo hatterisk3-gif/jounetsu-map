@@ -291,6 +291,25 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   box-shadow: 0 0 0 2px rgba(0, 105, 92, 0.35);
 }
 
+.fh-icon-svg {
+  width: 22px;
+  height: 22px;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.fh-icon-preview .fh-icon-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.fh-icon-svg-inline {
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.2em;
+}
+
 .fh-bar-btn {
   border: 1px solid rgba(148, 163, 184, 0.4);
   background: #1e293b;

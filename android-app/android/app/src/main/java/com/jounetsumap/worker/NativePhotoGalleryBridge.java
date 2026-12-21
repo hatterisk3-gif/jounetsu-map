@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -45,14 +46,20 @@ public class NativePhotoGalleryBridge {
 
     private final Activity activity;
     private final WebView webView;
+    private final BooleanSupplier trustedOriginCheck;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final LinkedHashMap<String, String> shaCache = new LinkedHashMap<>(256, 0.75f, true);
     private boolean cacheLoaded = false;
     private volatile String pendingPermCallbackId = null;
 
-    public NativePhotoGalleryBridge(Activity activity, WebView webView) {
+    public NativePhotoGalleryBridge(Activity activity, WebView webView, BooleanSupplier trustedOriginCheck) {
         this.activity = activity;
         this.webView = webView;
+        this.trustedOriginCheck = trustedOriginCheck;
+    }
+
+    private boolean isTrustedOrigin() {
+        return trustedOriginCheck != null && trustedOriginCheck.getAsBoolean();
     }
 
     private void deliverCallback(final String callbackId, final String jsonPayload) {
@@ -83,6 +90,10 @@ public class NativePhotoGalleryBridge {
 
     @JavascriptInterface
     public void requestPermission(final String callbackId) {
+        if (!isTrustedOrigin()) {
+            deliverCallback(callbackId, "{\"granted\":false}");
+            return;
+        }
         if (hasGalleryPermission()) {
             deliverCallback(callbackId, "{\"granted\":true}");
             return;
@@ -261,6 +272,10 @@ public class NativePhotoGalleryBridge {
 
     @JavascriptInterface
     public void listPhotos(final String callbackId, final int limit, final int cursorOffset, final String excludeSha256Json, final boolean includeSent) {
+        if (!isTrustedOrigin()) {
+            deliverCallback(callbackId, "{\"ok\":false,\"error\":\"許可されていないオリジンです\"}");
+            return;
+        }
         executor.execute(() -> {
             try {
                 if (!hasGalleryPermission()) {
@@ -396,6 +411,10 @@ public class NativePhotoGalleryBridge {
 
     @JavascriptInterface
     public void readPhotos(final String callbackId, final String idsJson) {
+        if (!isTrustedOrigin()) {
+            deliverCallback(callbackId, "{\"ok\":false,\"error\":\"許可されていないオリジンです\"}");
+            return;
+        }
         executor.execute(() -> {
             try {
                 if (!hasGalleryPermission()) {

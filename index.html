@@ -14,7 +14,7 @@
     <link rel="icon" href="icon_index.png">
     <link rel="manifest" href="manifest_portal.json">
     <link rel="preload" as="image" href="splash_icon_index.png">
-    <script src="boot-splash.js?v=1788600000637" data-splash-icon="splash_icon_index.png" data-splash-subtitle="総合案内所"></script>
+    <script src="boot-splash.js?v=1788600000640" data-splash-icon="splash_icon_index.png" data-splash-subtitle="総合案内所"></script>
 
     <style>
         html, body { background-color: #1a1a1a; }
@@ -438,6 +438,141 @@
             white-space: nowrap;
         }
         .draft-resume-discard:active { opacity: 0.75; }
+
+        /* 起動音設定ボタン・モーダル */
+        .boot-sound-bar-btn {
+            width: 100%;
+            margin-top: 10px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            border: 1px solid #3c4f41;
+            background: #263129;
+            color: #e8f5e9;
+            font-size: 13px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+        }
+        .boot-sound-bar-btn:hover { background: #2e3d32; border-color: #4CAF50; }
+        .boot-sound-bar-btn:active { opacity: 0.8; }
+        .boot-sound-bar-current {
+            font-size: 11px;
+            color: #a5d6a7;
+            font-weight: normal;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 56%;
+        }
+        .boot-sound-modal-list {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            margin-bottom: 12px;
+        }
+        .boot-sound-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 9px;
+            border: 1px solid #444;
+            background: #1f1f1f;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .boot-sound-row.is-selected {
+            border-color: #4CAF50;
+            background: #1c2e21;
+        }
+        .boot-sound-radio-label {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            cursor: pointer;
+            text-align: left;
+        }
+        .boot-sound-radio-label input[type="radio"] {
+            margin-top: 3px;
+            flex-shrink: 0;
+            accent-color: #4CAF50;
+        }
+        .boot-sound-row-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+        .boot-sound-row-title {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 5px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #fff;
+            line-height: 1.3;
+        }
+        .boot-sound-row-desc {
+            font-size: 11px;
+            color: #aaa;
+            line-height: 1.35;
+        }
+        .boot-sound-rec-badge {
+            display: inline-block;
+            background: #2e7d32;
+            color: #e8f5e9;
+            font-size: 10px;
+            font-weight: bold;
+            padding: 1px 6px;
+            border-radius: 999px;
+        }
+        .boot-sound-preview-btn {
+            flex-shrink: 0;
+            border: 1px solid #555;
+            background: #333;
+            color: #fff;
+            border-radius: 7px;
+            padding: 6px 10px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .boot-sound-preview-btn:hover { background: #444; }
+        .boot-sound-preview-btn.is-playing {
+            background: #2e7d32;
+            border-color: #66bb6a;
+        }
+        .boot-sound-web-toggle {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            margin-bottom: 10px;
+            padding: 9px 10px;
+            border-radius: 9px;
+            border: 1px solid #38523e;
+            background: #1f2922;
+            color: #e8f5e9;
+            font-size: 12px;
+            font-weight: bold;
+            line-height: 1.4;
+            cursor: pointer;
+            text-align: left;
+        }
+        .boot-sound-web-toggle input[type="checkbox"] {
+            margin-top: 2px;
+            flex-shrink: 0;
+            accent-color: #4CAF50;
+        }
     </style>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000608" defer></script>
@@ -446,6 +581,7 @@
     <div class="container">
         <div class="top-right-actions">
             <button type="button" class="account-open-btn" id="btnAuthStatusToggle" onclick="openAccountModal('login')">🔑 ログイン / 登録</button>
+            <button type="button" class="share-link-btn" id="btnBootSoundTop" onclick="openBootSoundModal()" title="起動音の設定" aria-label="起動音の設定">🎵</button>
             <button type="button" class="share-link-btn" id="btnAppShare" onclick="shareAppLink()" title="アプリの共有リンク" aria-label="アプリの共有リンク">🔗</button>
             <a href="javascript:location.reload()" class="reload-btn" title="画面を更新">🔄</a>
         </div>
@@ -506,17 +642,17 @@
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
             <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
-            <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.5" download="jounetsu-map.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
+            <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.6" download="jounetsu-map.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
                 <img src="icon.png" alt="" style="width:22px; height:22px; border-radius:5px; object-fit:cover;">
                 <span id="btnAndroidApkDownloadLabel">📱 Androidアプリ (APK) をインストール</span>
             </a>
             <div id="androidApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
-                Android専用 (v1.5) ／ ダウンロード後に通知をタップしてインストール<br>（初回のみ「提供元不明のアプリ」を許可）
+                Android専用 (v1.6) ／ ダウンロード後に通知をタップしてインストール<br>（初回のみ「提供元不明のアプリ」を許可）
             </div>
         </div>
         <script>
             (function () {
-                var LATEST_VER = '1.5';
+                var LATEST_VER = '1.6';
                 var installBox = document.getElementById('androidApkInstallBox');
                 var updateBadge = document.getElementById('androidApkUpdateBadge');
                 var apkLink = document.getElementById('btnAndroidApkDownload');
@@ -676,6 +812,10 @@
                 }
             })();
         </script>
+        <button type="button" id="btnBootSoundBar" class="boot-sound-bar-btn" onclick="openBootSoundModal()">
+            <span>🎵 アプリ起動音の設定</span>
+            <span id="bootSoundCurrentLabel" class="boot-sound-bar-current">読み込み中... ▸</span>
+        </button>
         <div id="appShareToast" class="share-toast" role="status" aria-live="polite"></div>
         <div style="margin-top:16px; font-size:12px;"><a href="privacy.html" style="color:#9e9e9e; text-decoration:underline;">プライバシーポリシー</a></div>
     </div>
@@ -800,9 +940,26 @@
         </div>
     </div>
 
+    <div id="bootSoundModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="bootSoundModalTitle" onclick="onBootSoundModalBackdrop(event)">
+        <div class="account-modal-card" onclick="event.stopPropagation()">
+            <div class="account-modal-header">
+                <h2 id="bootSoundModalTitle">🎵 アプリ起動音の設定</h2>
+                <button type="button" class="account-modal-close" onclick="closeBootSoundModal()" aria-label="閉じる">×</button>
+            </div>
+            <p class="account-hint" style="text-align:left; margin-bottom:10px;">お好みの起動音を試聴して選べます。設定はこの端末にすぐ保存され、Androidアプリ・PWA・Webブラウザの全画面で共通反映されます（※自動再生が制限されるブラウザでは初回タップ時に再生されます）。</p>
+            <label class="boot-sound-web-toggle">
+                <input type="checkbox" id="portalWebBootToggle" onchange="onPortalWebBootToggleChange(this.checked)">
+                <span>🌐 Web / PWA でも起動画面・起動音を表示する（初回のみ）</span>
+            </label>
+            <div id="bootSoundModalList" class="boot-sound-modal-list"></div>
+            <button type="button" class="btn btn-worker" onclick="previewSelectedBootSplash()" style="margin-bottom:8px; padding:11px 12px; font-size:14px;">🎬 選択中の音で起動画面をプレビュー</button>
+            <button type="button" class="btn btn-muted" onclick="closeBootSoundModal()" style="margin-bottom:0; padding:11px 12px; font-size:14px;">閉じる</button>
+        </div>
+    </div>
+
     <script src="api-client.js?v=1788600000635"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000637"></script>
+    <script src="supabase-bridge.js?v=1788600000640"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -2340,8 +2497,212 @@
         }
       }
 
+      // --- アプリ起動音プリセット選択・聴き比べモーダル ---
+      let _portalPlayingBootPresetId = '';
+
+      function escBootHtml_(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function stopPortalBootPreview_() {
+        _portalPlayingBootPresetId = '';
+        if (window.PassionMapChime && typeof window.PassionMapChime.stopBoot === 'function') {
+          try { window.PassionMapChime.stopBoot(); } catch (e) {}
+        }
+      }
+
+      function updatePortalBootSoundLabel() {
+        const lbl = document.getElementById('bootSoundCurrentLabel');
+        if (!lbl) return;
+        const chime = window.PassionMapChime;
+        if (!chime || typeof chime.getBootPresets !== 'function' || typeof chime.getBootPresetId !== 'function') {
+          lbl.textContent = '標準設定 ▸';
+          return;
+        }
+        const curId = chime.getBootPresetId();
+        const presets = chime.getBootPresets();
+        const hit = presets.find(function (p) { return p.id === curId; }) || presets[0];
+        lbl.textContent = (hit ? hit.label : '設定する') + ' ▸';
+      }
+
+      function renderPortalBootSoundList() {
+        const listEl = document.getElementById('bootSoundModalList');
+        if (!listEl) return;
+        const chime = window.PassionMapChime;
+        if (!chime || typeof chime.getBootPresets !== 'function') {
+          listEl.innerHTML = '<div class="account-hint">起動音エンジンの読み込みを確認できませんでした。画面を再読み込みしてください。</div>';
+          return;
+        }
+        const presets = chime.getBootPresets();
+        const curId = typeof chime.getBootPresetId === 'function' ? chime.getBootPresetId() : 'classic_chime';
+        listEl.innerHTML = presets.map(function (p) {
+          const selected = p.id === curId;
+          const playing = _portalPlayingBootPresetId === p.id;
+          const recBadge = p.recommended ? '<span class="boot-sound-rec-badge">おすすめ</span>' : '';
+          const previewBtn = p.type !== 'silent'
+            ? '<button type="button" class="boot-sound-preview-btn' + (playing ? ' is-playing' : '') + '" data-portal-boot-preview="' + escBootHtml_(p.id) + '">' + (playing ? '⏹ 停止' : '▶ 試聴') + '</button>'
+            : '';
+          return (
+            '<div class="boot-sound-row' + (selected ? ' is-selected' : '') + '">' +
+            '  <label class="boot-sound-radio-label">' +
+            '    <input type="radio" name="portalBootSoundPreset" value="' + escBootHtml_(p.id) + '" data-portal-boot-radio="' + escBootHtml_(p.id) + '"' + (selected ? ' checked' : '') + '>' +
+            '    <span class="boot-sound-row-meta">' +
+            '      <span class="boot-sound-row-title">' + escBootHtml_(p.label) + recBadge + '</span>' +
+            '      <span class="boot-sound-row-desc">' + escBootHtml_(p.desc || '') + '</span>' +
+            '    </span>' +
+            '  </label>' +
+            previewBtn +
+            '</div>'
+          );
+        }).join('');
+
+        listEl.querySelectorAll('input[data-portal-boot-radio]').forEach(function (radio) {
+          radio.addEventListener('change', function () {
+            if (!radio.checked) return;
+            selectPortalBootPreset(radio.getAttribute('data-portal-boot-radio'));
+          });
+        });
+        listEl.querySelectorAll('[data-portal-boot-preview]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            togglePortalBootPreview(btn.getAttribute('data-portal-boot-preview'));
+          });
+        });
+      }
+
+      function selectPortalBootPreset(id) {
+        if (!id) return;
+        const chime = window.PassionMapChime;
+        if (_portalPlayingBootPresetId && _portalPlayingBootPresetId !== id) {
+          stopPortalBootPreview_();
+        }
+        let savedId = id;
+        let label = id;
+        if (chime && typeof chime.setBootPresetId === 'function') {
+          savedId = chime.setBootPresetId(id);
+          if (typeof chime.getBootPresets === 'function') {
+            const hit = chime.getBootPresets().find(function (p) { return p.id === savedId; });
+            if (hit) label = hit.label;
+          }
+        }
+        updatePortalBootSoundLabel();
+        renderPortalBootSoundList();
+        if (typeof showAppShareToast_ === 'function') {
+          showAppShareToast_('🎵 起動音を「' + label + '」に変更しました');
+        }
+      }
+
+      function togglePortalBootPreview(id) {
+        if (!id) return;
+        const chime = window.PassionMapChime;
+        if (_portalPlayingBootPresetId === id) {
+          stopPortalBootPreview_();
+          renderPortalBootSoundList();
+          return;
+        }
+        _portalPlayingBootPresetId = id;
+        renderPortalBootSoundList();
+        if (chime && typeof chime.previewBootPreset === 'function') {
+          chime.previewBootPreset(id, {
+            onEnded: function () {
+              if (_portalPlayingBootPresetId !== id) return;
+              _portalPlayingBootPresetId = '';
+              const modal = document.getElementById('bootSoundModal');
+              if (modal && modal.classList.contains('is-open')) {
+                renderPortalBootSoundList();
+              }
+            }
+          });
+        }
+      }
+
+      function syncPortalWebBootToggle() {
+        const chk = document.getElementById('portalWebBootToggle');
+        if (!chk) return;
+        const chime = window.PassionMapChime;
+        if (chime && typeof chime.isWebBootEnabled === 'function') {
+          chk.checked = Boolean(chime.isWebBootEnabled());
+        } else {
+          try {
+            chk.checked = localStorage.getItem('pmWebBootSplashEnabled') !== '0';
+          } catch (e) {
+            chk.checked = true;
+          }
+        }
+      }
+
+      function onPortalWebBootToggleChange(checked) {
+        const enabled = Boolean(checked);
+        if (window.PassionMapChime && typeof window.PassionMapChime.setWebBootEnabled === 'function') {
+          window.PassionMapChime.setWebBootEnabled(enabled);
+        } else {
+          try {
+            localStorage.setItem('pmWebBootSplashEnabled', enabled ? '1' : '0');
+          } catch (e) {}
+        }
+        if (typeof showAppShareToast_ === 'function') {
+          showAppShareToast_(enabled
+            ? '🌐 Web / PWA の起動演出を ON にしました'
+            : '🌐 Web / PWA の起動演出を OFF にしました');
+        }
+      }
+
+      function openBootSoundModal() {
+        const modal = document.getElementById('bootSoundModal');
+        if (!modal) return;
+        syncPortalWebBootToggle();
+        renderPortalBootSoundList();
+        modal.classList.add('is-open');
+      }
+
+      function closeBootSoundModal() {
+        stopPortalBootPreview_();
+        const modal = document.getElementById('bootSoundModal');
+        if (modal) modal.classList.remove('is-open');
+      }
+
+      function onBootSoundModalBackdrop(ev) {
+        const modal = document.getElementById('bootSoundModal');
+        if (ev && ev.target === modal) {
+          closeBootSoundModal();
+        }
+      }
+
+      function previewSelectedBootSplash() {
+        stopPortalBootPreview_();
+        renderPortalBootSoundList();
+        if (window.PassionMapChime && typeof window.PassionMapChime.replayBootSplash === 'function') {
+          window.PassionMapChime.replayBootSplash({ ignoreMute: true });
+        }
+      }
+
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') {
+          const modal = document.getElementById('bootSoundModal');
+          if (modal && modal.classList.contains('is-open')) {
+            closeBootSoundModal();
+          }
+        }
+      });
+
+      window.addEventListener('storage', function (ev) {
+        if (!ev || ev.key === 'pmBootSoundPreset' || ev.key === 'pmWebBootSplashEnabled' || ev.key === null) {
+          updatePortalBootSoundLabel();
+          syncPortalWebBootToggle();
+          const modal = document.getElementById('bootSoundModal');
+          if (modal && modal.classList.contains('is-open')) {
+            renderPortalBootSoundList();
+          }
+        }
+      });
+
       document.addEventListener('DOMContentLoaded', function() {
         updateLoginDisplay();
+        updatePortalBootSoundLabel();
         handlePortalLineCallback_();
         syncPortalRoleFromServer_();
         if (!isLoggedInPortal()) {
@@ -2363,8 +2724,10 @@
       });
       window.addEventListener('pageshow', function() {
         updateLoginDisplay();
+        updatePortalBootSoundLabel();
       });
       updateLoginDisplay();
+      updatePortalBootSoundLabel();
     </script>
     <script src="terms.js?v=1786456000000"></script>
 </body>

@@ -25,3 +25,9 @@ android-app/android/.gradle/
 android-app/android/build/
 android-app/android/app/build/
 android-app/android/local.properties
+
+# Android リリース署名鍵
+*.jks
+*.keystore
+*.p12
+keystore.properties

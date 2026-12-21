@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jounetsumap.worker",
+      "sha256_cert_fingerprints": [
+        "41:DF:DC:BD:DD:15:4D:75:FC:E1:B8:09:C2:ED:1B:1C:96:DC:B7:49:20:C3:99:A3:8F:C1:05:17:92:45:81:F9"
+      ]
+    }
+  }
+]

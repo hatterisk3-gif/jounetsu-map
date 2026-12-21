@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.jounetsumap.worker"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 6
-        versionName "1.5"
+        versionCode 7
+        versionName "1.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +22,29 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            def keyDir = new File(System.getProperty("user.home"), ".android/jounetsu-map")
+            def ksFile = new File(keyDir, "release.p12")
+            def passFile = new File(keyDir, "password.txt")
+            def ksPass = System.getenv("JOUNETSUMAP_KEY_PASS") ?: (passFile.exists() ? passFile.getText("UTF-8").trim() : "")
+            if (ksFile.exists() && !ksPass.isEmpty()) {
+                storeFile ksFile
+                storeType "PKCS12"
+                storePassword ksPass
+                keyAlias "jounetsumap"
+                keyPassword ksPass
+            }
+        }
+    }
     buildTypes {
         release {
+            debuggable false
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

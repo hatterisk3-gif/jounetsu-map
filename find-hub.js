@@ -21,8 +21,42 @@
     unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1', ink: '#1E293B', border: '#475569' }
   };
 
+  var CUSTOM_SVG_ICONS = {
+    'svg:dolly': {
+      label: '手押し台車',
+      fallback: '🛒',
+      svgBody:
+        '<path d="M3.5 5.2h2.2l1.1 8.8" fill="none" stroke="#334155" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<rect x="5.2" y="13.4" width="15.8" height="3.2" rx="1.2" fill="#2563eb" stroke="#1e3a8a" stroke-width="0.9"/>' +
+        '<circle cx="8.5" cy="18.8" r="2.3" fill="#1e293b"/><circle cx="8.5" cy="18.8" r="0.9" fill="#e2e8f0"/>' +
+        '<circle cx="18" cy="18.8" r="2.3" fill="#1e293b"/><circle cx="18" cy="18.8" r="0.9" fill="#e2e8f0"/>'
+    },
+    'svg:cartbox': {
+      label: 'コンテナ台車',
+      fallback: '🛒',
+      svgBody:
+        '<path d="M3.2 5.2h2.2l1.1 9" fill="none" stroke="#334155" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<rect x="8" y="6.6" width="11.5" height="7" rx="1.2" fill="#f59e0b" stroke="#b45309" stroke-width="1"/>' +
+        '<line x1="8.6" y1="10.1" x2="18.9" y2="10.1" stroke="#fef3c7" stroke-width="1.1"/>' +
+        '<rect x="5.2" y="13.6" width="15.8" height="3" rx="1.1" fill="#2563eb" stroke="#1e3a8a" stroke-width="0.9"/>' +
+        '<circle cx="8.5" cy="18.8" r="2.2" fill="#1e293b"/><circle cx="8.5" cy="18.8" r="0.85" fill="#e2e8f0"/>' +
+        '<circle cx="18" cy="18.8" r="2.2" fill="#1e293b"/><circle cx="18" cy="18.8" r="0.85" fill="#e2e8f0"/>'
+    },
+    'svg:barrow': {
+      label: '一輪車（ネコ車）',
+      fallback: '🛒',
+      svgBody:
+        '<path d="M2.8 7l4.2 1.2 4.5 6.8" fill="none" stroke="#334155" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M9.5 13l-1.3 4.8h2" fill="none" stroke="#334155" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M6.8 7.7h13.5l-2.4 6.2H9.2z" fill="#16a34a" stroke="#14532d" stroke-width="1.1" stroke-linejoin="round"/>' +
+        '<line x1="15.5" y1="13.7" x2="18.2" y2="16.3" stroke="#334155" stroke-width="1.8" stroke-linecap="round"/>' +
+        '<circle cx="18.4" cy="16.3" r="2.9" fill="#1e293b"/><circle cx="18.4" cy="16.3" r="1.1" fill="#e2e8f0"/>'
+    }
+  };
+
   var ICON_PRESETS = [
-    '🛻', '🚗', '🚚', '🚙', '🛵', '🚜', '🌾', '🧺', '🔧', '🪛', '🪚', '⛏️', '🧰', '✂️',
+    '🛻', '🚗', '🚚', '🚙', '🛵', '🚜', 'svg:dolly', 'svg:cartbox', 'svg:barrow', '🛒',
+    '🌾', '🧺', '🔧', '🪛', '🪚', '⛏️', '🧰', '✂️',
     '📦', '🪣', '🧯', '⛽', '🔋', '💧', '📱', '🎒', '🔑', '🏠', '⭐', '❤️', '🔴', '🔵', '🟢', '🟡'
   ];
   var ICON_MAX_LEN = 16;
@@ -330,13 +364,39 @@
     return custom || getCategoryMeta_(t && t.assetType).emoji;
   }
 
+  function getCustomSvgIcon_(iconVal) {
+    var key = String(iconVal || '').trim();
+    if (!key || !Object.prototype.hasOwnProperty.call(CUSTOM_SVG_ICONS, key)) return null;
+    return CUSTOM_SVG_ICONS[key];
+  }
+
+  function renderIconHtml_(iconVal, cls) {
+    var spec = getCustomSvgIcon_(iconVal);
+    if (spec) {
+      var className = 'fh-icon-svg' + (cls ? (' ' + cls) : '');
+      return '<svg class="' + escHtml_(className) + '" viewBox="0 0 24 24" aria-label="' +
+        escHtml_(spec.label) + '" role="img">' + spec.svgBody + '</svg>';
+    }
+    return escHtml_(iconVal || '');
+  }
+
+  function getIconPlainText_(iconVal) {
+    var spec = getCustomSvgIcon_(iconVal);
+    if (spec) return spec.fallback || '🛒';
+    return String(iconVal || '');
+  }
+
   function isWorkerPage_() {
     return !!document.querySelector('.fh-top-btn-worker');
   }
 
   function buildPinIcon_(assetType, stale, selected, battery, iconText) {
     var meta = getCategoryMeta_(assetType);
-    var pinEmoji = escHtml_(iconText || meta.emoji);
+    var rawIcon = iconText || meta.emoji;
+    var customSvg = getCustomSvgIcon_(rawIcon);
+    var centerGlyph = customSvg
+      ? '<g transform="translate(17.8,13.8) scale(0.85)">' + customSvg.svgBody + '</g>'
+      : '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + escHtml_(rawIcon) + '</text>';
     var dotColor = stale ? '#f59e0b' : '#22c55e';
     var batt = getBatteryMeta_(battery);
     var pinPath = 'M28 5C17 5 8 13.8 8 24.5c0 13.5 17.2 28.5 18.9 30a1.7 1.7 0 0 0 2.2 0C30.8 53 48 38 48 24.5 48 13.8 39 5 28 5z';
@@ -360,7 +420,7 @@
       '<path d="' + pinPath + '" fill="none" stroke="rgba(15,23,42,0.55)" stroke-width="6" stroke-linejoin="round"/>' +
       '<path d="' + pinPath + '" fill="' + meta.color + '" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>' +
       '<circle cx="28" cy="24" r="13.5" fill="#ffffff"/>' +
-      '<text x="28" y="24" dominant-baseline="central" text-anchor="middle" font-size="18">' + pinEmoji + '</text>' +
+      centerGlyph +
       '<circle cx="42" cy="11" r="5.5" fill="' + dotColor + '" stroke="#ffffff" stroke-width="2"/>' +
       battSvg +
       '</svg>';
@@ -740,7 +800,7 @@
           '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
             meta.emoji + ' ' + escHtml_(meta.label) +
           '</span>' +
-          '<div class="fh-iw-name">' + escHtml_(getTrackerIcon_(t) + ' ' + title) + '</div>' +
+          '<div class="fh-iw-name">' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + ' ' + escHtml_(title) + '</div>' +
           (subText ? '<div class="fh-iw-sub">' + escHtml_(subText) + '</div>' : '') +
         '</div>' +
       '</div>' +
@@ -1273,14 +1333,17 @@
         '<button type="button" class="fh-icon-opt' + (curIcon ? '' : ' is-active') + '" data-fh-icon="" title="カテゴリの既定アイコンを使う">' +
           escHtml_(getCategoryMeta_(d.assetType).emoji) + '<small>既定</small></button>' +
         ICON_PRESETS.map(function (ic) {
-          return '<button type="button" class="fh-icon-opt' + (curIcon === ic ? ' is-active' : '') + '" data-fh-icon="' + escHtml_(ic) + '">' +
-            escHtml_(ic) + '</button>';
+          var svgSpec = getCustomSvgIcon_(ic);
+          var titleText = svgSpec ? svgSpec.label : (ic === '🛒' ? 'カート' : '');
+          var titleAttr = titleText ? (' title="' + escHtml_(titleText) + '"') : '';
+          return '<button type="button" class="fh-icon-opt' + (curIcon === ic ? ' is-active' : '') + '" data-fh-icon="' + escHtml_(ic) + '"' + titleAttr + '>' +
+            renderIconHtml_(ic) + '</button>';
         }).join('');
       iconFieldHtml =
         '<div class="fh-field">' +
           '<label for="fhFieldIcon">地図アイコン（カテゴリとは別に設定・空欄でカテゴリ既定）</label>' +
           '<div class="fh-icon-row">' +
-            '<span class="fh-icon-preview" id="fhIconPreview">' + escHtml_(curIcon || getCategoryMeta_(d.assetType).emoji) + '</span>' +
+            '<span class="fh-icon-preview" id="fhIconPreview">' + renderIconHtml_(curIcon || getCategoryMeta_(d.assetType).emoji) + '</span>' +
             '<input id="fhFieldIcon" class="fh-input fh-icon-input" type="text" maxlength="' + ICON_MAX_LEN + '" placeholder="絵文字を入力 or 下から選択" value="' + escHtml_(curIcon) + '">' +
           '</div>' +
           '<div class="fh-icon-grid">' + presetHtml + '</div>' +
@@ -1401,7 +1464,7 @@
               '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
                 meta.emoji + ' ' + escHtml_(meta.label) +
               '</span>' +
-              '<span>' + escHtml_(getTrackerIcon_(t) + ' ' + title) + '</span>' +
+              '<span>' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + ' ' + escHtml_(title) + '</span>' +
               buildBatteryPillHtml_(t.battery) +
               (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '') +
             '</div>' +
@@ -1546,7 +1609,7 @@
     var iconPreview = document.getElementById('fhIconPreview');
     var syncIconUi = function () {
       var v = iconInput ? String(iconInput.value || '').trim() : '';
-      if (iconPreview) iconPreview.textContent = v || getCategoryMeta_(state_.formDraft && state_.formDraft.assetType).emoji;
+      if (iconPreview) iconPreview.innerHTML = renderIconHtml_(v || getCategoryMeta_(state_.formDraft && state_.formDraft.assetType).emoji);
       document.querySelectorAll('.fh-icon-opt').forEach(function (b) {
         b.classList.toggle('is-active', (b.getAttribute('data-fh-icon') || '') === v);
       });
@@ -2324,7 +2387,7 @@
 
     var optionsHtml = '<option value="ALL"' + (state_.historyTrackerId === 'ALL' ? ' selected' : '') + '>📡 すべてのタグ</option>';
     state_.trackers.forEach(function (t) {
-      var label = getTrackerIcon_(t) + ' ' + getDisplayTitle_(t);
+      var label = getIconPlainText_(getTrackerIcon_(t)) + ' ' + getDisplayTitle_(t);
       var sel = state_.historyTrackerId === t.id ? ' selected' : '';
       optionsHtml += '<option value="' + escHtml_(t.id) + '"' + sel + '>' + escHtml_(label) + '</option>';
     });
@@ -2408,7 +2471,7 @@
     return bar;
   }
 
-  function buildHistoryPinInfoHtml_(p, title, idx, total) {
+  function buildHistoryPinInfoHtml_(p, titleIcon, titleName, idx, total) {
     var tInfo = formatHistoryTime_(p.recordedAt, true);
     var nearestField = findNearestFieldName_(p.lat, p.lng);
     var gmapUrl = 'https://www.google.com/maps/search/?api=1&query=' +
@@ -2418,7 +2481,7 @@
       '<div class="fh-iw-head" style="margin-bottom:6px;">' +
         '<div class="fh-iw-title-wrap">' +
           '<span class="fh-iw-badge fh-badge-' + escHtml_(p.assetType || 'unlinked') + '">' + roleLabel + '</span>' +
-          '<div class="fh-iw-name">' + escHtml_(title) + '</div>' +
+          '<div class="fh-iw-name">' + (titleIcon ? (renderIconHtml_(titleIcon, 'fh-icon-svg-inline') + ' ') : '') + escHtml_(titleName) + '</div>' +
         '</div>' +
       '</div>' +
       '<div class="fh-iw-meta">' +
@@ -2463,7 +2526,8 @@
       var list = grouped[trackerId];
       list.sort(function (a, b) { return Date.parse(a.recordedAt) - Date.parse(b.recordedAt); });
       var trackerObj = state_.trackers.find(function (t) { return t.id === trackerId; });
-      var title = trackerObj ? (getTrackerIcon_(trackerObj) + ' ' + getDisplayTitle_(trackerObj)) : (list[0].trackerName || trackerId);
+      var titleIcon = trackerObj ? getTrackerIcon_(trackerObj) : '';
+      var titleName = trackerObj ? getDisplayTitle_(trackerObj) : (list[0].trackerName || trackerId);
       var strokeColor = singleMode
         ? getCategoryMeta_(trackerObj ? trackerObj.assetType : list[0].assetType).color
         : HISTORY_PALETTE[gIdx % HISTORY_PALETTE.length];
@@ -2537,7 +2601,7 @@
         }
         var marker = new global.google.maps.Marker(markerOpts);
         marker.addListener('click', function () {
-          state_.historyInfoWindow.setContent(buildHistoryPinInfoHtml_(p, title, idx, list.length));
+          state_.historyInfoWindow.setContent(buildHistoryPinInfoHtml_(p, titleIcon, titleName, idx, list.length));
           state_.historyInfoWindow.open(map, marker);
         });
         state_.historyOverlays.push(marker);

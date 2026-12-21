@@ -12,6 +12,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 
 public class NativeLocationBridge {
@@ -20,13 +21,19 @@ public class NativeLocationBridge {
     public static final int REQ_BG_LOCATION_PERMISSION = 9202;
 
     private final Activity activity;
+    private final BooleanSupplier trustedOriginCheck;
     private WebView webView;
     private volatile String pendingPermCallbackId = null;
     private volatile String pendingBgPermCallbackId = null;
 
-    public NativeLocationBridge(Activity activity, WebView webView) {
+    public NativeLocationBridge(Activity activity, WebView webView, BooleanSupplier trustedOriginCheck) {
         this.activity = activity;
         this.webView = webView;
+        this.trustedOriginCheck = trustedOriginCheck;
+    }
+
+    private boolean isTrustedOrigin() {
+        return trustedOriginCheck != null && trustedOriginCheck.getAsBoolean();
     }
 
     public void detach() {
@@ -95,11 +102,17 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public String getStatus() {
+        if (!isTrustedOrigin()) {
+            return "{}";
+        }
         return buildStatusJson().toString();
     }
 
     @JavascriptInterface
     public void requestPermissions(final String callbackId) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         List<String> needed = new ArrayList<>();
         if (!hasFineLocation()) {
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
@@ -121,6 +134,9 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public void requestBackgroundPermission(final String callbackId) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasFineLocation() || hasBackgroundLocation()) {
             deliverCallback(callbackId, buildStatusJson().toString());
             return;
@@ -157,6 +173,20 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public boolean startTracking(final String configJson) {
+        if (!isTrustedOrigin()) {
+            return false;
+        }
+        if (configJson != null && !configJson.trim().isEmpty()) {
+            try {
+                JSONObject obj = new JSONObject(configJson);
+                String supabaseUrl = obj.optString("supabaseUrl", "").trim();
+                if (!supabaseUrl.isEmpty() && !BackgroundLocationService.isAllowedSupabaseUrl(supabaseUrl)) {
+                    return false;
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
         if (!hasFineLocation()) {
             return false;
         }
@@ -173,6 +203,9 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public void updateToken(final String token, final double expiresAtMs) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         if (!BackgroundLocationService.isRunning(activity)) {
             return;
         }
@@ -193,6 +226,9 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public void stopTracking(final boolean flushFirst) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         try {
             Intent intent = new Intent(activity, BackgroundLocationService.class);
             intent.setAction(BackgroundLocationService.ACTION_STOP);
@@ -206,6 +242,9 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public void flushNow() {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         try {
             Intent intent = new Intent(activity, BackgroundLocationService.class);
             intent.setAction(BackgroundLocationService.ACTION_FLUSH_NOW);
@@ -220,11 +259,17 @@ public class NativeLocationBridge {
 
     @JavascriptInterface
     public String drainQueueJson(final int maxCount) {
+        if (!isTrustedOrigin()) {
+            return "[]";
+        }
         return BackgroundLocationService.peekQueueJson(activity, maxCount);
     }
 
     @JavascriptInterface
     public void ackQueueIds(final String idsJson) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
         BackgroundLocationService.removeQueueIds(activity, idsJson);
     }
 }

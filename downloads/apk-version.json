@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
-  "apkUrl": "downloads/jounetsu-map.apk?v=1.5",
-  "fileName": "jounetsu-map-v1.5.apk",
-  "notes": "アプリ初回起動時の暗闇アイコン登場演出・起動音（自動再生対応）を追加しました。"
+  "versionCode": 7,
+  "versionName": "1.6",
+  "apkUrl": "downloads/jounetsu-map.apk?v=1.6",
+  "fileName": "jounetsu-map-v1.6.apk",
+  "notes": "リリース署名ビルド化・アプリ内更新インストーラーおよびセキュリティ設定を強化しました。"
 }

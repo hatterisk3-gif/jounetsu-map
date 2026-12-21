@@ -1,12 +1,16 @@
 package com.jounetsumap.worker;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -14,6 +18,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
+import android.provider.Settings;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -32,20 +38,32 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.Locale;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
     private static final String ALLOWED_ORIGIN_PREFIX = "https://jounetsu-map.pages.dev/";
+    private static final String ALLOWED_APK_HOST = "jounetsu-map.pages.dev";
+    private static final String ALLOWED_APK_PATH = "/downloads/jounetsu-map.apk";
+    private static final String ACTION_INSTALL_RESULT = "com.jounetsumap.worker.ACTION_INSTALL_RESULT";
+    private static final int REQ_INSTALL_PERMISSION = 9301;
 
+    private volatile boolean trustedOrigin = false;
     private boolean googleAuthPending = false;
+    private boolean resumed = false;
     private NativePhotoGalleryBridge galleryBridge = null;
     private NativeLocationBridge locationBridge = null;
-    private final Set<Long> pendingApkDownloadIds = ConcurrentHashMap.newKeySet();
+    private final ExecutorService installExecutor = Executors.newSingleThreadExecutor();
+    private long activeApkDownloadId = -1L;
+    private long pendingInstallDownloadId = -1L;
     private boolean downloadReceiverRegistered = false;
 
     private final BroadcastReceiver downloadCompleteReceiver = new BroadcastReceiver() {
@@ -55,48 +73,31 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
             long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
-            if (!pendingApkDownloadIds.remove(id)) {
+            if (id == -1L || id != activeApkDownloadId) {
                 return;
             }
+            activeApkDownloadId = -1L;
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             if (dm == null) {
                 return;
             }
-            boolean succeeded = false;
-            Cursor cursor = null;
-            try {
-                cursor = dm.query(new DownloadManager.Query().setFilterById(id));
+            int status = -1;
+            try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(id))) {
                 if (cursor != null && cursor.moveToFirst()) {
                     int statusIndex = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
-                    if (statusIndex >= 0 && cursor.getInt(statusIndex) == DownloadManager.STATUS_SUCCESSFUL) {
-                        succeeded = true;
+                    if (statusIndex >= 0) {
+                        status = cursor.getInt(statusIndex);
                     }
                 }
             } catch (Exception ignored) {
-                succeeded = false;
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
+                status = -1;
             }
-            if (!succeeded) {
+            if (status != DownloadManager.STATUS_SUCCESSFUL) {
                 Toast.makeText(MainActivity.this, "APKのダウンロードに失敗しました", Toast.LENGTH_LONG).show();
                 return;
             }
-            Uri apkUri = dm.getUriForDownloadedFile(id);
-            if (apkUri != null) {
-                try {
-                    Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                    installIntent.setDataAndType(apkUri, APK_MIME_TYPE);
-                    installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(installIntent);
-                } catch (Exception e) {
-                    Toast.makeText(
-                        MainActivity.this,
-                        "ダウンロード完了：通知バーまたは「ファイル」からインストールしてください",
-                        Toast.LENGTH_LONG
-                    ).show();
-                }
+            if (resumed && !isFinishing() && !isDestroyed()) {
+                startInstall(id);
             } else {
                 Toast.makeText(
                     MainActivity.this,
@@ -106,6 +107,14 @@ public class MainActivity extends BridgeActivity {
             }
         }
     };
+
+    private void updateTrustedOrigin(String url) {
+        trustedOrigin = (url != null && url.startsWith(ALLOWED_ORIGIN_PREFIX));
+    }
+
+    public boolean isTrustedOrigin() {
+        return trustedOrigin;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -142,31 +151,67 @@ public class MainActivity extends BridgeActivity {
         );
         downloadReceiverRegistered = true;
 
+        if (getBridge() != null) {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageStarted(WebView webView) {
+                    updateTrustedOrigin(webView != null ? webView.getUrl() : null);
+                }
+
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    updateTrustedOrigin(url);
+                }
+
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    updateTrustedOrigin(webView != null ? webView.getUrl() : null);
+                }
+            });
+        }
+
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
+            webView.getSettings().setAllowFileAccess(false);
             webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+            updateTrustedOrigin(webView.getUrl());
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
             webView.addJavascriptInterface(new AndroidDownloadBridge(), "PassionMapAndroidDownload");
-            galleryBridge = new NativePhotoGalleryBridge(this, webView);
+            galleryBridge = new NativePhotoGalleryBridge(this, webView, this::isTrustedOrigin);
             webView.addJavascriptInterface(galleryBridge, "PassionMapAndroidGallery");
-            locationBridge = new NativeLocationBridge(this, webView);
+            locationBridge = new NativeLocationBridge(this, webView, this::isTrustedOrigin);
             webView.addJavascriptInterface(locationBridge, "PassionMapAndroidLocation");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
                 if (url == null) {
                     return;
                 }
-                String lowerUrl = url.toLowerCase(Locale.ROOT);
-                if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
+                Uri uri;
+                try {
+                    uri = Uri.parse(url);
+                } catch (Exception e) {
+                    return;
+                }
+                if (!"https".equalsIgnoreCase(uri.getScheme())) {
                     return;
                 }
                 boolean isApk = isApkDownload(url, contentDisposition, mimeType);
-                String effectiveMime = isApk ? APK_MIME_TYPE : mimeType;
-                String guessed = URLUtil.guessFileName(url, contentDisposition, effectiveMime);
-                String fileName = sanitizeFileName(guessed, isApk);
-                startNativeDownload(url, fileName, effectiveMime, userAgent, isApk);
+                if (isApk) {
+                    if (!isTrustedOrigin() || !isAllowedApkUri(uri)) {
+                        return;
+                    }
+                    String guessed = URLUtil.guessFileName(url, contentDisposition, APK_MIME_TYPE);
+                    String fileName = sanitizeFileName(guessed, true);
+                    startApkDownload(uri, fileName, userAgent);
+                    return;
+                }
+                String guessed = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                String fileName = sanitizeFileName(guessed, false);
+                startRegularDownload(uri, fileName, mimeType, userAgent);
             });
         }
-        handleGoogleAuthIntent(getIntent());
+        Intent launch = getIntent();
+        handleInstallResult(launch);
+        handleGoogleAuthIntent(launch);
     }
 
     @Override
@@ -181,7 +226,29 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_INSTALL_PERMISSION) {
+            long id = pendingInstallDownloadId;
+            pendingInstallDownloadId = -1L;
+            if (id != -1L) {
+                if (getPackageManager().canRequestPackageInstalls()) {
+                    installDownloadedApk(id);
+                } else {
+                    Toast.makeText(
+                        MainActivity.this,
+                        "APKは「ダウンロード」フォルダに保存されています",
+                        Toast.LENGTH_LONG
+                    ).show();
+                }
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     public void onDestroy() {
+        installExecutor.shutdownNow();
         if (downloadReceiverRegistered) {
             try {
                 unregisterReceiver(downloadCompleteReceiver);
@@ -204,12 +271,16 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (handleInstallResult(intent)) {
+            return;
+        }
         handleGoogleAuthIntent(intent);
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        resumed = true;
         if (googleAuthPending) {
             WebView webView = getBridge() != null ? getBridge().getWebView() : null;
             if (webView != null) {
@@ -219,6 +290,12 @@ public class MainActivity extends BridgeActivity {
                 ));
             }
         }
+    }
+
+    @Override
+    public void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     private void handleGoogleAuthIntent(Intent intent) {
@@ -238,6 +315,18 @@ public class MainActivity extends BridgeActivity {
                 ));
             }
         }
+    }
+
+    private boolean isAllowedApkUri(Uri uri) {
+        if (uri == null || !"https".equals(uri.getScheme())) {
+            return false;
+        }
+        String host = uri.getEncodedAuthority();
+        String path = uri.getEncodedPath();
+        if (host == null || path == null) {
+            return false;
+        }
+        return ALLOWED_APK_HOST.equals(host) && ALLOWED_APK_PATH.equals(path);
     }
 
     private boolean isApkDownload(String url, String contentDisposition, String mimeType) {
@@ -280,34 +369,87 @@ public class MainActivity extends BridgeActivity {
         return name;
     }
 
-    private void startNativeDownload(
-        final String url,
-        final String fileName,
-        final String mimeType,
-        final String userAgent,
-        final boolean isApk
-    ) {
-        final String safeName = sanitizeFileName(fileName, isApk);
+    private void startApkDownload(final Uri uri, final String fileName, final String userAgent) {
+        if (!isTrustedOrigin() || !isAllowedApkUri(uri)) {
+            return;
+        }
+        final String safeName = sanitizeFileName(fileName, true);
         runOnUiThread(() -> {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
                 && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 != PackageManager.PERMISSION_GRANTED) {
-                openInExternalBrowser(url);
+                openInExternalBrowser(uri.toString());
+                return;
+            }
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                openInExternalBrowser(uri.toString());
+                return;
+            }
+            if (activeApkDownloadId != -1L) {
+                boolean inProgress = false;
+                try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(activeApkDownloadId))) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int idx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                        int status = idx >= 0 ? cursor.getInt(idx) : -1;
+                        inProgress = status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_RUNNING;
+                    }
+                } catch (Exception ignored) {
+                    inProgress = false;
+                }
+                if (inProgress) {
+                    Toast.makeText(MainActivity.this, "APKをダウンロード中です…", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                activeApkDownloadId = -1L;
+            }
+            try {
+                DownloadManager.Request request = new DownloadManager.Request(uri);
+                request.setMimeType(APK_MIME_TYPE);
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    request.addRequestHeader("User-Agent", userAgent);
+                }
+                request.setTitle(safeName);
+                request.setDescription("情熱MAP APKをダウンロード中...");
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
+                activeApkDownloadId = dm.enqueue(request);
+                Toast.makeText(
+                    MainActivity.this,
+                    "APKのダウンロードを開始しました（完了後にインストール画面が開きます）",
+                    Toast.LENGTH_LONG
+                ).show();
+            } catch (Exception e) {
+                openInExternalBrowser(uri.toString());
+            }
+        });
+    }
+
+    private void startRegularDownload(final Uri uri, final String fileName, final String mimeType, final String userAgent) {
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) {
+            return;
+        }
+        final String safeName = sanitizeFileName(fileName, false);
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+                openInExternalBrowser(uri.toString());
                 return;
             }
             try {
                 DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                 if (dm == null) {
-                    openInExternalBrowser(url);
+                    openInExternalBrowser(uri.toString());
                     return;
                 }
-                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                DownloadManager.Request request = new DownloadManager.Request(uri);
                 if (mimeType != null && !mimeType.trim().isEmpty()) {
                     request.setMimeType(mimeType.trim());
                 }
                 String cookies = null;
                 try {
-                    cookies = CookieManager.getInstance().getCookie(url);
+                    cookies = CookieManager.getInstance().getCookie(uri.toString());
                 } catch (Exception ignored) {
                 }
                 if (cookies != null && !cookies.isEmpty()) {
@@ -317,28 +459,160 @@ public class MainActivity extends BridgeActivity {
                     request.addRequestHeader("User-Agent", userAgent);
                 }
                 request.setTitle(safeName);
-                request.setDescription(isApk ? "情熱MAP APKをダウンロード中..." : "ファイルをダウンロード中...");
+                request.setDescription("ファイルをダウンロード中...");
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
-                long id = dm.enqueue(request);
-                if (isApk) {
-                    pendingApkDownloadIds.add(id);
-                }
-                Toast.makeText(
-                    MainActivity.this,
-                    isApk
-                        ? "APKのダウンロードを開始しました（完了後にインストール画面が開きます）"
-                        : "ダウンロードを開始しました",
-                    Toast.LENGTH_LONG
-                ).show();
+                dm.enqueue(request);
+                Toast.makeText(MainActivity.this, "ダウンロードを開始しました", Toast.LENGTH_LONG).show();
             } catch (Exception e) {
-                openInExternalBrowser(url);
+                openInExternalBrowser(uri.toString());
             }
         });
     }
 
+    private void startInstall(final long downloadId) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallDownloadId = downloadId;
+            new AlertDialog.Builder(this)
+                .setTitle("インストールの許可が必要です")
+                .setMessage("APKを「ダウンロード」フォルダに保存しました。\n\n情熱MAPアプリからそのままインストールするには「この提供元のアプリを許可」をオンにしてください。")
+                .setPositiveButton("設定を開く", (d, w) -> {
+                    try {
+                        startActivityForResult(
+                            new Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.fromParts("package", getPackageName(), null)
+                            ),
+                            REQ_INSTALL_PERMISSION
+                        );
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        pendingInstallDownloadId = -1L;
+                        Toast.makeText(
+                            MainActivity.this,
+                            "APKは「ダウンロード」フォルダに保存されました。ファイルアプリから開いてインストールしてください",
+                            Toast.LENGTH_LONG
+                        ).show();
+                    }
+                })
+                .setNegativeButton("閉じる", (d, w) -> pendingInstallDownloadId = -1L)
+                .setOnCancelListener(d -> pendingInstallDownloadId = -1L)
+                .show();
+            return;
+        }
+        installDownloadedApk(downloadId);
+    }
+
+    private void installDownloadedApk(final long downloadId) {
+        installExecutor.execute(() -> {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                runOnUiThread(() -> Toast.makeText(
+                    MainActivity.this,
+                    "APKは「ダウンロード」フォルダに保存されました。ファイルアプリから開いてインストールしてください",
+                    Toast.LENGTH_LONG
+                ).show());
+                return;
+            }
+            PackageInstaller.Session session = null;
+            boolean committed = false;
+            try (ParcelFileDescriptor pfd = dm.openDownloadedFile(downloadId)) {
+                if (pfd == null) {
+                    runOnUiThread(() -> Toast.makeText(
+                        MainActivity.this,
+                        "APKは「ダウンロード」フォルダに保存されました。ファイルアプリから開いてインストールしてください",
+                        Toast.LENGTH_LONG
+                    ).show());
+                    return;
+                }
+                long statSize = pfd.getStatSize();
+                long size = statSize > 0 ? statSize : -1L;
+                PackageInstaller installer = getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int sessionId = installer.createSession(params);
+                session = installer.openSession(sessionId);
+                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                     OutputStream out = session.openWrite("base.apk", 0, size)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    session.fsync(out);
+                }
+                Intent callback = new Intent(this, MainActivity.class).setAction(ACTION_INSTALL_RESULT);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+                PendingIntent pi = PendingIntent.getActivity(this, sessionId, callback, flags);
+                session.commit(pi.getIntentSender());
+                committed = true;
+            } catch (IOException | SecurityException e) {
+                runOnUiThread(() -> Toast.makeText(
+                    MainActivity.this,
+                    "APKは「ダウンロード」フォルダに保存されました。ファイルアプリから開いてインストールしてください",
+                    Toast.LENGTH_LONG
+                ).show());
+            } finally {
+                if (session != null) {
+                    if (!committed) {
+                        try {
+                            session.abandon();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    session.close();
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean handleInstallResult(Intent intent) {
+        if (intent == null || !ACTION_INSTALL_RESULT.equals(intent.getAction())) {
+            return false;
+        }
+        setIntent(new Intent(this, MainActivity.class));
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                : intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) {
+                try {
+                    startActivity(confirm);
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    Toast.makeText(
+                        MainActivity.this,
+                        "インストール画面を開けませんでした。「ダウンロード」フォルダのAPKから再試行できます",
+                        Toast.LENGTH_LONG
+                    ).show();
+                }
+            }
+        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            Toast.makeText(MainActivity.this, "APKをインストールしました", Toast.LENGTH_LONG).show();
+        } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+            Toast.makeText(
+                MainActivity.this,
+                "インストールできませんでした。「ダウンロード」フォルダのAPKから再試行できます",
+                Toast.LENGTH_LONG
+            ).show();
+        }
+        return true;
+    }
+
     private void openInExternalBrowser(final String url) {
-        Uri uri = Uri.parse(url);
+        if (url == null) {
+            return;
+        }
+        Uri uri;
+        try {
+            uri = Uri.parse(url);
+        } catch (Exception e) {
+            return;
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            return;
+        }
         try {
             Intent viewIntent = new Intent(Intent.ACTION_VIEW, uri);
             viewIntent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -374,15 +648,24 @@ public class MainActivity extends BridgeActivity {
     private class AndroidDownloadBridge {
         @JavascriptInterface
         public void downloadApk(final String url, final String fileName) {
-            if (url == null || !url.startsWith(ALLOWED_ORIGIN_PREFIX)) {
+            if (!isTrustedOrigin() || url == null) {
                 return;
             }
-            startNativeDownload(url, sanitizeFileName(fileName, true), APK_MIME_TYPE, null, true);
+            Uri uri;
+            try {
+                uri = Uri.parse(url);
+            } catch (Exception e) {
+                return;
+            }
+            if (!isAllowedApkUri(uri)) {
+                return;
+            }
+            startApkDownload(uri, sanitizeFileName(fileName, true), null);
         }
 
         @JavascriptInterface
         public void openExternalUrl(final String url) {
-            if (url == null || !url.startsWith(ALLOWED_ORIGIN_PREFIX)) {
+            if (!isTrustedOrigin() || url == null || !url.startsWith(ALLOWED_ORIGIN_PREFIX)) {
                 return;
             }
             runOnUiThread(() -> openInExternalBrowser(url));
@@ -402,7 +685,7 @@ public class MainActivity extends BridgeActivity {
     private class AndroidAuthBridge {
         @JavascriptInterface
         public void openGoogleAuth(final String url) {
-            if (url == null || !url.startsWith(ALLOWED_ORIGIN_PREFIX)) {
+            if (!isTrustedOrigin() || url == null || !url.startsWith(ALLOWED_ORIGIN_PREFIX)) {
                 return;
             }
             googleAuthPending = true;

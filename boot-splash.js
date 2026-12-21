@@ -1,10 +1,11 @@
 /**
- * 情熱MAP 共通起動画面演出（Android APK 初回起動時専用・暗闇からアイコン登場・約3.05秒）＆
+ * 情熱MAP 共通起動画面演出（Android APK・PWA・Web 初回起動時・暗闇からアイコン登場・約3.05秒）＆
  * 屋外・作業現場向けカスタムチャイムエンジン (window.PassionMapChime)
  *
  * - 通知音 (play / playNotification)：元の約1.05秒・5音上昇チャイム
- * - 起動音 (playBoot)：最後の音の余韻を +2秒 延長し、最後の1秒（2.05s〜3.05s）でフェードアウト
- * - 起動画面は Android APK 初回起動時に1回だけ表示・再生し、タスクキルされるまで再表示しない
+ * - 起動音 (playBoot)：選択中の音源プリセット（WAV 6種 / 現行チャイム / 無音）を再生
+ * - 起動画面は同一セッション内で1回だけ表示・再生し、再表示しない
+ * - ブラウザの自動再生制限でブロックされた場合は、下部ヒント表示＋初回タップ連動の2段階で再生
  */
 (function (global) {
   'use strict';
@@ -13,6 +14,68 @@
   var SPLASH_EL_ID = 'pmBootSplash';
   var SPLASH_SESSION_KEY = 'pmBootSplashShown';
   var SOUND_ENABLED_KEY = 'pmSoundEnabled';
+  var BOOT_SOUND_PRESET_KEY = 'pmBootSoundPreset';
+  var WEB_BOOT_ENABLED_KEY = 'pmWebBootSplashEnabled';
+  var DEFAULT_BOOT_PRESET_ID = 'classic_chime';
+
+  var BOOT_SOUND_PRESETS = [
+    {
+      id: 'morning_piano',
+      label: '🎹 朝のグランドピアノ',
+      desc: '温かみのあるピアノ和音アルペジオ（約3秒）',
+      type: 'file',
+      src: 'sounds/boot/morning_piano.wav',
+      recommended: true
+    },
+    {
+      id: 'warm_marimba',
+      label: '🪵 陽だまりのマリンバ',
+      desc: '自然になじむ木琴のやさしい上昇フレーズ（約3秒）',
+      type: 'file',
+      src: 'sounds/boot/warm_marimba.wav',
+      recommended: true
+    },
+    {
+      id: 'sunrise_pad',
+      label: '🌅 夜明けのシネマティック',
+      desc: '暗闇から光が広がる演出と合う広がりのある和音（約3秒）',
+      type: 'file',
+      src: 'sounds/boot/sunrise_pad.wav'
+    },
+    {
+      id: 'acoustic_harp',
+      label: '🎸 アコースティック・ハープ',
+      desc: '澄んだ弦の爪弾きアルペジオ（約3秒）',
+      type: 'file',
+      src: 'sounds/boot/acoustic_harp.wav'
+    },
+    {
+      id: 'crystal_bell',
+      label: '✨ クリスタル・グロッケン',
+      desc: '耳に痛くない透明感のあるやさしい鉄琴（約3秒）',
+      type: 'file',
+      src: 'sounds/boot/crystal_bell.wav'
+    },
+    {
+      id: 'calm_earth',
+      label: '🌿 静かな朝の和音（短め）',
+      desc: '毎日聞いても疲れにくい控えめなエレピ和音（約2.4秒）',
+      type: 'file',
+      src: 'sounds/boot/calm_earth.wav'
+    },
+    {
+      id: 'classic_chime',
+      label: '📢 現行チャイム（屋外向け）',
+      desc: '従来の高音5音上昇チャイム（屋外での気づきやすさ重視）',
+      type: 'synth'
+    },
+    {
+      id: 'silent',
+      label: '🔇 起動音なし（無音）',
+      desc: '通知音はそのまま、起動時の音だけを鳴らさない',
+      type: 'silent'
+    }
+  ];
 
   var FADE_START_MS = 2050;
   var TOTAL_DURATION_MS = 3050;
@@ -23,6 +86,12 @@
   var scriptEl = (typeof document !== 'undefined') ? document.currentScript : null;
   var splashIcon = (scriptEl && scriptEl.getAttribute('data-splash-icon')) || 'splash_icon.png';
   var splashSubtitle = (scriptEl && scriptEl.getAttribute('data-splash-subtitle')) || '';
+  var assetVersion = '';
+  try {
+    var scriptSrc = (scriptEl && scriptEl.getAttribute('src')) || '';
+    var vMatch = scriptSrc.match(/[?&]v=([^&#]+)/);
+    if (vMatch && vMatch[1]) assetVersion = decodeURIComponent(vMatch[1]);
+  } catch (e) {}
 
   // ---------- 共通オーディオエンジン ----------
   var _audioCtx = null;
@@ -30,6 +99,12 @@
   var _audioGestureArmed = false;
   var _lastChimeAt = 0;
   var _activeMasterGain = null;
+  var _audioElCache = {};
+  var _activeBootAudio = null;
+  var _activeBootOnEnded = null;
+  var _activeBootAudioHandlers = null;
+  var _activeSynthEndTimer = null;
+  var _pendingGestureBootDisarm = null;
 
   function ensureAudioContext() {
     try {
@@ -366,16 +441,282 @@
     }
   }
 
+  function findBootPreset(id) {
+    var target = String(id || '').trim();
+    for (var i = 0; i < BOOT_SOUND_PRESETS.length; i++) {
+      if (BOOT_SOUND_PRESETS[i].id === target) return BOOT_SOUND_PRESETS[i];
+    }
+    for (var j = 0; j < BOOT_SOUND_PRESETS.length; j++) {
+      if (BOOT_SOUND_PRESETS[j].id === DEFAULT_BOOT_PRESET_ID) return BOOT_SOUND_PRESETS[j];
+    }
+    return BOOT_SOUND_PRESETS[0];
+  }
+
+  function getBootPresetId() {
+    try {
+      var saved = localStorage.getItem(BOOT_SOUND_PRESET_KEY);
+      if (saved) return findBootPreset(saved).id;
+    } catch (e) {}
+    return DEFAULT_BOOT_PRESET_ID;
+  }
+
+  function setBootPresetId(id) {
+    var preset = findBootPreset(id);
+    try {
+      localStorage.setItem(BOOT_SOUND_PRESET_KEY, preset.id);
+    } catch (e) {}
+    return preset.id;
+  }
+
+  function getBootPresets() {
+    return BOOT_SOUND_PRESETS.map(function (p) {
+      return {
+        id: p.id,
+        label: p.label,
+        desc: p.desc,
+        type: p.type,
+        src: p.src || '',
+        recommended: Boolean(p.recommended)
+      };
+    });
+  }
+
+  function resolvePresetAudioUrl(preset) {
+    if (!preset || !preset.src) return '';
+    if (!assetVersion) return preset.src;
+    var sep = preset.src.indexOf('?') >= 0 ? '&' : '?';
+    return preset.src + sep + 'v=' + encodeURIComponent(assetVersion);
+  }
+
+  function preloadBootPreset(id) {
+    var preset = findBootPreset(id);
+    if (!preset || preset.type !== 'file' || !preset.src) return null;
+    if (typeof global.Audio !== 'function') return null;
+    try {
+      if (!_audioElCache[preset.id]) {
+        var el = new global.Audio(resolvePresetAudioUrl(preset));
+        el.preload = 'auto';
+        if (typeof el.load === 'function') el.load();
+        _audioElCache[preset.id] = el;
+      }
+      return _audioElCache[preset.id];
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fadeOutActiveSynthGain() {
+    if (!_activeMasterGain) return;
+    var gainNode = _activeMasterGain;
+    _activeMasterGain = null;
+    try {
+      var ctx = ensureAudioContext();
+      if (ctx) {
+        var prevNow = ctx.currentTime;
+        var prevVal = Number(gainNode.gain.value);
+        if (!isFinite(prevVal) || prevVal < 0.0001) prevVal = 0.0001;
+        gainNode.gain.cancelScheduledValues(prevNow);
+        gainNode.gain.setValueAtTime(prevVal, prevNow);
+        gainNode.gain.linearRampToValueAtTime(0.0001, prevNow + 0.04);
+        gainNode.gain.setValueAtTime(0.0, prevNow + 0.045);
+      }
+    } catch (e) {}
+  }
+
+  function stopBootSound(opts) {
+    opts = opts || {};
+    if (!opts.keepPendingGesture) {
+      disarmPendingGestureBoot();
+    }
+    if (_activeSynthEndTimer) {
+      clearTimeout(_activeSynthEndTimer);
+      _activeSynthEndTimer = null;
+    }
+    if (_activeBootAudio) {
+      var el = _activeBootAudio;
+      var handlers = _activeBootAudioHandlers;
+      _activeBootAudio = null;
+      _activeBootAudioHandlers = null;
+      try {
+        if (handlers) {
+          el.removeEventListener('ended', handlers.ended);
+          el.removeEventListener('error', handlers.error);
+        }
+      } catch (eEv) {}
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch (eStop) {}
+    }
+    fadeOutActiveSynthGain();
+    if (typeof _activeBootOnEnded === 'function') {
+      var cb = _activeBootOnEnded;
+      _activeBootOnEnded = null;
+      try { cb(); } catch (eCb) {}
+    }
+  }
+
+  function playBootSynth(opts) {
+    opts = opts || {};
+    var done = false;
+    function finishOnce() {
+      if (done) return;
+      done = true;
+      if (_activeSynthEndTimer) {
+        clearTimeout(_activeSynthEndTimer);
+        _activeSynthEndTimer = null;
+      }
+      if (_activeBootOnEnded === finishOnce) _activeBootOnEnded = null;
+      if (typeof opts.onEnded === 'function') {
+        try { opts.onEnded(); } catch (eCb) {}
+      }
+    }
+    _activeBootOnEnded = finishOnce;
+    var ok = playChimeInternal(scheduleBootChime, {
+      fromBoot: false,
+      force: opts.force,
+      onPlayed: function () {
+        if (_activeSynthEndTimer) clearTimeout(_activeSynthEndTimer);
+        _activeSynthEndTimer = setTimeout(finishOnce, TOTAL_DURATION_MS + 60);
+        if (typeof opts.onPlayed === 'function') opts.onPlayed();
+      },
+      onBlocked: function () {
+        if (typeof opts.onBlocked === 'function') {
+          try { opts.onBlocked(); } catch (eBlk) {}
+        }
+      }
+    });
+    if (!ok && !_activeSynthEndTimer) {
+      // ctx.resume() の非同期待ちでまだ再生開始していない場合もあるためここでは即 finish しない
+      _activeSynthEndTimer = setTimeout(finishOnce, TOTAL_DURATION_MS + 400);
+    }
+    return ok;
+  }
+
+  function playBootFile(preset, opts) {
+    opts = opts || {};
+    stopBootSound({ keepPendingGesture: Boolean(opts.keepPendingGesture) });
+
+    var el = preloadBootPreset(preset.id);
+    if (!el && typeof global.Audio === 'function') {
+      try {
+        el = new global.Audio(resolvePresetAudioUrl(preset));
+        el.preload = 'auto';
+        _audioElCache[preset.id] = el;
+      } catch (eNew) {
+        el = null;
+      }
+    }
+    if (!el) {
+      return playBootSynth(opts);
+    }
+
+    var settled = false;
+    var fallbackStarted = false;
+    function notifyEndedOnce() {
+      if (settled) return;
+      settled = true;
+      if (_activeBootAudio === el) {
+        _activeBootAudio = null;
+        _activeBootAudioHandlers = null;
+      }
+      if (_activeBootOnEnded === notifyEndedOnce) _activeBootOnEnded = null;
+      try {
+        el.removeEventListener('ended', onEnded);
+        el.removeEventListener('error', onError);
+      } catch (eEv) {}
+      if (typeof opts.onEnded === 'function') {
+        try { opts.onEnded(); } catch (eCb) {}
+      }
+    }
+
+    function fallbackToSynth() {
+      if (fallbackStarted || settled) return;
+      fallbackStarted = true;
+      try {
+        el.removeEventListener('ended', onEnded);
+        el.removeEventListener('error', onError);
+      } catch (eEv) {}
+      if (_activeBootAudio === el) {
+        _activeBootAudio = null;
+        _activeBootAudioHandlers = null;
+      }
+      if (_activeBootOnEnded === notifyEndedOnce) _activeBootOnEnded = null;
+      playBootSynth(opts);
+    }
+
+    function onEnded() {
+      notifyEndedOnce();
+    }
+    function onError() {
+      fallbackToSynth();
+    }
+
+    try {
+      el.currentTime = 0;
+    } catch (eSeek) {}
+    try {
+      el.volume = 0.92;
+    } catch (eVol) {}
+
+    _activeBootAudio = el;
+    _activeBootOnEnded = notifyEndedOnce;
+    _activeBootAudioHandlers = { ended: onEnded, error: onError };
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+
+    try {
+      var playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(function () {
+            if (!settled && typeof opts.onPlayed === 'function') opts.onPlayed();
+          })
+          .catch(function (err) {
+            var errName = err && err.name ? String(err.name) : '';
+            if (errName === 'NotAllowedError' || errName === 'AbortError') {
+              // 自動再生ブロック／ユーザー停止時はシンセへフォールバックせず静かに解除
+              if (_activeBootAudio === el) notifyEndedOnce();
+              if (errName === 'NotAllowedError' && typeof opts.onBlocked === 'function') {
+                try { opts.onBlocked(); } catch (eBlk) {}
+              }
+              return;
+            }
+            fallbackToSynth();
+          });
+        return true;
+      }
+      if (typeof opts.onPlayed === 'function') opts.onPlayed();
+      return true;
+    } catch (ePlay) {
+      var name = ePlay && ePlay.name ? String(ePlay.name) : '';
+      if (name === 'NotAllowedError' || name === 'AbortError') {
+        notifyEndedOnce();
+        if (name === 'NotAllowedError' && typeof opts.onBlocked === 'function') {
+          try { opts.onBlocked(); } catch (eBlk) {}
+        }
+        return false;
+      }
+      fallbackToSynth();
+      return false;
+    }
+  }
+
   function playChimeInternal(scheduleFn, opts) {
     opts = opts || {};
-    if (opts.fromBoot && isSoundMutedForBoot()) return false;
+    if (opts.fromBoot && !opts.ignoreMute && isSoundMutedForBoot()) return false;
     try {
       var nowMs = Date.now();
       if (!opts.force && nowMs - _lastChimeAt < 180) return false;
       _lastChimeAt = nowMs;
 
       var ctx = ensureAudioContext();
-      if (!ctx) return false;
+      if (!ctx) {
+        if (typeof opts.onBlocked === 'function') {
+          try { opts.onBlocked(); } catch (eBlk) {}
+        }
+        return false;
+      }
       if (ctx.state === 'running') {
         scheduleFn(ctx);
         if (typeof opts.onPlayed === 'function') opts.onPlayed();
@@ -387,9 +728,15 @@
           if (ctx.state === 'running') {
             scheduleFn(ctx);
             if (typeof opts.onPlayed === 'function') opts.onPlayed();
+          } else if (typeof opts.onBlocked === 'function') {
+            try { opts.onBlocked(); } catch (eBlk) {}
           }
         })
-        .catch(function () {});
+        .catch(function () {
+          if (typeof opts.onBlocked === 'function') {
+            try { opts.onBlocked(); } catch (eBlk) {}
+          }
+        });
       return false;
     } catch (e) {
       return false;
@@ -400,8 +747,82 @@
     return playChimeInternal(scheduleNotificationChime, opts);
   }
 
+  function disarmPendingGestureBoot() {
+    if (typeof _pendingGestureBootDisarm === 'function') {
+      var disarm = _pendingGestureBootDisarm;
+      _pendingGestureBootDisarm = null;
+      try { disarm(); } catch (e) {}
+    }
+  }
+
+  function armPendingGestureBoot(presetId, ignoreMute, onPlayed) {
+    disarmPendingGestureBoot();
+    var events = ['pointerdown', 'touchstart', 'click', 'keydown'];
+    var fired = false;
+
+    function cleanup() {
+      events.forEach(function (ev) {
+        try { global.removeEventListener(ev, onFirstGesture, true); } catch (e) {}
+      });
+    }
+
+    function onFirstGesture() {
+      if (fired) return;
+      fired = true;
+      disarmPendingGestureBoot();
+      var ctx = ensureAudioContext();
+      if (ctx && ctx.state !== 'running') {
+        primeAudioContext(ctx);
+      }
+      playBoot({
+        fromBoot: true,
+        presetId: presetId,
+        ignoreMute: Boolean(ignoreMute),
+        force: true,
+        onPlayed: onPlayed
+      });
+    }
+
+    _pendingGestureBootDisarm = cleanup;
+    events.forEach(function (ev) {
+      try {
+        global.addEventListener(ev, onFirstGesture, { capture: true, passive: true });
+      } catch (e) {
+        global.addEventListener(ev, onFirstGesture, true);
+      }
+    });
+  }
+
   function playBoot(opts) {
-    return playChimeInternal(scheduleBootChime, opts);
+    opts = opts || {};
+    if (opts.fromBoot && !opts.ignoreMute && isSoundMutedForBoot()) return false;
+    var preset = findBootPreset(opts.presetId || getBootPresetId());
+    if (preset.type === 'silent') {
+      stopBootSound();
+      if (typeof opts.onEnded === 'function') {
+        try { opts.onEnded(); } catch (eCb) {}
+      }
+      return false;
+    }
+    if (preset.type === 'file') {
+      return playBootFile(preset, opts);
+    }
+    stopBootSound({ keepPendingGesture: Boolean(opts.keepPendingGesture) });
+    return playBootSynth(opts);
+  }
+
+  function previewBootPreset(id, opts) {
+    opts = opts || {};
+    disarmPendingGestureBoot();
+    var merged = {
+      presetId: id,
+      force: true,
+      ignoreMute: true,
+      fromBoot: false,
+      onPlayed: opts.onPlayed,
+      onEnded: opts.onEnded
+    };
+    return playBoot(merged);
   }
 
   // ---------- 起動画面オーバーレイ ----------
@@ -427,6 +848,44 @@
     return false;
   }
 
+  function isPwaStandalone() {
+    try {
+      if (global.matchMedia && global.matchMedia('(display-mode: standalone)').matches) {
+        return true;
+      }
+      if (global.navigator && global.navigator.standalone === true) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isWebBootEnabled() {
+    try {
+      return localStorage.getItem(WEB_BOOT_ENABLED_KEY) !== '0';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setWebBootEnabled(enabled) {
+    var flag = enabled !== false;
+    try {
+      localStorage.setItem(WEB_BOOT_ENABLED_KEY, flag ? '1' : '0');
+    } catch (e) {}
+    return flag;
+  }
+
+  function shouldSkipSplashForRedirectQuery() {
+    try {
+      var params = new URLSearchParams(global.location.search || '');
+      if (params.get('shared_photo_batch') || params.get('code')) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function shouldShowBootSplash() {
     try {
       var params = new URLSearchParams(global.location.search || '');
@@ -435,15 +894,19 @@
       if (flag === '1') return true;
     } catch (e) {}
 
-    // Android APK 起動時のみ自動表示（通常ブラウザでは自動表示しない）
-    if (!isAndroidApkApp()) return false;
+    // 共有受信や OAuth リダイレクト復帰時は起動画面で妨げない
+    if (shouldSkipSplashForRedirectQuery()) return false;
 
-    // 同一タスク（セッション）内で1回表示済みなら、タスクキルされるまで再表示しない
+    // 同一タスク（セッション）内で1回表示済みなら再表示しない
     try {
       if (sessionStorage.getItem(SPLASH_SESSION_KEY) === '1') return false;
     } catch (e) {}
 
-    return true;
+    // Android APK は常に表示
+    if (isAndroidApkApp()) return true;
+
+    // PWA / 通常 Web ブラウザは設定が ON（デフォルト ON）なら表示
+    return isWebBootEnabled();
   }
 
   function injectSplashStyle() {
@@ -504,6 +967,17 @@
       '  letter-spacing:0.22em;color:rgba(200,230,201,0.78);' +
       '  opacity:0;transform:translateY(10px);' +
       '  animation:pmBootTextIn 0.75s ease-out 0.96s forwards;' +
+      '}' +
+      '#' + SPLASH_EL_ID + ' .pm-boot-tap-hint{' +
+      '  position:absolute;bottom:max(34px, calc(env(safe-area-inset-bottom, 0px) + 24px));left:50%;' +
+      '  transform:translateX(-50%);background:rgba(20,32,24,0.82);' +
+      '  border:1px solid rgba(129,199,132,0.45);color:#c8e6c9;' +
+      '  font-family:sans-serif;font-size:12px;font-weight:600;letter-spacing:0.04em;' +
+      '  padding:7px 14px;border-radius:999px;white-space:nowrap;pointer-events:none;' +
+      '  opacity:0;transition:opacity 0.25s ease;' +
+      '}' +
+      '#' + SPLASH_EL_ID + ' .pm-boot-tap-hint.is-visible{' +
+      '  opacity:1;' +
       '}' +
       '#' + SPLASH_EL_ID + '.is-fading{' +
       '  opacity:0;' +
@@ -580,13 +1054,37 @@
       '  </div>' +
       '  <div class="pm-boot-title">情熱MAP</div>' +
       (subText ? '  <div class="pm-boot-sub">' + escapeHtml(subText) + '</div>' : '') +
-      '</div>';
+      '</div>' +
+      '<div class="pm-boot-tap-hint">🔊 タップで起動音を再生</div>';
 
     document.body.appendChild(el);
+    var tapHintEl = el.querySelector ? el.querySelector('.pm-boot-tap-hint') : null;
+
+    var targetPreset = findBootPreset(opts.presetId || getBootPresetId());
+    if (targetPreset.type === 'file') {
+      preloadBootPreset(targetPreset.id);
+    }
 
     var played = false;
+    var isPreview = Boolean(opts.isPreview);
+    var ignoreMute = Boolean(opts.ignoreMute);
+
     function markPlayed() {
       played = true;
+      disarmPendingGestureBoot();
+      if (tapHintEl) tapHintEl.classList.remove('is-visible');
+    }
+
+    function handleBlocked() {
+      if (played) return;
+      if (targetPreset.type === 'silent') return;
+      if (!ignoreMute && isSoundMutedForBoot()) return;
+      if (tapHintEl && el.parentNode) {
+        tapHintEl.classList.add('is-visible');
+      }
+      if (!isPreview) {
+        armPendingGestureBoot(targetPreset.id, ignoreMute, markPlayed);
+      }
     }
 
     function onSplashTap() {
@@ -595,15 +1093,28 @@
       if (ctx && ctx.state !== 'running') {
         primeAudioContext(ctx);
       }
-      playBoot({ fromBoot: true, force: true, onPlayed: markPlayed });
+      playBoot({
+        fromBoot: true,
+        presetId: targetPreset.id,
+        ignoreMute: ignoreMute,
+        force: true,
+        keepPendingGesture: true,
+        onPlayed: markPlayed
+      });
     }
     el.addEventListener('pointerdown', onSplashTap, { once: true, passive: true });
     el.addEventListener('touchstart', onSplashTap, { once: true, passive: true });
 
-    // 起動音連動（自動再生許可時は50ms後に即再生）
+    // 起動音連動（自動再生許可時は50ms後に即再生、ブロック時はヒント＋初回タップ待機）
     _activeTimers.push(setTimeout(function () {
       if (played) return;
-      playBoot({ fromBoot: true, onPlayed: markPlayed });
+      playBoot({
+        fromBoot: true,
+        presetId: targetPreset.id,
+        ignoreMute: ignoreMute,
+        onPlayed: markPlayed,
+        onBlocked: handleBlocked
+      });
     }, 50));
 
     // 2.05s：最後の1秒フェードアウト開始（音と完全同期）
@@ -674,11 +1185,24 @@
     play: playNotification,
     playNotification: playNotification,
     playBoot: playBoot,
+    stopBoot: stopBootSound,
+    previewBootPreset: previewBootPreset,
+    getBootPresets: getBootPresets,
+    getBootPresetId: getBootPresetId,
+    setBootPresetId: setBootPresetId,
     unlock: unlockAudioContextOnce,
     ensureContext: ensureAudioContext,
     isAndroidApkApp: isAndroidApkApp,
+    isPwaStandalone: isPwaStandalone,
+    isWebBootEnabled: isWebBootEnabled,
+    setWebBootEnabled: setWebBootEnabled,
     replayBootSplash: function (opts) {
-      mountSplashOverlay(opts);
+      var merged = {};
+      if (opts && typeof opts === 'object') {
+        Object.keys(opts).forEach(function (k) { merged[k] = opts[k]; });
+      }
+      merged.isPreview = true;
+      mountSplashOverlay(merged);
     }
   };
 

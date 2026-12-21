@@ -50,6 +50,7 @@ import org.json.JSONObject;
 public class BackgroundLocationService extends Service {
 
     public static final String PREFS_NAME = "pm_bg_location_prefs";
+    public static final String ALLOWED_SUPABASE_URL = "https://datskgzskdtfweqtcxcc.supabase.co";
     private static final String QUEUE_FILE_NAME = "bg_tracking_queue.json";
     private static final String QUEUE_TMP_FILE_NAME = "bg_tracking_queue.json.tmp";
 
@@ -227,7 +228,10 @@ public class BackgroundLocationService extends Service {
                 String trackingToken = obj.optString("trackingToken", "").trim();
                 long tokenExpiresAt = obj.optLong("tokenExpiresAt", 0L);
 
-                if (!supabaseUrl.isEmpty()) editor.putString(KEY_SUPABASE_URL, supabaseUrl);
+                if (!supabaseUrl.isEmpty() && !isAllowedSupabaseUrl(supabaseUrl)) {
+                    return false;
+                }
+                editor.putString(KEY_SUPABASE_URL, ALLOWED_SUPABASE_URL);
                 if (!anonKey.isEmpty()) editor.putString(KEY_ANON_KEY, anonKey);
                 if (!orgId.isEmpty()) editor.putString(KEY_ORG_ID, orgId);
                 if (!userName.isEmpty()) editor.putString(KEY_USER_NAME, userName);
@@ -720,6 +724,9 @@ public class BackgroundLocationService extends Service {
             if (supabaseUrl.isEmpty() || anonKey.isEmpty() || token.isEmpty()) {
                 return;
             }
+            if (!isAllowedSupabaseUrl(supabaseUrl)) {
+                return;
+            }
             if (tokenExpiresAt <= System.currentTimeMillis()) {
                 return;
             }
@@ -804,6 +811,12 @@ public class BackgroundLocationService extends Service {
             * Math.sin(dLng / 2.0) * Math.sin(dLng / 2.0);
         double c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
         return r * c;
+    }
+
+    public static boolean isAllowedSupabaseUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String normalized = rawUrl.trim().replaceAll("/+$", "");
+        return ALLOWED_SUPABASE_URL.equalsIgnoreCase(normalized);
     }
 
     public static boolean isRunning(Context context) {

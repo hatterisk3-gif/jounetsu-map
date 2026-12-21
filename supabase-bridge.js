@@ -27848,6 +27848,7 @@
         '#pmDevOrgSwitcherBtn.is-cross{border-color:#ffb300;background:linear-gradient(135deg,rgba(74,20,140,0.95),rgba(130,68,0,0.92));color:#fff8e1;}' +
         '#pmDevOrgSwitcherBtn span.pm-dev-label{overflow:hidden;text-overflow:ellipsis;}' +
         '#pmDevOrgSwitcherPanel{display:none;position:fixed;bottom:52px;left:12px;width:min(320px,calc(100vw - 24px));max-height:min(420px,calc(100vh - 80px));background:#1b1526;color:#f3e5f5;border:1px solid #9c27b0;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,0.55);overflow:hidden;flex-direction:column;}' +
+        '#pmDevOrgSwitcherPanel.is-centered{top:50%;left:50%;bottom:auto;transform:translate(-50%,-50%);z-index:210000;}' +
         '#pmDevOrgSwitcherPanel.is-open{display:flex;}' +
         '.pm-dev-org-head{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;background:#2a1b3d;border-bottom:1px solid rgba(179,136,255,0.28);font-weight:bold;font-size:12px;}' +
         '.pm-dev-org-close{background:none;border:none;color:#ce93d8;font-size:16px;cursor:pointer;padding:0 4px;line-height:1;}' +
@@ -27867,13 +27868,18 @@
       document.head.appendChild(st);
     }
 
+    var hostedBtn = document.getElementById('accountMenuDevOrgBtn');
     var root = document.createElement('div');
     root.id = 'pmDevOrgSwitcherRoot';
+    if (hostedBtn) {
+      root.style.zIndex = '210000';
+    }
     root.innerHTML =
-      '<button type="button" id="pmDevOrgSwitcherBtn" title="開発者用: カンパニー横断切替">' +
-        '<span>🛠️</span><span class="pm-dev-label"></span><span>▾</span>' +
-      '</button>' +
-      '<div id="pmDevOrgSwitcherPanel" role="dialog" aria-label="カンパニー横断切替">' +
+      (hostedBtn ? '' :
+        '<button type="button" id="pmDevOrgSwitcherBtn" title="開発者用: カンパニー横断切替">' +
+          '<span>🛠️</span><span class="pm-dev-label"></span><span>▾</span>' +
+        '</button>') +
+      '<div id="pmDevOrgSwitcherPanel"' + (hostedBtn ? ' class="is-centered"' : '') + ' role="dialog" aria-label="カンパニー横断切替">' +
         '<div class="pm-dev-org-head">' +
           '<span>🏢 カンパニー横断切替</span>' +
           '<button type="button" class="pm-dev-org-close" id="pmDevOrgCloseBtn" aria-label="閉じる">✕</button>' +
@@ -27886,8 +27892,11 @@
       '</div>';
     document.body.appendChild(root);
 
-    var btn = document.getElementById('pmDevOrgSwitcherBtn');
-    var labelEl = btn ? btn.querySelector('.pm-dev-label') : null;
+    var btn = hostedBtn || document.getElementById('pmDevOrgSwitcherBtn');
+    if (hostedBtn) {
+      hostedBtn.style.display = '';
+    }
+    var labelEl = btn ? (btn.querySelector('.pm-dev-label') || btn.querySelector('[data-dev-org-label]')) : null;
     var panel = document.getElementById('pmDevOrgSwitcherPanel');
     var closeBtn = document.getElementById('pmDevOrgCloseBtn');
     var searchInp = document.getElementById('pmDevOrgSearch');
@@ -27981,6 +27990,9 @@
     if (btn && panel) {
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
+        if (hostedBtn && typeof window.closeAccountMenu === 'function') {
+          try { window.closeAccountMenu(); } catch (ec) {}
+        }
         var nextOpen = !panel.classList.contains('is-open');
         panel.classList.toggle('is-open', nextOpen);
         if (nextOpen) {
@@ -28016,7 +28028,7 @@
       });
     }
     document.addEventListener('click', function (e) {
-      if (panel && panel.classList.contains('is-open') && !root.contains(e.target)) {
+      if (panel && panel.classList.contains('is-open') && !root.contains(e.target) && (!hostedBtn || !hostedBtn.contains(e.target))) {
         panel.classList.remove('is-open');
       }
     });
