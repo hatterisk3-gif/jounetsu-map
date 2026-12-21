@@ -13,12 +13,34 @@
   <link rel="manifest" href="manifest_jguide.json">
   <link rel="icon" href="icon_jguide.png">
   <link rel="apple-touch-icon" href="icon_jguide.png">
-  <link rel="stylesheet" href="jguide.css?v=1788600000653">
+  <link rel="stylesheet" href="jguide.css?v=1788600000654">
   <link rel="stylesheet" href="inventory.css?v=1788600000644">
   <link rel="stylesheet" href="notifications.css?v=1788600000643">
   <link rel="stylesheet" href="find-hub.css?v=1788600000644">
+  <script>
+    (function () {
+      try {
+        var hasHint = !!(
+          localStorage.getItem('passionMapSupabaseSession') ||
+          localStorage.getItem('passionMapUserId') ||
+          localStorage.getItem('pMapAdminId')
+        );
+        if (!hasHint) document.documentElement.classList.add('jg-no-session');
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
+  <div id="pgBoot" aria-label="読み込み中">
+    <div class="pg-boot-mark" aria-hidden="true">
+      <svg viewBox="0 0 36 36" fill="none">
+        <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(61,220,132,0.16)" stroke="rgba(61,220,132,0.45)" stroke-width="1.5"/>
+        <path d="M18 27V15M18 15C18 11.2 21.3 8.8 25.5 8.8C25.5 13 22.8 16.2 18 15ZM18 18.2C18 15 15.1 12.6 10.8 12.6C10.8 16.5 13.7 19.3 18 18.2Z" stroke="#3ddc84" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="pg-boot-spinner" aria-hidden="true"></div>
+  </div>
+
   <div id="pgLogin">
     <div class="pg-login-card">
       <div class="pg-login-brand">
@@ -170,9 +192,9 @@
   <script src="inventory.js?v=1788600000645"></script>
   <script src="notifications.js?v=1"></script>
   <script src="find-hub.js?v=1788600000644"></script>
-  <script src="release-notes.js?v=1788600000653"></script>
+  <script src="release-notes.js?v=1788600000654"></script>
   <script src="jguide-apk.js?v=1788600000646"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
-  <script src="jguide.js?v=1788600000653"></script>
+  <script src="jguide.js?v=1788600000654"></script>
 </body>
 </html>

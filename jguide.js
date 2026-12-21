@@ -2978,8 +2978,30 @@
   }
 
   /* ---------- Boot ---------- */
+  function hideBoot() {
+    var bootEl = $('pgBoot');
+    if (bootEl) bootEl.classList.add('is-hidden');
+    document.documentElement.classList.remove('jg-no-session');
+  }
+
+  function showLogin() {
+    $('pgApp').classList.remove('is-ready');
+    var loginEl = $('pgLogin');
+    if (loginEl) {
+      loginEl.style.display = '';
+      loginEl.classList.add('is-open');
+    }
+    hideBoot();
+    nativeNotifyReady();
+  }
+
   async function enterApp() {
-    $('pgLogin').style.display = 'none';
+    var loginEl = $('pgLogin');
+    if (loginEl) {
+      loginEl.classList.remove('is-open');
+      loginEl.style.display = 'none';
+    }
+    hideBoot();
     $('pgApp').classList.add('is-ready');
     updateHeaderIdentity();
     renderInstallBanner();
@@ -3028,8 +3050,7 @@
     } catch (e) {
       $('pgLoginError').textContent = (e && e.message) || '';
     }
-    $('pgLogin').style.display = 'flex';
-    nativeNotifyReady();
+    showLogin();
   }
 
   global.__jgHandleAndroidBack = function () {

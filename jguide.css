@@ -70,12 +70,42 @@ button { cursor: pointer; }
   100% { background-position: calc(220px + 100%) 0; }
 }
 
+/* ---------- Boot Cover ---------- */
+#pgBoot {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--bg);
+}
+#pgBoot.is-hidden,
+html.jg-no-session #pgBoot {
+  display: none;
+}
+.pg-boot-mark {
+  width: 56px;
+  height: 56px;
+}
+.pg-boot-mark svg { width: 100%; height: 100%; display: block; }
+.pg-boot-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(61, 220, 132, 0.2);
+  border-top-color: var(--accent);
+  animation: pgSpin 0.8s linear infinite;
+}
+
 /* ---------- Login ---------- */
 #pgLogin {
   position: fixed;
   inset: 0;
   z-index: 50;
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
   padding: calc(20px + var(--safe-top)) 16px calc(20px + var(--safe-bottom));
@@ -84,6 +114,10 @@ button { cursor: pointer; }
     radial-gradient(640px 360px at 50% -80px, rgba(61, 220, 132, 0.16), transparent 65%),
     radial-gradient(480px 320px at 90% 100%, rgba(31, 168, 92, 0.12), transparent 65%),
     var(--bg);
+}
+#pgLogin.is-open,
+html.jg-no-session #pgLogin {
+  display: flex;
 }
 
 .pg-login-card {
