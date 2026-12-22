@@ -97,7 +97,7 @@
       var hintEmail = params.get('hint') || '';
       var state = params.get('state') || '';
       var returnScheme = params.get('return_scheme') || 'jounetsumap';
-      if (returnScheme !== 'jounetsumap' && returnScheme !== 'jounetsujguide') {
+      if (returnScheme !== 'jounetsumap' && returnScheme !== 'jounetsumapguide' && returnScheme !== 'jounetsujguide') {
         returnScheme = 'jounetsumap';
       }
       var statusEl = document.getElementById('statusMsg');

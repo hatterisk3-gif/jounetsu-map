@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">JMGuide</string>
+    <string name="title_activity_main">JMGuide</string>
+    <string name="package_name">com.jounetsumap.guide</string>
+    <string name="custom_url_scheme">com.jounetsumap.guide</string>
+    <string name="shortcut_log_short">作業を記録</string>
+    <string name="shortcut_log_long">作業ログをすぐ記録</string>
+    <string name="shortcut_map_short">圃場マップ</string>
+    <string name="shortcut_map_long">圃場マップを開く</string>
+    <string name="shortcut_stock_short">在庫チェック</string>
+    <string name="shortcut_stock_long">ストック在庫を確認</string>
+    <string name="shortcut_garage_short">農機点検</string>
+    <string name="shortcut_garage_long">ガレージ・農機点検を開く</string>
+</resources>

@@ -490,8 +490,8 @@
             flex-shrink: 0;
             accent-color: #4CAF50;
         }
-        /* JGuide インストールカード & 手順モーダル */
-        .jguide-card {
+        /* JMGuide インストールカード & 手順モーダル */
+        .jmguide-card {
             margin-top: 14px;
             padding: 14px;
             border-radius: 14px;
@@ -500,33 +500,33 @@
             text-align: left;
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
         }
-        .jguide-card-head {
+        .jmguide-card-head {
             display: flex;
             align-items: center;
             gap: 10px;
             margin-bottom: 8px;
         }
-        .jguide-card-mark {
+        .jmguide-card-mark {
             width: 38px;
             height: 38px;
             flex-shrink: 0;
         }
-        .jguide-card-mark svg { width: 100%; height: 100%; display: block; }
-        .jguide-card-titles { flex: 1; min-width: 0; }
-        .jguide-card-title-row {
+        .jmguide-card-mark svg { width: 100%; height: 100%; display: block; }
+        .jmguide-card-titles { flex: 1; min-width: 0; }
+        .jmguide-card-title-row {
             display: flex;
             align-items: center;
             gap: 6px;
             flex-wrap: wrap;
         }
-        .jguide-card-title {
+        .jmguide-card-title {
             font-size: 17px;
             font-weight: 900;
             color: #fff;
             letter-spacing: -0.01em;
         }
-        .jguide-card-title span { color: #3ddc84; }
-        .jguide-pill {
+        .jmguide-card-title span { color: #3ddc84; }
+        .jmguide-pill {
             display: inline-flex;
             align-items: center;
             padding: 2px 7px;
@@ -537,7 +537,7 @@
             border: 1px solid rgba(61, 220, 132, 0.38);
             color: #3ddc84;
         }
-        .jguide-ver-badge {
+        .jmguide-ver-badge {
             display: none;
             align-items: center;
             padding: 2px 7px;
@@ -547,19 +547,19 @@
             background: rgba(255, 255, 255, 0.1);
             color: #dce7e0;
         }
-        .jguide-card-desc {
+        .jmguide-card-desc {
             font-size: 12px;
             color: #b7c9be;
             line-height: 1.45;
             margin: 0 0 9px;
         }
-        .jguide-feature-chips {
+        .jmguide-feature-chips {
             display: flex;
             flex-wrap: wrap;
             gap: 5px;
             margin-bottom: 10px;
         }
-        .jguide-feature-chips span {
+        .jmguide-feature-chips span {
             font-size: 11px;
             font-weight: 700;
             color: #d6ebe0;
@@ -568,7 +568,7 @@
             border-radius: 999px;
             padding: 3px 8px;
         }
-        .jguide-primary-btn {
+        .jmguide-primary-btn {
             display: flex;
             align-items: center;
             justify-content: center;
@@ -585,8 +585,8 @@
             text-decoration: none;
             box-sizing: border-box;
         }
-        .jguide-primary-btn:active { opacity: 0.86; }
-        .jguide-pwa-btn {
+        .jmguide-primary-btn:active { opacity: 0.86; }
+        .jmguide-pwa-btn {
             display: block;
             width: 100%;
             padding: 9px 12px;
@@ -600,20 +600,20 @@
             cursor: pointer;
             box-sizing: border-box;
         }
-        .jguide-pwa-btn[hidden] { display: none; }
-        .jguide-note {
+        .jmguide-pwa-btn[hidden] { display: none; }
+        .jmguide-note {
             font-size: 11px;
             color: #9fb4a7;
             line-height: 1.45;
             margin-bottom: 9px;
             text-align: center;
         }
-        .jguide-sub-actions {
+        .jmguide-sub-actions {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
             gap: 6px;
         }
-        .jguide-sub-btn {
+        .jmguide-sub-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -629,7 +629,7 @@
             cursor: pointer;
             white-space: nowrap;
         }
-        .jguide-sub-btn:active { opacity: 0.78; }
+        .jmguide-sub-btn:active { opacity: 0.78; }
         .jg-guide-tabs {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -745,42 +745,42 @@
         <div id="otherLinksPanel" class="other-links" hidden>
             <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
         </div>
-        <div id="jguideApkInstallBox" class="jguide-card">
-            <div class="jguide-card-head">
-                <div class="jguide-card-mark" aria-hidden="true">
+        <div id="jmguideApkInstallBox" class="jmguide-card">
+            <div class="jmguide-card-head">
+                <div class="jmguide-card-mark" aria-hidden="true">
                     <svg viewBox="0 0 36 36" fill="none">
                         <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(61,220,132,0.16)" stroke="rgba(61,220,132,0.48)" stroke-width="1.5"/>
                         <path d="M18 27V15M18 15C18 11.2 21.3 8.8 25.5 8.8C25.5 13 22.8 16.2 18 15ZM18 18.2C18 15 15.1 12.6 10.8 12.6C10.8 16.5 13.7 19.3 18 18.2Z" stroke="#3ddc84" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
                 </div>
-                <div class="jguide-card-titles">
-                    <div class="jguide-card-title-row">
-                        <span class="jguide-card-title">JG<span>uide</span></span>
-                        <span id="jguidePlatformPill" class="jguide-pill">現場アプリ</span>
-                        <span id="jguideApkUpdateBadge" class="jguide-ver-badge"></span>
+                <div class="jmguide-card-titles">
+                    <div class="jmguide-card-title-row">
+                        <span class="jmguide-card-title">JM<span>Guide</span></span>
+                        <span id="jmguidePlatformPill" class="jmguide-pill">現場アプリ</span>
+                        <span id="jmguideApkUpdateBadge" class="jmguide-ver-badge"></span>
                     </div>
                 </div>
             </div>
-            <p class="jguide-card-desc">作業ログ・圃場マップ・農機点検・在庫を片手で素早く記録できる軽量アプリです。</p>
-            <div class="jguide-feature-chips">
+            <p class="jmguide-card-desc">作業ログ・圃場マップ・農機点検・在庫を片手で素早く記録できる軽量アプリです。</p>
+            <div class="jmguide-feature-chips">
                 <span>📝 作業ログ</span>
                 <span>🗺️ 圃場マップ</span>
                 <span>🚜 農機点検</span>
                 <span>📦 在庫</span>
             </div>
-            <a id="btnJguideApkDownload" href="downloads/jounetsu-jguide.apk?v=1.1" download="jounetsu-jguide-v1.1.apk" class="jguide-primary-btn">
-                <span id="btnJguideApkDownloadLabel">JGuide アプリ (APK) をインストール (v1.1)</span>
+            <a id="btnJmguideApkDownload" href="downloads/jounetsu-jmguide.apk?v=1.1" download="jounetsu-jmguide-v1.1.apk" class="jmguide-primary-btn">
+                <span id="btnJmguideApkDownloadLabel">JMGuide アプリ (APK) をインストール (v1.1)</span>
             </a>
-            <button type="button" id="btnJguidePwaInstall" class="jguide-pwa-btn" hidden>
+            <button type="button" id="btnJmguidePwaInstall" class="jmguide-pwa-btn" hidden>
                 ＋ ホーム画面に追加（APK不要・すぐ使える）
             </button>
-            <div id="jguideApkInstallNote" class="jguide-note">
+            <div id="jmguideApkInstallNote" class="jmguide-note">
                 Android専用 (v1.1) ／ ダウンロード後に通知をタップしてインストール（初回のみ「提供元不明のアプリ」を許可）
             </div>
-            <div class="jguide-sub-actions">
-                <a href="jguide.html" class="jguide-sub-btn">🚀 Web版</a>
-                <button type="button" id="btnJguideInstallGuide" class="jguide-sub-btn">📖 導入手順</button>
-                <button type="button" id="btnJguideShareLink" class="jguide-sub-btn">🔗 URL共有</button>
+            <div class="jmguide-sub-actions">
+                <a href="jmguide.html" class="jmguide-sub-btn">🚀 Web版</a>
+                <button type="button" id="btnJmguideInstallGuide" class="jmguide-sub-btn">📖 導入手順</button>
+                <button type="button" id="btnJmguideShareLink" class="jmguide-sub-btn">🔗 URL共有</button>
             </div>
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
@@ -1099,20 +1099,20 @@
         </div>
     </div>
 
-    <div id="jguideInstallModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="jguideInstallModalTitle">
+    <div id="jmguideInstallModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="jmguideInstallModalTitle">
         <div class="account-modal-card" onclick="event.stopPropagation()">
             <div class="account-modal-header">
-                <h2 id="jguideInstallModalTitle">📲 JGuide 導入手順</h2>
-                <button type="button" class="account-modal-close" id="jguideInstallModalClose" aria-label="閉じる">×</button>
+                <h2 id="jmguideInstallModalTitle">📲 JMGuide 導入手順</h2>
+                <button type="button" class="account-modal-close" id="jmguideInstallModalClose" aria-label="閉じる">×</button>
             </div>
-            <div id="jguideInstallModalBody"></div>
+            <div id="jmguideInstallModalBody"></div>
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000645"></script>
+    <script src="api-client.js?v=1788600000659"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
     <script src="supabase-bridge.js?v=1788600000644"></script>
-    <script src="jguide-apk.js?v=1788600000646"></script>
+    <script src="jmguide-apk.js?v=1788600000659"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -2505,8 +2505,8 @@
 
       function updateLoginDisplay() {
         const userId = (localStorage.getItem('passionMapUserId') || '').trim();
-        if (userId && ((urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
-          location.href = 'jguide.html';
+        if (userId && ((urlParams.get('next') || '') === 'jmguide.html' || (urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
+          location.href = 'jmguide.html';
           return;
         }
         const userName = localStorage.getItem('passionMapUserName') || '';
@@ -2742,8 +2742,8 @@
         updatePortalBootSplashLabel();
         handlePortalLineCallback_();
         syncPortalRoleFromServer_();
-        if (isLoggedInPortal() && ((urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
-          location.href = 'jguide.html';
+        if (isLoggedInPortal() && ((urlParams.get('next') || '') === 'jmguide.html' || (urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
+          location.href = 'jmguide.html';
           return;
         }
         if (!isLoggedInPortal()) {

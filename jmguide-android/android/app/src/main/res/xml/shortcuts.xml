@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_log"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_log"
+        android:shortcutShortLabel="@string/shortcut_log_short"
+        android:shortcutLongLabel="@string/shortcut_log_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jounetsumap.guide"
+            android:targetClass="com.jounetsumap.guide.MainActivity"
+            android:data="jounetsumapguide://open/new-log" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="map"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_map"
+        android:shortcutShortLabel="@string/shortcut_map_short"
+        android:shortcutLongLabel="@string/shortcut_map_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jounetsumap.guide"
+            android:targetClass="com.jounetsumap.guide.MainActivity"
+            android:data="jounetsumapguide://open/map" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="stock"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_stock"
+        android:shortcutShortLabel="@string/shortcut_stock_short"
+        android:shortcutLongLabel="@string/shortcut_stock_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jounetsumap.guide"
+            android:targetClass="com.jounetsumap.guide.MainActivity"
+            android:data="jounetsumapguide://open/stock" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="garage"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_garage"
+        android:shortcutShortLabel="@string/shortcut_garage_short"
+        android:shortcutLongLabel="@string/shortcut_garage_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jounetsumap.guide"
+            android:targetClass="com.jounetsumap.guide.MainActivity"
+            android:data="jounetsumapguide://open/garage" />
+    </shortcut>
+</shortcuts>

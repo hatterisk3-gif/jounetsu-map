@@ -1,3 +1,7 @@
-/pguide /jguide 301
-/pguide.html /jguide 301
-/pguide/ /jguide 301
+/jguide /jmguide 301
+/jguide/ /jmguide 301
+/jguide.html /jmguide.html 301
+/pguide /jmguide 301
+/pguide.html /jmguide 301
+/pguide/ /jmguide 301
+/downloads/jounetsu-jguide.apk /downloads/jounetsu-jmguide.apk 301
