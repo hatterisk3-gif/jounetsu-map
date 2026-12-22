@@ -1,0 +1,962 @@
+/* ==========================================================================
+   畝プラン 3D — スマホ用レスポンシブ UI（<= 900px）
+   デスクトップ（> 900px）のレイアウトには一切影響しない
+   ========================================================================== */
+
+#mobile-ui-root {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --m-header-h: 48px;
+    --m-timeline-h: 108px;
+    --m-nav-h: 58px;
+    --m-nav-total-h: calc(var(--m-nav-h) + env(safe-area-inset-bottom, 0px));
+    --m-sheet-h: min(74dvh, calc(100dvh - 110px));
+    --m-sheet-top: calc(100dvh - var(--m-nav-total-h) - var(--m-sheet-h));
+  }
+
+  html,
+  body,
+  #root {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #mobile-ui-root {
+    display: block;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+
+  /* iOS Safari のフォーカス自動ズーム防止 */
+  .select-input,
+  .text-input,
+  .day-inline-input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+    padding-bottom: var(--m-nav-total-h);
+    overflow: hidden;
+  }
+
+  /* ------------------------------------------------------------------------
+     1. コンパクトヘッダー
+     ------------------------------------------------------------------------ */
+  .top-header {
+    height: auto;
+    min-height: 46px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .brand {
+    gap: 7px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .brand-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    flex-shrink: 0;
+  }
+
+  .brand-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .brand h1 {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .brand p,
+  .ridge-pill {
+    display: none;
+  }
+
+  .header-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .linked-badge {
+    font-size: 10px;
+    padding: 3px 7px;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .approve-header-btn,
+  .back-schedule-btn {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* ------------------------------------------------------------------------
+     2. メインワークスペース（3D 全面化）
+     ------------------------------------------------------------------------ */
+  .workspace-grid {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+
+  .center-stage {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+
+  .viewport-shell {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .viewport-canvas,
+  .viewport-canvas canvas {
+    width: 100% !important;
+    height: 100% !important;
+    display: block;
+    touch-action: none;
+  }
+
+  /* ------------------------------------------------------------------------
+     3. 3D ビューポート HUD（重なりゼロ設計）
+     ------------------------------------------------------------------------ */
+  .viewport-stats {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    justify-content: flex-start;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    pointer-events: auto;
+    z-index: 10;
+  }
+
+  .viewport-stats::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stat-pill {
+    padding: 4px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .stat-label {
+    font-size: 10px;
+  }
+
+  .mode-banner {
+    top: 40px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    flex-wrap: wrap;
+    gap: 6px;
+    z-index: 12;
+  }
+
+  .banner-cancel-btn {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 11px;
+    margin-left: auto;
+  }
+
+  .viewport-controls-left {
+    bottom: 8px;
+    left: 8px;
+    gap: 4px;
+    flex-wrap: nowrap;
+    max-width: calc(100% - 102px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 11;
+  }
+
+  .viewport-controls-left::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hud-btn {
+    min-height: 34px;
+    padding: 5px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* 表示レイヤー切替はポップオーバー化 */
+  .viewport-controls-right {
+    bottom: 48px;
+    right: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 136px;
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.96);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+    z-index: 25;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(8px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+
+  body.m-layers-open .viewport-controls-right {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+
+  .viewport-controls-right .hud-chip {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12px;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  /* ------------------------------------------------------------------------
+     4. コンパクト・タイムラインバー
+     ------------------------------------------------------------------------ */
+  .timeline-bar {
+    padding: 6px 10px 6px;
+    gap: 4px;
+    position: relative;
+    z-index: 15;
+  }
+
+  .timeline-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .timeline-playback {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .play-btn {
+    min-height: 32px;
+    padding: 5px 11px;
+    font-size: 12px;
+  }
+
+  .speed-btn {
+    min-height: 32px;
+    min-width: 38px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+
+  .current-day-badge {
+    margin-left: auto;
+    padding: 4px 9px;
+    font-size: 12.5px;
+    min-height: 32px;
+  }
+
+  .day-date {
+    font-size: 11px;
+  }
+
+  .timeline-jumps {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+    padding-bottom: 1px;
+  }
+
+  .timeline-jumps::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jump-btn {
+    flex-shrink: 0;
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .timeline-scrubber-wrap {
+    padding-bottom: 6px;
+  }
+
+  .timeline-slider {
+    height: 26px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+
+  .timeline-slider::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: #d9e1d5;
+  }
+
+  .timeline-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+    border-radius: 999px;
+    background: var(--green);
+    border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  }
+
+  .timeline-slider::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: #d9e1d5;
+  }
+
+  .timeline-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--green);
+    border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  }
+
+  .timeline-legend {
+    display: none;
+  }
+
+  /* ------------------------------------------------------------------------
+     5. 左右パネルをスライドアップ・ボトムシート化
+     ------------------------------------------------------------------------ */
+  aside.left-panel,
+  aside.right-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--m-nav-total-h);
+    height: var(--m-sheet-h);
+    z-index: 45;
+    border-radius: 18px 18px 0 0;
+    border: none;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -10px 32px rgba(15, 23, 42, 0.28);
+    padding-top: 46px;
+    background: var(--bg-panel);
+    transform: translateY(115%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.24s;
+  }
+
+  aside.left-panel {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  aside.right-panel {
+    overflow: hidden;
+  }
+
+  body.m-sheet-left aside.left-panel,
+  body.m-sheet-right aside.right-panel {
+    transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  /* ネストスクロール解消 & 2カラム作物カード */
+  .crop-palette-section {
+    min-height: auto;
+    flex: none;
+  }
+
+  .category-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    margin-bottom: 8px;
+  }
+
+  .category-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip-btn {
+    flex-shrink: 0;
+    padding: 6px 11px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .crop-list {
+    max-height: none;
+    overflow-y: visible;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding-right: 0;
+  }
+
+  .crop-card {
+    padding: 9px 8px;
+    min-height: 54px;
+  }
+
+  .tool-btn {
+    min-height: 48px;
+    padding: 10px 6px;
+    font-size: 12px;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .panel-tabs .tab-btn {
+    min-height: 42px;
+    font-size: 12px;
+    padding: 9px 4px;
+  }
+
+  .right-panel-body {
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 12px 20px;
+  }
+
+  .action-btn,
+  .schedule-row,
+  .diag-card,
+  .task-mini-btn {
+    min-height: 42px;
+  }
+
+  .export-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .export-actions .action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* ------------------------------------------------------------------------
+     6. モバイル専用 UI 要素（#mobile-ui-root 内）
+     ------------------------------------------------------------------------ */
+  .m-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    bottom: var(--m-nav-total-h);
+    background: rgba(15, 23, 42, 0.36);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 42;
+  }
+
+  body.m-sheet-left .m-sheet-backdrop,
+  body.m-sheet-right .m-sheet-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .m-sheet-topbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: var(--m-sheet-top);
+    height: 46px;
+    padding: 4px 12px 4px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-panel);
+    border-radius: 18px 18px 0 0;
+    border-bottom: 1px solid var(--border);
+    z-index: 48;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(20px);
+    transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    touch-action: pan-y;
+  }
+
+  body.m-sheet-left .m-sheet-topbar,
+  body.m-sheet-right .m-sheet-topbar {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+
+  .m-sheet-handle {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: #cbd5e1;
+  }
+
+  .m-sheet-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--text);
+    padding-top: 6px;
+  }
+
+  .m-sheet-close-btn {
+    margin-top: 4px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .m-layers-toggle-btn {
+    position: fixed;
+    right: 8px;
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 8px);
+    min-height: 34px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(15, 23, 42, 0.16);
+    background: rgba(255, 255, 255, 0.94);
+    color: #1e293b;
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+    pointer-events: auto;
+    cursor: pointer;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  body.m-layers-open .m-layers-toggle-btn {
+    background: #1b4332;
+    border-color: #1b4332;
+    color: #ecfdf5;
+  }
+
+  body.m-sheet-left .m-layers-toggle-btn,
+  body.m-sheet-right .m-layers-toggle-btn {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .m-mode-exit-btn {
+    position: fixed;
+    right: 8px;
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 48px);
+    min-height: 34px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: none;
+    background: #0f172a;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.3);
+    pointer-events: auto;
+    cursor: pointer;
+    z-index: 31;
+    display: none;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .m-mode-exit-btn.is-visible {
+    display: inline-flex;
+  }
+
+  body.m-sheet-left .m-mode-exit-btn,
+  body.m-sheet-right .m-mode-exit-btn {
+    display: none;
+  }
+
+  /* 選択中株フローティングバー */
+  .m-selected-plant-bar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 48px);
+    height: 44px;
+    padding: 0 6px 0 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.96);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
+    display: none;
+    align-items: center;
+    gap: 6px;
+    z-index: 29;
+    pointer-events: auto;
+  }
+
+  .m-selected-plant-bar.is-visible {
+    display: flex;
+  }
+
+  body.m-sheet-left .m-selected-plant-bar,
+  body.m-sheet-right .m-selected-plant-bar {
+    display: none;
+  }
+
+  .m-spb-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 4px;
+    flex-shrink: 0;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+  }
+
+  .m-spb-info {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+  }
+
+  .m-spb-name {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .m-spb-sub {
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .m-spb-btn {
+    min-height: 30px;
+    padding: 4px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .m-spb-btn.primary {
+    background: var(--sky);
+    border-color: #0369a1;
+    color: #fff;
+  }
+
+  .m-spb-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* ボトムナビゲーションバー */
+  .m-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    height: var(--m-nav-total-h);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: #fff;
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.08);
+    pointer-events: auto;
+  }
+
+  .m-nav-btn {
+    position: relative;
+    border: none;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 2px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .m-nav-btn.is-active {
+    color: var(--green-dark);
+    background: var(--green-soft);
+  }
+
+  .m-nav-btn.is-active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 20%;
+    right: 20%;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--green);
+  }
+
+  .m-nav-icon {
+    font-size: 18px;
+    line-height: 1.1;
+  }
+
+  .m-nav-label {
+    white-space: nowrap;
+  }
+
+  .m-nav-badge {
+    position: absolute;
+    top: 5px;
+    right: calc(50% - 22px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+
+  .m-nav-badge.is-visible {
+    display: inline-flex;
+  }
+
+  .m-nav-dot {
+    position: absolute;
+    top: 7px;
+    right: calc(50% - 17px);
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--sky);
+    border: 1.5px solid #fff;
+    display: none;
+  }
+
+  .m-nav-dot.is-visible {
+    display: block;
+  }
+
+  /* ------------------------------------------------------------------------
+     7. 承認モーダル & トースト
+     ------------------------------------------------------------------------ */
+  .modal-backdrop {
+    z-index: 80;
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .approval-modal {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 18px 18px 0 0;
+  }
+
+  .approval-modal-head {
+    padding: 12px 14px;
+  }
+
+  .approval-modal-head h3 {
+    font-size: 14.5px;
+  }
+
+  .approval-modal-body {
+    padding: 12px 14px;
+  }
+
+  .approval-modal-foot {
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast {
+    top: calc(var(--m-header-h, 48px) + 42px);
+    bottom: auto;
+    max-width: calc(100vw - 24px);
+    width: max-content;
+    text-align: center;
+    z-index: 90;
+    font-size: 12px;
+    padding: 7px 14px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   8. 小型スマホ（<= 480px / <= 400px / <= 359px）微調整
+   -------------------------------------------------------------------------- */
+@media (max-width: 480px) {
+  .linked-badge {
+    display: none;
+  }
+
+  .approval-modal .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .approval-modal-foot {
+    flex-direction: column-reverse;
+  }
+
+  .approval-modal-foot .action-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 400px) {
+  .viewport-controls-left {
+    max-width: calc(100% - 92px);
+  }
+
+  .hud-btn {
+    padding: 4px 6px;
+    font-size: 10.5px;
+    min-height: 32px;
+  }
+
+  .m-layers-toggle-btn {
+    padding: 4px 8px;
+    font-size: 10.5px;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 359px) {
+  .crop-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   9. 横向きスマホ（高さ 500px 以下）
+   -------------------------------------------------------------------------- */
+@media (max-width: 900px) and (max-height: 500px) {
+  :root {
+    --m-nav-h: 48px;
+    --m-sheet-h: min(82dvh, calc(100dvh - 56px));
+  }
+
+  .top-header {
+    min-height: 40px;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 10px 4px;
+  }
+
+  .timeline-bar {
+    padding: 4px 10px 4px;
+    gap: 2px;
+  }
+
+  .timeline-jumps {
+    display: none;
+  }
+
+  .timeline-scrubber-wrap {
+    padding-bottom: 2px;
+  }
+
+  .m-nav-btn {
+    flex-direction: row;
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .m-nav-icon {
+    font-size: 15px;
+  }
+
+  .m-selected-plant-bar {
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 44px);
+    height: 38px;
+  }
+}
