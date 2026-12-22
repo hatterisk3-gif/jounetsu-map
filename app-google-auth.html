@@ -12,10 +12,14 @@
       align-items: center;
       justify-content: center;
       background: #f4f6f8;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
       color: #333;
       padding: 20px;
       box-sizing: border-box;
+    }
+    body.is-handoff {
+      background: #0a0f0c;
+      color: #f1f6f3;
     }
     .card {
       background: #fff;
@@ -25,11 +29,22 @@
       width: 100%;
       text-align: center;
       box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+      box-sizing: border-box;
+    }
+    body.is-handoff .card {
+      background: #161f1a;
+      border: 1px solid rgba(154,196,170,0.28);
+      border-radius: 18px;
+      box-shadow: 0 18px 46px rgba(0,0,0,0.5);
     }
     h1 {
       margin: 0 0 10px;
       font-size: 18px;
       color: #2E7D32;
+    }
+    body.is-handoff h1 {
+      color: #3ddc84;
+      font-size: 19px;
     }
     #statusMsg {
       margin: 0 0 18px;
@@ -37,6 +52,10 @@
       line-height: 1.6;
       color: #555;
       min-height: 44px;
+    }
+    body.is-handoff #statusMsg {
+      color: #c3d0c8;
+      font-size: 13.5px;
     }
     .btn-primary {
       display: flex;
@@ -54,11 +73,36 @@
       cursor: pointer;
       margin-bottom: 10px;
       box-sizing: border-box;
+      text-decoration: none;
     }
     .btn-primary:active {
       background: #f8f9fa;
     }
+    .btn-return {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 10px;
+      border: none;
+      background: #1fa85c;
+      color: #fff;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-bottom: 10px;
+      box-sizing: border-box;
+      text-decoration: none;
+    }
+    .btn-return:active {
+      opacity: 0.88;
+    }
     .btn-cancel {
+      display: flex;
+      align-items: center;
+      justify-content: center;
       width: 100%;
       padding: 11px 16px;
       border-radius: 8px;
@@ -69,14 +113,28 @@
       font-weight: bold;
       cursor: pointer;
       box-sizing: border-box;
+      text-decoration: none;
+    }
+    body.is-handoff .btn-cancel {
+      background: rgba(255,255,255,0.08);
+      color: #d8e5dd;
+      border: 1px solid rgba(154,196,170,0.24);
+      border-radius: 10px;
+    }
+    .subtle-link {
+      display: inline-block;
+      margin-top: 14px;
+      font-size: 12.5px;
+      color: #8ea095;
+      text-decoration: underline;
     }
   </style>
-  <script src="https://accounts.google.com/gsi/client" async defer onload="onGsiLoaded()" onerror="onGsiError()"></script>
 </head>
 <body>
   <div class="card">
-    <h1>情熱MAP Google認証</h1>
+    <h1 id="authHeading">情熱MAP Google認証</h1>
     <p id="statusMsg">Google認証を準備しています...</p>
+    <a class="btn-return" id="returnAppBtn" href="#" style="display:none;">アプリに戻る</a>
     <button type="button" class="btn-primary" id="startBtn" onclick="triggerGoogleAuth()">
       <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
         <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -86,13 +144,15 @@
       </svg>
       <span>Googleアカウントでログインを続ける</span>
     </button>
-    <button type="button" class="btn-cancel" onclick="cancelAndReturn()">キャンセルしてアプリに戻る</button>
+    <a class="btn-cancel" id="cancelBtn" href="#">キャンセルしてアプリに戻る</a>
+    <a class="subtle-link" id="webFallbackLink" href="jmguide.html" style="display:none;">Web版で開く</a>
   </div>
   <script>
     (function () {
       var params = new URLSearchParams(window.location.search);
       var mode = (params.get('mode') || 'google').toLowerCase();
       var isLineMode = mode === 'line';
+      var isHandoffMode = mode === 'handoff';
       var clientId = params.get('client_id') || (isLineMode
         ? '2012460474'
         : '897816769504-n26f6sodn6bvoupptvn0jnqb3b3513li.apps.googleusercontent.com');
@@ -108,29 +168,139 @@
       if (returnScheme !== 'jounetsumap' && returnScheme !== 'jounetsumapguide' && returnScheme !== 'jounetsujguide') {
         returnScheme = 'jounetsumap';
       }
+      var isGuideApp = returnScheme === 'jounetsumapguide' || returnScheme === 'jounetsujguide';
+      var appName = isGuideApp ? 'JMGuide' : '情熱MAP';
+      var appPkg = isGuideApp ? 'com.jounetsumap.guide' : 'com.jounetsumap.worker';
+
       var statusEl = document.getElementById('statusMsg');
       var startBtnEl = document.getElementById('startBtn');
-      var headingEl = document.querySelector('h1');
+      var returnBtnEl = document.getElementById('returnAppBtn');
+      var cancelBtnEl = document.getElementById('cancelBtn');
+      var webFallbackEl = document.getElementById('webFallbackLink');
+      var headingEl = document.getElementById('authHeading');
+
       var autoTried = false;
+      var authCompleted = false;
+      var awaitingPopup = false;
+      var wasHiddenDuringAuth = false;
+      var watchdogTimer = null;
 
       function setStatus(text) {
         if (statusEl) statusEl.textContent = text;
       }
 
-      function returnToApp(hashParams) {
+      function buildDeepLink(hashParams) {
         if (state) hashParams.set('state', state);
-        window.location.replace(returnScheme + '://google-auth#' + hashParams.toString());
+        return returnScheme + '://google-auth#' + hashParams.toString();
       }
 
-      window.cancelAndReturn = function () {
-        var hp = new URLSearchParams();
-        hp.set('error', isLineMode ? 'LINE認証がキャンセルされました' : 'Google認証がキャンセルされました');
-        returnToApp(hp);
-      };
+      function returnToApp(hashParams) {
+        window.location.replace(buildDeepLink(hashParams));
+      }
 
+      function clearWatchdog() {
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+      }
+
+      function buildCancelLink(errorText) {
+        var hp = new URLSearchParams();
+        hp.set('error', errorText || (isLineMode ? 'LINE認証がキャンセルされました' : 'Google認証がキャンセルされました'));
+        return buildDeepLink(hp);
+      }
+
+      function finishAndReturnToApp(hashParams, isSuccess, uiMessage) {
+        clearWatchdog();
+        awaitingPopup = false;
+        var deepLink = buildDeepLink(hashParams);
+        if (isSuccess) {
+          authCompleted = true;
+          if (startBtnEl) startBtnEl.style.display = 'none';
+          if (returnBtnEl) {
+            returnBtnEl.href = deepLink;
+            returnBtnEl.textContent = appName + ' に戻る';
+            returnBtnEl.style.display = 'flex';
+          }
+          if (cancelBtnEl) {
+            cancelBtnEl.href = deepLink;
+            cancelBtnEl.style.display = 'none';
+          }
+          setStatus('Google認証が完了しました。' + appName + ' へ戻っています...');
+          window.location.href = deepLink;
+          setTimeout(function () {
+            if (document.visibilityState !== 'hidden') {
+              setStatus('Google認証が完了しました。下の「' + appName + ' に戻る」ボタンを押してログインを完了してください。');
+            }
+          }, 650);
+          return;
+        }
+        if (uiMessage) setStatus(uiMessage);
+        if (startBtnEl) {
+          startBtnEl.style.display = 'flex';
+          startBtnEl.disabled = false;
+        }
+        if (cancelBtnEl) {
+          cancelBtnEl.href = deepLink;
+          cancelBtnEl.textContent = 'キャンセルして' + appName + 'に戻る';
+        }
+      }
+
+      window.triggerGoogleAuth = function () {};
+      window.onGsiLoaded = function () {};
+      window.onGsiError = function () {};
+
+      // ---- 1. 総合案内所 → JMGuide アプリ SSO 引き継ぎモード ----
+      if (isHandoffMode) {
+        document.body.classList.add('is-handoff');
+        document.title = 'JMGuide へログイン引き継ぎ';
+        if (headingEl) headingEl.textContent = 'JMGuide へログイン引き継ぎ';
+        if (startBtnEl) startBtnEl.style.display = 'none';
+        if (webFallbackEl) webFallbackEl.style.display = 'inline-block';
+
+        var code = String(params.get('code') || '').trim();
+        var validCode = /^sso\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(code);
+        if (!validCode) {
+          setStatus('ログイン引き継ぎコードが無効です。総合案内所からもう一度開いてください。');
+          if (returnBtnEl) returnBtnEl.style.display = 'none';
+          if (cancelBtnEl) {
+            cancelBtnEl.href = 'index.html';
+            cancelBtnEl.textContent = '総合案内所に戻る';
+          }
+          return;
+        }
+
+        var handoffScheme = (returnScheme === 'jounetsujguide') ? 'jounetsujguide' : 'jounetsumapguide';
+        var deepLink = handoffScheme + '://open/' + code;
+        setStatus('JMGuide アプリを起動しています...');
+        if (returnBtnEl) {
+          returnBtnEl.href = deepLink;
+          returnBtnEl.textContent = 'JMGuide アプリを開く';
+          returnBtnEl.style.display = 'flex';
+          returnBtnEl.setAttribute('data-app-pkg', appPkg);
+        }
+        if (cancelBtnEl) {
+          cancelBtnEl.href = 'downloads/jounetsu-jmguide.apk';
+          cancelBtnEl.textContent = 'まだアプリがない場合：APK をダウンロード';
+        }
+        window.location.href = deepLink;
+        setTimeout(function () {
+          if (document.visibilityState !== 'hidden') {
+            setStatus('自動で開かない場合は下の「JMGuide アプリを開く」ボタンを押してください。');
+          }
+        }, 900);
+        return;
+      }
+
+      // ---- 2. LINE 認証モード ----
       if (isLineMode) {
-        document.title = 'LINEアカウント認証 - JMGuide';
-        if (headingEl) headingEl.textContent = 'JMGuide LINE認証';
+        document.title = 'LINEアカウント認証 - ' + appName;
+        if (headingEl) headingEl.textContent = appName + ' LINE認証';
+        if (cancelBtnEl) {
+          cancelBtnEl.href = buildCancelLink('LINE認証がキャンセルされました');
+          cancelBtnEl.textContent = 'キャンセルして' + appName + 'に戻る';
+        }
         if (startBtnEl) {
           startBtnEl.style.background = '#06C755';
           startBtnEl.style.borderColor = '#06C755';
@@ -150,17 +320,49 @@
         window.triggerGoogleAuth = function () {
           window.location.replace(lineAuthUrl);
         };
-        window.onGsiLoaded = function () {};
-        window.onGsiError = function () {};
         window.location.replace(lineAuthUrl);
         return;
       }
 
+      // ---- 3. Google 認証モード ----
+      document.title = 'Googleアカウント認証 - ' + appName;
+      if (headingEl) headingEl.textContent = appName + ' Google認証';
+      if (cancelBtnEl) {
+        cancelBtnEl.href = buildCancelLink('Google認証がキャンセルされました');
+        cancelBtnEl.textContent = 'キャンセルして' + appName + 'に戻る';
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+          if (awaitingPopup) wasHiddenDuringAuth = true;
+          return;
+        }
+        if (document.visibilityState === 'visible' && wasHiddenDuringAuth && awaitingPopup && !authCompleted) {
+          clearWatchdog();
+          watchdogTimer = setTimeout(function () {
+            watchdogTimer = null;
+            if (!awaitingPopup || authCompleted) return;
+            awaitingPopup = false;
+            setStatus(
+              'Google認証の結果を受け取れませんでした。もう一度お試しいただくか、総合案内所の「JMGuide アプリを開く（ログイン引き継ぎ）」からログインしてください。'
+            );
+            if (startBtnEl) {
+              startBtnEl.style.display = 'flex';
+              startBtnEl.disabled = false;
+            }
+          }, 2500);
+        }
+      });
+
       window.triggerGoogleAuth = function () {
+        if (authCompleted) return;
         if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
           setStatus('Google認証を読み込み中です。少々お待ちください...');
           return;
         }
+        clearWatchdog();
+        awaitingPopup = true;
+        wasHiddenDuringAuth = false;
         setStatus('Googleアカウント選択画面を開いています...');
         try {
           var cfg = {
@@ -168,27 +370,30 @@
             scope: scope,
             callback: function (resp) {
               if (!resp || resp.error || !resp.access_token) {
+                var errMsg = (resp && (resp.error_description || resp.error)) || 'Google認証がキャンセルされました';
                 var hpErr = new URLSearchParams();
-                hpErr.set('error', (resp && (resp.error_description || resp.error)) || 'Google認証がキャンセルされました');
-                returnToApp(hpErr);
+                hpErr.set('error', errMsg);
+                finishAndReturnToApp(hpErr, false, errMsg);
                 return;
               }
               var hpOk = new URLSearchParams();
               hpOk.set('access_token', resp.access_token);
               hpOk.set('expires_in', String(Number(resp.expires_in) || 3500));
-              returnToApp(hpOk);
+              finishAndReturnToApp(hpOk, true, '');
             },
             error_callback: function (err) {
+              clearWatchdog();
+              awaitingPopup = false;
               if (err && err.type === 'popup_failed_to_open') {
                 setStatus('下の「Googleアカウントでログインを続ける」ボタンを押してください。');
                 return;
               }
               var msg = (err && err.type === 'popup_closed')
-                ? 'Googleログイン画面が閉じられました'
-                : ((err && err.message) || 'Google認証を開けませんでした');
+                ? 'Googleログイン画面が閉じられました。もう一度お試しください。'
+                : ((err && err.message) || 'Google認証を開けませんでした。もう一度お試しください。');
               var hpErr = new URLSearchParams();
               hpErr.set('error', msg);
-              returnToApp(hpErr);
+              finishAndReturnToApp(hpErr, false, msg);
             }
           };
           if (promptMode !== 'select_account' && hintEmail) {
@@ -197,14 +402,15 @@
           var tokenClient = window.google.accounts.oauth2.initTokenClient(cfg);
           tokenClient.requestAccessToken({ prompt: promptMode });
         } catch (e) {
+          var exMsg = (e && e.message) || 'Google認証の開始に失敗しました';
           var hpEx = new URLSearchParams();
-          hpEx.set('error', (e && e.message) || 'Google認証の開始に失敗しました');
-          returnToApp(hpEx);
+          hpEx.set('error', exMsg);
+          finishAndReturnToApp(hpEx, false, exMsg);
         }
       };
 
       window.onGsiLoaded = function () {
-        if (isLineMode) return;
+        if (isLineMode || isHandoffMode || authCompleted) return;
         if (!autoTried) {
           autoTried = true;
           setStatus('Googleログイン画面を開いています。開かない場合は下のボタンを押してください。');
@@ -213,13 +419,17 @@
       };
 
       window.onGsiError = function () {
-        if (isLineMode) return;
+        if (isLineMode || isHandoffMode) return;
         setStatus('Google認証ライブラリの読み込みに失敗しました。通信環境を確認してください。');
       };
 
-      if (!isLineMode && window.google && window.google.accounts && window.google.accounts.oauth2) {
-        window.onGsiLoaded();
-      }
+      var gsi = document.createElement('script');
+      gsi.src = 'https://accounts.google.com/gsi/client';
+      gsi.async = true;
+      gsi.defer = true;
+      gsi.onload = function () { window.onGsiLoaded(); };
+      gsi.onerror = function () { window.onGsiError(); };
+      document.head.appendChild(gsi);
     })();
   </script>
 </body>

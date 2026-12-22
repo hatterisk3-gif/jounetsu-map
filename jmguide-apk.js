@@ -635,18 +635,93 @@
     });
   }
 
+  function isPortalLoggedIn_() {
+    try {
+      var uid = String(localStorage.getItem('passionMapUserId') || '').trim();
+      if (!uid) return false;
+      if (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getSession === 'function') {
+        var bs = global.PassionMapSupabaseBridge.getSession();
+        if (bs && bs.access_token) return true;
+      }
+      var raw = localStorage.getItem('passionMapSupabaseSession');
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      return !!(parsed && parsed.access_token);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function openAppWithSso() {
+    if (!isPortalLoggedIn_()) {
+      return Promise.reject(new Error('先に総合案内所へログインしてください'));
+    }
+    if (typeof global.callGAS !== 'function') {
+      return Promise.reject(new Error('認証モジュールが読み込まれていません'));
+    }
+    var orgSlug = '';
+    try {
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.getCurrentOrgSlug === 'function') {
+        orgSlug = String(global.PassionMapOrg.getCurrentOrgSlug() || '').trim();
+      }
+      if (!orgSlug) orgSlug = String(localStorage.getItem('passionMapOrgId') || '').trim();
+    } catch (e) {}
+    return global.callGAS('createAppHandoff', { orgId: orgSlug }).then(function (res) {
+      if (!res || !res.success || !res.code) {
+        throw new Error((res && res.message) || 'ログイン引き継ぎコードを発行できませんでした');
+      }
+      var handoffRel = 'app-google-auth.html?mode=handoff&code='
+        + encodeURIComponent(String(res.code))
+        + '&return_scheme=jounetsumapguide';
+      var handoffUrl = handoffRel;
+      try { handoffUrl = new URL(handoffRel, location.href).href; } catch (e) {}
+      if (isMapApp_()) {
+        if (!openExternalFallback_(handoffUrl)) {
+          location.href = handoffUrl;
+        }
+        return { mode: 'external', url: handoffUrl };
+      }
+      location.href = handoffUrl;
+      return { mode: 'browser', url: handoffUrl };
+    });
+  }
+
+  function handleSsoLaunch_(btnEl, labelEl) {
+    if (!btnEl || btnEl.getAttribute('data-sso-busy') === '1') return;
+    var prevText = labelEl ? labelEl.textContent : '';
+    btnEl.setAttribute('data-sso-busy', '1');
+    if (typeof btnEl.disabled === 'boolean') btnEl.disabled = true;
+    if (labelEl) labelEl.textContent = '引き継ぎ準備中…';
+    openAppWithSso().then(function (r) {
+      notify_(r && r.mode === 'external'
+        ? 'ブラウザ経由でJMGuideアプリを起動します'
+        : 'JMGuideアプリを起動します');
+    }).catch(function (err) {
+      notify_((err && err.message) || 'ログイン引き継ぎに失敗しました', true);
+    }).then(function () {
+      setTimeout(function () {
+        btnEl.removeAttribute('data-sso-busy');
+        if (typeof btnEl.disabled === 'boolean') btnEl.disabled = false;
+        if (labelEl && prevText) labelEl.textContent = prevText;
+      }, 1500);
+    });
+  }
+
   function syncPortalCard_() {
     var box = document.getElementById('jmguideApkInstallBox');
     if (!box) return;
     var pf = getPlatform();
     var latest = (currentState_ && currentState_.latest) || {};
     var hasUpdate = !!(currentState_ && currentState_.hasUpdate);
+    var portalLoggedIn = isPortalLoggedIn_();
     var ver = String(latest.versionName || '1.1').trim() || '1.1';
     var badge = document.getElementById('jmguideApkUpdateBadge');
     var primaryBtn = document.getElementById('btnJmguideApkDownload');
     var primaryLbl = document.getElementById('btnJmguideApkDownloadLabel');
     var note = document.getElementById('jmguideApkInstallNote');
+    var ssoBtn = document.getElementById('btnJmguideSsoOpen');
     var pwaBtn = document.getElementById('btnJmguidePwaInstall');
+    var subApkBtn = document.getElementById('btnJmguideSubApk');
     var webBtn = document.getElementById('btnJmguideOpenWeb');
     var guideBtn = document.getElementById('btnJmguideInstallGuide');
     var checkBtn = document.getElementById('btnJmguideCheckUpdate');
@@ -655,6 +730,8 @@
     if (badge) {
       badge.classList.remove('is-ok', 'is-update');
     }
+    if (ssoBtn) ssoBtn.hidden = true;
+    if (subApkBtn) subApkBtn.hidden = true;
 
     if (pf.isJMGuideApp && hasUpdate) {
       box.classList.add('is-update');
@@ -699,6 +776,28 @@
       if (guideBtn) guideBtn.hidden = true;
       if (checkBtn) checkBtn.hidden = false;
       if (shareBtn) shareBtn.hidden = false;
+    } else if (pf.isMapApp && portalLoggedIn) {
+      box.classList.remove('is-update');
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.textContent = 'v' + ver;
+      }
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', '#');
+        primaryBtn.removeAttribute('download');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'sso-open');
+      }
+      if (primaryLbl) primaryLbl.textContent = '🚀 JMGuide アプリを開く（ログイン引き継ぎ）';
+      if (note) {
+        note.hidden = false;
+        note.textContent = '情熱MAPのログイン状態のままJMGuideアプリを起動します';
+      }
+      if (pwaBtn) pwaBtn.hidden = true;
+      if (subApkBtn) subApkBtn.hidden = false;
+      if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🌐 Web版'; }
+      if (guideBtn) { guideBtn.hidden = false; guideBtn.textContent = '📖 手順'; }
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = true;
     } else if (pf.isMapApp) {
       box.classList.remove('is-update');
       if (badge) {
@@ -717,7 +816,7 @@
       }
       if (pwaBtn) pwaBtn.hidden = true;
       if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🚀 Web版'; }
-      if (guideBtn) guideBtn.hidden = false;
+      if (guideBtn) { guideBtn.hidden = false; guideBtn.textContent = '📖 導入手順'; }
       if (checkBtn) checkBtn.hidden = true;
       if (shareBtn) shareBtn.hidden = false;
     } else if (pf.isAndroid) {
@@ -736,9 +835,10 @@
         note.hidden = false;
         note.textContent = 'ダウンロード後、通知をタップしてインストール';
       }
+      if (ssoBtn) ssoBtn.hidden = !portalLoggedIn;
       if (pwaBtn) pwaBtn.hidden = !canPromptPwa();
       if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🚀 Web版'; }
-      if (guideBtn) guideBtn.hidden = false;
+      if (guideBtn) { guideBtn.hidden = false; guideBtn.textContent = '📖 導入手順'; }
       if (checkBtn) checkBtn.hidden = true;
       if (shareBtn) shareBtn.hidden = false;
     } else if (pf.isIos) {
@@ -758,7 +858,7 @@
       }
       if (pwaBtn) pwaBtn.hidden = true;
       if (webBtn) webBtn.hidden = true;
-      if (guideBtn) guideBtn.hidden = false;
+      if (guideBtn) { guideBtn.hidden = false; guideBtn.textContent = '📖 導入手順'; }
       if (checkBtn) checkBtn.hidden = true;
       if (shareBtn) shareBtn.hidden = false;
     } else {
@@ -773,7 +873,7 @@
       if (note) { note.hidden = true; note.textContent = ''; }
       if (pwaBtn) pwaBtn.hidden = !canPromptPwa();
       if (webBtn) webBtn.hidden = true;
-      if (guideBtn) guideBtn.hidden = false;
+      if (guideBtn) { guideBtn.hidden = false; guideBtn.textContent = '📖 導入手順'; }
       if (checkBtn) checkBtn.hidden = true;
       if (shareBtn) shareBtn.hidden = false;
     }
@@ -786,11 +886,30 @@
     portalBound_ = true;
 
     var link = document.getElementById('btnJmguideApkDownload');
+    var linkLbl = document.getElementById('btnJmguideApkDownloadLabel');
     if (link) {
       link.addEventListener('click', function (e) {
         var modeAttr = link.getAttribute('data-jg-primary-mode');
         if (modeAttr === 'open-web') return;
         e.preventDefault();
+        if (modeAttr === 'sso-open') {
+          handleSsoLaunch_(link, linkLbl);
+          return;
+        }
+        handleGuideAction_('download-apk');
+      });
+    }
+
+    var ssoBtn = document.getElementById('btnJmguideSsoOpen');
+    if (ssoBtn) {
+      ssoBtn.addEventListener('click', function () {
+        handleSsoLaunch_(ssoBtn, ssoBtn);
+      });
+    }
+
+    var subApkBtn = document.getElementById('btnJmguideSubApk');
+    if (subApkBtn) {
+      subApkBtn.addEventListener('click', function () {
         handleGuideAction_('download-apk');
       });
     }
@@ -906,9 +1025,13 @@
     try { global.dispatchEvent(new CustomEvent('jg:pwa-installed')); } catch (e) {}
   });
 
+  global.addEventListener('pm:portal-auth-changed', syncPortalCard_);
+  global.addEventListener('storage', syncPortalCard_);
+
   global.JMGuideApkUpdater = {
     checkForUpdate: checkForUpdate,
     startDownload: startDownload,
+    openAppWithSso: openAppWithSso,
     getState: function () { return currentState_; },
     getPlatform: getPlatform,
     canPromptPwa: canPromptPwa,

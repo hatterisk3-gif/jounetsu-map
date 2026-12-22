@@ -12,7 +12,9 @@
     googleAuth: true,
     setGoogleClientId: true,
     lineAuth: true,
-    setLineChannelConfig: true
+    setLineChannelConfig: true,
+    createAppHandoff: true,
+    exchangeAppHandoff: true
   };
 
   var HEAVY_TIMEOUT_MS = {
@@ -63,6 +65,8 @@
     saveCroptypeDBBatch: true,
     getCultivationPlans: true,
     resetAllManureStatus: true,
+    createAppHandoff: true,
+    exchangeAppHandoff: true,
     saveProdMgmtCategories: true
   };
 
@@ -620,7 +624,7 @@
             settled = true;
             cleanup();
             reject(new Error('Googleログインがキャンセルされました'));
-          }, 700);
+          }, 1500);
         };
 
         var returnScheme = resolveNativeReturnScheme_();

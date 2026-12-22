@@ -99,6 +99,119 @@ function generateRandomSecret(prefix: string): string {
   return `${prefix}${hex}`;
 }
 
+interface AppHandoffPayload {
+  v: number;
+  mid: string;
+  oid: string;
+  exp: number;
+  n: string;
+}
+
+const consumedHandoffNonces = new Map<string, number>();
+
+function pruneConsumedHandoffNonces(nowSec: number): void {
+  for (const [nonce, exp] of consumedHandoffNonces.entries()) {
+    if (exp <= nowSec) consumedHandoffNonces.delete(nonce);
+  }
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(str: string): Uint8Array {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") +
+    "=".repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function getHandoffHmacKey(serviceRoleKey: string): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    enc.encode(`jmguide-sso-handoff-v1:${serviceRoleKey}`),
+  );
+  return crypto.subtle.importKey(
+    "raw",
+    digest,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function signAppHandoffToken(
+  payloadObj: AppHandoffPayload,
+  serviceRoleKey: string,
+): Promise<string> {
+  const enc = new TextEncoder();
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify(payloadObj)));
+  const key = await getHandoffHmacKey(serviceRoleKey);
+  const sigBuf = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    enc.encode(payloadB64),
+  );
+  const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
+  return `sso.${payloadB64}.${sigB64}`;
+}
+
+async function verifyAppHandoffToken(
+  code: string,
+  serviceRoleKey: string,
+): Promise<AppHandoffPayload | null> {
+  if (!code || !code.startsWith("sso.")) return null;
+  const parts = code.split(".");
+  if (parts.length !== 3) return null;
+  const payloadB64 = parts[1];
+  const sigB64 = parts[2];
+  if (!payloadB64 || !sigB64) return null;
+  try {
+    const enc = new TextEncoder();
+    const key = await getHandoffHmacKey(serviceRoleKey);
+    const sigBytes = base64UrlToBytes(sigB64);
+    const ok = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      sigBytes,
+      enc.encode(payloadB64),
+    );
+    if (!ok) return null;
+    const rawJson = new TextDecoder().decode(base64UrlToBytes(payloadB64));
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      typeof parsed.mid !== "string" ||
+      typeof parsed.oid !== "string" ||
+      typeof parsed.n !== "string" ||
+      typeof parsed.exp !== "number"
+    ) {
+      return null;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (parsed.exp <= nowSec) return null;
+    return {
+      v: 1,
+      mid: parsed.mid,
+      oid: parsed.oid,
+      exp: parsed.exp,
+      n: parsed.n,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -3535,6 +3648,150 @@ Deno.serve(async (req: Request) => {
           rawRole: normalizeDbRole(activeMember.role),
           memberId: activeMember.id,
         };
+        break;
+      }
+
+      case "createAppHandoff": {
+        const bearerCtx = await resolveBearerOrgAndMember(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+          requestedOrgSlug,
+        );
+        if (!bearerCtx) {
+          data = { success: false, message: "ログインが必要です" };
+          break;
+        }
+        let targetOrg = bearerCtx.org;
+        let activeMember = bearerCtx.member;
+        const targetKey = String(
+          params.targetOrgId || params.orgId || params.orgSlug || "",
+        ).trim();
+        if (targetKey) {
+          const resolved = await resolveOrg(supabaseAdmin, targetKey, {
+            allowDefaultFallback: false,
+          });
+          if (resolved) {
+            const devMember = bearerCtx.memberships.find(
+              (m) => normalizeDbRole(m.role) === "developer",
+            );
+            const directMember = bearerCtx.memberships.find(
+              (m) => m.org_id === resolved.id,
+            );
+            if (!devMember && !directMember) {
+              data = {
+                success: false,
+                message: "この農園へのログイン引き継ぎ権限がありません",
+              };
+              break;
+            }
+            targetOrg = resolved;
+            activeMember = directMember || devMember!;
+          }
+        }
+        const nowSec = Math.floor(Date.now() / 1000);
+        const expiresIn = 90;
+        const payload: AppHandoffPayload = {
+          v: 1,
+          mid: activeMember.id,
+          oid: targetOrg.id,
+          exp: nowSec + expiresIn,
+          n: generateRandomSecret(""),
+        };
+        const code = await signAppHandoffToken(payload, serviceRoleKey);
+        data = {
+          success: true,
+          code,
+          expiresIn,
+          orgSlug: targetOrg.slug,
+          orgName: targetOrg.name,
+          userName: activeMember.display_name,
+        };
+        break;
+      }
+
+      case "exchangeAppHandoff": {
+        const code = String(params.code || "").trim();
+        const nowSec = Math.floor(Date.now() / 1000);
+        pruneConsumedHandoffNonces(nowSec);
+        const payload = await verifyAppHandoffToken(code, serviceRoleKey);
+        if (!payload || consumedHandoffNonces.has(payload.n)) {
+          data = {
+            success: false,
+            message:
+              "ログイン引き継ぎの有効期限が切れました。総合案内所からもう一度開いてください",
+          };
+          break;
+        }
+        const { data: memberRow } = await supabaseAdmin
+          .from("org_members")
+          .select(
+            "id, org_id, auth_user_id, login_id, display_name, role, department, location, email, google_uid, line_uid, is_active",
+          )
+          .eq("id", payload.mid)
+          .eq("is_active", true)
+          .maybeSingle();
+        const { data: targetOrgRow } = await supabaseAdmin
+          .from("organizations")
+          .select(
+            "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+          )
+          .eq("id", payload.oid)
+          .eq("is_active", true)
+          .maybeSingle();
+        if (!memberRow || !targetOrgRow) {
+          data = {
+            success: false,
+            message: "アカウント情報が見つかりません",
+          };
+          break;
+        }
+        const member = memberRow as MemberRow;
+        const targetOrg = targetOrgRow as OrgRow;
+        const isDev = normalizeDbRole(member.role) === "developer";
+        if (member.org_id !== targetOrg.id && !isDev) {
+          data = {
+            success: false,
+            message: "この農園へのアクセス権限がありません",
+          };
+          break;
+        }
+        consumedHandoffNonces.set(payload.n, payload.exp);
+        const session = await mintSessionForMember(
+          supabaseAdmin,
+          supabaseAnon,
+          member,
+        );
+        const extra: Record<string, unknown> = {};
+        if (isDev) {
+          let homeOrg = targetOrg;
+          if (member.org_id !== targetOrg.id) {
+            const { data: homeRow } = await supabaseAdmin
+              .from("organizations")
+              .select(
+                "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+              )
+              .eq("id", member.org_id)
+              .eq("is_active", true)
+              .maybeSingle();
+            if (homeRow) homeOrg = homeRow as OrgRow;
+          }
+          extra.homeOrgId = homeOrg.id;
+          extra.homeOrgSlug = homeOrg.slug;
+          extra.homeOrgName = homeOrg.name;
+          extra.isCrossOrg = targetOrg.id !== homeOrg.id;
+          extra.canSwitchOrg = true;
+        }
+        await writeAuditLog(
+          supabaseAdmin,
+          targetOrg.id,
+          member.id,
+          member.display_name,
+          "アプリ間SSOログイン",
+          "JMGuide",
+          targetOrg.slug,
+        );
+        data = buildLoginResponse(targetOrg, member, session, extra);
         break;
       }
 

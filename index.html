@@ -831,6 +831,9 @@
             <a id="btnJmguideApkDownload" href="downloads/jounetsu-jmguide.apk?v=1.1" download="jounetsu-jmguide-v1.1.apk" class="jmguide-primary-btn">
                 <span id="btnJmguideApkDownloadLabel">JMGuide をインストール (v1.1)</span>
             </a>
+            <button type="button" id="btnJmguideSsoOpen" class="jmguide-pwa-btn" hidden>
+                🔑 JMGuideアプリへログイン引き継ぎ
+            </button>
             <button type="button" id="btnJmguidePwaInstall" class="jmguide-pwa-btn" hidden>
                 ＋ ホーム画面に追加（APK不要・すぐ使える）
             </button>
@@ -838,6 +841,7 @@
                 ダウンロード後、通知をタップしてインストール
             </div>
             <div class="jmguide-sub-actions">
+                <button type="button" id="btnJmguideSubApk" class="jmguide-sub-btn" hidden>📲 APK導入</button>
                 <a id="btnJmguideOpenWeb" href="jmguide.html" class="jmguide-sub-btn">🚀 Web版</a>
                 <button type="button" id="btnJmguideInstallGuide" class="jmguide-sub-btn">📖 導入手順</button>
                 <button type="button" id="btnJmguideCheckUpdate" class="jmguide-sub-btn" hidden>🔄 更新確認</button>
@@ -1220,10 +1224,10 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000668"></script>
+    <script src="api-client.js?v=1788600000672"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000671"></script>
-    <script src="jmguide-apk.js?v=1788600000668"></script>
+    <script src="supabase-bridge.js?v=1788600000672"></script>
+    <script src="jmguide-apk.js?v=1788600000672"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -2651,6 +2655,9 @@
         } else {
           renderPhotoGrowthDraftResumeBanner_();
         }
+        try {
+          window.dispatchEvent(new CustomEvent('pm:portal-auth-changed'));
+        } catch (e) {}
       }
 
       async function syncPortalRoleFromServer_() {

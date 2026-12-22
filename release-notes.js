@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000672',
+    date: '2026-12-23',
+    tags: ['お知らせ・システム'],
+    message: '総合案内所からJMGuideへのSSO引き継ぎとGoogleログイン復帰を改善'
+  },
+  {
     id: '1788600000671',
     date: '2026-12-23',
     tags: ['栽培計画', '作業予定'],

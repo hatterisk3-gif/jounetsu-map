@@ -318,6 +318,8 @@
     signup: true,
     googleAuth: true,
     lineAuth: true,
+    createAppHandoff: true,
+    exchangeAppHandoff: true,
     refreshSession: true,
     logout: true,
     saveTrackingData: true,
@@ -1082,7 +1084,9 @@
       'adminAddUser',
       'updateUserRole',
       'listAccessibleOrganizations',
-      'switchOrganization'
+      'switchOrganization',
+      'createAppHandoff',
+      'exchangeAppHandoff'
     ];
     var orgScopedAuthActions = {
       listOrgInvites: true,

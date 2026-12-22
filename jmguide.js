@@ -3967,6 +3967,39 @@
     });
   }
 
+  var ssoInFlight_ = false;
+  async function handleAppSsoHandoff_(rawCode) {
+    var code = String(rawCode || '').trim();
+    if (!/^sso\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(code)) return false;
+    if (ssoInFlight_) return false;
+    ssoInFlight_ = true;
+    clearLoginOrgPicker_();
+    setLoginStatus_('総合案内所のログインを引き継いでいます...', true);
+    toast('ログインを引き継いでいます...');
+    setLoginButtonsBusy_(true);
+    try {
+      var data = await call('exchangeAppHandoff', { code: code });
+      if (!data || !data.success) {
+        throw new Error((data && data.message) || 'ログイン引き継ぎに失敗しました');
+      }
+      applyAuthResult_(data, data.userId || data.name || '', '');
+      setLoginStatus_('', false);
+      await enterApp();
+      refreshPortalProfile_();
+      toast('ログインを引き継ぎました（' + (data.name || data.userId || '') + '）');
+      return true;
+    } catch (e) {
+      var msg = (e && e.message) || 'ログイン引き継ぎに失敗しました';
+      setLoginStatus_(msg, false);
+      toast(msg, true);
+      if (!state.appReady) showLogin();
+      return false;
+    } finally {
+      ssoInFlight_ = false;
+      setLoginButtonsBusy_(false);
+    }
+  }
+
   async function boot() {
     applySkin(readSkinId(), false);
     attachWorkLogHost();
@@ -3977,6 +4010,23 @@
     var params = new URLSearchParams(location.search);
     if (params.get('fromPortal') === '1') {
       history.replaceState({}, '', location.pathname);
+    }
+    var ssoFromUrl = String(params.get('sso') || '').trim();
+    if (!ssoFromUrl && location.hash) {
+      var hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+      ssoFromUrl = String(hashParams.get('sso') || '').trim();
+    }
+    if (ssoFromUrl) {
+      try { history.replaceState({}, '', location.pathname); } catch (e) {}
+    }
+    var ssoPending = ssoFromUrl;
+    if (!ssoPending && state.pendingShortcut && String(state.pendingShortcut).indexOf('sso.') === 0) {
+      ssoPending = String(state.pendingShortcut);
+      state.pendingShortcut = '';
+    }
+    if (ssoPending) {
+      var okSso = await handleAppSsoHandoff_(ssoPending);
+      if (okSso) return;
     }
     var lineCb = (global.PassionMapLineAuth && typeof global.PassionMapLineAuth.consumeCallback === 'function')
       ? global.PassionMapLineAuth.consumeCallback()
@@ -4030,10 +4080,15 @@
 
   global.__jgHandleNativeShortcut = function (target) {
     if (!target) return;
+    var s = String(target).trim();
+    if (s.indexOf('sso.') === 0) {
+      handleAppSsoHandoff_(s);
+      return;
+    }
     if (state.appReady) {
-      runShortcut(target);
+      runShortcut(s);
     } else {
-      state.pendingShortcut = String(target);
+      state.pendingShortcut = s;
     }
   };
 
