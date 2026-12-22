@@ -11,6 +11,7 @@
  *      / OwnTracks 互換 ({ _type: "location", tid, lat, lon, acc, batt, tst }) を受理
  *    - org_settings (setting_key = 'find_hub_trackers') を更新し、
  *      紐付け済み vehicle / machine の lat, lng もベストエフォートで同期する。
+ *    - 静止位置から 5 分以内に 100m 以上動いたタグは notifications-dispatch へ通知依頼する。
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
@@ -24,6 +25,12 @@ const DEFAULT_HISTORY_INTERVAL_MINUTES = 5;
 const DEFAULT_HISTORY_MIN_DISTANCE_M = 25;
 const HISTORY_JITTER_TOLERANCE_MS = 15000;
 const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
+const STATIONARY_MAX_M = 25;
+const SUDDEN_MOVE_MIN_M = 100;
+const SUDDEN_MOVE_WINDOW_MS = 5 * 60 * 1000;
+const SUDDEN_MOVE_WINDOW_JITTER_MS = 90 * 1000;
+const SUDDEN_MOVE_COOLDOWN_MS = 15 * 60 * 1000;
+const SUDDEN_MOVE_MAX_ACCURACY_M = 100;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class HttpError extends Error {
@@ -76,6 +83,23 @@ interface TrackerItem {
   memo: string;
   enabled: boolean;
   updatedBy: string;
+  stationary: boolean;
+  lastMoveDistanceM: number | null;
+  lastMoveAlertAt: string;
+}
+
+interface FindMoveAlertEvent {
+  trackerId: string;
+  trackerName: string;
+  assetType: string;
+  assetName: string;
+  distanceM: number;
+  elapsedSec: number;
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  lastSeenAt: string;
 }
 
 function withFindCorsHeaders(req: Request): Record<string, string> {
@@ -186,6 +210,7 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
   const lhLat = parseFiniteNum(r.lastHistoryLat);
   const lhLng = parseFiniteNum(r.lastHistoryLng);
   const lhValid = isValidCoords(lhLat, lhLng);
+  const lastMoveDistanceM = parseFiniteNum(r.lastMoveDistanceM);
   return {
     id,
     findDeviceId: cleanStr(r.findDeviceId, 120),
@@ -210,6 +235,11 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
     memo: cleanStr(r.memo, 500),
     enabled: r.enabled !== false,
     updatedBy: cleanStr(r.updatedBy, 60),
+    stationary: r.stationary !== false,
+    lastMoveDistanceM: lastMoveDistanceM != null && lastMoveDistanceM >= 0
+      ? Math.round(lastMoveDistanceM * 10) / 10
+      : null,
+    lastMoveAlertAt: cleanStr(r.lastMoveAlertAt, 60),
   };
 }
 
@@ -235,6 +265,126 @@ function calcDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: numb
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+function trackerDisplayName(item: TrackerItem): string {
+  return item.assetName || item.findDeviceName || item.findDeviceId || item.id;
+}
+
+function wasTrackerStationary(prev: TrackerItem): boolean {
+  if (prev.stationary === false) return false;
+  if (prev.lastMoveDistanceM != null && prev.lastMoveDistanceM >= STATIONARY_MAX_M) return false;
+  return true;
+}
+
+function applyTrackerMotionState(
+  prev: TrackerItem | null,
+  lat: number,
+  lng: number,
+  seenAtMs: number,
+  accuracy: number | null,
+  nowMs: number,
+  allowAlert: boolean,
+): {
+  stationary: boolean;
+  lastMoveDistanceM: number | null;
+  lastMoveAlertAt: string;
+  alert: FindMoveAlertEvent | null;
+} {
+  const prevAlertAt = prev?.lastMoveAlertAt || "";
+  if (!prev || !isValidCoords(prev.lat, prev.lng)) {
+    return {
+      stationary: true,
+      lastMoveDistanceM: 0,
+      lastMoveAlertAt: prevAlertAt,
+      alert: null,
+    };
+  }
+
+  const distM = calcDistanceMeters(prev.lat as number, prev.lng as number, lat, lng);
+  const roundedDist = Math.round(distM * 10) / 10;
+  const prevSeenMs = Date.parse(prev.lastSeenAt);
+  const hasPrevSeen = Number.isFinite(prevSeenMs);
+  if (hasPrevSeen && seenAtMs <= prevSeenMs) {
+    return {
+      stationary: prev.stationary !== false,
+      lastMoveDistanceM: prev.lastMoveDistanceM,
+      lastMoveAlertAt: prevAlertAt,
+      alert: null,
+    };
+  }
+
+  const stationary = distM < STATIONARY_MAX_M;
+  let alert: FindMoveAlertEvent | null = null;
+  const elapsedMs = hasPrevSeen ? (seenAtMs - prevSeenMs) : 0;
+  const inWindow = elapsedMs > 0 && elapsedMs <= (SUDDEN_MOVE_WINDOW_MS + SUDDEN_MOVE_WINDOW_JITTER_MS);
+  const accuracyTooCoarse = accuracy != null && accuracy >= SUDDEN_MOVE_MAX_ACCURACY_M;
+  const withinAccuracyNoise = accuracy != null && distM <= accuracy;
+  const lastAlertMs = Date.parse(prevAlertAt);
+  const inCooldown = Number.isFinite(lastAlertMs) && (nowMs - lastAlertMs) < SUDDEN_MOVE_COOLDOWN_MS;
+
+  if (
+    allowAlert &&
+    prev.enabled !== false &&
+    wasTrackerStationary(prev) &&
+    inWindow &&
+    distM >= SUDDEN_MOVE_MIN_M &&
+    !accuracyTooCoarse &&
+    !withinAccuracyNoise &&
+    !inCooldown
+  ) {
+    alert = {
+      trackerId: prev.id,
+      trackerName: trackerDisplayName(prev),
+      assetType: prev.assetType,
+      assetName: prev.assetName,
+      distanceM: Math.round(distM),
+      elapsedSec: Math.round(elapsedMs / 1000),
+      fromLat: prev.lat as number,
+      fromLng: prev.lng as number,
+      toLat: lat,
+      toLng: lng,
+      lastSeenAt: new Date(seenAtMs).toISOString(),
+    };
+  }
+
+  return {
+    stationary: alert ? false : stationary,
+    lastMoveDistanceM: roundedDist,
+    lastMoveAlertAt: alert ? new Date(nowMs).toISOString() : prevAlertAt,
+    alert,
+  };
+}
+
+async function dispatchFindHubMoveAlertsBestEffort(
+  orgId: string,
+  events: FindMoveAlertEvent[],
+): Promise<void> {
+  if (!events.length) return;
+  try {
+    const supabaseUrl = requireEnv("SUPABASE_URL").replace(/\/+$/, "");
+    const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY");
+    const res = await fetch(`${supabaseUrl}/functions/v1/notifications-dispatch`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({
+        action: "dispatchFindHubMove",
+        params: { orgId, events },
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.warn("find hub sudden-move notify failed:", res.status, text.slice(0, 300));
+    }
+  } catch (err) {
+    console.warn(
+      "find hub sudden-move notify error:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 function clampRecordedAt(isoStr: string, nowIso: string): { iso: string; ms: number } {
@@ -623,6 +773,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
   let created = 0;
   let skipped = parsed.skipped;
   let historySaved = 0;
+  const pendingMoveAlerts: FindMoveAlertEvent[] = [];
   const assetSyncTargets: Array<{ assetType: string; assetId: string; lat: number; lng: number }> = [];
   const pendingHistory: Array<{
     trackerId: string;
@@ -646,6 +797,15 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
 
     if (idx >= 0) {
       const prev = items[idx];
+      const motion = applyTrackerMotionState(
+        prev,
+        dev.lat,
+        dev.lng,
+        rec.ms,
+        dev.accuracy,
+        Date.parse(nowIso),
+        true,
+      );
       const next: TrackerItem = {
         ...prev,
         findDeviceId: prev.findDeviceId || dev.findDeviceId,
@@ -656,16 +816,20 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         accuracy: dev.accuracy,
         battery: dev.battery != null ? dev.battery : prev.battery,
         semanticLocation: dev.semanticLocation || prev.semanticLocation,
-        lastSeenAt: dev.lastSeenAt,
+        lastSeenAt: rec.iso,
         lastSyncedAt: nowIso,
         lastHistoryLat: prev.lastHistoryLat,
         lastHistoryLng: prev.lastHistoryLng,
         lastHistoryAt: prev.lastHistoryAt,
         source: dev.source || "webhook",
         updatedBy: "webhook",
+        stationary: motion.stationary,
+        lastMoveDistanceM: motion.lastMoveDistanceM,
+        lastMoveAlertAt: motion.lastMoveAlertAt,
       };
       items[idx] = next;
       updated++;
+      if (motion.alert) pendingMoveAlerts.push(motion.alert);
       if ((next.assetType === "vehicle" || next.assetType === "machine") && next.assetId) {
         assetSyncTargets.push({
           assetType: next.assetType,
@@ -716,7 +880,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         accuracy: dev.accuracy,
         battery: dev.battery,
         semanticLocation: dev.semanticLocation,
-        lastSeenAt: dev.lastSeenAt,
+        lastSeenAt: rec.iso,
         lastSyncedAt: nowIso,
         lastHistoryLat: null,
         lastHistoryLng: null,
@@ -725,6 +889,9 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         memo: "",
         enabled: true,
         updatedBy: "webhook",
+        stationary: true,
+        lastMoveDistanceM: 0,
+        lastMoveAlertAt: "",
       };
       items.unshift(createdItem);
       created++;
@@ -801,6 +968,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
     await syncAssetCoordsBestEffort(admin, matchedOrgId, t.assetType, t.assetId, t.lat, t.lng);
   }
 
+  await dispatchFindHubMoveAlertsBestEffort(matchedOrgId, pendingMoveAlerts);
+
   const nextWebhookCfg: WebhookConfig = {
     ...matchedConfig,
     lastWebhookAt: nowIso,
@@ -816,6 +985,7 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
     created,
     skipped,
     historySaved,
+    suddenMoveAlerts: pendingMoveAlerts.length,
     syncedAt: nowIso,
   });
 }

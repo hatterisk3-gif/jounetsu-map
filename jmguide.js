@@ -231,17 +231,54 @@
     return global.callGAS(action, params || {});
   }
 
+  function syncVisualViewport() {
+    var root = document.documentElement;
+    var vv = global.visualViewport;
+    var height = vv ? vv.height : global.innerHeight;
+    var offsetTop = vv ? vv.offsetTop : 0;
+    var layoutH = global.innerHeight || height;
+    var kb = Math.max(0, Math.round(layoutH - height - offsetTop));
+    root.style.setProperty('--vv-height', Math.round(height) + 'px');
+    root.style.setProperty('--vv-offset-top', Math.round(offsetTop) + 'px');
+    root.style.setProperty('--kb-inset', kb + 'px');
+    root.classList.toggle('jg-kb-open', kb > 80);
+  }
+
   function openSheet(title, html, mode) {
     state.sheetMode = mode || '';
     $('pgSheetTitle').textContent = title;
     $('pgSheetBody').innerHTML = html;
     $('pgSheetBody').scrollTop = 0;
+    var foot = $('pgSheetFoot');
+    if (foot && mode !== 'work-log') {
+      foot.hidden = true;
+      foot.innerHTML = '';
+    }
     $('pgSheet').classList.add('is-open');
+    document.body.classList.add('jg-sheet-open');
+    syncVisualViewport();
   }
 
   function closeSheet() {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.clearDraft === 'function') {
+      JMGuideWorkLog.clearDraft();
+    }
     state.sheetMode = '';
     $('pgSheet').classList.remove('is-open');
+    document.body.classList.remove('jg-sheet-open');
+    var foot = $('pgSheetFoot');
+    if (foot) {
+      foot.hidden = true;
+      foot.innerHTML = '';
+    }
+    syncVisualViewport();
+  }
+
+  function requestCloseSheet() {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.handleBack === 'function' && JMGuideWorkLog.handleBack()) {
+      return;
+    }
+    closeSheet();
   }
 
   function isSheetOpen() {
@@ -272,20 +309,29 @@
   }
 
   function workRecords() {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.records === 'function') {
+      return JMGuideWorkLog.records();
+    }
     var out = [];
-    fields().forEach(function (f) {
+    fields().concat(signs()).forEach(function (f) {
       (f.photos || []).forEach(function (ph) {
         if (!ph) return;
         var d = ph.data || {};
+        if (!(ph.type === 'work' || d.workName)) return;
         out.push({
           id: ph.id,
           fieldId: f.id,
+          fieldIds: [String(f.id)],
           fieldName: f.name,
           date: d.workDate || ph.date || '',
           ymd: normalizeYmd(d.workDate || ph.date || ''),
           workName: d.workName || '',
+          category: d.category || '',
           crop: d.crop || d.cropName || '',
           author: ph.author || '',
+          startTime: d.startTime || '',
+          endTime: d.endTime || '',
+          totalTime: d.totalTime || '',
           materials: d.usedMaterials || '',
           pesticides: Array.isArray(d.usedPesticides) ? d.usedPesticides : [],
           fertilizerName: d.fertilizerName || '',
@@ -293,9 +339,14 @@
           fuelName: d.fuelName || '',
           fuelAmount: d.fuelAmount || '',
           comment: d.comment || d.notes || '',
+          machines: d.usedMachines || [],
+          vehicles: d.usedVehicles || [],
+          members: d.workMembers || [],
+          urls: ph.urls || [],
           planting: d.plantingRecord || null,
           sowing: d.sowingRecord || d.sowingLink || null,
-          raw: ph
+          raw: ph,
+          data: d
         });
       });
     });
@@ -420,17 +471,31 @@
     }
   }
 
+  function syncLoginInstallButton() {
+    var btn = $('pgLoginInstallBtn');
+    if (!btn) return;
+    var pf = (global.JMGuideApkUpdater && typeof JMGuideApkUpdater.getPlatform === 'function')
+      ? JMGuideApkUpdater.getPlatform()
+      : { mode: 'browser' };
+    btn.hidden = (pf.mode === 'jmguide-apk' || pf.mode === 'pwa');
+  }
+
   function renderInstallBanner() {
+    syncLoginInstallButton();
     var banner = $('pgInstallBanner');
     if (!banner || !global.JMGuideApkUpdater || typeof JMGuideApkUpdater.getPlatform !== 'function') return;
     try {
-      if (sessionStorage.getItem(INSTALL_BANNER_DISMISS_KEY) === '1') {
+      if (localStorage.getItem(INSTALL_BANNER_DISMISS_KEY) === '1') {
         banner.hidden = true;
         return;
       }
     } catch (e) {}
     var pf = JMGuideApkUpdater.getPlatform();
     if (pf.mode !== 'browser') {
+      banner.hidden = true;
+      return;
+    }
+    if (pf.os === 'desktop' && !JMGuideApkUpdater.canPromptPwa()) {
       banner.hidden = true;
       return;
     }
@@ -443,12 +508,12 @@
       if (btnEl) btnEl.textContent = '手順';
     } else if (pf.isAndroid) {
       if (titleEl) titleEl.textContent = 'JMGuide をアプリとして導入';
-      if (descEl) descEl.textContent = JMGuideApkUpdater.canPromptPwa() ? 'ワンタップ追加 or Android版APKをインストール' : 'Android専用APKまたはホーム画面追加が使えます';
+      if (descEl) descEl.textContent = 'Android版APKをインストールできます';
       if (btnEl) btnEl.textContent = '導入する';
     } else {
       if (titleEl) titleEl.textContent = 'アプリとしてインストール可能';
-      if (descEl) descEl.textContent = 'スマホ導入手順やデスクトップ追加を確認できます';
-      if (btnEl) btnEl.textContent = '手順';
+      if (descEl) descEl.textContent = 'デスクトップに追加できます';
+      if (btnEl) btnEl.textContent = '追加';
     }
     banner.hidden = false;
   }
@@ -467,51 +532,383 @@
   }
 
   /* ---------- Auth ---------- */
-  async function loginWith(id, pw, orgId) {
-    var result = await call('login', { orgId: orgId || localStorage.getItem('passionMapOrgId') || 'default', userId: id, password: pw });
-    if (!result || !result.success) throw new Error((result && result.message) || 'ログインできませんでした');
-    state.userId = result.userId || id;
-    state.userName = result.name || id;
-    state.role = result.role || '作業員';
-    state.rawRole = result.rawRole || '';
-    state.orgName = result.orgName || localStorage.getItem('passionMapOrgName') || '';
-    localStorage.setItem('passionMapUserId', state.userId);
-    localStorage.setItem('passionMapUserPw', pw);
-    localStorage.setItem('passionMapUserName', state.userName);
-    localStorage.setItem('passionMapUserRole', state.role);
-    if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
-    if (result.orgSlug) localStorage.setItem('passionMapOrgId', result.orgSlug);
-    if (result.orgName) localStorage.setItem('passionMapOrgName', result.orgName);
+  function setLoginStatus_(text, isInfo) {
+    var errEl = $('pgLoginError');
+    if (!errEl) return;
+    errEl.textContent = text || '';
+    errEl.classList.toggle('is-info', !!isInfo && !!text);
+  }
+
+  function clearLoginOrgPicker_() {
+    var wrap = $('pgLoginOrgSelectWrap');
+    var list = $('pgLoginOrgSelectList');
+    if (list) list.innerHTML = '';
+    if (wrap) wrap.hidden = true;
+  }
+
+  function renderLoginOrgPicker_(orgs, onPick) {
+    var wrap = $('pgLoginOrgSelectWrap');
+    var list = $('pgLoginOrgSelectList');
+    if (!wrap || !list) return;
+    if (!Array.isArray(orgs) || !orgs.length) {
+      clearLoginOrgPicker_();
+      return;
+    }
+    list.innerHTML = '';
+    orgs.forEach(function (o) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pg-org-pick-btn';
+      btn.textContent = (o.orgName || o.orgSlug || '') + '（' + (o.roleLabel || o.role || '') + (o.userId ? (' / ' + o.userId) : '') + '）';
+      btn.onclick = function () {
+        clearLoginOrgPicker_();
+        onPick(o);
+      };
+      list.appendChild(btn);
+    });
+    wrap.hidden = false;
+  }
+
+  function setLoginButtonsBusy_(busy) {
+    var gBtn = $('pgGoogleLoginBtn');
+    var lBtn = $('pgLineLoginBtn');
+    var sBtn = $('pgLoginBtn');
+    if (gBtn) gBtn.disabled = !!busy;
+    if (lBtn) lBtn.disabled = !!busy;
+    if (sBtn) sBtn.disabled = !!busy;
+  }
+
+  function getLoginOrgInput_() {
+    var inp = $('pgLoginOrg');
+    var val = inp ? inp.value.trim() : '';
+    if (val) return val;
+    if (global.PassionMapOrg && typeof global.PassionMapOrg.getUrlOrgSlug === 'function') {
+      return String(global.PassionMapOrg.getUrlOrgSlug() || '').trim();
+    }
+    return '';
+  }
+
+  function normalizeRawRole_(rawRole, uiRole) {
+    var r = String(rawRole || '').trim();
+    var low = r.toLowerCase();
+    if (low === 'developer' || r === '開発者') return 'developer';
+    if (low === 'owner' || r === '経営者' || r === 'オーナー') return 'owner';
+    if (low === 'admin' || r === '管理者') return 'admin';
+    if (low === 'worker' || r === '作業者' || r === '作業員') return 'worker';
+    return String(uiRole || '').trim() === '管理者' ? 'admin' : 'worker';
+  }
+
+  function applyAuthResult_(result, fallbackId, pw) {
+    var userId = result.userId || fallbackId || '';
+    var userName = result.name || userId;
+    var rawRole = normalizeRawRole_(result.rawRole, result.role);
+    var compatRole = (rawRole === 'worker') ? '作業員' : '管理者';
+    var orgSlug = String(result.orgSlug || localStorage.getItem('passionMapOrgId') || 'default').trim() || 'default';
+    var orgUuid = String(result.orgId || '').trim();
+    var orgName = String(result.orgName || localStorage.getItem('passionMapOrgName') || '').trim();
+    var isAdmin = rawRole !== 'worker';
+
+    state.userId = userId;
+    state.userName = userName;
+    state.role = compatRole;
+    state.rawRole = rawRole;
+    state.orgName = orgName;
+
+    try {
+      localStorage.setItem('passionMapUserId', userId);
+      localStorage.setItem('passionMapUserPw', pw != null ? String(pw) : '');
+      localStorage.setItem('passionMapUserName', userName);
+      localStorage.setItem('passionMapUserRole', compatRole);
+      localStorage.setItem('passionMapUserRawRole', rawRole);
+      if (result.spreadsheetId) localStorage.setItem('spreadsheetId', result.spreadsheetId);
+      if (result.location != null) localStorage.setItem('passionMapUserLocation', result.location || '');
+      if (global.PassionMapOrg && typeof global.PassionMapOrg.setCurrentOrg === 'function') {
+        global.PassionMapOrg.setCurrentOrg(orgSlug, orgUuid, orgName, isAdmin);
+      } else {
+        localStorage.setItem('passionMapOrgId', orgSlug);
+        if (orgUuid) localStorage.setItem('passionMapOrgUuid', orgUuid);
+        if (orgName) localStorage.setItem('passionMapOrgName', orgName);
+      }
+      if (isAdmin) {
+        localStorage.setItem('pMapAdminOrgId', orgSlug);
+        localStorage.setItem('pMapAdminId', userId);
+        localStorage.setItem('pMapAdminPw', pw != null ? String(pw) : '');
+        localStorage.setItem('pMapAdminName', userName);
+      } else {
+        localStorage.removeItem('pMapAdminOrgId');
+        localStorage.removeItem('pMapAdminId');
+        localStorage.removeItem('pMapAdminPw');
+        localStorage.removeItem('pMapAdminName');
+      }
+    } catch (e) {}
+
     updateHeaderIdentity();
   }
 
+  async function loginWith(id, pw, orgId) {
+    var result = await call('login', { orgId: orgId || localStorage.getItem('passionMapOrgId') || 'default', userId: id, password: pw });
+    if (result && result.status === 'select_org' && Array.isArray(result.orgs)) {
+      return result;
+    }
+    if (!result || !result.success) throw new Error((result && result.message) || 'ログインできませんでした');
+    applyAuthResult_(result, id, pw);
+    return result;
+  }
+
+  async function startGoogleLogin_() {
+    clearLoginOrgPicker_();
+    setLoginStatus_('', false);
+    if (!global.PassionMapGoogleAuth || typeof global.PassionMapGoogleAuth.requestAccessToken !== 'function') {
+      setLoginStatus_('Google認証モジュールが読み込まれていません', false);
+      return;
+    }
+    setLoginButtonsBusy_(true);
+    try {
+      var accessToken = await global.PassionMapGoogleAuth.requestAccessToken();
+      setLoginStatus_('Googleアカウントを照合しています...', true);
+      var orgId = getLoginOrgInput_();
+      var data = await call('googleAuth', {
+        accessToken: accessToken,
+        orgId: orgId,
+        strictOrg: !!orgId
+      });
+      if (data && data.status === 'select_org' && Array.isArray(data.orgs)) {
+        renderLoginOrgPicker_(data.orgs, async function (picked) {
+          setLoginButtonsBusy_(true);
+          setLoginStatus_('農園へログインしています...', true);
+          try {
+            var res2 = await call('googleAuth', {
+              accessToken: accessToken,
+              orgId: picked.orgSlug,
+              strictOrg: true
+            });
+            if (!res2 || !res2.success) {
+              setLoginStatus_((res2 && res2.message) || 'Googleログインに失敗しました', false);
+              return;
+            }
+            applyAuthResult_(res2, res2.userId || res2.name || '', '');
+            setLoginStatus_('', false);
+            await enterApp();
+            refreshPortalProfile_();
+          } catch (err2) {
+            setLoginStatus_((err2 && err2.message) || 'Googleログインに失敗しました', false);
+          } finally {
+            setLoginButtonsBusy_(false);
+          }
+        });
+        setLoginStatus_(data.message || 'ログインする農園を選択してください', true);
+        return;
+      }
+      if (data && (data.status === 'needs_signup' || data.status === 'needs_invite_signup')) {
+        setLoginStatus_(data.message || 'このGoogleアカウントは登録されていません。管理者に招待を依頼してください。', false);
+        return;
+      }
+      if (!data || !data.success) {
+        setLoginStatus_((data && data.message) || 'Google認証に失敗しました', false);
+        return;
+      }
+      applyAuthResult_(data, data.userId || data.name || '', '');
+      setLoginStatus_('', false);
+      await enterApp();
+      refreshPortalProfile_();
+    } catch (e) {
+      setLoginStatus_((e && e.message) || 'Googleログインに失敗しました', false);
+    } finally {
+      setLoginButtonsBusy_(false);
+    }
+  }
+
+  async function completeLineAuth_(cb) {
+    if (!cb) return;
+    clearLoginOrgPicker_();
+    if (cb.error) {
+      setLoginStatus_(cb.error, false);
+      return;
+    }
+    setLoginButtonsBusy_(true);
+    setLoginStatus_('LINEアカウントを照合しています...', true);
+    try {
+      var data = await call('lineAuth', {
+        code: cb.code,
+        redirectUri: cb.redirectUri,
+        orgId: cb.orgId || '',
+        strictOrg: !!cb.orgId
+      });
+      if (data && data.status === 'select_org' && Array.isArray(data.orgs)) {
+        renderLoginOrgPicker_(data.orgs, async function (picked) {
+          setLoginButtonsBusy_(true);
+          setLoginStatus_('農園へログインしています...', true);
+          try {
+            var res2 = await call('lineAuth', {
+              lineAccessToken: data.lineAccessToken || '',
+              orgId: picked.orgSlug,
+              strictOrg: true
+            });
+            if (!res2 || !res2.success) {
+              setLoginStatus_((res2 && res2.message) || 'LINEログインに失敗しました', false);
+              return;
+            }
+            applyAuthResult_(res2, res2.userId || res2.name || '', '');
+            setLoginStatus_('', false);
+            await enterApp();
+            refreshPortalProfile_();
+          } catch (err2) {
+            setLoginStatus_((err2 && err2.message) || 'LINEログインに失敗しました', false);
+          } finally {
+            setLoginButtonsBusy_(false);
+          }
+        });
+        setLoginStatus_(data.message || 'ログインする農園を選択してください', true);
+        return;
+      }
+      if (data && (data.status === 'needs_signup' || data.status === 'needs_invite_signup')) {
+        setLoginStatus_(data.message || 'このLINEアカウントは登録されていません。管理者に招待を依頼してください。', false);
+        return;
+      }
+      if (!data || !data.success) {
+        setLoginStatus_((data && data.message) || 'LINE認証に失敗しました', false);
+        return;
+      }
+      applyAuthResult_(data, data.userId || data.name || '', '');
+      setLoginStatus_('', false);
+      await enterApp();
+      refreshPortalProfile_();
+    } catch (e) {
+      setLoginStatus_((e && e.message) || 'LINEログインに失敗しました', false);
+    } finally {
+      setLoginButtonsBusy_(false);
+    }
+  }
+
+  async function startLineLogin_() {
+    clearLoginOrgPicker_();
+    setLoginStatus_('', false);
+    if (!global.PassionMapLineAuth || typeof global.PassionMapLineAuth.startRedirect !== 'function') {
+      setLoginStatus_('LINE認証モジュールが読み込まれていません', false);
+      return;
+    }
+    setLoginButtonsBusy_(true);
+    try {
+      var orgId = getLoginOrgInput_();
+      var cb = await global.PassionMapLineAuth.startRedirect({
+        fromMode: 'login',
+        orgId: orgId,
+        returnTo: 'jmguide',
+        useNativeBridge: true
+      });
+      if (cb && (cb.code || cb.error)) {
+        await completeLineAuth_(cb);
+      }
+    } catch (e) {
+      setLoginStatus_((e && e.message) || 'LINEログインに失敗しました', false);
+    } finally {
+      setLoginButtonsBusy_(false);
+    }
+  }
+
+  function readStoredAuth_() {
+    var id = '';
+    var pw = '';
+    try {
+      id = String(localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '').trim();
+      pw = String(localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '');
+    } catch (e) {}
+    return { id: id, pw: pw };
+  }
+
+  function hasStoredSupabaseSession_() {
+    try {
+      if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.hasSession === 'function') {
+        return !!PassionMapSupabaseBridge.hasSession();
+      }
+      var raw = localStorage.getItem('passionMapSupabaseSession');
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      return !!(parsed && (parsed.access_token || parsed.refresh_token));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyCachedIdentity_() {
+    var stored = readStoredAuth_();
+    try {
+      if (stored.id) state.userId = stored.id;
+      state.userName = localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || state.userName || stored.id;
+      state.role = localStorage.getItem('passionMapUserRole') || state.role || '作業員';
+      state.rawRole = localStorage.getItem('passionMapUserRawRole') || state.rawRole || '';
+      state.orgName = localStorage.getItem('passionMapOrgName') || state.orgName || '';
+    } catch (e) {}
+    if (!state.userId && global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.getSession === 'function') {
+      try {
+        var sess = PassionMapSupabaseBridge.getSession();
+        if (sess && sess.loginId) state.userId = String(sess.loginId);
+        if (!state.userName && sess && sess.loginId) state.userName = String(sess.loginId);
+      } catch (eSess) {}
+    }
+    updateHeaderIdentity();
+  }
+
+  async function refreshPortalProfile_() {
+    if (!(global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.hasSession && PassionMapSupabaseBridge.hasSession())) {
+      return;
+    }
+    try {
+      var profile = await call('getMyPortalProfile', {});
+      if (!(profile && profile.success)) return;
+      state.userId = profile.userId || state.userId;
+      state.userName = profile.userName || state.userName;
+      state.role = profile.role || state.role;
+      state.rawRole = profile.rawRole || state.rawRole;
+      state.orgName = profile.orgName || state.orgName;
+      try {
+        if (profile.userId) localStorage.setItem('passionMapUserId', profile.userId);
+        if (profile.userName) localStorage.setItem('passionMapUserName', profile.userName);
+        if (profile.role) localStorage.setItem('passionMapUserRole', profile.role);
+        if (profile.rawRole) localStorage.setItem('passionMapUserRawRole', profile.rawRole);
+        if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
+      } catch (eStore) {}
+      updateHeaderIdentity();
+    } catch (eProf) {}
+  }
+
   async function restoreSession() {
-    var id = localStorage.getItem('passionMapUserId') || '';
-    var pw = localStorage.getItem('passionMapUserPw') || '';
+    var stored = readStoredAuth_();
     state.orgName = localStorage.getItem('passionMapOrgName') || '';
     state.rawRole = localStorage.getItem('passionMapUserRawRole') || '';
+
+    var sessRes = null;
     if (global.PassionMapSupabaseBridge && typeof PassionMapSupabaseBridge.restoreSession === 'function') {
-      try { await PassionMapSupabaseBridge.restoreSession(); } catch (e) {}
-    }
-    // 既存 Supabase セッションを優先復元（開発者のカンパニー横断切替後のリロードで上書きしないため）
-    if (global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.hasSession && PassionMapSupabaseBridge.hasSession()) {
       try {
-        var profile = await call('getMyPortalProfile', {});
-        if (profile && profile.success) {
-          state.userId = profile.userId;
-          state.userName = profile.userName;
-          state.role = profile.role;
-          state.rawRole = profile.rawRole || state.rawRole;
-          state.orgName = profile.orgName || state.orgName;
-          if (profile.rawRole) localStorage.setItem('passionMapUserRawRole', profile.rawRole);
-          if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
-          updateHeaderIdentity();
-          return true;
-        }
-      } catch (eProf) {}
+        sessRes = await PassionMapSupabaseBridge.restoreSession({ clearOnInvalid: false });
+      } catch (eRestore) {
+        sessRes = {
+          ok: false,
+          reason: 'network_error',
+          hasStoredToken: hasStoredSupabaseSession_()
+        };
+      }
     }
-    if (id && pw) {
-      await loginWith(id, pw, localStorage.getItem('passionMapOrgId') || '');
+
+    // 既存 Supabase セッションを優先復元（開発者のカンパニー横断切替後のリロードで上書きしないため）
+    if (sessRes && sessRes.ok) {
+      applyCachedIdentity_();
+      return true;
+    }
+
+    var restoreUnavailable = !sessRes;
+    var networkError = !!(sessRes && sessRes.reason === 'network_error');
+    if (networkError && (hasStoredSupabaseSession_() || stored.id)) {
+      applyCachedIdentity_();
+      return true;
+    }
+    if (restoreUnavailable && hasStoredSupabaseSession_()) {
+      applyCachedIdentity_();
+      return true;
+    }
+
+    if (stored.id && stored.pw) {
+      await loginWith(stored.id, stored.pw, localStorage.getItem('passionMapOrgId') || '');
       return true;
     }
     return false;
@@ -536,6 +933,9 @@
     var deliv = settledVal(results[3], []);
     state.deliveries = Array.isArray(deliv) ? deliv : [];
     state.tools = (state.init && state.init.pdl && state.init.pdl.tools) || [];
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.loadRecords === 'function') {
+      try { await JMGuideWorkLog.loadRecords(true); } catch (eLog) {}
+    }
     updateBell();
     refreshMapHud();
   }
@@ -783,10 +1183,10 @@
     var html = '<div class="pg-view"><section class="pg-card">';
     html += '<div class="pg-card-head"><h2>作業ログ</h2>';
     html += '<button type="button" class="pg-btn sm" id="pgNewLogBtn">' + (state.logSubTab === 'sow' ? '＋ 播種登録' : '＋ 記録する') + '</button></div>';
-    html += searchBarHtml('pgLogSearch', state.logQuery, '作業・作物・資材・圃場で検索');
+    html += searchBarHtml('pgLogSearch', state.logQuery, '作業・作物・圃場・農機で検索');
 
     html += '<div class="pg-row" style="margin-bottom:10px;">';
-    html += '<select class="pg-select" id="pgLogFieldFilter" style="padding:8px 10px;font-size:13px;">';
+    html += '<select class="pg-select" id="pgLogFieldFilter" style="padding:8px 10px;font-size:16px;">';
     html += '<option value="">すべての圃場</option>' + fieldOptions(state.logFilterField) + '</select>';
     if (state.logFilterField) {
       html += '<button type="button" class="pg-chip" id="pgClearLogFilter">解除</button>';
@@ -810,12 +1210,17 @@
     var recs = workRecords();
     var q = state.logQuery.trim().toLowerCase();
     if (state.logFilterField) {
-      recs = recs.filter(function (r) { return String(r.fieldId) === String(state.logFilterField) || r.fieldName === state.logFilterField; });
+      recs = recs.filter(function (r) {
+        if (String(r.fieldId) === String(state.logFilterField) || r.fieldName === state.logFilterField) return true;
+        return Array.isArray(r.fieldIds) && r.fieldIds.map(String).indexOf(String(state.logFilterField)) >= 0;
+      });
     }
     if (q) {
       recs = recs.filter(function (r) {
         var pest = (r.pesticides || []).map(function (p) { return p.name || ''; }).join(' ');
-        var hay = [r.workName, r.fieldName, r.crop, r.author, r.materials, r.comment, pest].join(' ').toLowerCase();
+        var hay = (global.JMGuideWorkLog && JMGuideWorkLog.searchHay)
+          ? JMGuideWorkLog.searchHay(r)
+          : [r.workName, r.fieldName, r.crop, r.author, r.materials, r.comment, pest].join(' ').toLowerCase();
         return hay.indexOf(q) >= 0;
       });
     }
@@ -823,6 +1228,9 @@
   }
 
   function renderWorkLogItems(recs) {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.renderListHtml === 'function') {
+      return JMGuideWorkLog.renderListHtml(recs);
+    }
     if (!recs.length) return '<div class="pg-empty">該当する記録はありません</div>';
     var html = '';
     var lastDate = '';
@@ -2032,6 +2440,10 @@
 
   /* ---------- Sheets: Work Log ---------- */
   function openLogForm(prefill) {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.openForm === 'function') {
+      JMGuideWorkLog.openForm(prefill || {});
+      return;
+    }
     var pf = (prefill && typeof prefill === 'object') ? prefill : {};
     var selectedField = pf.fieldId || state.logFilterField || '';
     var workVal = pf.workName || WORK_PRESETS[0];
@@ -2123,6 +2535,10 @@
   }
 
   function openLogDetail(rec) {
+    if (global.JMGuideWorkLog && typeof JMGuideWorkLog.openDetail === 'function') {
+      JMGuideWorkLog.openDetail(rec);
+      return;
+    }
     if (!rec) return;
     var pestStr = (rec.pesticides || []).map(function (p) { return (p.name || '') + (p.amount ? (' ' + p.amount + (p.unit || '')) : ''); }).join('、');
     var html = '<dl class="pg-detail-grid">';
@@ -2346,7 +2762,8 @@
     html += '<summary style="color:var(--accent);">＋ 新しい予定を追加</summary>';
     html += '<div class="pg-adv-body">';
     html += '<div class="pg-grid-2">';
-    html += '<div><label class="pg-label">作業</label><select class="pg-select" id="pgCalWork">' + WORK_PRESETS.map(function (w) { return '<option>' + w + '</option>'; }).join('') + '</select></div>';
+    var calWorks = (global.JMGuideWorkLog && JMGuideWorkLog.workNameOptions) ? JMGuideWorkLog.workNameOptions() : WORK_PRESETS;
+    html += '<div><label class="pg-label">作業</label><select class="pg-select" id="pgCalWork">' + calWorks.map(function (w) { return '<option>' + esc(w) + '</option>'; }).join('') + '</select></div>';
     html += '<div><label class="pg-label">日付</label><input class="pg-input" id="pgCalDate" type="date" value="' + todayYmd() + '"></div>';
     html += '</div>';
     html += '<label class="pg-label">圃場</label><select class="pg-select" id="pgCalField"><option value="">指定なし</option>' + fieldOptions() + '</select>';
@@ -2657,12 +3074,26 @@
       html += '</div></div>';
     }
 
+    var st = (global.JMGuideApkUpdater && JMGuideApkUpdater.getState) ? JMGuideApkUpdater.getState() : null;
+    var hasUpdate = !!(pf.mode === 'jmguide-apk' && st && st.hasUpdate && st.latest);
+    var latestVer = hasUpdate ? String(st.latest.versionName || '').trim() : '';
+    var pillClass = hasUpdate ? 'is-warn' : 'is-green';
+    var pillText = hasUpdate
+      ? ('v' + (pf.versionName || '') + ' → v' + latestVer)
+      : (pf.mode === 'jmguide-apk' ? ('✅ v' + (pf.versionName || '1.1') + ' (最新)') : modeLabel);
+
     html += '<div class="pg-app-card">';
-    html += '<div class="pg-app-card-head"><b>アプリ情報</b><span class="pg-pill is-green">' + esc(modeLabel) + '</span></div>';
-    html += '<p class="pg-muted">' + (pf.mode === 'jmguide-apk' ? '最新バージョンがあるか確認できます。' : 'アプリとして追加すると、通知や全画面起動でより快適になります。') + '</p>';
+    html += '<div class="pg-app-card-head"><b>アプリ情報</b><span class="pg-pill ' + pillClass + '">' + esc(pillText) + '</span></div>';
+    if (hasUpdate) {
+      html += '<p class="pg-muted">' + esc(st.latest.notes || '最新版に更新できます') + '</p>';
+    } else if (pf.mode !== 'jmguide-apk') {
+      html += '<p class="pg-muted">アプリとして追加すると、通知や全画面起動でより快適になります。</p>';
+    }
     html += '<div class="pg-app-actions">';
-    if (pf.mode === 'jmguide-apk') {
-      html += '<button type="button" class="pg-btn secondary" id="pgCheckUpdateBtn">最新を確認</button>';
+    if (hasUpdate) {
+      html += '<button type="button" class="pg-btn" id="pgUpdateNowBtn">今すぐ更新' + (latestVer ? (' (v' + esc(latestVer) + ')') : '') + '</button>';
+    } else if (pf.mode === 'jmguide-apk') {
+      html += '<button type="button" class="pg-btn secondary" id="pgCheckUpdateBtn">更新を確認</button>';
     } else {
       html += '<button type="button" class="pg-btn" id="pgMeInstallBtn">導入手順を見る</button>';
     }
@@ -2789,7 +3220,11 @@
   }
 
   function logout() {
-    ['passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole', 'passionMapUserRawRole', 'passionMapSupabaseSession'].forEach(function (k) {
+    [
+      'passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole',
+      'passionMapUserRawRole', 'passionMapSupabaseSession',
+      'pMapAdminId', 'pMapAdminPw', 'pMapAdminName', 'pMapAdminOrgId'
+    ].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
     if (global.PassionMapSupabaseBridge && PassionMapSupabaseBridge.clearSession) {
@@ -2830,30 +3265,61 @@
       setTimeout(syncJmguideRainChrome, 0);
     }, true);
     window.addEventListener('resize', function () {
+      syncVisualViewport();
       if (state.tab === 'map' && state.mapRainOn) syncJmguideRainChrome();
     });
+    if (global.visualViewport) {
+      global.visualViewport.addEventListener('resize', syncVisualViewport);
+      global.visualViewport.addEventListener('scroll', syncVisualViewport);
+    }
+    document.addEventListener('focusin', function () { setTimeout(syncVisualViewport, 50); });
+    document.addEventListener('focusout', function () { setTimeout(syncVisualViewport, 80); });
+    syncVisualViewport();
 
     // Login form (Enter submit)
     $('pgLoginForm').onsubmit = async function (ev) {
       ev.preventDefault();
-      $('pgLoginError').textContent = '';
+      clearLoginOrgPicker_();
+      setLoginStatus_('', false);
       var id = $('pgLoginId').value.trim();
       var pw = $('pgLoginPw').value;
       if (!id || !pw) {
-        $('pgLoginError').textContent = 'スタッフIDとパスワードを入力してください';
+        setLoginStatus_('スタッフIDとパスワードを入力してください', false);
         return;
       }
       var btn = $('pgLoginBtn');
-      btn.disabled = true;
+      var orgVal = $('pgLoginOrg').value.trim();
+      setLoginButtonsBusy_(true);
       btn.textContent = 'ログイン中...';
       try {
-        await loginWith(id, pw, $('pgLoginOrg').value.trim());
+        var res = await loginWith(id, pw, orgVal);
+        if (res && res.status === 'select_org' && Array.isArray(res.orgs)) {
+          renderLoginOrgPicker_(res.orgs, async function (picked) {
+            setLoginButtonsBusy_(true);
+            setLoginStatus_('農園へログインしています...', true);
+            try {
+              var res2 = await loginWith(id, pw, picked.orgSlug);
+              if (res2 && res2.success) {
+                setLoginStatus_('', false);
+                await enterApp();
+              }
+            } catch (err2) {
+              setLoginStatus_((err2 && err2.message) || 'ログインできませんでした', false);
+            } finally {
+              setLoginButtonsBusy_(false);
+              btn.textContent = 'ログインする';
+            }
+          });
+          setLoginStatus_(res.message || 'ログインする農園を選択してください', true);
+          return;
+        }
         await enterApp();
       } catch (e) {
-        $('pgLoginError').textContent = (e && e.message) || 'ログインできませんでした';
+        setLoginStatus_((e && e.message) || 'ログインできませんでした', false);
+      } finally {
+        setLoginButtonsBusy_(false);
+        btn.textContent = 'ログインする';
       }
-      btn.disabled = false;
-      btn.textContent = 'ログインする';
     };
 
     $('pgLoginPwToggle').onclick = function () {
@@ -2864,20 +3330,25 @@
       this.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
     };
 
-    $('pgPortalLoginBtn').onclick = function () {
-      location.href = 'index.html?next=jmguide.html';
-    };
+    if ($('pgGoogleLoginBtn')) $('pgGoogleLoginBtn').onclick = startGoogleLogin_;
+    if ($('pgLineLoginBtn')) $('pgLineLoginBtn').onclick = startLineLogin_;
 
     $('pgLoginInstallBtn').onclick = function () {
       openInstallGuideSheet();
     };
 
     // Sheet & Keyboard
-    $('pgSheetClose').onclick = closeSheet;
-    $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) closeSheet(); };
+    $('pgSheetClose').onclick = requestCloseSheet;
+    $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) requestCloseSheet(); };
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && isSheetOpen()) closeSheet();
+      if (ev.key === 'Escape' && isSheetOpen()) requestCloseSheet();
     });
+    var sheetFoot = $('pgSheetFoot');
+    if (sheetFoot) {
+      sheetFoot.onclick = function (ev) {
+        if (global.JMGuideWorkLog && JMGuideWorkLog.handleClick(ev)) return;
+      };
+    }
 
     // Header actions
     $('pgSyncBtn').onclick = refreshAll;
@@ -2887,6 +3358,11 @@
 
     // Install banner
     $('pgInstallBannerBtn').onclick = function () {
+      var pf = (global.JMGuideApkUpdater && JMGuideApkUpdater.getPlatform) ? JMGuideApkUpdater.getPlatform() : { os: 'desktop' };
+      if (pf.isAndroid) {
+        openInstallGuideSheet('android');
+        return;
+      }
       if (global.JMGuideApkUpdater && JMGuideApkUpdater.canPromptPwa()) {
         JMGuideApkUpdater.promptPwaInstall().then(function (outcome) {
           if (outcome === 'accepted') {
@@ -2902,7 +3378,7 @@
     };
     $('pgInstallBannerClose').onclick = function () {
       $('pgInstallBanner').hidden = true;
-      try { sessionStorage.setItem(INSTALL_BANNER_DISMISS_KEY, '1'); } catch (e) {}
+      try { localStorage.setItem(INSTALL_BANNER_DISMISS_KEY, '1'); } catch (e) {}
     };
 
     // Bottom tabs
@@ -3138,6 +3614,7 @@
     // Sheet delegated click
     $('pgSheetBody').onclick = function (ev) {
       var el = ev.target;
+      if (global.JMGuideWorkLog && JMGuideWorkLog.handleClick(ev)) return;
       if (el.closest('#pgSaveLogBtn')) { saveLog(); return; }
       if (el.closest('#pgSaveSowBtn')) { saveSow(); return; }
       if (el.closest('#pgSaveCalBtn')) { saveCalendar(); return; }
@@ -3185,12 +3662,38 @@
         }
         return;
       }
+      var updateNowBtn = el.closest('#pgUpdateNowBtn');
+      if (updateNowBtn) {
+        if (global.JMGuideApkUpdater && JMGuideApkUpdater.startDownload) {
+          updateNowBtn.disabled = true;
+          updateNowBtn.textContent = 'ダウンロード準備中…';
+          var dlMode = JMGuideApkUpdater.startDownload();
+          if (dlMode === 'external' || dlMode === 'browser') {
+            toast('ブラウザでダウンロードを開きました');
+            setTimeout(function () {
+              if (updateNowBtn.isConnected) {
+                updateNowBtn.disabled = false;
+                var stNow = JMGuideApkUpdater.getState();
+                var vNow = stNow && stNow.latest && stNow.latest.versionName;
+                updateNowBtn.textContent = '今すぐ更新' + (vNow ? (' (v' + vNow + ')') : '');
+              }
+            }, 2500);
+          }
+        }
+        return;
+      }
       if (el.closest('#pgCheckUpdateBtn')) {
         if (global.JMGuideApkUpdater && JMGuideApkUpdater.checkForUpdate) {
           toast('最新バージョンを確認中...');
-          JMGuideApkUpdater.checkForUpdate().then(function (st) {
-            if (st && st.hasUpdate) toast('最新版 v' + (st.latest.versionName || '') + ' が見つかりました');
-            else toast('現在最新版を利用中です');
+          JMGuideApkUpdater.checkForUpdate({ forceBanner: true }).then(function (st) {
+            if (!st) {
+              toast('バージョン情報を取得できませんでした', true);
+            } else if (st.hasUpdate) {
+              if (state.sheetMode === 'me') openMe();
+              toast('最新版 v' + (st.latest.versionName || '') + ' が見つかりました');
+            } else {
+              toast('最新版 (v' + (st.installed.versionName || st.latest.versionName || '') + ') を利用中です');
+            }
           });
         }
         return;
@@ -3213,21 +3716,7 @@
       var dupBtn = el.closest('#pgDupLogBtn');
       if (dupBtn) {
         var rDup = workRecords().find(function (r) { return String(r.id) === dupBtn.getAttribute('data-id'); });
-        if (rDup) {
-          var p0 = (rDup.pesticides && rDup.pesticides[0]) || {};
-          openLogForm({
-            fieldId: rDup.fieldId,
-            workName: rDup.workName,
-            crop: rDup.crop,
-            pestName: p0.name || '',
-            pestAmt: p0.amount || '',
-            fertName: rDup.fertilizerName || '',
-            fertAmt: rDup.fertilizerAmount || '',
-            matName: rDup.fuelName || '',
-            matAmt: rDup.fuelAmount || '',
-            comment: rDup.comment || ''
-          });
-        }
+        if (rDup) openLogForm({ dupRec: rDup });
         return;
       }
 
@@ -3287,7 +3776,11 @@
       if (man) { openManualDetail(man.getAttribute('data-manual')); }
     };
 
+    $('pgSheetBody').onchange = function (ev) {
+      if (global.JMGuideWorkLog && JMGuideWorkLog.handleChange(ev)) return;
+    };
     $('pgSheetBody').oninput = function (ev) {
+      if (global.JMGuideWorkLog && JMGuideWorkLog.handleInput(ev)) return;
       var id = ev.target && ev.target.id;
       if (id === 'pgMoveQty') {
         updateMovePreview();
@@ -3309,6 +3802,26 @@
 
     global.addEventListener('jg:pwa-install-available', renderInstallBanner);
     global.addEventListener('jg:pwa-installed', renderInstallBanner);
+    global.addEventListener('jg:apk-update-checked', function () {
+      if (state.sheetMode === 'me') openMe();
+    });
+    global.addEventListener('jg:native-download-state', function (ev) {
+      var dlState = (ev && ev.detail && ev.detail.state) || '';
+      var btn = $('pgUpdateNowBtn');
+      if (!btn) return;
+      var stNow = (global.JMGuideApkUpdater && JMGuideApkUpdater.getState) ? JMGuideApkUpdater.getState() : null;
+      var vNow = stNow && stNow.latest && stNow.latest.versionName;
+      if (dlState === 'downloading') {
+        btn.disabled = true;
+        btn.textContent = 'ダウンロード中…';
+      } else if (dlState === 'completed') {
+        btn.disabled = true;
+        btn.textContent = 'インストール画面を開いています…';
+      } else if (dlState === 'failed' || dlState === 'fallback') {
+        btn.disabled = false;
+        btn.textContent = '今すぐ更新' + (vNow ? (' (v' + vNow + ')') : '');
+      }
+    });
   }
 
   /* ---------- Boot ---------- */
@@ -3324,6 +3837,10 @@
     if (loginEl) {
       loginEl.style.display = '';
       loginEl.classList.add('is-open');
+    }
+    syncLoginInstallButton();
+    if (global.PassionMapGoogleAuth && typeof global.PassionMapGoogleAuth.ensureGsiScript === 'function') {
+      global.PassionMapGoogleAuth.ensureGsiScript().catch(function () {});
     }
     hideBoot();
     nativeNotifyReady();
@@ -3424,30 +3941,71 @@
     openSheet('画面設定', html, 'skin');
   }
 
+  function attachWorkLogHost() {
+    if (!global.JMGuideWorkLog || typeof JMGuideWorkLog.attach !== 'function') return;
+    JMGuideWorkLog.attach({
+      state: state,
+      call: call,
+      toast: toast,
+      esc: esc,
+      fields: fields,
+      signs: signs,
+      machineList: machineList,
+      vehicleList: vehicleList,
+      openSheet: openSheet,
+      closeSheet: closeSheet,
+      todayYmd: todayYmd,
+      normalizeYmd: normalizeYmd,
+      workPillClass: workPillClass,
+      isSheetOpen: isSheetOpen,
+      sheetMode: function () { return state.sheetMode; },
+      afterSave: async function () {
+        await loadStage1();
+        if (state.tab === 'log') renderLog();
+        else renderCurrentTab();
+      }
+    });
+  }
+
   async function boot() {
     applySkin(readSkinId(), false);
+    attachWorkLogHost();
     bind();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js?v=portal-share5-push1', { scope: '/' }).catch(function () {});
     }
     var params = new URLSearchParams(location.search);
     if (params.get('fromPortal') === '1') {
-      history.replaceState({}, '', 'jmguide.html');
+      history.replaceState({}, '', location.pathname);
     }
+    var lineCb = (global.PassionMapLineAuth && typeof global.PassionMapLineAuth.consumeCallback === 'function')
+      ? global.PassionMapLineAuth.consumeCallback()
+      : null;
+    if (lineCb) {
+      showLogin();
+      await completeLineAuth_(lineCb);
+      return;
+    }
+    var restored = false;
     try {
-      if (await restoreSession()) {
-        await enterApp();
-        return;
-      }
+      restored = await restoreSession();
     } catch (e) {
-      $('pgLoginError').textContent = (e && e.message) || '';
+      var errEl = $('pgLoginError');
+      if (errEl) errEl.textContent = (e && e.message) || '';
+    }
+    if (restored) {
+      try {
+        await enterApp();
+      } catch (eEnter) {}
+      refreshPortalProfile_();
+      return;
     }
     showLogin();
   }
 
   global.__jgHandleAndroidBack = function () {
     if (isSheetOpen()) {
-      closeSheet();
+      requestCloseSheet();
       return true;
     }
     var invModal = document.getElementById('invModalOverlay') || document.getElementById('inventoryModal');

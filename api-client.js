@@ -562,6 +562,14 @@
     return trimmed;
   }
 
+  function resolveNativeReturnScheme_() {
+    if (global.JMGuideNative) return 'jounetsumapguide';
+    if (global.JGuideNative) return 'jounetsujguide';
+    if (global.PassionMapAndroidGallery || global.PassionMapAndroidLocation) return 'jounetsumap';
+    var guidePath = /jmguide|jguide|pguide/i.test(String((global.location && global.location.pathname) || ''));
+    return guidePath ? 'jounetsumapguide' : 'jounetsumap';
+  }
+
   async function requestScopedAccessToken_(opts) {
     opts = opts || {};
     var clientId = await resolveGoogleClientId_(true);
@@ -615,10 +623,7 @@
           }, 700);
         };
 
-        var guidePath = /jmguide|jguide|pguide/i.test(String((global.location && global.location.pathname) || ''));
-        var returnScheme = (global.JGuideNative && !global.JMGuideNative)
-          ? 'jounetsujguide'
-          : (guidePath ? 'jounetsumapguide' : 'jounetsumap');
+        var returnScheme = resolveNativeReturnScheme_();
         var authUrl = 'https://jounetsu-map.pages.dev/app-google-auth.html'
           + '?client_id=' + encodeURIComponent(clientId)
           + '&scope=' + encodeURIComponent(scope)
@@ -820,12 +825,88 @@
     if (!channelId) {
       throw new Error('LINEログイン チャネルIDが未設定です');
     }
-    var redirectUri = getCleanRedirectUri_();
-    var state = 'pm_line_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+    if (o.useNativeBridge === true && global.PassionMapAndroidAuth && typeof global.PassionMapAndroidAuth.openGoogleAuth === 'function') {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var resumeTimer = null;
+        var returnScheme = resolveNativeReturnScheme_();
+        var nativeRedirectUri = 'https://jounetsu-map.pages.dev/';
+        var nativeState = 'pm_line_app_' + returnScheme + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+
+        function cleanup() {
+          if (resumeTimer) {
+            clearTimeout(resumeTimer);
+            resumeTimer = null;
+          }
+          try { delete global.__pmNativeGoogleAuthCallback; } catch (e1) { global.__pmNativeGoogleAuthCallback = null; }
+          try { delete global.__pmNativeGoogleAuthResume; } catch (e2) { global.__pmNativeGoogleAuthResume = null; }
+        }
+
+        global.__pmNativeGoogleAuthCallback = function (fragmentStr) {
+          if (settled) return;
+          var sp = new URLSearchParams(String(fragmentStr || ''));
+          var retState = sp.get('state') || '';
+          if (retState && retState !== nativeState) return;
+          settled = true;
+          cleanup();
+          var code = sp.get('code') || '';
+          if (code) {
+            resolve({
+              code: code,
+              redirectUri: sp.get('redirect_uri') || nativeRedirectUri,
+              fromMode: o.fromMode || 'login',
+              location: o.location || '',
+              userName: o.userName || '',
+              linkUserId: o.linkUserId || '',
+              linkPassword: o.linkPassword || '',
+              orgId: o.orgId || '',
+              inviteCode: o.inviteCode || '',
+              signupMode: o.signupMode || '',
+              orgName: o.orgName || '',
+              orgSlug: o.orgSlug || ''
+            });
+          } else {
+            reject(new Error(sp.get('error') || 'LINE認証がキャンセルされました'));
+          }
+        };
+
+        global.__pmNativeGoogleAuthResume = function () {
+          if (settled || resumeTimer) return;
+          resumeTimer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error('LINEログインがキャンセルされました'));
+          }, 1200);
+        };
+
+        var nativeAuthUrl = 'https://jounetsu-map.pages.dev/app-google-auth.html'
+          + '?mode=line'
+          + '&client_id=' + encodeURIComponent(channelId)
+          + '&redirect_uri=' + encodeURIComponent(nativeRedirectUri)
+          + '&state=' + encodeURIComponent(nativeState)
+          + '&return_scheme=' + encodeURIComponent(returnScheme);
+
+        try {
+          global.PassionMapAndroidAuth.openGoogleAuth(nativeAuthUrl);
+        } catch (e) {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(e);
+          }
+        }
+      });
+    }
+    var isJmguideReturn = o.returnTo === 'jmguide';
+    var redirectUri = isJmguideReturn ? (window.location.origin + '/') : getCleanRedirectUri_();
+    var statePrefix = isJmguideReturn ? 'pm_line_jg_' : 'pm_line_';
+    var state = statePrefix + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
     try {
       sessionStorage.setItem('passionMapLineAuthPending', JSON.stringify({
         state: state,
         redirectUri: redirectUri,
+        returnTo: o.returnTo || '',
         fromMode: o.fromMode || 'login',
         location: o.location || '',
         userName: o.userName || '',
@@ -882,9 +963,12 @@
     if (pending && pending.state && state && pending.state !== state) {
       return { error: 'LINE認証のstate検証に失敗しました。もう一度お試しください。', pending: pending };
     }
+    var fallbackRedirectUri = (state && state.indexOf('pm_line_jg_') === 0)
+      ? (window.location.origin + '/')
+      : getCleanRedirectUri_();
     return {
       code: code,
-      redirectUri: (pending && pending.redirectUri) || getCleanRedirectUri_(),
+      redirectUri: (pending && pending.redirectUri) || fallbackRedirectUri,
       fromMode: (pending && pending.fromMode) || 'login',
       location: (pending && pending.location) || '',
       userName: (pending && pending.userName) || '',
@@ -2382,7 +2466,25 @@
   var currentState_ = null;
   var checkPromise_ = null;
 
+  function isJMGuideApp_() {
+    if (global.JMGuideNative || global.JGuideNative) return true;
+    var path = String((window.location && window.location.pathname) || '').toLowerCase();
+    var onGuidePath = path.indexOf('jmguide') >= 0 || path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0;
+    if (!onGuidePath) return false;
+    var hasMapOnlyBridge = !!(global.PassionMapAndroidGallery || global.PassionMapAndroidLocation);
+    return !hasMapOnlyBridge;
+  }
+
   function getInstalledApkInfo_() {
+    if (isJMGuideApp_()) {
+      return {
+        inAndroidApp: false,
+        isJMGuideApp: true,
+        versionCode: 0,
+        versionName: '',
+        isLegacyBridge: false
+      };
+    }
     var dlBridge = global.PassionMapAndroidDownload;
     var inAndroidApp = !!(dlBridge || global.PassionMapAndroidGallery || global.PassionMapAndroidAuth);
     var versionCode = 0;
@@ -2400,6 +2502,7 @@
     var isLegacyBridge = inAndroidApp && !(dlBridge && typeof dlBridge.downloadApk === 'function');
     return {
       inAndroidApp: inAndroidApp,
+      isJMGuideApp: false,
       versionCode: versionCode,
       versionName: versionName,
       isLegacyBridge: isLegacyBridge
@@ -2469,6 +2572,17 @@
     var verTag = (latestInfo && latestInfo.versionName) ? String(latestInfo.versionName).trim() : 'latest';
     var fileName = (latestInfo && latestInfo.fileName) ? String(latestInfo.fileName) : ('jounetsu-map-v' + verTag + '.apk');
 
+    if (isJMGuideApp_()) {
+      if (dlBridge && typeof dlBridge.openExternalUrl === 'function') {
+        dlBridge.openExternalUrl(absUrl);
+        return 'external';
+      }
+      if (global.PassionMapAndroidAuth && typeof global.PassionMapAndroidAuth.openGoogleAuth === 'function' && absUrl.indexOf(ALLOWED_ORIGIN_PREFIX) === 0) {
+        global.PassionMapAndroidAuth.openGoogleAuth(absUrl);
+        return 'browser';
+      }
+      return 'link';
+    }
     if (dlBridge && typeof dlBridge.downloadApk === 'function') {
       dlBridge.downloadApk(absUrl, fileName);
       return 'native';
@@ -2482,6 +2596,7 @@
 
   function renderUpdateBanner_(state) {
     if (!state || !state.installed || !state.installed.inAndroidApp || !state.hasUpdate) return;
+    if (document.getElementById('androidApkInstallBox')) return;
     if (!document.body || isDismissed_(state.latest)) return;
 
     var existing = document.getElementById('pmApkUpdateBanner');
@@ -2501,7 +2616,7 @@
 
     var title = document.createElement('div');
     title.style.cssText = 'font-size:14px;font-weight:bold;line-height:1.35;margin-bottom:4px;';
-    title.textContent = '🆕 Androidアプリの最新版 (v' + latestVer + ') があります';
+    title.textContent = '🆕 情熱MAP アプリの最新版 (v' + latestVer + ') があります';
     banner.appendChild(title);
 
     var subtitle = document.createElement('div');
@@ -2546,7 +2661,7 @@
       if (mode === 'native') {
         statusEl.textContent = '⬇️ ダウンロードを開始しました（完了後にインストール画面または通知から更新してください）';
         statusEl.style.display = 'block';
-      } else if (mode === 'browser') {
+      } else if (mode === 'external' || mode === 'browser') {
         statusEl.textContent = '⬇️ ブラウザでダウンロードを開きました';
         statusEl.style.display = 'block';
       } else {
@@ -2615,8 +2730,7 @@
   function autoStart_() {
     var installed = getInstalledApkInfo_();
     var hasInstallBox = !!document.getElementById('androidApkInstallBox');
-    var path = String((window.location && window.location.pathname) || '').toLowerCase();
-    if (path.indexOf('jmguide') >= 0 || path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0) return;
+    if (isJMGuideApp_() && !hasInstallBox) return;
     if (!installed.inAndroidApp && !hasInstallBox) return;
     setTimeout(function () {
       checkForUpdate();

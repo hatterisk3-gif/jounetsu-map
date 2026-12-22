@@ -12,6 +12,11 @@
   var portalBound_ = false;
   var modalBound_ = false;
   var currentGuideTab_ = '';
+  var nativeDownloadState_ = 'idle';
+  var nativeFallbackTimer_ = null;
+  var nativeResetTimer_ = null;
+  var nativeDismissTimer_ = null;
+  var activeDownloadTarget_ = null;
 
   function esc_(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -34,12 +39,20 @@
   }
 
   function isJMGuideApp_() {
+    if (!installedInfo_().inAndroidApp) return false;
+    if (global.JMGuideNative || global.JGuideNative) return true;
+    if (global.PassionMapAndroidGallery || global.PassionMapAndroidLocation) return false;
     var path = String((location.pathname || '')).toLowerCase();
-    return (path.indexOf('jmguide') >= 0 || path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0) && installedInfo_().inAndroidApp;
+    return path.indexOf('jmguide') >= 0 || path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0;
   }
 
   function isMapApp_() {
     return installedInfo_().inAndroidApp && !isJMGuideApp_();
+  }
+
+  function isOnGuidePage_() {
+    var path = String((location.pathname || '')).toLowerCase();
+    return path.indexOf('jmguide') >= 0 || path.indexOf('jguide') >= 0 || path.indexOf('pguide') >= 0;
   }
 
   function isStandalonePwa_() {
@@ -85,7 +98,7 @@
   }
 
   function isNewer_(installed, latest) {
-    if (!installed || !installed.inAndroidApp || !latest) return false;
+    if (!installed || !isJMGuideApp_() || !latest) return false;
     var latestCode = Number(latest.versionCode) || 0;
     if (installed.versionCode > 0 && latestCode > 0) return latestCode > installed.versionCode;
     return !!(latest.versionName && installed.versionName && String(latest.versionName) !== String(installed.versionName));
@@ -200,27 +213,133 @@
     }
   }
 
+  function clearNativeTimers_() {
+    if (nativeFallbackTimer_) { clearTimeout(nativeFallbackTimer_); nativeFallbackTimer_ = null; }
+    if (nativeResetTimer_) { clearTimeout(nativeResetTimer_); nativeResetTimer_ = null; }
+    if (nativeDismissTimer_) { clearTimeout(nativeDismissTimer_); nativeDismissTimer_ = null; }
+  }
+
+  function openExternalFallback_(abs) {
+    var dl = global.PassionMapAndroidDownload;
+    if (dl && typeof dl.openExternalUrl === 'function') {
+      dl.openExternalUrl(abs);
+      return true;
+    }
+    if (global.PassionMapAndroidAuth && typeof global.PassionMapAndroidAuth.openGoogleAuth === 'function' && abs.indexOf('https://jounetsu-map.pages.dev/') === 0) {
+      global.PassionMapAndroidAuth.openGoogleAuth(abs);
+      return true;
+    }
+    return false;
+  }
+
+  function triggerBrowserDownload_(abs, fileName) {
+    try {
+      var a = document.createElement('a');
+      a.href = abs;
+      if (fileName) a.setAttribute('download', fileName);
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (e) {
+      location.href = abs;
+    }
+  }
+
+  function updateDownloadUi_(state, msg, isError) {
+    var banner = document.getElementById('jgApkUpdateBanner');
+    if (banner) {
+      var statusEl = document.getElementById('jgApkBannerStatus');
+      var updateBtn = banner.querySelector('.jg-ub-btn');
+      if (statusEl) {
+        statusEl.textContent = msg || '';
+        statusEl.style.display = msg ? 'block' : 'none';
+        statusEl.style.color = isError ? '#ffb4ab' : '#9bf2be';
+      }
+      if (updateBtn) {
+        if (state === 'pending') {
+          updateBtn.disabled = true;
+          updateBtn.textContent = 'ダウンロード準備中…';
+        } else if (state === 'downloading') {
+          updateBtn.disabled = true;
+          updateBtn.textContent = 'ダウンロード中…';
+        } else if (state === 'completed') {
+          updateBtn.disabled = true;
+          updateBtn.textContent = 'インストール画面を表示中…';
+        } else {
+          updateBtn.disabled = false;
+          updateBtn.textContent = '今すぐ更新';
+        }
+      }
+    }
+    var note = document.getElementById('jmguideApkInstallNote');
+    var primaryBtn = document.getElementById('btnJmguideApkDownload');
+    var primaryLbl = document.getElementById('btnJmguideApkDownloadLabel');
+    if (note && msg) {
+      note.hidden = false;
+      note.textContent = msg;
+    }
+    if (primaryBtn && primaryLbl && isJMGuideApp_() && currentState_ && currentState_.hasUpdate) {
+      var ver = String((currentState_.latest && currentState_.latest.versionName) || '').trim();
+      if (state === 'pending') {
+        primaryBtn.setAttribute('aria-busy', 'true');
+        primaryLbl.textContent = 'ダウンロード準備中…';
+      } else if (state === 'downloading') {
+        primaryBtn.setAttribute('aria-busy', 'true');
+        primaryLbl.textContent = 'ダウンロード中…';
+      } else if (state === 'completed') {
+        primaryBtn.removeAttribute('aria-busy');
+        primaryLbl.textContent = 'インストール画面を開いています…';
+      } else {
+        primaryBtn.removeAttribute('aria-busy');
+        primaryLbl.textContent = ver ? ('JMGuide を更新 (v' + ver + ')') : 'JMGuide を更新';
+      }
+    }
+  }
+
   function startDownload(latest) {
     var src = latest || (currentState_ && currentState_.latest) || {};
     var abs = absApkUrl_(src);
     var fileName = src.fileName || 'jounetsu-jmguide.apk';
     var dl = global.PassionMapAndroidDownload;
+    activeDownloadTarget_ = { abs: abs, fileName: fileName };
 
     if (isMapApp_()) {
-      if (dl && typeof dl.openExternalUrl === 'function') {
-        dl.openExternalUrl(abs);
+      if (openExternalFallback_(abs)) {
         return 'external';
       }
-      try { global.open(abs, '_blank'); } catch (e) { location.href = abs; }
+      triggerBrowserDownload_(abs, fileName);
       return 'browser';
     }
 
-    if (isJMGuideApp_() && dl && typeof dl.downloadApk === 'function') {
-      dl.downloadApk(abs, fileName);
-      return 'native';
+    if (isJMGuideApp_()) {
+      if (dl && typeof dl.downloadApk === 'function') {
+        clearNativeTimers_();
+        nativeDownloadState_ = 'pending';
+        dl.downloadApk(abs, fileName);
+        nativeFallbackTimer_ = setTimeout(function () {
+          nativeFallbackTimer_ = null;
+          if (nativeDownloadState_ !== 'pending') return;
+          nativeDownloadState_ = 'idle';
+          var opened = openExternalFallback_(abs);
+          if (!opened) triggerBrowserDownload_(abs, fileName);
+          var fallbackMsg = 'ブラウザでダウンロードを開きました';
+          updateDownloadUi_('idle', fallbackMsg, false);
+          notify_(fallbackMsg, false);
+          try {
+            global.dispatchEvent(new CustomEvent('jg:native-download-state', { detail: { state: 'fallback' } }));
+          } catch (e) {}
+        }, 1800);
+        return 'native';
+      }
+      if (openExternalFallback_(abs)) {
+        return 'external';
+      }
+      triggerBrowserDownload_(abs, fileName);
+      return 'browser';
     }
 
-    location.href = abs;
+    triggerBrowserDownload_(abs, fileName);
     return 'browser';
   }
 
@@ -247,9 +366,11 @@
       '#jgApkUpdateBanner .jg-ub-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:rgba(61,220,132,0.16);border:1px solid rgba(61,220,132,0.4);color:#3ddc84;font-size:11px;font-weight:700;white-space:nowrap;}' +
       '#jgApkUpdateBanner .jg-ub-title{flex:1;min-width:0;font-size:14px;font-weight:800;}' +
       '#jgApkUpdateBanner .jg-ub-close{border:0;background:rgba(255,255,255,0.08);color:#c3d0c8;width:28px;height:28px;border-radius:50%;font-size:16px;line-height:1;cursor:pointer;flex-shrink:0;}' +
-      '#jgApkUpdateBanner .jg-ub-notes{font-size:12px;line-height:1.5;color:#b8c7be;margin-bottom:10px;}' +
+      '#jgApkUpdateBanner .jg-ub-notes{font-size:12px;line-height:1.5;color:#b8c7be;margin-bottom:8px;}' +
+      '#jgApkUpdateBanner .jg-ub-status{display:none;font-size:11px;line-height:1.45;color:#9bf2be;margin-bottom:8px;}' +
       '#jgApkUpdateBanner .jg-ub-actions{display:flex;gap:8px;}' +
       '#jgApkUpdateBanner .jg-ub-btn{flex:1;border:0;border-radius:10px;padding:10px 12px;background:#1fa85c;color:#fff;font-size:13px;font-weight:800;cursor:pointer;}' +
+      '#jgApkUpdateBanner .jg-ub-btn:disabled{opacity:0.72;cursor:default;}' +
       '#jgApkUpdateBanner .jg-ub-later{border:1px solid rgba(154,196,170,0.28);border-radius:10px;padding:10px 12px;background:transparent;color:#c3d0c8;font-size:13px;font-weight:700;cursor:pointer;}';
     document.head.appendChild(style);
   }
@@ -295,6 +416,10 @@
     notes.className = 'jg-ub-notes';
     notes.textContent = String(latest.notes || '最新の改善と不具合修正が含まれています。');
 
+    var statusEl = document.createElement('div');
+    statusEl.id = 'jgApkBannerStatus';
+    statusEl.className = 'jg-ub-status';
+
     var actions = document.createElement('div');
     actions.className = 'jg-ub-actions';
 
@@ -303,8 +428,14 @@
     updateBtn.className = 'jg-ub-btn';
     updateBtn.textContent = '今すぐ更新';
     updateBtn.onclick = function () {
-      startDownload(latest);
-      dismissBanner_(ver);
+      var mode = startDownload(latest);
+      if (mode === 'native') {
+        updateDownloadUi_('pending', 'ダウンロードを開始しています…', false);
+      } else if (mode === 'external') {
+        updateDownloadUi_('idle', 'ブラウザでダウンロードを開きました', false);
+      } else {
+        updateDownloadUi_('idle', 'ダウンロード後、通知をタップしてインストールしてください', false);
+      }
     };
 
     var laterBtn = document.createElement('button');
@@ -318,6 +449,7 @@
 
     banner.appendChild(head);
     banner.appendChild(notes);
+    banner.appendChild(statusEl);
     banner.appendChild(actions);
     document.body.appendChild(banner);
   }
@@ -347,45 +479,47 @@
 
     if (tab === 'android') {
       html += '<div class="jg-guide-panel">';
-      html += '<p class="jg-guide-lead">Android端末では専用アプリ（APK v' + esc_(ver) + '）としてインストールすると、通知やGoogleログイン連携も含めて快適に利用できます。</p>';
-      html += '<ol class="jg-guide-steps">';
-      html += '<li><span class="jg-step-num">1</span><div><b>APK をダウンロード</b><small>下のボタンをタップすると <code>jounetsu-jmguide-v' + esc_(ver) + '.apk</code> のダウンロードが始まります。</small></div></li>';
-      html += '<li><span class="jg-step-num">2</span><div><b>完了通知をタップ</b><small>通知バー（または「ファイル / ダウンロード」フォルダ）の APK ファイルを開きます。</small></div></li>';
-      html += '<li><span class="jg-step-num">3</span><div><b>許可してインストール（初回のみ）</b><small>確認画面が出たら「設定」→「この提供元のアプリを許可」をオンにし、戻って「インストール」を押してください。</small></div></li>';
-      html += '</ol>';
+      html += '<p class="jg-guide-lead">Android端末では専用アプリ（v' + esc_(ver) + '）としてインストールすると、通知やGoogleログイン連携も含めて快適に利用できます。</p>';
       if (pf.isMapApp) {
-        html += '<div class="jg-guide-tip">情熱MAPアプリ内で開いているため、外部ブラウザが起動してダウンロードを開始します。</div>';
+        html += '<div class="jg-guide-tip">情熱MAPアプリ内のため、ブラウザが起動してダウンロードを開始します。</div>';
       }
-      html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="download-apk">APK をダウンロード (v' + esc_(ver) + ')</button>';
-      html += '<button type="button" class="jg-guide-btn is-sub" data-jg-guide-action="open-web">インストールせず Web版を開く</button>';
+      html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="download-apk" style="margin-bottom:12px;">APK をダウンロード (v' + esc_(ver) + ')</button>';
+      html += '<ol class="jg-guide-steps">';
+      html += '<li><span class="jg-step-num">1</span><div><b>完了通知をタップ</b><small>通知バー（または「ダウンロード」フォルダ）のファイルを開きます。</small></div></li>';
+      html += '<li><span class="jg-step-num">2</span><div><b>許可してインストール（初回のみ）</b><small>「設定」→「この提供元のアプリを許可」をオンにしてから「インストール」を押します。</small></div></li>';
+      html += '</ol>';
+      if (!isOnGuidePage_()) {
+        html += '<button type="button" class="jg-guide-btn is-sub" data-jg-guide-action="open-web">インストールせず Web版を開く</button>';
+      }
       html += '</div>';
     } else if (tab === 'ios') {
       html += '<div class="jg-guide-panel">';
       if (pf.isLineInApp) {
-        html += '<div class="jg-guide-warn">LINE内ブラウザではホーム画面に追加できません。画面右下のメニューから <b>「Safariで開く」</b> を選んでください。</div>';
+        html += '<div class="jg-guide-warn">LINE内ブラウザではホーム画面に追加できません。右下のメニューから <b>「Safariで開く」</b> を選んでください。</div>';
       }
       html += '<p class="jg-guide-lead">iPhone / iPad では <b>Safari</b> の「ホーム画面に追加」で、アプリのように全画面起動できます。</p>';
       html += '<ol class="jg-guide-steps">';
-      html += '<li><span class="jg-step-num">1</span><div><b>Safari で JMGuide を開く</b><small>下のボタンから JMGuide ページを Safari で表示します。</small></div></li>';
-      html += '<li><span class="jg-step-num">2</span><div><b>共有ボタン（□↑）をタップ</b><small>画面下部（iPadは右上）にある四角と上矢印のアイコンを押します。</small></div></li>';
-      html += '<li><span class="jg-step-num">3</span><div><b>「ホーム画面に追加」を選択</b><small>メニューを少し下へスクロールして「ホーム画面に追加」→ 右上の「追加」を押すと完了です。</small></div></li>';
+      html += '<li><span class="jg-step-num">1</span><div><b>Safari で開く</b><small>JMGuide ページを Safari で表示します。</small></div></li>';
+      html += '<li><span class="jg-step-num">2</span><div><b>共有ボタン（□↑）をタップ</b><small>画面下部（iPadは右上）の四角と上矢印のアイコンを押します。</small></div></li>';
+      html += '<li><span class="jg-step-num">3</span><div><b>「ホーム画面に追加」を選択</b><small>メニューから「ホーム画面に追加」→「追加」を押すと完了です。</small></div></li>';
       html += '</ol>';
-      html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="open-web">JMGuide を開く</button>';
+      if (!isOnGuidePage_()) {
+        html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="open-web">JMGuide を開く</button>';
+      }
       html += '<button type="button" class="jg-guide-btn is-sub" data-jg-guide-action="copy-url">URL をコピーして Safari に貼る</button>';
       html += '<div class="jg-guide-url">' + esc_(url) + '</div>';
       html += '</div>';
     } else {
       html += '<div class="jg-guide-panel">';
-      html += '<p class="jg-guide-lead">Android Chrome や PC ブラウザからも、APK 不要でホーム画面／デスクトップへアプリとして追加（PWA）できます。</p>';
+      html += '<p class="jg-guide-lead">Chrome や PC ブラウザからも、APK 不要でホーム画面／デスクトップへ追加できます。</p>';
       if (canPwa) {
         html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="prompt-pwa" style="margin-bottom:12px;">ワンタップでホーム画面に追加</button>';
       }
       html += '<ol class="jg-guide-steps">';
-      html += '<li><span class="jg-step-num">1</span><div><b>JMGuide をブラウザで開く</b><small>Chrome / Edge などモダンブラウザでアクセスします。</small></div></li>';
-      html += '<li><span class="jg-step-num">2</span><div><b>メニュー（︙）を開く</b><small>右上のメニューから「アプリをインストール」または「ホーム画面に追加」を選びます。</small></div></li>';
-      html += '<li><span class="jg-step-num">3</span><div><b>アイコンからすぐ起動</b><small>ホーム画面に JMGuide アイコンが作成され、次回からワンタップで開けます。</small></div></li>';
+      html += '<li><span class="jg-step-num">1</span><div><b>メニュー（︙）を開く</b><small>ブラウザ右上のメニューを開きます。</small></div></li>';
+      html += '<li><span class="jg-step-num">2</span><div><b>「アプリをインストール」を選択</b><small>または「ホーム画面に追加」を選ぶとアイコンが作成されます。</small></div></li>';
       html += '</ol>';
-      if (!canPwa) {
+      if (!canPwa && !isOnGuidePage_()) {
         html += '<button type="button" class="jg-guide-btn is-primary" data-jg-guide-action="open-web">JMGuide を開く</button>';
       }
       html += '<button type="button" class="jg-guide-btn is-sub" data-jg-guide-action="copy-url">スマホ用に URL をコピー / 共有</button>';
@@ -401,14 +535,19 @@
     var latest = (currentState_ && currentState_.latest) || { apkUrl: APK_PATH, fileName: 'jounetsu-jmguide.apk' };
     if (action === 'download-apk') {
       var mode = startDownload(latest);
-      var msg = mode === 'native'
-        ? 'ダウンロード後にインストール画面が開きます'
-        : (mode === 'external'
-          ? '外部ブラウザで APK のダウンロードを開きました'
-          : 'ダウンロード後に通知をタップしてインストールしてください');
-      var note = document.getElementById('jmguideApkInstallNote');
-      if (note) note.textContent = msg;
-      notify_(msg);
+      if (mode === 'native') {
+        updateDownloadUi_('pending', 'ダウンロードを開始しています…', false);
+      } else if (mode === 'external') {
+        var extMsg = 'ブラウザでダウンロードを開きました';
+        var noteExt = document.getElementById('jmguideApkInstallNote');
+        if (noteExt) { noteExt.hidden = false; noteExt.textContent = extMsg; }
+        notify_(extMsg);
+      } else {
+        var brMsg = 'ダウンロード後、通知をタップしてインストールしてください';
+        var noteBr = document.getElementById('jmguideApkInstallNote');
+        if (noteBr) { noteBr.hidden = false; noteBr.textContent = brMsg; }
+        notify_(brMsg);
+      }
       return;
     }
     if (action === 'prompt-pwa') {
@@ -501,68 +640,142 @@
     if (!box) return;
     var pf = getPlatform();
     var latest = (currentState_ && currentState_.latest) || {};
+    var hasUpdate = !!(currentState_ && currentState_.hasUpdate);
     var ver = String(latest.versionName || '1.1').trim() || '1.1';
-    var pill = document.getElementById('jmguidePlatformPill');
     var badge = document.getElementById('jmguideApkUpdateBadge');
     var primaryBtn = document.getElementById('btnJmguideApkDownload');
     var primaryLbl = document.getElementById('btnJmguideApkDownloadLabel');
     var note = document.getElementById('jmguideApkInstallNote');
     var pwaBtn = document.getElementById('btnJmguidePwaInstall');
+    var webBtn = document.getElementById('btnJmguideOpenWeb');
+    var guideBtn = document.getElementById('btnJmguideInstallGuide');
+    var checkBtn = document.getElementById('btnJmguideCheckUpdate');
+    var shareBtn = document.getElementById('btnJmguideShareLink');
 
-    if (badge && latest.versionName) {
-      badge.style.display = 'inline-flex';
-      badge.textContent = 'v' + ver;
+    if (badge) {
+      badge.classList.remove('is-ok', 'is-update');
     }
 
-    if (primaryBtn && latest.apkUrl) {
-      primaryBtn.setAttribute('href', latest.apkUrl);
-      if (latest.fileName) primaryBtn.setAttribute('download', latest.fileName);
-    }
-
-    if (pf.isIos) {
-      if (pill) pill.textContent = 'iPhone / iPad';
-      if (primaryBtn) {
-        primaryBtn.setAttribute('href', 'jmguide.html');
-        primaryBtn.removeAttribute('download');
-        primaryBtn.setAttribute('data-jg-primary-mode', 'open-web');
+    if (pf.isJMGuideApp && hasUpdate) {
+      box.classList.add('is-update');
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.classList.add('is-update');
+        badge.textContent = pf.versionName
+          ? ('🆕 v' + pf.versionName + ' → v' + ver)
+          : ('🆕 v' + ver);
       }
-      if (primaryLbl) primaryLbl.textContent = 'JMGuide を開く（iPhone対応）';
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', latest.apkUrl || APK_PATH);
+        primaryBtn.setAttribute('download', latest.fileName || 'jounetsu-jmguide.apk');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'download-apk');
+      }
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide を更新 (v' + ver + ')';
       if (note) {
-        note.textContent = pf.isLineInApp
-          ? 'LINE内ブラウザでは追加できません。右下メニューから Safari で開いてホーム画面に追加してください。'
-          : 'Safari の共有ボタン（□↑）→「ホーム画面に追加」でアプリのように使えます。';
+        note.hidden = false;
+        note.textContent = latest.notes || '完了後にインストール画面が開きます';
       }
       if (pwaBtn) pwaBtn.hidden = true;
-    } else if (pf.isMapApp) {
-      if (pill) pill.textContent = 'Androidアプリ連携';
-      if (primaryBtn) {
-        primaryBtn.setAttribute('href', latest.apkUrl || APK_PATH);
-        primaryBtn.setAttribute('download', latest.fileName || 'jounetsu-jmguide.apk');
-        primaryBtn.setAttribute('data-jg-primary-mode', 'download-apk');
+      if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🚀 開く'; }
+      if (guideBtn) guideBtn.hidden = true;
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = false;
+    } else if (pf.isJMGuideApp) {
+      box.classList.remove('is-update');
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.classList.add('is-ok');
+        badge.textContent = '✅ 最新版 v' + (pf.versionName || ver);
       }
-      if (primaryLbl) primaryLbl.textContent = 'JMGuide APK をダウンロード (v' + ver + ')';
-      if (note) note.textContent = '外部ブラウザが起動してダウンロードを開始します。このまま下の「Web版」でも使えます。';
-      if (pwaBtn) pwaBtn.hidden = true;
-    } else if (pf.isAndroid) {
-      if (pill) pill.textContent = 'Android推奨';
-      if (primaryBtn) {
-        primaryBtn.setAttribute('href', latest.apkUrl || APK_PATH);
-        primaryBtn.setAttribute('download', latest.fileName || 'jounetsu-jmguide.apk');
-        primaryBtn.setAttribute('data-jg-primary-mode', 'download-apk');
-      }
-      if (primaryLbl) primaryLbl.textContent = 'JMGuide アプリ (APK) をインストール (v' + ver + ')';
-      if (note) note.textContent = 'ダウンロード完了後に通知をタップしてインストール（初回のみ提供元不明のアプリを許可）';
-      if (pwaBtn) pwaBtn.hidden = !canPromptPwa();
-    } else {
-      if (pill) pill.textContent = 'PC / ブラウザ';
       if (primaryBtn) {
         primaryBtn.setAttribute('href', 'jmguide.html');
         primaryBtn.removeAttribute('download');
         primaryBtn.setAttribute('data-jg-primary-mode', 'open-web');
       }
-      if (primaryLbl) primaryLbl.textContent = 'ブラウザで JMGuide を開く';
-      if (note) note.textContent = 'Android端末へ入れる場合は「導入手順」から APK をダウンロードするか、URLを共有してください。';
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide を開く';
+      if (note) { note.hidden = true; note.textContent = ''; }
+      if (pwaBtn) pwaBtn.hidden = true;
+      if (webBtn) webBtn.hidden = true;
+      if (guideBtn) guideBtn.hidden = true;
+      if (checkBtn) checkBtn.hidden = false;
+      if (shareBtn) shareBtn.hidden = false;
+    } else if (pf.isMapApp) {
+      box.classList.remove('is-update');
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.textContent = 'v' + ver;
+      }
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', latest.apkUrl || APK_PATH);
+        primaryBtn.setAttribute('download', latest.fileName || 'jounetsu-jmguide.apk');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'download-apk');
+      }
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide をインストール (v' + ver + ')';
+      if (note) {
+        note.hidden = false;
+        note.textContent = 'ブラウザが開いてAPKをダウンロードします';
+      }
+      if (pwaBtn) pwaBtn.hidden = true;
+      if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🚀 Web版'; }
+      if (guideBtn) guideBtn.hidden = false;
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = false;
+    } else if (pf.isAndroid) {
+      box.classList.remove('is-update');
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.textContent = 'v' + ver;
+      }
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', latest.apkUrl || APK_PATH);
+        primaryBtn.setAttribute('download', latest.fileName || 'jounetsu-jmguide.apk');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'download-apk');
+      }
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide をインストール (v' + ver + ')';
+      if (note) {
+        note.hidden = false;
+        note.textContent = 'ダウンロード後、通知をタップしてインストール';
+      }
       if (pwaBtn) pwaBtn.hidden = !canPromptPwa();
+      if (webBtn) { webBtn.hidden = false; webBtn.textContent = '🚀 Web版'; }
+      if (guideBtn) guideBtn.hidden = false;
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = false;
+    } else if (pf.isIos) {
+      box.classList.remove('is-update');
+      if (badge) badge.style.display = 'none';
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', 'jmguide.html');
+        primaryBtn.removeAttribute('download');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'open-web');
+      }
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide を開く';
+      if (note) {
+        note.hidden = false;
+        note.textContent = pf.isLineInApp
+          ? '右下メニューから「Safariで開く」→ ホーム画面に追加'
+          : 'Safariの共有（□↑）→「ホーム画面に追加」でアプリ化';
+      }
+      if (pwaBtn) pwaBtn.hidden = true;
+      if (webBtn) webBtn.hidden = true;
+      if (guideBtn) guideBtn.hidden = false;
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = false;
+    } else {
+      box.classList.remove('is-update');
+      if (badge) badge.style.display = 'none';
+      if (primaryBtn) {
+        primaryBtn.setAttribute('href', 'jmguide.html');
+        primaryBtn.removeAttribute('download');
+        primaryBtn.setAttribute('data-jg-primary-mode', 'open-web');
+      }
+      if (primaryLbl) primaryLbl.textContent = 'JMGuide を開く';
+      if (note) { note.hidden = true; note.textContent = ''; }
+      if (pwaBtn) pwaBtn.hidden = !canPromptPwa();
+      if (webBtn) webBtn.hidden = true;
+      if (guideBtn) guideBtn.hidden = false;
+      if (checkBtn) checkBtn.hidden = true;
+      if (shareBtn) shareBtn.hidden = false;
     }
   }
 
@@ -596,6 +809,24 @@
       });
     }
 
+    var checkBtn = document.getElementById('btnJmguideCheckUpdate');
+    if (checkBtn) {
+      checkBtn.addEventListener('click', function () {
+        checkBtn.disabled = true;
+        notify_('最新バージョンを確認中…');
+        checkForUpdate({ forceBanner: true }).then(function (st) {
+          checkBtn.disabled = false;
+          if (!st) {
+            notify_('確認できませんでした', true);
+          } else if (st.hasUpdate) {
+            notify_('最新版 v' + (st.latest.versionName || '') + ' が見つかりました');
+          } else {
+            notify_('最新版 (v' + (st.installed.versionName || st.latest.versionName || '') + ') を利用中です');
+          }
+        });
+      });
+    }
+
     var shareBtn = document.getElementById('btnJmguideShareLink');
     if (shareBtn) {
       shareBtn.addEventListener('click', function () {
@@ -606,8 +837,9 @@
     bindInstallModal_();
   }
 
-  function checkForUpdate() {
+  function checkForUpdate(opts) {
     if (checkPromise_) return checkPromise_;
+    var forceBanner = !!(opts && opts.forceBanner);
     var manifestUrl = 'downloads/jmguide-apk-version.json?t=' + Date.now();
     try { manifestUrl = new URL(manifestUrl, location.href).href; } catch (e) {}
     checkPromise_ = fetch(manifestUrl, { cache: 'no-store' })
@@ -618,7 +850,12 @@
         var state = { installed: installed, latest: latest, hasUpdate: isNewer_(installed, latest) };
         currentState_ = state;
         try { global.dispatchEvent(new CustomEvent('jg:apk-update-checked', { detail: state })); } catch (e2) {}
-        if (state.hasUpdate && isJMGuideApp_()) renderBanner_(state);
+        if (forceBanner && state.latest && state.latest.versionName) {
+          try { sessionStorage.removeItem(DISMISS_BANNER_KEY); } catch (e3) {}
+        }
+        if (state.hasUpdate && isJMGuideApp_() && !document.getElementById('jmguideApkInstallBox')) {
+          renderBanner_(state);
+        }
         syncPortalCard_();
         return state;
       })
@@ -626,6 +863,35 @@
       .then(function (res) { checkPromise_ = null; return res; });
     return checkPromise_;
   }
+
+  global.addEventListener('jg:native-download-state', function (ev) {
+    var st = (ev && ev.detail && ev.detail.state) || '';
+    if (st === 'fallback') return;
+    if (st === 'downloading') {
+      if (nativeFallbackTimer_) { clearTimeout(nativeFallbackTimer_); nativeFallbackTimer_ = null; }
+      nativeDownloadState_ = 'downloading';
+      updateDownloadUi_('downloading', 'ダウンロード中…（完了後にインストール画面が開きます）', false);
+    } else if (st === 'completed') {
+      clearNativeTimers_();
+      nativeDownloadState_ = 'completed';
+      updateDownloadUi_('completed', 'インストール画面を開いています…', false);
+      var ver = (currentState_ && currentState_.latest && currentState_.latest.versionName) || '';
+      nativeDismissTimer_ = setTimeout(function () {
+        nativeDismissTimer_ = null;
+        dismissBanner_(ver);
+      }, 1800);
+      nativeResetTimer_ = setTimeout(function () {
+        nativeResetTimer_ = null;
+        nativeDownloadState_ = 'idle';
+        syncPortalCard_();
+      }, 4000);
+    } else if (st === 'failed') {
+      clearNativeTimers_();
+      nativeDownloadState_ = 'failed';
+      updateDownloadUi_('idle', 'ダウンロードに失敗しました。もう一度お試しください', true);
+      notify_('ダウンロードに失敗しました。もう一度お試しください', true);
+    }
+  });
 
   global.addEventListener('beforeinstallprompt', function (ev) {
     ev.preventDefault();

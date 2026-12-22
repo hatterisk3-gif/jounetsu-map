@@ -11,6 +11,9 @@
  *
  * action (x-cron-secret 認証):
  *   cronDispatch        … 毎時実行用。現在JST時刻・曜日に一致する有効ルールを全組織で判定し配信
+ *
+ * action (service role 認証):
+ *   dispatchFindHubMove … Find Hub 位置受信時の急移動通知
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
@@ -26,6 +29,37 @@ import {
   normalizeMarketSurgeRule,
   resolveMarketForOrg,
 } from "./market-surge.ts";
+import {
+  buildDefaultFindHubMoveRule,
+  composeFindHubMoveContent,
+  FIND_HUB_MOVE_RULE_KEY,
+  type FindHubMoveEvent,
+  type FindHubSuddenMoveRule,
+  normalizeFindHubMoveRule,
+  parseFindHubMoveEvents,
+} from "./find-hub-move.ts";
+import {
+  buildDefaultDailyEveningRule,
+  buildDefaultDailyMorningRule,
+  buildDefaultGrowthAlertRule,
+  composeGrowthAlertContent,
+  computeDailyTimeMatchesInWindow,
+  DAILY_EVENING_SUMMARY_RULE_KEY,
+  DAILY_MORNING_BRIEF_RULE_KEY,
+  type DailyEveningSummaryRule,
+  type DailyMorningBriefRule,
+  evaluateDailyEveningSummary,
+  evaluateDailyMorningBrief,
+  GROWTH_ALERT_RULE_KEY,
+  GROWTH_CHECK_KEY_SET,
+  GROWTH_CHECK_MAP,
+  type GrowthAlertRule,
+  type GrowthCheckKey,
+  normalizeDailyEveningRule,
+  normalizeDailyMorningRule,
+  normalizeGrowthAlertRule,
+  resolveVarietyForFieldCrop,
+} from "./daily-summary.ts";
 
 const SETTINGS_KEY = "notification_settings";
 const PERSONAL_SETTINGS_PREFIX = "notification_personal:";
@@ -35,6 +69,10 @@ const APP_URL_FALLBACK = "/worker.html?openNotice=weather";
 const APP_URL_REMINDER = "/worker.html?openNotice=reminder";
 const APP_URL_SHIPPING_DEADLINE = "/schedule.html";
 const APP_URL_MARKET = "/worker.html?openNotice=market";
+const APP_URL_FIND_MOVE = "/worker.html";
+const APP_URL_GROWTH = "/worker.html?openNotice=growth";
+const APP_URL_DAILY_MORNING = "/schedule.html";
+const APP_URL_DAILY_EVENING = "/worker.html?openNotice=daily_report";
 const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 
 class HttpError extends Error {
@@ -113,7 +151,14 @@ interface HouseVentilationRule extends BaseNotificationRule {
   schedule: HouseVentilationSchedule;
 }
 
-type NotificationRule = RainNotificationRule | HouseVentilationRule | MarketPriceSurgeRule;
+type NotificationRule =
+  | RainNotificationRule
+  | HouseVentilationRule
+  | MarketPriceSurgeRule
+  | FindHubSuddenMoveRule
+  | GrowthAlertRule
+  | DailyMorningBriefRule
+  | DailyEveningSummaryRule;
 
 function isHouseVentilationRule(rule: NotificationRule): rule is HouseVentilationRule {
   return rule.key === "house_ventilation";
@@ -123,8 +168,28 @@ function isMarketPriceSurgeRule(rule: NotificationRule): rule is MarketPriceSurg
   return rule.key === "market_price_surge";
 }
 
+function isFindHubSuddenMoveRule(rule: NotificationRule): rule is FindHubSuddenMoveRule {
+  return rule.key === FIND_HUB_MOVE_RULE_KEY;
+}
+
+function isGrowthAlertRule(rule: NotificationRule): rule is GrowthAlertRule {
+  return rule.key === GROWTH_ALERT_RULE_KEY;
+}
+
+function isDailyMorningBriefRule(rule: NotificationRule): rule is DailyMorningBriefRule {
+  return rule.key === DAILY_MORNING_BRIEF_RULE_KEY;
+}
+
+function isDailyEveningSummaryRule(rule: NotificationRule): rule is DailyEveningSummaryRule {
+  return rule.key === DAILY_EVENING_SUMMARY_RULE_KEY;
+}
+
 function isRainRule(rule: NotificationRule): rule is RainNotificationRule {
-  return rule.key !== "house_ventilation" && rule.key !== "market_price_surge";
+  return rule.key !== "house_ventilation" && rule.key !== "market_price_surge" &&
+    rule.key !== FIND_HUB_MOVE_RULE_KEY &&
+    rule.key !== GROWTH_ALERT_RULE_KEY &&
+    rule.key !== DAILY_MORNING_BRIEF_RULE_KEY &&
+    rule.key !== DAILY_EVENING_SUMMARY_RULE_KEY;
 }
 
 type ReminderCategory = "shipping" | "work" | "meeting" | "other";
@@ -863,6 +928,10 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
   const rainRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "rain_tomorrow");
   const hvRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "house_ventilation");
   const msRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === "market_price_surge");
+  const fhRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === FIND_HUB_MOVE_RULE_KEY);
+  const gaRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === GROWTH_ALERT_RULE_KEY);
+  const dmRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_MORNING_BRIEF_RULE_KEY);
+  const deRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_EVENING_SUMMARY_RULE_KEY);
   const normalizedRain = normalizeRainRule(rainRaw, defaultRain);
   const normalizedHv = normalizeHouseVentilationRule(hvRaw, defaultHv);
   const normalizedMs = normalizeMarketSurgeRule(
@@ -872,12 +941,32 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
     normalizeDaysOfWeek,
     oneLine,
   );
+  const normalizedFh = normalizeFindHubMoveRule(fhRaw, normalizeRecipientsAndChannels, oneLine);
+  const normalizedGa = normalizeGrowthAlertRule(gaRaw, normalizeRecipientsAndChannels, normalizeDaysOfWeek, oneLine);
+  const normalizedDm = normalizeDailyMorningRule(
+    dmRaw,
+    normalizeRecipientsAndChannels,
+    normalizeHHMM,
+    normalizeDaysOfWeek,
+    oneLine,
+  );
+  const normalizedDe = normalizeDailyEveningRule(
+    deRaw,
+    normalizeRecipientsAndChannels,
+    normalizeHHMM,
+    normalizeDaysOfWeek,
+    oneLine,
+  );
 
   const extraRules = rawRules
     .filter((x) => {
       if (!x || typeof x !== "object") return false;
       const k = (x as Record<string, unknown>).key;
-      return Boolean(k) && k !== "rain_tomorrow" && k !== "house_ventilation" && k !== "market_price_surge";
+      return Boolean(k) && k !== "rain_tomorrow" && k !== "house_ventilation" &&
+        k !== "market_price_surge" && k !== FIND_HUB_MOVE_RULE_KEY &&
+        k !== GROWTH_ALERT_RULE_KEY &&
+        k !== DAILY_MORNING_BRIEF_RULE_KEY &&
+        k !== DAILY_EVENING_SUMMARY_RULE_KEY;
     })
     .slice(0, 10)
     .map((x) => normalizeRainRule(x, defaultRain));
@@ -902,7 +991,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
       lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
     },
     emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
-    rules: [normalizedRain, normalizedHv, normalizedMs, ...extraRules],
+    rules: [normalizedRain, normalizedHv, normalizedMs, normalizedFh, normalizedGa, normalizedDm, normalizedDe, ...extraRules],
     reminders,
     futureChannels: {
       lineEnabled: Boolean(futRaw.lineEnabled),
@@ -1017,6 +1106,113 @@ function resolveLocationFromFields(
   return null;
 }
 
+function rainPeriodLabel(hour: number): string {
+  if (hour === 0 || (hour >= 1 && hour <= 3)) return "夜中";
+  if (hour >= 4 && hour <= 5) return "明け方";
+  if (hour >= 6 && hour <= 9) return "朝";
+  if (hour >= 10 && hour <= 11) return "午前";
+  if (hour === 12) return "昼";
+  if (hour >= 13 && hour <= 15) return "午後";
+  if (hour >= 16 && hour <= 18) return "夕方";
+  if (hour >= 19 && hour <= 23) return "夜";
+  if (hour === 24) return "夜";
+  return "";
+}
+
+function rainHour12(hour: number): number {
+  if (hour === 0) return 0;
+  if (hour === 12 || hour === 24) return 12;
+  return hour > 12 ? hour - 12 : hour;
+}
+
+function formatRainClock(hour: number, omitPeriod = false): string {
+  const period = rainPeriodLabel(hour);
+  const n = rainHour12(hour);
+  return `${omitPeriod ? "" : period}${n}時`;
+}
+
+function collectRainyHours(
+  hourlyTimes: string[],
+  hourlyPrecip: unknown[],
+  targetDate: string,
+  minMm: number,
+): number[] {
+  const hours: number[] = [];
+  for (let i = 0; i < hourlyTimes.length; i++) {
+    const t = hourlyTimes[i];
+    if (!t.startsWith(targetDate + "T")) continue;
+    const h = Number(t.slice(11, 13));
+    const p = Number(hourlyPrecip[i] ?? 0) || 0;
+    if (Number.isFinite(h) && p >= minMm) hours.push(h);
+  }
+  return hours;
+}
+
+function groupRainWindows(hours: number[]): Array<{ start: number; end: number }> {
+  const windows: Array<{ start: number; end: number }> = [];
+  if (hours.length === 0) return windows;
+  let start = hours[0];
+  let prev = hours[0];
+  for (let i = 1; i < hours.length; i++) {
+    if (hours[i] === prev + 1) {
+      prev = hours[i];
+    } else {
+      windows.push({ start, end: prev });
+      start = hours[i];
+      prev = hours[i];
+    }
+  }
+  windows.push({ start, end: prev });
+  return windows;
+}
+
+function formatRainWindowPhrase(win: { start: number; end: number }, shortForm: boolean): string {
+  const startH = win.start;
+  const endExclusive = win.end + 1;
+  if (win.start === win.end) {
+    return `${formatRainClock(startH)}ごろ`;
+  }
+  const startText = formatRainClock(startH);
+  const samePeriod = rainPeriodLabel(startH) === rainPeriodLabel(endExclusive);
+  const endText = formatRainClock(endExclusive, samePeriod);
+  if (shortForm) return `${startText}〜${endText}ごろ`;
+  return `${startText}ごろから${endText}ごろまで`;
+}
+
+function formatRainWindowText(windows: Array<{ start: number; end: number }>): string {
+  if (windows.length === 0) return "";
+  if (windows.length === 1) {
+    const spanHours = windows[0].end - windows[0].start + 1;
+    if (spanHours >= 16) return "ほぼ一日中";
+    return formatRainWindowPhrase(windows[0], false);
+  }
+  return windows.map((w) => formatRainWindowPhrase(w, true)).join("、");
+}
+
+function isSingleHourRainWindow(rainWindowText: string): boolean {
+  const text = String(rainWindowText || "");
+  return Boolean(text) && text !== "ほぼ一日中" && !text.includes("から") && !text.includes("〜") && !text.includes("、");
+}
+
+function formatRainWhenDetail(
+  rainWindowText: string,
+  peakHour: string,
+  peakMmPerH: number,
+  includeMm: boolean,
+): string {
+  const windowText = String(rainWindowText || "");
+  if (!windowText) return "";
+  let text = windowText;
+  const peak = String(peakHour || "");
+  if (peak && !isSingleHourRainWindow(windowText)) {
+    text += `。ピークは${peak}ごろ`;
+    if (includeMm && peakMmPerH) text += `（${peakMmPerH}mm/h）`;
+  } else if (includeMm && peakMmPerH && isSingleHourRainWindow(windowText)) {
+    text += `（${peakMmPerH}mm/h）`;
+  }
+  return text;
+}
+
 async function fetchRainForecast(lat: number, lng: number, dayOffset = 1): Promise<RainForecastResult> {
   const daysNeeded = Math.max(3, dayOffset + 1);
   const url =
@@ -1050,7 +1246,6 @@ async function fetchRainForecast(lat: number, lng: number, dayOffset = 1): Promi
   const hourlyPrecip = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
   let peakHour = "";
   let peakMmPerH = 0;
-  const rainyHours: number[] = [];
 
   for (let i = 0; i < hourlyTimes.length; i++) {
     const t = hourlyTimes[i];
@@ -1059,17 +1254,15 @@ async function fetchRainForecast(lat: number, lng: number, dayOffset = 1): Promi
     const p = Number(hourlyPrecip[i] ?? 0) || 0;
     if (p > peakMmPerH) {
       peakMmPerH = round1(p);
-      peakHour = `${pad2(h)}時`;
+      peakHour = formatRainClock(h);
     }
-    if (p >= 0.5) rainyHours.push(h);
   }
 
-  let rainWindowText = "";
-  if (rainyHours.length > 0) {
-    const firstH = rainyHours[0];
-    const lastH = rainyHours[rainyHours.length - 1];
-    rainWindowText = firstH === lastH ? `${pad2(firstH)}時頃` : `${pad2(firstH)}時〜${pad2(lastH)}時頃`;
+  let rainyHours = collectRainyHours(hourlyTimes, hourlyPrecip, targetDate, 0.5);
+  if (rainyHours.length === 0 && rainMm > 0) {
+    rainyHours = collectRainyHours(hourlyTimes, hourlyPrecip, targetDate, 0.01);
   }
+  const rainWindowText = formatRainWindowText(groupRainWindows(rainyHours));
 
   return {
     targetDate,
@@ -1428,16 +1621,16 @@ function composeRainAlertContent(
     `・最大降水確率: ${forecast.probMax}%`,
   ];
   if (forecast.rainWindowText) {
-    parts.push(`・雨の時間帯: ${forecast.rainWindowText}${forecast.peakHour ? `（ピーク ${forecast.peakHour}頃 ${forecast.peakMmPerH}mm/h）` : ""}`);
+    parts.push(`・降りそうな時間: ${formatRainWhenDetail(forecast.rainWindowText, forecast.peakHour, forecast.peakMmPerH, true)}`);
   }
   if (forecast.tMax != null && forecast.tMin != null) {
     parts.push(`・予想気温: 最高 ${forecast.tMax}℃ / 最低 ${forecast.tMin}℃`);
   }
   parts.push(`・判定地点: ${locLabel}`);
 
-  const pushBody = `合計 ${forecast.rainMm}mm / 確率 ${forecast.probMax}%` +
-    (forecast.peakHour ? `（${forecast.peakHour}頃 ピーク ${forecast.peakMmPerH}mm/h）` : "") +
-    `｜${locLabel}`;
+  const pushBody = forecast.rainWindowText
+    ? `${forecast.rainWindowText}｜合計 ${forecast.rainMm}mm`
+    : `合計 ${forecast.rainMm}mm / 確率 ${forecast.probMax}%｜${locLabel}`;
 
   const emailSubject = `【情熱MAP】${orgName ? `${orgName} ` : ""}${title}`;
   const emailText = [
@@ -2091,6 +2284,379 @@ async function dispatchMarketPriceSurgeForOrg(opts: {
   return summary;
 }
 
+async function dispatchFindHubMoveForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: FindHubSuddenMoveRule;
+  events: FindHubMoveEvent[];
+}) {
+  const { admin, org, settings, rule, events } = opts;
+  const summary = {
+    ruleKey: rule.key,
+    matched: events.length > 0,
+    dispatched: false,
+    eventCount: events.length,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+
+  if (!rule.enabled) {
+    summary.skippedReason = "disabled";
+    return summary;
+  }
+  if (!events.length) {
+    summary.skippedReason = "no_events";
+    return summary;
+  }
+
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+
+  for (const event of events) {
+    const content = composeFindHubMoveContent(event);
+    const seenMs = Date.parse(event.lastSeenAt);
+    const targetDate = getJstNowParts(Number.isFinite(seenMs) ? seenMs : Date.now()).ymd;
+    const slotKey = `${event.trackerId}:${event.lastSeenAt || targetDate}`.slice(0, 180);
+    const commonPayload = {
+      trackerId: event.trackerId,
+      trackerName: event.trackerName,
+      assetType: event.assetType,
+      assetName: event.assetName,
+      distanceM: event.distanceM,
+      elapsedSec: event.elapsedSec,
+      fromLat: event.fromLat,
+      fromLng: event.fromLng,
+      toLat: event.toLat,
+      toLng: event.toLng,
+      lastSeenAt: event.lastSeenAt,
+      recipientMode: rule.recipients.mode,
+      memberIds: targetMembers.map((m) => m.id),
+    };
+
+    const counts = await deliverRuleNotificationChannels({
+      admin,
+      org,
+      settings,
+      rule,
+      targetDate,
+      slotKey,
+      content,
+      commonPayload,
+      pushTag: `find-move-${event.trackerId}`,
+      pushData: {
+        ruleKey: rule.key,
+        trackerId: event.trackerId,
+        url: APP_URL_FIND_MOVE,
+      },
+      targetMembers,
+    });
+    summary.inAppSent += counts.inAppSent;
+    summary.emailSent += counts.emailSent;
+    summary.emailFailed += counts.emailFailed;
+    summary.pushSent += counts.pushSent;
+    summary.pushFailed += counts.pushFailed;
+  }
+
+  summary.dispatched = true;
+  return summary;
+}
+
+async function handleDispatchFindHubMove(
+  admin: SupabaseClient,
+  params: Record<string, unknown>,
+) {
+  const orgId = oneLine(params.orgId, 60);
+  if (!orgId) throw new HttpError(400, "orgId が必要です");
+  const events = parseFindHubMoveEvents(params.events);
+  const loaded = await loadOrgAndSettings(admin, orgId);
+  const rule = loaded.settings.rules.find(isFindHubSuddenMoveRule) || buildDefaultFindHubMoveRule();
+  return await dispatchFindHubMoveForOrg({
+    admin,
+    org: loaded.org,
+    settings: loaded.settings,
+    rule,
+    events,
+  });
+}
+
+function secretsEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function dispatchDailyMorningForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: DailyMorningBriefRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  const evaluation = await evaluateDailyMorningBrief({
+    admin,
+    orgId: org.id,
+    orgName: org.name,
+    rule,
+  });
+  const summary = {
+    ruleKey: rule.key,
+    evaluation,
+    matched: evaluation.hasContent || !rule.condition.skipIfEmpty,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+  if (!dispatch) return summary;
+  if (!evaluation.hasContent && rule.condition.skipIfEmpty && !forceIgnoreThreshold) {
+    summary.skippedReason = "empty";
+    return summary;
+  }
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const commonPayload = {
+    kind: "daily_report",
+    reportKind: "morning",
+    totalCount: evaluation.totalCount,
+    todayCount: evaluation.todayDailyItems.length + evaluation.todayWorkItems.length,
+    overdueCount: evaluation.overdueItems.length,
+    midWorkCount: evaluation.midWorkItems.length,
+    outsourceCount: evaluation.outsourceItems.length,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate: evaluation.targetDate,
+    slotKey: slotKey || `manual_${crypto.randomUUID()}`,
+    content: evaluation.content,
+    commonPayload,
+    pushTag: `daily-morning-${evaluation.targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      reportKind: "morning",
+      url: APP_URL_DAILY_MORNING,
+      targetDate: evaluation.targetDate,
+    },
+    targetMembers,
+  });
+  summary.dispatched = true;
+  summary.inAppSent = counts.inAppSent;
+  summary.emailSent = counts.emailSent;
+  summary.emailFailed = counts.emailFailed;
+  summary.pushSent = counts.pushSent;
+  summary.pushFailed = counts.pushFailed;
+  return summary;
+}
+
+async function dispatchDailyEveningForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: DailyEveningSummaryRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  const evaluation = await evaluateDailyEveningSummary({
+    admin,
+    orgId: org.id,
+    orgName: org.name,
+    rule,
+  });
+  const summary = {
+    ruleKey: rule.key,
+    evaluation,
+    matched: evaluation.hasContent || !rule.condition.skipIfEmpty,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+  if (!dispatch) return summary;
+  if (!evaluation.hasContent && rule.condition.skipIfEmpty && !forceIgnoreThreshold) {
+    summary.skippedReason = "empty";
+    return summary;
+  }
+  const members = await loadActiveMembers(admin, org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const commonPayload = {
+    kind: "daily_report",
+    reportKind: "evening",
+    workRecordCount: evaluation.workRecordCount,
+    totalMinutes: evaluation.totalMinutes,
+    workerCount: evaluation.workerNames.length,
+    ongoingCount: evaluation.ongoingMidWorks.length,
+    growthAlertCount: evaluation.growthAlerts.length,
+    tomorrowCount: evaluation.tomorrowSchedules.length,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org,
+    settings,
+    rule,
+    targetDate: evaluation.targetDate,
+    slotKey: slotKey || `manual_${crypto.randomUUID()}`,
+    content: evaluation.content,
+    commonPayload,
+    pushTag: `daily-evening-${evaluation.targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      reportKind: "evening",
+      url: APP_URL_DAILY_EVENING,
+      targetDate: evaluation.targetDate,
+    },
+    targetMembers,
+  });
+  summary.dispatched = true;
+  summary.inAppSent = counts.inAppSent;
+  summary.emailSent = counts.emailSent;
+  summary.emailFailed = counts.emailFailed;
+  summary.pushSent = counts.pushSent;
+  summary.pushFailed = counts.pushFailed;
+  return summary;
+}
+
+async function handleSendGrowthAlert(
+  admin: SupabaseClient,
+  membership: Membership,
+  params: Record<string, unknown>,
+) {
+  const loaded = await loadOrgAndSettings(admin, membership.org_id);
+  const rule = loaded.settings.rules.find(isGrowthAlertRule) || buildDefaultGrowthAlertRule();
+  if (!rule.enabled) {
+    return { dispatched: false, skippedReason: "disabled", inAppSent: 0, emailSent: 0, pushSent: 0 };
+  }
+  const isEdit = params.isEdit === true;
+  if (isEdit && !rule.condition.notifyOnEdit) {
+    const newly = Array.isArray(params.newlyChecked)
+      ? params.newlyChecked.map((x) => String(x || "").trim()).filter((x) => GROWTH_CHECK_KEY_SET.has(x))
+      : [];
+    if (!newly.length) {
+      return { dispatched: false, skippedReason: "edit_no_new_check", inAppSent: 0, emailSent: 0, pushSent: 0 };
+    }
+  }
+
+  const rawChecks = (isEdit && !rule.condition.notifyOnEdit && Array.isArray(params.newlyChecked) && params.newlyChecked.length)
+    ? params.newlyChecked
+    : (Array.isArray(params.checks) ? params.checks : []);
+  const requestedChecks = Array.from(
+    new Set(
+      rawChecks
+        .map((x) => String(x || "").trim())
+        .filter((x): x is GrowthCheckKey => GROWTH_CHECK_KEY_SET.has(x)),
+    ),
+  );
+  const matchedChecks = requestedChecks.filter((k) => rule.condition.triggerKeys.includes(k));
+  if (!matchedChecks.length) {
+    return { dispatched: false, skippedReason: "no_matched_checks", inAppSent: 0, emailSent: 0, pushSent: 0 };
+  }
+
+  const fieldId = oneLine(params.fieldId, 120);
+  const fieldName = oneLine(params.fieldName, 120) || "圃場未指定";
+  const cropName = oneLine(params.cropName, 80);
+  let variety = oneLine(params.variety, 80);
+  if (!variety && cropName) {
+    variety = await resolveVarietyForFieldCrop(admin, membership.org_id, fieldId, fieldName, cropName);
+  }
+  const notes = String(params.notes ?? "").replace(/\r\n/g, "\n").trim().slice(0, 300);
+  const authorName = oneLine(params.authorName, 60) || oneLine(membership.display_name, 60) || "作業者";
+  const recordId = oneLine(params.recordId, 120);
+  const rawDate = String(params.workDate || "").trim().replace(/\//g, "-").slice(0, 10);
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getJstNowParts().ymd;
+
+  const content = composeGrowthAlertContent({
+    orgName: loaded.org.name,
+    fieldName,
+    cropName,
+    variety,
+    checks: matchedChecks,
+    authorName,
+    notes,
+    isEdit,
+  });
+
+  const members = await loadActiveMembers(admin, membership.org_id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const checkDefs = matchedChecks.map((k) => GROWTH_CHECK_MAP.get(k)).filter(Boolean);
+  const hasUrgent = checkDefs.some((d) => d && d.urgent);
+  const targetUrl = fieldId && fieldId !== "__global__"
+    ? `${APP_URL_GROWTH}&polyId=${encodeURIComponent(fieldId)}`
+    : APP_URL_GROWTH;
+  const slotKey = recordId
+    ? `manual_growth_${recordId}_${matchedChecks.slice().sort().join("_")}`
+    : `manual_growth_${crypto.randomUUID()}`;
+
+  const commonPayload = {
+    kind: "growth_alert",
+    recordId,
+    polyId: fieldId,
+    polyName: fieldName,
+    crop: cropName,
+    variety,
+    checks: matchedChecks,
+    checkLabels: checkDefs.map((d) => (d ? `${d.icon} ${d.label}` : "")).filter(Boolean),
+    hasUrgent,
+    authorName,
+    notes,
+    isEdit,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org: loaded.org,
+    settings: loaded.settings,
+    rule,
+    targetDate,
+    slotKey,
+    content,
+    commonPayload,
+    pushTag: `growth-${fieldId || "org"}-${targetDate}`,
+    pushData: {
+      ruleKey: rule.key,
+      polyId: fieldId,
+      recordId,
+      checks: matchedChecks,
+      url: targetUrl,
+    },
+    targetMembers,
+  });
+
+  return {
+    dispatched: true,
+    variety,
+    checks: matchedChecks,
+    inAppSent: counts.inAppSent,
+    emailSent: counts.emailSent,
+    emailFailed: counts.emailFailed,
+    pushSent: counts.pushSent,
+    pushFailed: counts.pushFailed,
+  };
+}
+
 async function dispatchRuleForOrg(opts: {
   admin: SupabaseClient;
   org: { id: string; name: string };
@@ -2101,6 +2667,56 @@ async function dispatchRuleForOrg(opts: {
   forceIgnoreThreshold?: boolean;
 }) {
   const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold } = opts;
+  if (isGrowthAlertRule(rule)) {
+    return {
+      ruleKey: rule.key,
+      matched: false,
+      dispatched: false,
+      inAppSent: 0,
+      emailSent: 0,
+      emailFailed: 0,
+      pushSent: 0,
+      pushFailed: 0,
+      skippedReason: "event_driven",
+      message: "生育記録のチェック保存時に即時判定して配信します",
+    };
+  }
+  if (isDailyMorningBriefRule(rule)) {
+    return await dispatchDailyMorningForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+  if (isDailyEveningSummaryRule(rule)) {
+    return await dispatchDailyEveningForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+  if (isFindHubSuddenMoveRule(rule)) {
+    return {
+      ruleKey: rule.key,
+      matched: false,
+      dispatched: false,
+      inAppSent: 0,
+      emailSent: 0,
+      emailFailed: 0,
+      pushSent: 0,
+      pushFailed: 0,
+      skippedReason: "event_driven",
+      message: "Find急移動は位置の自動同期時に判定します",
+    };
+  }
   if (isHouseVentilationRule(rule)) {
     return await dispatchHouseVentilationForOrg({
       admin,
@@ -2881,6 +3497,10 @@ async function handleSaveConfig(admin: SupabaseClient, membership: Membership, p
     if (msRule) {
       details.push(`相場高騰:${msRule.enabled ? "有効" : "無効"}(+${msRule.condition.minRisePct}%以上/${msRule.condition.crops.length}品目)`);
     }
+    const fhRule = normalized.rules.find(isFindHubSuddenMoveRule);
+    if (fhRule) {
+      details.push(`Find急移動:${fhRule.enabled ? "有効" : "無効"}`);
+    }
     details.push(`一斉リマインダー:${normalized.reminders.length}件(有効${normalized.reminders.filter((r) => r.enabled).length}件)`);
     await admin.from("audit_logs").insert({
       org_id: membership.org_id,
@@ -3245,6 +3865,10 @@ async function handleSendTest(
   const ruleKey = oneLine(params.ruleKey, 64) || "rain_tomorrow";
   const isHvTest = ruleKey === "house_ventilation";
   const isMsTest = ruleKey === "market_price_surge";
+  const isFhTest = ruleKey === FIND_HUB_MOVE_RULE_KEY;
+  const isGaTest = ruleKey === GROWTH_ALERT_RULE_KEY;
+  const isDmTest = ruleKey === DAILY_MORNING_BRIEF_RULE_KEY;
+  const isDeTest = ruleKey === DAILY_EVENING_SUMMARY_RULE_KEY;
   const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
   const wantEmail = channelReq === "all" || channelReq === "email";
   const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
@@ -3255,10 +3879,78 @@ async function handleSendTest(
     ? "サンプル: 外気温 23.5℃（開ける基準 22℃以上・30分継続）"
     : (isMsTest
       ? "サンプル: キャベツ +14.5%（主産地多雨・入荷減）"
-      : "サンプル: 明日 12.5mm の雨予報");
-  let targetDate = (isHvTest || isMsTest) ? getJstNowParts().ymd : addDaysYmd(getJstNowParts().ymd, 1);
+      : (isFhTest
+        ? "サンプル: 軽トラ1号 が静止位置から約4分で 180m 移動しました"
+        : (isGaTest
+          ? "サンプル: 第1圃場／トマト（桃太郎）… 🧺収穫可能・🐛虫発生"
+          : (isDmTest
+            ? "本日の作業予定を集計中..."
+            : (isDeTest
+              ? "本日の作業まとめを集計中..."
+              : "サンプル: 明日 12.5mm の雨予報")))));
+  let targetDate = (isHvTest || isMsTest || isFhTest || isGaTest || isDmTest || isDeTest)
+    ? getJstNowParts().ymd
+    : addDaysYmd(getJstNowParts().ymd, 1);
+  let testCustomTitle = "";
+  let testCustomBody = "";
+  let testCustomPushBody = "";
+  let testCustomPayload: Record<string, unknown> = { isTest: true, ruleKey };
 
-  if (isMsTest) {
+  if (isGaTest) {
+    const sampleContent = composeGrowthAlertContent({
+      orgName: org.name,
+      fieldName: fieldOptions[0]?.name || "サンプル圃場",
+      cropName: "トマト",
+      variety: "桃太郎",
+      checks: ["harvestReady", "bug"],
+      authorName: membership.display_name || "テストユーザー",
+      notes: "テスト送信です（生育チェック通知の動作確認）",
+    });
+    testCustomTitle = `【テスト】${sampleContent.title}`;
+    testCustomBody = sampleContent.inAppBody;
+    testCustomPushBody = sampleContent.pushBody;
+    forecastSummary = sampleContent.pushBody;
+    testCustomPayload = {
+      isTest: true,
+      ruleKey,
+      kind: "growth_alert",
+      polyId: fieldOptions[0]?.legacy_id || fieldOptions[0]?.id || "",
+      polyName: fieldOptions[0]?.name || "サンプル圃場",
+      crop: "トマト",
+      variety: "桃太郎",
+      checks: ["harvestReady", "bug"],
+      checkLabels: ["🧺 収穫可能", "🐛 虫発生"],
+      hasUrgent: true,
+      authorName: membership.display_name || "テストユーザー",
+      notes: "テスト送信です（生育チェック通知の動作確認）",
+    };
+  } else if (isDmTest) {
+    try {
+      const dmRule = settings.rules.find(isDailyMorningBriefRule) || buildDefaultDailyMorningRule();
+      const ev = await evaluateDailyMorningBrief({ admin, orgId: membership.org_id, orgName: org.name, rule: dmRule });
+      testCustomTitle = `【テスト】${ev.content.title}`;
+      testCustomBody = ev.content.inAppBody;
+      testCustomPushBody = ev.content.pushBody;
+      forecastSummary = ev.reasonText;
+      targetDate = ev.targetDate;
+      testCustomPayload = { isTest: true, ruleKey, kind: "daily_report", reportKind: "morning" };
+    } catch {
+      forecastSummary = "サンプル: 本日の作業予定 3件";
+    }
+  } else if (isDeTest) {
+    try {
+      const deRule = settings.rules.find(isDailyEveningSummaryRule) || buildDefaultDailyEveningRule();
+      const ev = await evaluateDailyEveningSummary({ admin, orgId: membership.org_id, orgName: org.name, rule: deRule });
+      testCustomTitle = `【テスト】${ev.content.title}`;
+      testCustomBody = ev.content.inAppBody;
+      testCustomPushBody = ev.content.pushBody;
+      forecastSummary = ev.reasonText;
+      targetDate = ev.targetDate;
+      testCustomPayload = { isTest: true, ruleKey, kind: "daily_report", reportKind: "evening" };
+    } catch {
+      forecastSummary = "サンプル: 本日の作業実績 5件（6時間30分）";
+    }
+  } else if (isMsTest) {
     try {
       const msRule = settings.rules.find(isMarketPriceSurgeRule) || buildDefaultMarketSurgeRule();
       const ev = await evaluateMarketPriceSurge({
@@ -3272,6 +3964,8 @@ async function handleSendTest(
     } catch {
       // 取得失敗時はサンプル文言のまま継続
     }
+  } else if (isFhTest) {
+    forecastSummary = "サンプル: 軽トラ1号 が静止位置から約4分で 180m 移動しました";
   } else if (loc) {
     try {
       if (isHvTest) {
@@ -3283,7 +3977,9 @@ async function handleSendTest(
       } else {
         const f = await fetchRainForecast(loc.lat, loc.lng, 1);
         targetDate = f.targetDate;
-        forecastSummary = `明日の予報: ${f.rainMm}mm（降水確率 ${f.probMax}%） / ${loc.label}`;
+        forecastSummary = `明日の予報: ${f.rainMm}mm（降水確率 ${f.probMax}%）` +
+          (f.rainWindowText ? ` / ${f.rainWindowText}` : "") +
+          ` / ${loc.label}`;
       }
     } catch {
       // Open-Meteo 取得失敗時はサンプル文言のままテスト継続
@@ -3291,10 +3987,18 @@ async function handleSendTest(
   }
 
   const slotKey = `manual_${crypto.randomUUID()}`;
-  const title = isHvTest
+  const title = testCustomTitle || (isHvTest
     ? "【テスト】情熱MAP ハウス換気アラート"
-    : (isMsTest ? "【テスト】情熱MAP 相場値上がり予測アラート" : "【テスト】情熱MAP 雨予報アラート");
-  const testUrl = isMsTest ? APP_URL_MARKET : APP_URL_FALLBACK;
+    : (isMsTest
+      ? "【テスト】情熱MAP 相場値上がり予測アラート"
+      : (isFhTest ? "【テスト】情熱MAP Find急移動アラート" : "【テスト】情熱MAP 雨予報アラート")));
+  const testUrl = isMsTest
+    ? APP_URL_MARKET
+    : (isFhTest
+      ? APP_URL_FIND_MOVE
+      : (isGaTest
+        ? APP_URL_GROWTH
+        : (isDmTest ? APP_URL_DAILY_MORNING : (isDeTest ? APP_URL_DAILY_EVENING : APP_URL_FALLBACK))));
   const results: Record<string, unknown> = { forecastSummary, ruleKey };
 
   if (wantInApp) {
@@ -3307,8 +4011,8 @@ async function handleSendTest(
       recipient_member_id: membership.id,
       recipient_target: `member:${membership.id}`,
       title,
-      body: `これは通知のテストです（${forecastSummary}）。`,
-      payload: { isTest: true, ruleKey },
+      body: testCustomBody || `これは通知のテストです（${forecastSummary}）。`,
+      payload: testCustomPayload,
       status: "sent",
     });
     results.inApp = { ok: true };
@@ -3329,7 +4033,7 @@ async function handleSendTest(
           subject: `${title}${org.name ? `（${org.name}）` : ""}`,
           text: [
             "これは情熱MAPからのテスト通知メールです。",
-            forecastSummary,
+            testCustomBody || forecastSummary,
             "",
             "本通知はあなた宛てにのみ送信されています。",
           ].join("\n"),
@@ -3362,12 +4066,12 @@ async function handleSendTest(
         for (const sub of list) {
           const r = await sendWebPush(vapid, sub, {
             title,
-            body: forecastSummary,
+            body: testCustomPushBody || forecastSummary,
             icon: "/icon.png",
             badge: "/icon.png",
             tag: `test-${Date.now()}`,
             url: testUrl,
-            data: { isTest: true, ruleKey },
+            data: testCustomPayload,
           });
           if (r.ok) {
             sentCount++;
@@ -3458,17 +4162,28 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
     const mutedMemberIds = mutedByOrg.get(orgId) || new Set<string>();
     const orgPersonalRows = personalByOrg.get(orgId) || [];
 
-    // 1. 気象・換気ルール
+    // 1. 気象・換気・朝夕レポートルール
     if (settingByOrg.has(orgId)) {
       for (const rule of settings.rules) {
         if (!rule.enabled) continue;
+        if (isFindHubSuddenMoveRule(rule) || isGrowthAlertRule(rule)) continue;
         if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
 
+        let slotKeyForDispatch = isHouseVentilationRule(rule) ? jst.hhmm : currentSlot;
         if (isHouseVentilationRule(rule)) {
           const forced = forceRuleKey === "house_ventilation";
           if (!forced) {
             if (!isWithinActiveHours(jst.hour, rule.schedule.activeStartHour, rule.schedule.activeEndHour)) continue;
             if ((jst.minute % rule.schedule.checkIntervalMinutes) >= 5) continue;
+          }
+        } else if (isDailyMorningBriefRule(rule) || isDailyEveningSummaryRule(rule)) {
+          const forced = forceRuleKey === rule.key;
+          if (forced) {
+            slotKeyForDispatch = `daily_forced_${jst.hhmm}`;
+          } else {
+            const hits = computeDailyTimeMatchesInWindow(rule.schedule.times, rule.schedule.daysOfWeek, nowMs, 10);
+            if (!hits.length) continue;
+            slotKeyForDispatch = hits[0].slotKey;
           }
         } else {
           const forced = forceRuleKey === rule.key || Boolean(slotOverride);
@@ -3482,7 +4197,7 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
             org,
             settings,
             rule,
-            slotKey: isHouseVentilationRule(rule) ? jst.hhmm : currentSlot,
+            slotKey: slotKeyForDispatch,
             dispatch: true,
           });
           processed.push({ orgId: org.id, orgName: org.name, ...res });
@@ -3630,7 +4345,22 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("MARKET_SYNC_SECRET")?.trim() ||
       "";
     const reqCron = req.headers.get("x-cron-secret")?.trim() || "";
-    if (expectedCron && reqCron && reqCron === expectedCron) {
+    const authHeader = req.headers.get("Authorization") || "";
+    const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim() || "";
+    const isServiceRole = Boolean(serviceKey && secretsEqual(bearer, serviceKey));
+    const isCron = Boolean(expectedCron && reqCron && secretsEqual(reqCron, expectedCron));
+
+    if (action === "dispatchFindHubMove") {
+      if (!isServiceRole && !isCron) {
+        throw new HttpError(401, "Find急移動通知の内部呼び出し認証に失敗しました");
+      }
+      const admin = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
+      const data = await handleDispatchFindHubMove(admin, params);
+      return jsonResponse(req, { status: "success", data });
+    }
+
+    if (isCron) {
       if (action !== "cronDispatch") {
         throw new HttpError(400, `cronモードで未対応のactionです: ${action}`);
       }
@@ -3661,6 +4391,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "sendBroadcast":
         data = await handleSendBroadcast(caller.admin, membership, params);
+        break;
+      case "sendGrowthAlert":
+        data = await handleSendGrowthAlert(caller.admin, membership, params);
         break;
       case "registerPush":
         data = await handleRegisterPush(caller.admin, membership, caller.authUserId, params);

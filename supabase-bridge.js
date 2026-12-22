@@ -3284,6 +3284,31 @@
       return recs.map(fieldRecordToPhotoItem_);
     });
 
+    registerAction('getWorkLogRecords', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var recs = await restSelectAll_(
+        'field_records',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&record_type=eq.work&order=work_date.desc,recorded_at.desc'
+      );
+      var fieldRows = await restSelectAll_(
+        'fields',
+        'org_id=eq.' + encodeURIComponent(orgId) + '&select=id,legacy_id,name,entity_type'
+      );
+      var byUuid = {};
+      (fieldRows || []).forEach(function (f) {
+        if (f && f.id) byUuid[f.id] = f;
+      });
+      return (recs || []).map(function (rec) {
+        var item = fieldRecordToPhotoItem_(rec);
+        var fld = rec.field_id ? byUuid[rec.field_id] : null;
+        item.fieldId = fld ? String(fld.legacy_id || fld.id) : '';
+        item.fieldName = (fld && fld.name) || rec.field_name || '';
+        item.isMarker = !!(fld && fld.entity_type === 'sign');
+        return item;
+      });
+    });
+
     registerAction('getFieldPhotoFingerprints', async function (params) {
       params = params || {};
       var rawIds = Array.isArray(params.ids) ? params.ids : (params.id ? [params.id] : []);
@@ -4769,7 +4794,7 @@
     });
 
     return [
-      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getFieldPhotoFingerprints', 'getDriveImageBase64',
+      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getWorkLogRecords', 'getFieldPhotoFingerprints', 'getDriveImageBase64',
       'savePolygon', 'savePolygonBatch', 'updatePolygon', 'deletePolygon', 'deletePolygonBatch',
       'getViewpoints', 'saveViewpoint', 'deleteViewpoint',
       'getToukiDetails', 'saveTouki', 'saveFieldMemo', 'getFieldMemoHistory',
@@ -20456,11 +20481,216 @@
       };
     }
 
+    function notifDefaultFindHubMoveRule_() {
+      return {
+        key: 'find_hub_sudden_move',
+        name: 'Find急移動アラート',
+        description: 'Findタグが静止位置から5分以内に100m以上動いたときに通知します',
+        enabled: true,
+        condition: {
+          minDistanceM: 100,
+          windowMinutes: 5,
+          stationaryMaxM: 25,
+          cooldownMinutes: 15
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeFindHubMoveRule_(raw) {
+      var fb = notifDefaultFindHubMoveRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      return {
+        key: 'find_hub_sudden_move',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          minDistanceM: 100,
+          windowMinutes: 5,
+          stationaryMaxM: 25,
+          cooldownMinutes: 15
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
+    var GROWTH_ALERT_DEFAULT_KEYS_ = ['harvestReady', 'mowing', 'bug', 'disease', 'discoloration'];
+
+    function notifNormalizeDailyTimes_(rawTimes, fallback) {
+      var src = Array.isArray(rawTimes) ? rawTimes : fallback;
+      var seen = {};
+      var out = [];
+      src.forEach(function (x) {
+        var s = String(x == null ? '' : x).trim();
+        if (!/^\d{1,2}:\d{1,2}$/.test(s)) return;
+        var norm = notifNormalizeHHMM_(s, fallback[0] || '07:00');
+        if (seen[norm]) return;
+        seen[norm] = true;
+        out.push(norm);
+      });
+      out.sort();
+      return out.length ? out.slice(0, 6) : fallback.slice();
+    }
+
+    function notifDefaultGrowthAlertRule_() {
+      return {
+        key: 'growth_alert',
+        name: '生育記録チェック通知',
+        description: '生育記録で「収穫可能・草刈り必要・虫発生・病気発生・変色・変形発生」にチェックが入ったとき、アプリ内とスマホへ即時通知します',
+        enabled: true,
+        condition: {
+          triggerKeys: GROWTH_ALERT_DEFAULT_KEYS_.slice(),
+          notifyOnEdit: false
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeGrowthAlertRule_(raw) {
+      var fb = notifDefaultGrowthAlertRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      var triggerKeys = fb.condition.triggerKeys.slice();
+      if (Array.isArray(cond.triggerKeys)) {
+        var seen = {};
+        var picked = [];
+        cond.triggerKeys.forEach(function (k) {
+          var s = String(k || '').trim();
+          if (GROWTH_ALERT_DEFAULT_KEYS_.indexOf(s) < 0 || seen[s]) return;
+          seen[s] = true;
+          picked.push(s);
+        });
+        if (picked.length) triggerKeys = picked;
+      }
+      return {
+        key: 'growth_alert',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          triggerKeys: triggerKeys,
+          notifyOnEdit: typeof cond.notifyOnEdit === 'boolean' ? cond.notifyOnEdit : fb.condition.notifyOnEdit
+        },
+        schedule: {
+          times: [],
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
+    function notifDefaultDailyMorningRule_() {
+      return {
+        key: 'daily_morning_brief',
+        name: '朝の作業予定連絡',
+        description: '毎朝、今日やる作業予定・期限超過・進行中の継続作業をまとめてアプリ内とスマホへ連絡します',
+        enabled: true,
+        condition: {
+          includeOverdue: true,
+          includeMidWork: true,
+          includeOutsource: true,
+          skipIfEmpty: false
+        },
+        schedule: { times: ['07:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeDailyMorningRule_(raw) {
+      var fb = notifDefaultDailyMorningRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      return {
+        key: 'daily_morning_brief',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          includeOverdue: typeof cond.includeOverdue === 'boolean' ? cond.includeOverdue : fb.condition.includeOverdue,
+          includeMidWork: typeof cond.includeMidWork === 'boolean' ? cond.includeMidWork : fb.condition.includeMidWork,
+          includeOutsource: typeof cond.includeOutsource === 'boolean' ? cond.includeOutsource : fb.condition.includeOutsource,
+          skipIfEmpty: typeof cond.skipIfEmpty === 'boolean' ? cond.skipIfEmpty : fb.condition.skipIfEmpty
+        },
+        schedule: {
+          times: notifNormalizeDailyTimes_(sched.times, fb.schedule.times),
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
+    function notifDefaultDailyEveningRule_() {
+      return {
+        key: 'daily_evening_summary',
+        name: '夕方の作業まとめ・進捗報告',
+        description: '毎夕方、今日の作業実績・進行中の状況・生育チェック・明日の予定をまとめて報告します',
+        enabled: true,
+        condition: {
+          includeGrowthAlerts: true,
+          includeInProgress: true,
+          includeTomorrowPreview: true,
+          skipIfEmpty: false
+        },
+        schedule: { times: ['17:00'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeDailyEveningRule_(raw) {
+      var fb = notifDefaultDailyEveningRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      return {
+        key: 'daily_evening_summary',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          includeGrowthAlerts: typeof cond.includeGrowthAlerts === 'boolean' ? cond.includeGrowthAlerts : fb.condition.includeGrowthAlerts,
+          includeInProgress: typeof cond.includeInProgress === 'boolean' ? cond.includeInProgress : fb.condition.includeInProgress,
+          includeTomorrowPreview: typeof cond.includeTomorrowPreview === 'boolean' ? cond.includeTomorrowPreview : fb.condition.includeTomorrowPreview,
+          skipIfEmpty: typeof cond.skipIfEmpty === 'boolean' ? cond.skipIfEmpty : fb.condition.skipIfEmpty
+        },
+        schedule: {
+          times: notifNormalizeDailyTimes_(sched.times, fb.schedule.times),
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
     function notifDefaultSettings_() {
       return {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
         emailSenderName: '情熱MAP 通知',
-        rules: [notifDefaultRainRule_(), notifDefaultHouseVentRule_(), notifDefaultMarketSurgeRule_()],
+        rules: [
+          notifDefaultRainRule_(),
+          notifDefaultHouseVentRule_(),
+          notifDefaultMarketSurgeRule_(),
+          notifDefaultFindHubMoveRule_(),
+          notifDefaultGrowthAlertRule_(),
+          notifDefaultDailyMorningRule_(),
+          notifDefaultDailyEveningRule_()
+        ],
         reminders: [],
         futureChannels: { lineEnabled: false, webhookUrl: '' }
       };
@@ -20589,9 +20819,13 @@
       var obj = raw;
       var loc = (obj.location && typeof obj.location === 'object') ? obj.location : {};
       var rawRules = Array.isArray(obj.rules) ? obj.rules : [];
-      var rainRaw = rawRules.find(function (x) { return x && x.key === 'rain_tomorrow'; }) || rawRules[0] || null;
+      var rainRaw = rawRules.find(function (x) { return x && x.key === 'rain_tomorrow'; }) || null;
       var hvRaw = rawRules.find(function (x) { return x && x.key === 'house_ventilation'; }) || null;
       var msRaw = rawRules.find(function (x) { return x && x.key === 'market_price_surge'; }) || null;
+      var fhRaw = rawRules.find(function (x) { return x && x.key === 'find_hub_sudden_move'; }) || null;
+      var gaRaw = rawRules.find(function (x) { return x && x.key === 'growth_alert'; }) || null;
+      var dmRaw = rawRules.find(function (x) { return x && x.key === 'daily_morning_brief'; }) || null;
+      var deRaw = rawRules.find(function (x) { return x && x.key === 'daily_evening_summary'; }) || null;
       var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
 
       var rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
@@ -20613,7 +20847,15 @@
           lng: (loc.lng != null && loc.lng !== '' && isFinite(Number(loc.lng))) ? Number(loc.lng) : null
         },
         emailSenderName: String(obj.emailSenderName || def.emailSenderName),
-        rules: [notifNormalizeRainRule_(rainRaw), notifNormalizeHouseVentRule_(hvRaw), notifNormalizeMarketSurgeRule_(msRaw)],
+        rules: [
+          notifNormalizeRainRule_(rainRaw),
+          notifNormalizeHouseVentRule_(hvRaw),
+          notifNormalizeMarketSurgeRule_(msRaw),
+          notifNormalizeFindHubMoveRule_(fhRaw),
+          notifNormalizeGrowthAlertRule_(gaRaw),
+          notifNormalizeDailyMorningRule_(dmRaw),
+          notifNormalizeDailyEveningRule_(deRaw)
+        ],
         reminders: reminders,
         futureChannels: {
           lineEnabled: !!fut.lineEnabled,
@@ -20849,6 +21091,15 @@
       var orgId = await resolveCurrentOrgId_();
       return await callEdgeFunction_('notifications-dispatch', {
         action: 'sendBroadcast',
+        params: Object.assign({}, params, { orgId: orgId })
+      });
+    });
+
+    registerAction('notifications_sendGrowthAlert', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      return await callEdgeFunction_('notifications-dispatch', {
+        action: 'sendGrowthAlert',
         params: Object.assign({}, params, { orgId: orgId })
       });
     });
@@ -25988,6 +26239,7 @@
       var lhLat = fhNum_(raw.lastHistoryLat);
       var lhLng = fhNum_(raw.lastHistoryLng);
       var lhValid = fhValidCoords_(lhLat, lhLng);
+      var lastMoveDistanceM = fhNum_(raw.lastMoveDistanceM);
       return {
         id: id,
         findDeviceId: fhStr_(raw.findDeviceId, 120),
@@ -26011,8 +26263,35 @@
         source: fhStr_(raw.source, 40),
         memo: fhStr_(raw.memo, 500),
         enabled: raw.enabled !== false,
-        updatedBy: fhStr_(raw.updatedBy, 60)
+        updatedBy: fhStr_(raw.updatedBy, 60),
+        stationary: raw.stationary !== false,
+        lastMoveDistanceM: (lastMoveDistanceM != null && lastMoveDistanceM >= 0) ? Math.round(lastMoveDistanceM * 10) / 10 : null,
+        lastMoveAlertAt: fhStr_(raw.lastMoveAlertAt, 60)
       };
+    }
+
+    function fhApplyMotionState_(prev, next) {
+      if (!next) return next;
+      var prevAlertAt = prev && prev.lastMoveAlertAt ? fhStr_(prev.lastMoveAlertAt, 60) : '';
+      if (!prev || !fhValidCoords_(prev.lat, prev.lng) || !fhValidCoords_(next.lat, next.lng)) {
+        next.stationary = true;
+        next.lastMoveDistanceM = 0;
+        next.lastMoveAlertAt = prevAlertAt;
+        return next;
+      }
+      var distM = fhCalcDistanceM_(prev.lat, prev.lng, next.lat, next.lng);
+      var prevSeenMs = Date.parse(prev.lastSeenAt || '');
+      var nextSeenMs = Date.parse(next.lastSeenAt || '');
+      if (isFinite(prevSeenMs) && isFinite(nextSeenMs) && nextSeenMs <= prevSeenMs) {
+        next.stationary = prev.stationary !== false;
+        next.lastMoveDistanceM = prev.lastMoveDistanceM != null ? prev.lastMoveDistanceM : null;
+        next.lastMoveAlertAt = prevAlertAt;
+        return next;
+      }
+      next.stationary = distM < 25;
+      next.lastMoveDistanceM = Math.round(distM * 10) / 10;
+      next.lastMoveAlertAt = prevAlertAt;
+      return next;
     }
 
     async function findHubReadTrackers_(orgId) {
@@ -26448,8 +26727,12 @@
         source: fhStr_(src.source, 40) || (coordsChanged ? 'manual' : (prev.source || 'manual')),
         memo: src.memo !== undefined ? src.memo : prev.memo,
         enabled: src.enabled !== undefined ? (src.enabled !== false) : (prev.enabled !== false),
-        updatedBy: userName
+        updatedBy: userName,
+        stationary: prev.stationary,
+        lastMoveDistanceM: prev.lastMoveDistanceM,
+        lastMoveAlertAt: prev.lastMoveAlertAt
       });
+      fhApplyMotionState_(idx >= 0 ? prev : null, cleaned);
 
       if (hasValid && (coordsChanged || !prev.lastHistoryAt)) {
         var saveMeta = await findHubReadWebhookMeta_(orgId).catch(function () { return null; });
@@ -26531,8 +26814,12 @@
           lastHistoryLng: prev.lastHistoryLng,
           lastHistoryAt: prev.lastHistoryAt,
           source: fhStr_(upd.source, 40) || 'manual',
-          updatedBy: userName
+          updatedBy: userName,
+          stationary: prev.stationary,
+          lastMoveDistanceM: prev.lastMoveDistanceM,
+          lastMoveAlertAt: prev.lastMoveAlertAt
         }));
+        fhApplyMotionState_(prev, next);
         var locChanged = (lat !== prev.lat || lng !== prev.lng) || !prev.lastHistoryAt;
         if (locChanged) {
           var updAnchor = await fhRecordManualHistoryBestEffort_(orgId, next, prev, metaForHist, nowIso);

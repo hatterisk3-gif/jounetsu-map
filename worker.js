@@ -12243,17 +12243,20 @@ function captureGrowthFormSnapshot_() {
   return {
     fields: {
       rec_crop: getVal('rec_crop'),
+      rec_variety: getVal('rec_variety'),
       rec_field_status: getVal('rec_field_status'),
       rec_start_time: getVal('rec_start_time'),
       rec_start_autofill: startEl ? String(startEl.getAttribute('data-autofill') || '') : '',
       rec_start_source: startEl ? String(startEl.getAttribute('data-start-source') || '') : '',
       rec_end_time: getVal('rec_end_time'),
       sync_clockin: getChecked('sync_clockin'),
+      rec_harvest_ready: getChecked('rec_harvest_ready'),
       rec_mowing: getChecked('rec_mowing'),
       rec_weeding: getChecked('rec_weeding'),
       rec_drainage: getChecked('rec_drainage'),
       rec_bug: getChecked('rec_bug'),
       rec_disease: getChecked('rec_disease'),
+      rec_discoloration: getChecked('rec_discoloration'),
       rec_flower: getChecked('rec_flower'),
       rec_harvest: getVal('rec_harvest'),
       rec_survival: getVal('rec_survival'),
@@ -12791,12 +12794,12 @@ window.tryRestorePhotoGrowthDraft_ = async (opts) => {
         endEl.value = String(fields.rec_end_time);
       }
 
-      ['sync_clockin', 'rec_mowing', 'rec_weeding', 'rec_drainage', 'rec_bug', 'rec_disease', 'rec_flower'].forEach((id) => {
+      ['sync_clockin', 'rec_harvest_ready', 'rec_mowing', 'rec_weeding', 'rec_drainage', 'rec_bug', 'rec_disease', 'rec_discoloration', 'rec_flower'].forEach((id) => {
         const el = document.getElementById(id);
         if (el && typeof fields[id] === 'boolean') el.checked = fields[id];
       });
 
-      ['rec_harvest', 'rec_survival', 'rec_leaf', 'rec_harvest_size', 'rec_harvest_amount', 'rec_ph', 'rec_field_status', 'rec_notes'].forEach((id) => {
+      ['rec_variety', 'rec_harvest', 'rec_survival', 'rec_leaf', 'rec_harvest_size', 'rec_harvest_amount', 'rec_ph', 'rec_field_status', 'rec_notes'].forEach((id) => {
         const el = document.getElementById(id);
         if (!el || fields[id] == null) return;
         const val = String(fields[id]);
@@ -14473,11 +14476,21 @@ window.renderHistoryList = () => {
         ch += window.formatFieldMaintenanceHistoryHtml_(item.data.fieldMaintenance);
       }
     } else if (item.type !== 'work' && item.data) {
-      ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
-      let tags = [];
-      if (item.data.mowing) tags.push('草刈り'); if (item.data.weeding) tags.push('草抜き'); if (item.data.drainage) tags.push('排水');
-      if (item.data.bug) tags.push('虫食有'); if (item.data.disease) tags.push('病気有'); if (item.data.flower) tags.push('花芽有');
-      if (tags.length) ch += `<div style="margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;">${tags.map(t => `<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">${t}</span>`).join('')}</div>`;
+      const varietyTxt = String(item.data.variety || '').trim();
+      const cropLabel = (item.data.crop || '-') + (varietyTxt ? `（${varietyTxt}）` : '');
+      ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${cropLabel}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
+      if (typeof window.buildGrowthCheckBadgesHtml_ === 'function') {
+        ch += window.buildGrowthCheckBadgesHtml_(item.data);
+      } else {
+        let tags = [];
+        if (item.data.harvestReady) tags.push('収穫可能');
+        if (item.data.mowing) tags.push('草刈り必要');
+        if (item.data.bug) tags.push('虫発生');
+        if (item.data.disease) tags.push('病気発生');
+        if (item.data.discoloration) tags.push('変色・変形発生');
+        if (item.data.weeding) tags.push('草抜き'); if (item.data.drainage) tags.push('排水'); if (item.data.flower) tags.push('花芽有');
+        if (tags.length) ch += `<div style="margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;">${tags.map(t => `<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">${t}</span>`).join('')}</div>`;
+      }
       if (item.data.notes) ch += `<div style="font-size:12px; color:#444; background:#f9f9f9; padding:8px; border-radius:4px; margin-bottom:5px; white-space:pre-wrap;">${item.data.notes}</div>`;
     }
 
@@ -14665,11 +14678,21 @@ window.openAllHistory = () => {
         ch += window.formatFieldMaintenanceHistoryHtml_(item.data.fieldMaintenance);
       }
     } else if (item.type !== 'work' && item.data) {
-      ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${item.data.crop || '-'}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
-      let tags = [];
-      if (item.data.mowing) tags.push('草刈り'); if (item.data.weeding) tags.push('草抜き'); if (item.data.drainage) tags.push('排水');
-      if (item.data.bug) tags.push('虫食有'); if (item.data.disease) tags.push('病気有'); if (item.data.flower) tags.push('花芽有');
-      if (tags.length) ch += `<div style="margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;">${tags.map(t => `<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">${t}</span>`).join('')}</div>`;
+      const varietyTxt = String(item.data.variety || '').trim();
+      const cropLabel = (item.data.crop || '-') + (varietyTxt ? `（${varietyTxt}）` : '');
+      ch += `<div style="font-size:14px; margin-bottom:5px;"><b>🌱 生育記録: ${cropLabel}</b> <span style="background:#e3f2fd;padding:2px 6px;border-radius:4px;font-size:12px;color:#1a73e8;margin-left:5px;">${item.data.fieldStatus || '-'}</span></div>`;
+      if (typeof window.buildGrowthCheckBadgesHtml_ === 'function') {
+        ch += window.buildGrowthCheckBadgesHtml_(item.data);
+      } else {
+        let tags = [];
+        if (item.data.harvestReady) tags.push('収穫可能');
+        if (item.data.mowing) tags.push('草刈り必要');
+        if (item.data.bug) tags.push('虫発生');
+        if (item.data.disease) tags.push('病気発生');
+        if (item.data.discoloration) tags.push('変色・変形発生');
+        if (item.data.weeding) tags.push('草抜き'); if (item.data.drainage) tags.push('排水'); if (item.data.flower) tags.push('花芽有');
+        if (tags.length) ch += `<div style="margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;">${tags.map(t => `<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">${t}</span>`).join('')}</div>`;
+      }
       if (item.data.notes) ch += `<div style="font-size:12px; color:#444; background:#f9f9f9; padding:8px; border-radius:4px; margin-bottom:5px; white-space:pre-wrap;">${item.data.notes}</div>`;
     }
 
@@ -27335,6 +27358,101 @@ window.updatePartsList = () => {
   window.updateMaintenanceTargetInfoBadge();
 };
 
+window.GROWTH_ALERT_CHECK_DEFS_ = [
+  { key: 'harvestReady', id: 'rec_harvest_ready', label: '収穫可能', icon: '🧺', bg: '#FFF8E1', color: '#E65100', border: '#FFB74D' },
+  { key: 'mowing', id: 'rec_mowing', label: '草刈り必要', icon: '🌿', bg: '#E8F5E9', color: '#2E7D32', border: '#A5D6A7' },
+  { key: 'bug', id: 'rec_bug', label: '虫発生', icon: '🐛', bg: '#FFEBEE', color: '#C62828', border: '#EF9A9A' },
+  { key: 'disease', id: 'rec_disease', label: '病気発生', icon: '🦠', bg: '#FCE4EC', color: '#AD1457', border: '#F48FB1' },
+  { key: 'discoloration', id: 'rec_discoloration', label: '変色・変形発生', icon: '⚠️', bg: '#FFF3E0', color: '#BF360C', border: '#FFAB91' }
+];
+
+window.resolveFieldCropVariety_ = (polyId, cropName) => {
+  const pid = String(polyId || '').trim();
+  const crop = String(cropName || '').trim();
+  if (!crop) return '';
+  // 1. 栽培歴レコード（未終了を優先）から検索
+  try {
+    const cultRecords = Array.isArray(window.pdlCultivationRecords) ? window.pdlCultivationRecords : [];
+    const matchingActive = cultRecords.filter(r =>
+      r && r.status !== 'finished' && (!pid || String(r.fieldId || '') === pid)
+      && String(r.cropName || '').trim() === crop && String(r.variety || '').trim()
+    );
+    if (matchingActive.length) {
+      matchingActive.sort((a, b) => String(b.plantDate || '').localeCompare(String(a.plantDate || '')));
+      return String(matchingActive[0].variety).trim();
+    }
+    const matchingAny = cultRecords.filter(r =>
+      r && (!pid || String(r.fieldId || '') === pid)
+      && String(r.cropName || '').trim() === crop && String(r.variety || '').trim()
+    );
+    if (matchingAny.length) {
+      matchingAny.sort((a, b) => String(b.plantDate || '').localeCompare(String(a.plantDate || '')));
+      return String(matchingAny[0].variety).trim();
+    }
+  } catch (e) { }
+  // 2. 圃場に紐づく直近の記録（定植・播種・生育）から検索
+  try {
+    const poly = (pid && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[pid] : null;
+    if (poly && Array.isArray(poly.photos)) {
+      const sorted = poly.photos.slice().sort((a, b) => String((b && b.date) || '').localeCompare(String((a && a.date) || '')));
+      for (const ph of sorted) {
+        const d = (ph && ph.data && typeof ph.data === 'object') ? ph.data : {};
+        if (d.plantingRecord && String(d.plantingRecord.cropName || '').trim() === crop && String(d.plantingRecord.variety || '').trim()) {
+          return String(d.plantingRecord.variety).trim();
+        }
+        if (d.sowingRecord && String(d.sowingRecord.cropName || '').trim() === crop && String(d.sowingRecord.variety || '').trim()) {
+          return String(d.sowingRecord.variety).trim();
+        }
+        if (String(d.crop || '').trim() === crop && String(d.variety || '').trim()) {
+          return String(d.variety).trim();
+        }
+      }
+    }
+  } catch (e) { }
+  return '';
+};
+
+window.syncGrowthVarietyAuto_ = (force) => {
+  const varietyEl = document.getElementById('rec_variety');
+  const cropEl = document.getElementById('rec_crop');
+  const hintEl = document.getElementById('rec_variety_hint');
+  if (!varietyEl || !cropEl) return;
+  const crop = String(cropEl.value || '').trim();
+  const curVal = String(varietyEl.value || '').trim();
+  const isAuto = varietyEl.getAttribute('data-auto-filled') === '1';
+  if (!force && curVal && !isAuto) {
+    if (hintEl) hintEl.textContent = '';
+    return;
+  }
+  const found = (typeof window.resolveFieldCropVariety_ === 'function')
+    ? window.resolveFieldCropVariety_(typeof activePolyId !== 'undefined' ? activePolyId : '', crop)
+    : '';
+  if (found) {
+    varietyEl.value = found;
+    varietyEl.setAttribute('data-auto-filled', '1');
+    if (hintEl) hintEl.textContent = `登録情報から「${found}」を自動入力しました（変更可）`;
+  } else {
+    if (isAuto || force) varietyEl.value = '';
+    varietyEl.removeAttribute('data-auto-filled');
+    if (hintEl) hintEl.textContent = '';
+  }
+};
+
+window.buildGrowthCheckBadgesHtml_ = (data) => {
+  data = (data && typeof data === 'object') ? data : {};
+  const chips = [];
+  (window.GROWTH_ALERT_CHECK_DEFS_ || []).forEach((def) => {
+    if (data[def.key]) {
+      chips.push(`<span style="background:${def.bg}; color:${def.color}; border:1px solid ${def.border}; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">${def.icon} ${def.label}</span>`);
+    }
+  });
+  if (data.weeding) chips.push('<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">草抜き</span>');
+  if (data.drainage) chips.push('<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">排水</span>');
+  if (data.flower) chips.push('<span style="background:#eee;color:#333;font-size:11px;padding:2px 6px;border-radius:10px;">花芽有</span>');
+  if (!chips.length) return '';
+  return `<div style="margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;">${chips.join('')}</div>`;
+};
+
 window.handleCropSelection = () => {
   const crop = document.getElementById('rec_crop')?.value;
   if (crop && pdlCrops) {
@@ -27342,6 +27460,9 @@ window.handleCropSelection = () => {
     const disp = document.getElementById('disp_plant_density');
     if (cData && cData.density && disp) { disp.innerText = `${Math.floor((loadedPolygons[activePolyId].area / 10) * cData.density).toLocaleString()} 本`; }
     else if (disp) { disp.innerText = `-- 本`; }
+  }
+  if (typeof window.syncGrowthVarietyAuto_ === 'function') {
+    window.syncGrowthVarietyAuto_(false);
   }
 };
 
@@ -42452,7 +42573,10 @@ window.renderRecordForm = () => {
   } else {
     let crops = '<option value="">選択してください</option>' + pdlCrops.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
     let stages = '<option value="">選択してください</option>' + pdlStages.map(s => `<option value="${s}">${s}</option>`).join('');
-    html = `<label class="form-label">🌱 作物名</label><div style="display:flex; gap:5px; margin-bottom:15px;"><select id="rec_crop" class="form-input" style="margin-bottom:0; flex-grow:1;" onchange="handleCropSelection()">${crops}</select><button onclick="addNewCrop()" style="background:#2196F3; color:white; border:none; border-radius:4px; padding:0 15px; font-weight:bold; font-size:18px;">＋</button></div><div style="background:#e8f4fd; padding:10px; border-radius:8px; border:1px solid #bbdefb; margin-bottom:15px; display:flex; justify-content:space-between; align-items:center;"><span style="font-size:12px; color:#555; font-weight:bold;">📍 この圃場(${p.area}a)の推定栽植本数:</span><span id="disp_plant_density" style="font-size:16px; font-weight:bold; color:#1a73e8;">-- 本</span></div>${timeUI}<label class="form-label">✅ 作業・状態チェック</label><div class="form-grid"><label class="checkbox-label"><input type="checkbox" id="rec_mowing"> 草刈り</label><label class="checkbox-label"><input type="checkbox" id="rec_weeding"> 草抜き</label><label class="checkbox-label"><input type="checkbox" id="rec_drainage"> 排水</label><label class="checkbox-label"><input type="checkbox" id="rec_bug"> 虫食い有</label><label class="checkbox-label"><input type="checkbox" id="rec_disease"> 病気有</label><label class="checkbox-label"><input type="checkbox" id="rec_flower"> 花芽有</label></div><div class="form-grid"><div><label class="form-label">📅 収穫見込</label><input type="date" id="rec_harvest" class="form-input"></div><div><label class="form-label">💯 残存率(%)</label><input type="number" id="rec_survival" class="form-input" placeholder="80"></div><div><label class="form-label">📏 葉長(cm)</label><input type="number" id="rec_leaf" class="form-input" placeholder="15"></div><div><label class="form-label">🍎 収穫ｻｲｽﾞ(cm)</label><input type="number" id="rec_harvest_size" class="form-input" placeholder="10"></div><div><label class="form-label">📦 収穫可能量</label><input type="number" id="rec_harvest_amount" class="form-input" placeholder="100"></div><div><label class="form-label">🧪 土壌pH</label><input type="number" step="0.1" id="rec_ph" class="form-input" placeholder="6.5"></div></div><label class="form-label">📊 栽培ステージ</label><select id="rec_field_status" class="form-input" style="padding: 10px;">${stages}</select><label class="form-label">📝 気づいたこと</label><textarea id="rec_notes" class="form-input" rows="3" placeholder="コメントを入力..."></textarea>${exPhotos}${photoUI}`;
+    const alertCheckboxesHtml = (window.GROWTH_ALERT_CHECK_DEFS_ || []).map(def =>
+      `<label class="checkbox-label" style="background:${def.bg}; border:1px solid ${def.border}; color:${def.color}; border-radius:8px; padding:7px 9px; font-weight:bold; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="${def.id}" style="width:17px; height:17px; accent-color:${def.color};"> ${def.icon} ${def.label}</label>`
+    ).join('');
+    html = `<label class="form-label">🌱 作物名</label><div style="display:flex; gap:5px; margin-bottom:10px;"><select id="rec_crop" class="form-input" style="margin-bottom:0; flex-grow:1;" onchange="handleCropSelection()">${crops}</select><button type="button" onclick="addNewCrop()" style="background:#2196F3; color:white; border:none; border-radius:4px; padding:0 15px; font-weight:bold; font-size:18px;">＋</button></div><div style="margin-bottom:12px;"><label class="form-label" style="font-size:12px; margin-bottom:3px;">🏷️ 品種名（任意・登録があれば自動表示）</label><input type="text" id="rec_variety" class="form-input" placeholder="例: 桃太郎、春系キャベツ" style="margin-bottom:2px;" oninput="this.removeAttribute('data-auto-filled'); var h=document.getElementById('rec_variety_hint'); if(h) h.textContent='';"><div id="rec_variety_hint" style="font-size:11px; color:#2E7D32; min-height:0;"></div></div><div style="background:#e8f4fd; padding:10px; border-radius:8px; border:1px solid #bbdefb; margin-bottom:15px; display:flex; justify-content:space-between; align-items:center;"><span style="font-size:12px; color:#555; font-weight:bold;">📍 この圃場(${p.area}a)の推定栽植本数:</span><span id="disp_plant_density" style="font-size:16px; font-weight:bold; color:#1a73e8;">-- 本</span></div>${timeUI}<div style="background:#FFF8E1; border:1.5px solid #FFB74D; border-radius:10px; padding:10px 12px; margin-bottom:12px;"><label class="form-label" style="margin:0 0 8px; color:#E65100; font-size:13px;">🔔 通知対象チェック（チェックするとアプリ内＆スマホへ通知）</label><div class="form-grid" style="gap:7px;">${alertCheckboxesHtml}</div></div><label class="form-label">✅ その他の作業・状態チェック</label><div class="form-grid"><label class="checkbox-label"><input type="checkbox" id="rec_weeding"> 草抜き</label><label class="checkbox-label"><input type="checkbox" id="rec_drainage"> 排水</label><label class="checkbox-label"><input type="checkbox" id="rec_flower"> 花芽有</label></div><div class="form-grid"><div><label class="form-label">📅 収穫見込</label><input type="date" id="rec_harvest" class="form-input"></div><div><label class="form-label">💯 残存率(%)</label><input type="number" id="rec_survival" class="form-input" placeholder="80"></div><div><label class="form-label">📏 葉長(cm)</label><input type="number" id="rec_leaf" class="form-input" placeholder="15"></div><div><label class="form-label">🍎 収穫ｻｲｽﾞ(cm)</label><input type="number" id="rec_harvest_size" class="form-input" placeholder="10"></div><div><label class="form-label">📦 収穫可能量</label><input type="number" id="rec_harvest_amount" class="form-input" placeholder="100"></div><div><label class="form-label">🧪 土壌pH</label><input type="number" step="0.1" id="rec_ph" class="form-input" placeholder="6.5"></div></div><label class="form-label">📊 栽培ステージ</label><select id="rec_field_status" class="form-input" style="padding: 10px;">${stages}</select><label class="form-label">📝 気づいたこと</label><textarea id="rec_notes" class="form-input" rows="3" placeholder="コメントを入力..."></textarea>${exPhotos}${photoUI}`;
   }
 
   let tempLoadBtn = '';
@@ -42932,14 +43056,36 @@ window.renderRecordForm = () => {
         }, 110);
       }
     } else if (!p.isMarker) {
-      document.getElementById('rec_crop').value = d.crop || ''; document.getElementById('rec_field_status').value = d.fieldStatus || '';
+      document.getElementById('rec_crop').value = d.crop || '';
+      const varietyEl = document.getElementById('rec_variety');
+      if (varietyEl) {
+        varietyEl.value = d.variety || '';
+        varietyEl.removeAttribute('data-auto-filled');
+      }
+      document.getElementById('rec_field_status').value = d.fieldStatus || '';
       if (document.getElementById('rec_start_time')) {
         document.getElementById('rec_start_time').value = d.startTime || '';
         document.getElementById('rec_start_time').removeAttribute('data-autofill');
         document.getElementById('rec_start_time').setAttribute('data-start-source', 'editRecord');
       }
       if (document.getElementById('rec_end_time')) document.getElementById('rec_end_time').value = d.endTime || '';
-      ['mowing', 'weeding', 'drainage', 'bug', 'disease', 'flower'].forEach(k => { if (document.getElementById('rec_' + k)) document.getElementById('rec_' + k).checked = !!d[k]; });
+      const checkMap = {
+        harvest_ready: !!(d.harvestReady || d.harvest_ready),
+        mowing: !!d.mowing,
+        weeding: !!d.weeding,
+        drainage: !!d.drainage,
+        bug: !!d.bug,
+        disease: !!d.disease,
+        discoloration: !!d.discoloration,
+        flower: !!d.flower
+      };
+      Object.keys(checkMap).forEach(k => {
+        const el = document.getElementById('rec_' + k);
+        if (el) el.checked = checkMap[k];
+      });
+      window._growthEditInitialAlertChecks = (window.GROWTH_ALERT_CHECK_DEFS_ || [])
+        .filter(def => !!d[def.key] || (def.key === 'harvestReady' && !!d.harvest_ready))
+        .map(def => def.key);
       ['harvest', 'survival', 'leaf', 'harvest_size', 'harvest_amount', 'ph', 'notes'].forEach(k => { if (document.getElementById('rec_' + k)) document.getElementById('rec_' + k).value = d[k + (k === 'harvest' ? 'Date' : (k === 'survival' ? 'Rate' : (k === 'leaf' ? 'Length' : (k === 'harvest_size' ? 'Size' : (k === 'harvest_amount' ? 'Amount' : '')))))] || d[k] || ''; });
       handleCropSelection();
     } else {
@@ -42970,6 +43116,8 @@ window.renderRecordForm = () => {
     }, 150);
   }
   if (currentRecordType === 'growth') {
+    if (!isEdit) window._growthEditInitialAlertChecks = [];
+    if (typeof window.syncGrowthVarietyAuto_ === 'function') window.syncGrowthVarietyAuto_(false);
     if (typeof captureGrowthFormBaseline_ === 'function') captureGrowthFormBaseline_();
     if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true });
   } else {
@@ -46375,7 +46523,31 @@ async function submitRecord() {
         data.lotStatus = document.getElementById('rec_lot_use_status')?.value || "";
       }
     } else if (!p.isMarker) {
-      data = { crop: document.getElementById('rec_crop')?.value || "", mowing: document.getElementById('rec_mowing')?.checked || false, weeding: document.getElementById('rec_weeding')?.checked || false, drainage: document.getElementById('rec_drainage')?.checked || false, bug: document.getElementById('rec_bug')?.checked || false, disease: document.getElementById('rec_disease')?.checked || false, flower: document.getElementById('rec_flower')?.checked || false, harvestDate: document.getElementById('rec_harvest')?.value || "", survivalRate: document.getElementById('rec_survival')?.value || "", leafLength: document.getElementById('rec_leaf')?.value || "", harvestSize: document.getElementById('rec_harvest_size')?.value || "", harvestAmount: document.getElementById('rec_harvest_amount')?.value || "", fieldStatus: document.getElementById('rec_field_status')?.value || "", ph: document.getElementById('rec_ph')?.value || "", notes: document.getElementById('rec_notes')?.value || "" };
+      const cropVal = document.getElementById('rec_crop')?.value || "";
+      let varietyVal = String(document.getElementById('rec_variety')?.value || "").trim();
+      if (!varietyVal && cropVal && typeof window.resolveFieldCropVariety_ === 'function') {
+        varietyVal = window.resolveFieldCropVariety_(activePolyId, cropVal);
+      }
+      data = {
+        crop: cropVal,
+        variety: varietyVal,
+        harvestReady: document.getElementById('rec_harvest_ready')?.checked || false,
+        mowing: document.getElementById('rec_mowing')?.checked || false,
+        weeding: document.getElementById('rec_weeding')?.checked || false,
+        drainage: document.getElementById('rec_drainage')?.checked || false,
+        bug: document.getElementById('rec_bug')?.checked || false,
+        disease: document.getElementById('rec_disease')?.checked || false,
+        discoloration: document.getElementById('rec_discoloration')?.checked || false,
+        flower: document.getElementById('rec_flower')?.checked || false,
+        harvestDate: document.getElementById('rec_harvest')?.value || "",
+        survivalRate: document.getElementById('rec_survival')?.value || "",
+        leafLength: document.getElementById('rec_leaf')?.value || "",
+        harvestSize: document.getElementById('rec_harvest_size')?.value || "",
+        harvestAmount: document.getElementById('rec_harvest_amount')?.value || "",
+        fieldStatus: document.getElementById('rec_field_status')?.value || "",
+        ph: document.getElementById('rec_ph')?.value || "",
+        notes: document.getElementById('rec_notes')?.value || ""
+      };
     } else { data = { startTime: document.getElementById('rec_start_time')?.value || "", endTime: document.getElementById('rec_end_time')?.value || "" }; }
 
     if (currentRecordType === 'work') {
@@ -46583,6 +46755,38 @@ async function submitRecord() {
             isEdit: !!editIdSnap
           });
         }
+        // 通知対象チェック（収穫可能・草刈り必要・虫発生・病気発生・変色・変形発生）が入ったら全メンバーへ即時配信
+        try {
+          const checkedAlertKeys = (window.GROWTH_ALERT_CHECK_DEFS_ || [])
+            .filter(def => data && data[def.key] === true)
+            .map(def => def.key);
+          const prevKeys = (editIdSnap && Array.isArray(window._growthEditInitialAlertChecks))
+            ? window._growthEditInitialAlertChecks
+            : [];
+          const newlyCheckedKeys = editIdSnap
+            ? checkedAlertKeys.filter(k => prevKeys.indexOf(k) < 0)
+            : checkedAlertKeys.slice();
+          window._growthEditInitialAlertChecks = [];
+          if (checkedAlertKeys.length > 0 && typeof callGAS === 'function') {
+            callGAS('notifications_sendGrowthAlert', {
+              fieldId: primaryPolyId,
+              fieldName: primaryPolyName,
+              cropName: (data && data.crop) || '',
+              variety: (data && data.variety) || '',
+              checks: checkedAlertKeys,
+              newlyChecked: newlyCheckedKeys,
+              isEdit: !!editIdSnap,
+              notes: (data && data.notes) || '',
+              authorName: String(userSnap || ''),
+              recordId: String(localId || editIdSnap || ''),
+              workDate: (typeof window.getActivityNoticeTodayYmd_ === 'function')
+                ? window.getActivityNoticeTodayYmd_()
+                : ''
+            }).catch((err) => {
+              console.warn('生育チェック通知送信スキップ:', err);
+            });
+          }
+        } catch (eGa) { }
         if (files.length > 0 && typeof window.pushPhotoActivityNotice_ === 'function') {
           window.pushPhotoActivityNotice_({
             polyId: primaryPolyId,
@@ -68938,8 +69142,8 @@ window.pushActivityNoticeExtra_ = (entry) => {
     workDate: String(entry.workDate || '').slice(0, 10),
     batchId: String(entry.batchId || ''),
     itemCount: Number(entry.itemCount) || 0,
-    preview: String(entry.preview || '').slice(0, 240),
-    notes: String(entry.notes || '').slice(0, 200),
+    preview: String(entry.preview || '').slice(0, 600),
+    notes: String(entry.notes || '').slice(0, 300),
     userName: String(entry.userName || ''),
     machines: Array.isArray(entry.machines) ? entry.machines.map(m => ({
       id: String(m.id || ''),
@@ -68952,6 +69156,11 @@ window.pushActivityNoticeExtra_ = (entry) => {
     polyName: String(entry.polyName || ''),
     recordId: String(entry.recordId || ''),
     crop: String(entry.crop || ''),
+    variety: String(entry.variety || ''),
+    checkLabels: Array.isArray(entry.checkLabels) ? entry.checkLabels.map(String).filter(Boolean) : [],
+    hasUrgent: !!entry.hasUrgent,
+    reportKind: String(entry.reportKind || ''),
+    body: String(entry.body || '').slice(0, 1200),
     fieldStatus: String(entry.fieldStatus || ''),
     growthTags: Array.isArray(entry.growthTags) ? entry.growthTags.map(String).filter(Boolean) : [],
     photoTitle: String(entry.photoTitle || ''),
@@ -69001,11 +69210,13 @@ window.updateActivityNoticeExtraRecordId_ = (oldRecordId, newRecordId, newThumbU
 window.buildGrowthRecordNoticeTagsAndPreview_ = (d) => {
   d = (d && typeof d === 'object') ? d : {};
   const growthTags = [];
-  if (d.mowing) growthTags.push('草刈り');
+  if (d.harvestReady || d.harvest_ready) growthTags.push('🧺収穫可能');
+  if (d.mowing) growthTags.push('🌿草刈り必要');
+  if (d.bug) growthTags.push('🐛虫発生');
+  if (d.disease) growthTags.push('🦠病気発生');
+  if (d.discoloration) growthTags.push('⚠️変色・変形発生');
   if (d.weeding) growthTags.push('草抜き');
   if (d.drainage) growthTags.push('排水');
-  if (d.bug) growthTags.push('虫食有');
-  if (d.disease) growthTags.push('病気有');
   if (d.flower) growthTags.push('花芽有');
   if (d.survivalRate) growthTags.push('活着率:' + d.survivalRate);
   if (d.leafLength) growthTags.push('葉長:' + d.leafLength);
@@ -69013,15 +69224,17 @@ window.buildGrowthRecordNoticeTagsAndPreview_ = (d) => {
   if (d.harvestAmount) growthTags.push('収穫量:' + d.harvestAmount);
   if (d.ph) growthTags.push('pH:' + d.ph);
   const crop = String(d.crop || '').trim();
+  const variety = String(d.variety || '').trim();
+  const cropDisp = crop ? (variety ? `${crop}（${variety}）` : crop) : '';
   const fieldStatus = String(d.fieldStatus || '').trim();
   const notes = String(d.notes || '').trim();
   const preview = [
-    crop ? ('作物: ' + crop) : '',
+    cropDisp ? ('作物: ' + cropDisp) : '',
     fieldStatus ? ('状況: ' + fieldStatus) : '',
     growthTags.length ? growthTags.join('・') : '',
     notes
   ].filter(Boolean).join(' ／ ');
-  return { crop, fieldStatus, growthTags, notes, preview };
+  return { crop, variety, fieldStatus, growthTags, notes, preview };
 };
 
 window.getActivityNoticeTodayYmd_ = () => {
@@ -69053,6 +69266,7 @@ window.pushGrowthRecordActivityNotice_ = (opts) => {
     recordId: recordId,
     itemCount: 1,
     crop: summary.crop,
+    variety: summary.variety,
     fieldStatus: summary.fieldStatus,
     growthTags: summary.growthTags,
     notes: summary.notes,
@@ -69279,8 +69493,59 @@ window.pushReminderActivityNotice_ = (opts) => {
   });
 };
 
+window.pushGrowthAlertServerNotice_ = (opts) => {
+  opts = opts || {};
+  const id = String(opts.id || ('srv_ga_' + Date.now())).trim();
+  const existing = window.loadActivityNoticeExtras_().find(x => x && String(x.id) === id);
+  const savedAt = (existing && Number(existing.savedAt) > 0)
+    ? Number(existing.savedAt)
+    : (Number(opts.savedAt) || Date.now());
+  window.pushActivityNoticeExtra_({
+    id: id,
+    type: 'growth_alert',
+    savedAt: savedAt,
+    workDate: String(opts.workDate || window.getActivityNoticeTodayYmd_()).slice(0, 10),
+    polyId: String(opts.polyId || ''),
+    polyName: String(opts.polyName || ''),
+    recordId: String(opts.recordId || ''),
+    itemCount: 1,
+    crop: String(opts.crop || ''),
+    variety: String(opts.variety || ''),
+    checkLabels: Array.isArray(opts.checkLabels) ? opts.checkLabels.map(String).filter(Boolean) : [],
+    hasUrgent: !!opts.hasUrgent,
+    title: String(opts.title || '🌱 生育チェック通知'),
+    notes: String(opts.notes || ''),
+    preview: String(opts.preview || ''),
+    userName: String(opts.userName || '生育通知'),
+    isEdit: !!opts.isEdit
+  });
+};
+
+window.pushDailyReportActivityNotice_ = (opts) => {
+  opts = opts || {};
+  const id = String(opts.id || ('srv_dr_' + Date.now())).trim();
+  const existing = window.loadActivityNoticeExtras_().find(x => x && String(x.id) === id);
+  const savedAt = (existing && Number(existing.savedAt) > 0)
+    ? Number(existing.savedAt)
+    : (Number(opts.savedAt) || Date.now());
+  const reportKind = opts.reportKind === 'morning' ? 'morning' : 'evening';
+  window.pushActivityNoticeExtra_({
+    id: id,
+    type: 'daily_report',
+    reportKind: reportKind,
+    savedAt: savedAt,
+    workDate: String(opts.workDate || window.getActivityNoticeTodayYmd_()).slice(0, 10),
+    itemCount: 1,
+    title: String(opts.title || (reportKind === 'morning' ? '🌅 朝の作業予定連絡' : '🌇 夕方の作業まとめ')),
+    body: String(opts.body || ''),
+    preview: String(opts.preview || ''),
+    userName: reportKind === 'morning' ? '朝の作業連絡' : '夕方のまとめ'
+  });
+};
+
 window.ACTIVITY_NOTICE_CATEGORIES_ = [
   { key: 'all', label: 'すべて', icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#B39DDB' },
+  { key: 'daily_report', label: '朝・夕レポート', icon: '📋', color: '#00695C', bg: '#E0F2F1', border: '#80CBC4' },
   { key: 'market', label: '相場・高騰', icon: '📈', color: '#C62828', bg: '#FFEBEE', border: '#EF9A9A' },
   { key: 'reminder', label: '出荷・リマインダー', icon: '⏰', color: '#E65100', bg: '#FFF3E0', border: '#FFCC80' },
   { key: 'weather', label: '天気・アラート', icon: '☔', color: '#0277BD', bg: '#E1F5FE', border: '#81D4FA' },
@@ -69292,10 +69557,11 @@ window.ACTIVITY_NOTICE_CATEGORIES_ = [
 
 window.getActivityNoticeCategoryKey_ = (entry) => {
   const t = String((entry && entry.type) || '').trim();
+  if (t === 'daily_report') return 'daily_report';
   if (t === 'market_alert') return 'market';
   if (t === 'reminder_notice') return 'reminder';
   if (t === 'weather_alert') return 'weather';
-  if (t === 'growth_record') return 'growth';
+  if (t === 'growth_record' || t === 'growth_alert') return 'growth';
   if (t === 'photo_add') return 'photo';
   if (t === 'machine_location') return 'machine';
   return 'work';
@@ -69525,7 +69791,7 @@ window.openActivityNoticeTarget_ = (type, polyId, batchId) => {
   if (pid !== '__global__' && typeof focusAndOpen === 'function') {
     focusAndOpen(pid);
   }
-  if (type === 'growth_record') {
+  if (type === 'growth_record' || type === 'growth_alert') {
     if (typeof window.actionManagePhotos === 'function') {
       window.actionManagePhotos(pid, 'growth');
     }
@@ -69583,7 +69849,16 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   let bodyText = '';
   let thumbHtml = '';
 
-  if (catKey === 'market') {
+  if (catKey === 'daily_report') {
+    const isMorning = entry.reportKind === 'morning';
+    border = isMorning ? '#80DEEA' : '#FFCC80';
+    bg = isMorning ? '#E0F7FA' : '#FFF8E1';
+    titleColor = isMorning ? '#006064' : '#E65100';
+    metaColor = isMorning ? '#00838F' : '#EF6C00';
+    titleHtml = esc(String(entry.title || (isMorning ? '🌅 朝の作業予定連絡' : '🌇 夕方の作業まとめ')));
+    badgesHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;"><span style="background:${isMorning ? '#00838F' : '#EF6C00'}; color:#fff; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:999px;">${isMorning ? '朝の予定' : '夕方の報告'}</span></div>`;
+    bodyText = entry.body ? String(entry.body) : (entry.preview ? String(entry.preview) : '');
+  } else if (catKey === 'market') {
     border = '#EF9A9A';
     bg = '#FFEBEE';
     titleColor = '#B71C1C';
@@ -69642,17 +69917,30 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
     }
     bodyText = entry.preview ? String(entry.preview) : '';
   } else if (catKey === 'growth') {
-    border = '#A5D6A7';
-    bg = '#F6FBF6';
-    titleColor = '#1B5E20';
-    metaColor = '#2E7D32';
+    const isGrowthAlert = type === 'growth_alert';
+    const isUrgent = isGrowthAlert && !!entry.hasUrgent;
+    border = isUrgent ? '#EF9A9A' : (isGrowthAlert ? '#FFB74D' : '#A5D6A7');
+    bg = isUrgent ? '#FFF5F5' : (isGrowthAlert ? '#FFFBF0' : '#F6FBF6');
+    titleColor = isUrgent ? '#B71C1C' : (isGrowthAlert ? '#E65100' : '#1B5E20');
+    metaColor = isUrgent ? '#C62828' : (isGrowthAlert ? '#EF6C00' : '#2E7D32');
     const place = entry.polyName ? `${esc(entry.polyName)} の` : '';
-    titleHtml = `🌱 ${place}生育記録が${entry.isEdit ? '更新' : '登録'}されました`;
+    titleHtml = isGrowthAlert
+      ? esc(String(entry.title || `🌱 ${place}生育チェック通知`))
+      : `🌱 ${place}生育記録が${entry.isEdit ? '更新' : '登録'}されました`;
     const chips = [];
-    if (entry.crop) chips.push(`<span style="background:#E8F5E9; color:#1B5E20; border:1px solid #A5D6A7; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">🌱 ${esc(entry.crop)}</span>`);
+    if (entry.crop) {
+      const cropText = entry.variety ? `${entry.crop}（${entry.variety}）` : entry.crop;
+      chips.push(`<span style="background:#E8F5E9; color:#1B5E20; border:1px solid #A5D6A7; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">🌱 ${esc(cropText)}</span>`);
+    }
     if (entry.fieldStatus) chips.push(`<span style="background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; font-size:11px; font-weight:bold; padding:2px 7px; border-radius:999px;">${esc(entry.fieldStatus)}</span>`);
-    (Array.isArray(entry.growthTags) ? entry.growthTags.slice(0, 5) : []).forEach((tg) => {
-      chips.push(`<span style="background:#fff; color:#33691E; border:1px solid #C5E1A5; font-size:10px; font-weight:bold; padding:2px 6px; border-radius:999px;">${esc(tg)}</span>`);
+    const tagList = isGrowthAlert && Array.isArray(entry.checkLabels) && entry.checkLabels.length
+      ? entry.checkLabels
+      : (Array.isArray(entry.growthTags) ? entry.growthTags.slice(0, 6) : []);
+    tagList.forEach((tg) => {
+      const tagStyle = isGrowthAlert
+        ? `background:#fff; color:${titleColor}; border:1px solid ${border};`
+        : 'background:#fff; color:#33691E; border:1px solid #C5E1A5;';
+      chips.push(`<span style="${tagStyle} font-size:10px; font-weight:bold; padding:2px 6px; border-radius:999px;">${esc(tg)}</span>`);
     });
     if (chips.length) {
       badgesHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">${chips.join('')}</div>`;
@@ -69708,8 +69996,13 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
   if (safeBatch) {
     clickAttr = ` onclick="openActivityNoticeTarget_('${safeType}', '${safePolyId}', '${safeBatch}')"`;
     cursor = 'pointer';
-  } else if (safePolyId && (type === 'growth_record' || type === 'photo_add' || type === 'work_record' || type === 'machine_location')) {
+  } else if (safePolyId && (type === 'growth_record' || type === 'growth_alert' || type === 'photo_add' || type === 'work_record' || type === 'machine_location')) {
     clickAttr = ` onclick="openActivityNoticeTarget_('${safeType}', '${safePolyId}', '')"`;
+    cursor = 'pointer';
+  } else if (catKey === 'daily_report') {
+    clickAttr = entry.reportKind === 'morning'
+      ? " onclick=\"window.location.href='/schedule.html';\""
+      : " onclick=\"closeBulkWorkMemoModal_({force:true}); if (typeof openNotificationSettingsModal === 'function') openNotificationSettingsModal('daily_evening_summary');\"";
     cursor = 'pointer';
   } else if (catKey === 'market') {
     clickAttr = ' onclick="closeBulkWorkMemoModal_({force:true}); if (typeof openNotificationSettingsModal === \'function\') openNotificationSettingsModal(\'market_price_surge\');"';
@@ -69733,7 +70026,7 @@ window.renderActivityNoticeCardHtml_ = (entry, esc, prevSeenAt) => {
           <div style="font-size:11px; color:${metaColor}; font-weight:bold; margin-bottom:4px; line-height:1.35;">${metaTail}${newBadge}</div>
           <div style="font-size:13px; font-weight:bold; color:${titleColor}; line-height:1.4;">${titleHtml}</div>
           ${badgesHtml}
-          ${bodyText ? `<div style="font-size:11px; color:#555; margin-top:6px; line-height:1.4; word-break:break-word;">${esc(bodyText)}</div>` : ''}
+          ${bodyText ? `<div style="font-size:11px; color:#555; margin-top:6px; line-height:1.45; word-break:break-word;${catKey === 'daily_report' ? ' white-space:pre-line;' : ''}">${esc(bodyText)}</div>` : ''}
         </div>
         ${thumbHtml}
       </div>
@@ -69755,8 +70048,8 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   let activeCat = String(window._activityNoticeCategoryFilter || 'all');
   if (!categories.some(c => c.key === activeCat)) activeCat = 'all';
 
-  const counts = { all: allList.length, market: 0, reminder: 0, weather: 0, growth: 0, photo: 0, work: 0, machine: 0 };
-  const byCat = { market: [], reminder: [], weather: [], growth: [], photo: [], work: [], machine: [] };
+  const counts = { all: allList.length, daily_report: 0, market: 0, reminder: 0, weather: 0, growth: 0, photo: 0, work: 0, machine: 0 };
+  const byCat = { daily_report: [], market: [], reminder: [], weather: [], growth: [], photo: [], work: [], machine: [] };
   allList.forEach((entry) => {
     const k = window.getActivityNoticeCategoryKey_(entry);
     if (byCat[k]) {
@@ -69781,7 +70074,7 @@ window.openWorkerActivityNoticeModal_ = (opts) => {
   if (allList.length === 0) {
     listHtml = `<div style="padding:22px 12px; text-align:center; color:#888; font-size:13px; line-height:1.55;">まだお知らせはありません。<br>生育記録・写真の追加や作業の登録、機械の場所を更新するとここに表示されます。</div>`;
   } else if (activeCat === 'all') {
-    const sections = ['market', 'reminder', 'weather', 'growth', 'photo', 'work', 'machine'].map((catKey) => {
+    const sections = ['daily_report', 'growth', 'market', 'reminder', 'weather', 'photo', 'work', 'machine'].map((catKey) => {
       const items = byCat[catKey] || [];
       if (!items.length) return '';
       const cat = categories.find(c => c.key === catKey) || { key: catKey, label: catKey, icon: '🔔', color: '#5E35B1', bg: '#EDE7F6', border: '#D1C4E9' };

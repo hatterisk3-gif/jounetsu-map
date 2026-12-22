@@ -110,6 +110,50 @@
 .pm-weather-banner.is-broadcast .pm-weather-banner-btn.is-primary { background: #8e24aa; border-color: #8e24aa; color: #ffffff; }
 .pm-weather-banner.is-broadcast .pm-weather-banner-close { background: rgba(106, 27, 154, 0.1); color: #6a1b9a; }
 
+.pm-weather-banner.is-growth-alert {
+  background: linear-gradient(135deg, #fff8e1 0%, #ffffff 100%);
+  border-color: #f57c00;
+  box-shadow: 0 8px 24px rgba(245, 124, 0, 0.26);
+  color: #4e342e;
+}
+.pm-weather-banner.is-growth-alert .pm-weather-banner-title { color: #e65100; }
+.pm-weather-banner.is-growth-alert .pm-weather-banner-btn { border-color: #ffcc80; color: #e65100; }
+.pm-weather-banner.is-growth-alert .pm-weather-banner-btn.is-primary { background: #f57c00; border-color: #f57c00; color: #ffffff; }
+.pm-weather-banner.is-growth-alert .pm-weather-banner-close { background: rgba(230, 81, 0, 0.12); color: #e65100; }
+
+.pm-weather-banner.is-growth-alert.is-urgent {
+  background: linear-gradient(135deg, #ffebee 0%, #ffffff 100%);
+  border-color: #d32f2f;
+  box-shadow: 0 8px 24px rgba(211, 47, 47, 0.28);
+  color: #4a1515;
+}
+.pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-title { color: #b71c1c; }
+.pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-btn { border-color: #ef9a9a; color: #c62828; }
+.pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-btn.is-primary { background: #d32f2f; border-color: #d32f2f; color: #ffffff; }
+.pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-close { background: rgba(198, 40, 40, 0.12); color: #c62828; }
+
+.pm-weather-banner.is-daily-morning {
+  background: linear-gradient(135deg, #e0f7fa 0%, #fffde7 100%);
+  border-color: #00838f;
+  box-shadow: 0 8px 24px rgba(0, 131, 143, 0.24);
+  color: #004d40;
+}
+.pm-weather-banner.is-daily-morning .pm-weather-banner-title { color: #006064; }
+.pm-weather-banner.is-daily-morning .pm-weather-banner-btn { border-color: #80deea; color: #006064; }
+.pm-weather-banner.is-daily-morning .pm-weather-banner-btn.is-primary { background: #00838f; border-color: #00838f; color: #ffffff; }
+.pm-weather-banner.is-daily-morning .pm-weather-banner-close { background: rgba(0, 131, 143, 0.12); color: #006064; }
+
+.pm-weather-banner.is-daily-evening {
+  background: linear-gradient(135deg, #fff3e0 0%, #e8eaf6 100%);
+  border-color: #e65100;
+  box-shadow: 0 8px 24px rgba(230, 81, 0, 0.22);
+  color: #3e2723;
+}
+.pm-weather-banner.is-daily-evening .pm-weather-banner-title { color: #bf360c; }
+.pm-weather-banner.is-daily-evening .pm-weather-banner-btn { border-color: #ffab91; color: #bf360c; }
+.pm-weather-banner.is-daily-evening .pm-weather-banner-btn.is-primary { background: #e65100; border-color: #e65100; color: #ffffff; }
+.pm-weather-banner.is-daily-evening .pm-weather-banner-close { background: rgba(230, 81, 0, 0.12); color: #bf360c; }
+
 .pm-weather-banner-row {
   display: flex;
   align-items: flex-start;
@@ -673,6 +717,18 @@
 .pm-weather-banner.is-market-surge .pm-weather-banner-btn { border-color: #ffab91; color: #bf360c; }
 .pm-weather-banner.is-market-surge .pm-weather-banner-btn.is-primary { background: #c62828; border-color: #c62828; color: #ffffff; }
 .pm-weather-banner.is-market-surge .pm-weather-banner-close { background: rgba(198, 40, 40, 0.1); color: #c62828; }
+
+/* Find 急移動アラート バナー */
+.pm-weather-banner.is-find-move {
+  background: linear-gradient(135deg, #e0f2f1 0%, #fff8e1 65%, #ffffff 100%);
+  border-color: #0f766e;
+  box-shadow: 0 8px 24px rgba(15, 118, 110, 0.22);
+  color: #134e4a;
+}
+.pm-weather-banner.is-find-move .pm-weather-banner-title { color: #0f766e; }
+.pm-weather-banner.is-find-move .pm-weather-banner-btn { border-color: #99f6e4; color: #0f766e; }
+.pm-weather-banner.is-find-move .pm-weather-banner-btn.is-primary { background: #0f766e; border-color: #0f766e; color: #ffffff; }
+.pm-weather-banner.is-find-move .pm-weather-banner-close { background: rgba(15, 118, 110, 0.1); color: #0f766e; }
 
 .pm-ms-crop-chips {
   gap: 6px;

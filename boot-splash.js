@@ -500,6 +500,7 @@
   }
 
   function initBootSplash() {
+    if (global.__pmSkipBootSplash) return;
     unlockAudioContextOnce();
 
     if (!shouldShowBootSplash()) return;

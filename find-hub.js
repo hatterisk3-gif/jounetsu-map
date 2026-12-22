@@ -2027,7 +2027,7 @@
       '<div class="fh-webhook-box">' +
         '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 1テナント自動同期の仕組み</div>' +
         '<div style="font-size:12px; color:#475569; line-height:1.55;">' +
-          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが予定確認・作業画面・管理画面のすべてから確認</b>できます。' +
+          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが予定確認・作業画面・管理画面のすべてから確認</b>できます。静止していたタグが 5 分以内に 100m 以上動いた場合は、全メンバーへ急移動通知が届きます。' +
         '</div>' +
       '</div>' +
       '<div class="fh-webhook-box">' +

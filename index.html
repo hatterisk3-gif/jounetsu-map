@@ -3,6 +3,55 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script>
+      (function () {
+        try {
+          var qs = window.location.search || '';
+          if (!qs) return;
+          var sp = new URLSearchParams(qs);
+          var state = sp.get('state') || '';
+          var appMatch = state.match(/^pm_line_app_(jounetsumap|jounetsumapguide|jounetsujguide)_/);
+          if (appMatch) {
+            window.__pmSkipBootSplash = true;
+            document.documentElement.style.background = '#0a0f0c';
+            document.documentElement.style.visibility = 'hidden';
+            var scheme = appMatch[1];
+            var hp = new URLSearchParams();
+            hp.set('state', state);
+            var code = sp.get('code');
+            var err = sp.get('error');
+            if (code) {
+              hp.set('code', code);
+              hp.set('redirect_uri', window.location.origin + window.location.pathname);
+            } else {
+              hp.set('error', sp.get('error_description') || err || 'LINE認証がキャンセルされました');
+            }
+            var deepLink = scheme + '://google-auth#' + hp.toString();
+            window.location.replace(deepLink);
+            setTimeout(function () {
+              document.documentElement.style.visibility = 'visible';
+              if (!document.body) return;
+              var safeHref = deepLink.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              document.body.style.cssText = 'margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0f0c;color:#f1f6f3;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Segoe UI",sans-serif;padding:20px;box-sizing:border-box;';
+              document.body.innerHTML =
+                '<div style="width:100%;max-width:340px;background:#161f1a;border:1px solid rgba(154,196,170,0.28);border-radius:18px;padding:24px 20px;text-align:center;box-shadow:0 18px 46px rgba(0,0,0,0.5);">'
+                + '<div style="font-size:20px;font-weight:900;margin-bottom:8px;">JM<span style="color:#3ddc84;">Guide</span></div>'
+                + '<p style="font-size:13px;line-height:1.6;color:#c3d0c8;margin:0 0 18px;">LINE認証が完了しました。<br>自動で戻らない場合は下のボタンを押してください。</p>'
+                + '<a href="' + safeHref + '" style="display:block;width:100%;padding:13px 16px;border-radius:12px;background:#06C755;color:#fff;font-size:15px;font-weight:800;text-decoration:none;box-sizing:border-box;">JMGuide に戻る</a>'
+                + '</div>';
+            }, 700);
+            return;
+          }
+          if (state.indexOf('pm_line_jg_') === 0) {
+            window.__pmSkipBootSplash = true;
+            document.documentElement.style.background = '#0a0f0c';
+            document.documentElement.style.visibility = 'hidden';
+            var target = (window.location.hostname === 'jounetsu-map.pages.dev') ? '/jmguide' : 'jmguide.html';
+            window.location.replace(target + qs);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>情熱MAP 総合案内所 v2.27</title>
     <meta name="theme-color" content="#1a1a1a">
     <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +63,7 @@
     <link rel="icon" href="icon_index.png">
     <link rel="manifest" href="manifest_portal.json">
     <link rel="preload" as="image" href="splash_icon_index.png">
-    <script src="boot-splash.js?v=1788600000641" data-splash-icon="splash_icon_index.png" data-splash-subtitle="総合案内所"></script>
+    <script src="boot-splash.js?v=1788600000668" data-splash-icon="splash_icon_index.png" data-splash-subtitle="総合案内所"></script>
 
     <style>
         html, body { background-color: #1a1a1a; }
@@ -500,15 +549,19 @@
             text-align: left;
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
         }
+        .jmguide-card.is-update {
+            border-color: rgba(255, 193, 7, 0.72);
+            background: linear-gradient(150deg, rgba(46, 38, 14, 0.94) 0%, rgba(18, 22, 18, 0.96) 100%);
+        }
         .jmguide-card-head {
             display: flex;
             align-items: center;
             gap: 10px;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
         }
         .jmguide-card-mark {
-            width: 38px;
-            height: 38px;
+            width: 34px;
+            height: 34px;
             flex-shrink: 0;
         }
         .jmguide-card-mark svg { width: 100%; height: 100%; display: block; }
@@ -526,47 +579,31 @@
             letter-spacing: -0.01em;
         }
         .jmguide-card-title span { color: #3ddc84; }
-        .jmguide-pill {
-            display: inline-flex;
-            align-items: center;
-            padding: 2px 7px;
-            border-radius: 999px;
-            font-size: 10px;
-            font-weight: 800;
-            background: rgba(61, 220, 132, 0.16);
-            border: 1px solid rgba(61, 220, 132, 0.38);
-            color: #3ddc84;
-        }
         .jmguide-ver-badge {
             display: none;
             align-items: center;
-            padding: 2px 7px;
+            padding: 2px 8px;
             border-radius: 999px;
             font-size: 10px;
             font-weight: 800;
             background: rgba(255, 255, 255, 0.1);
             color: #dce7e0;
         }
+        .jmguide-ver-badge.is-ok {
+            background: rgba(61, 220, 132, 0.18);
+            border: 1px solid rgba(61, 220, 132, 0.42);
+            color: #7ff5b2;
+        }
+        .jmguide-ver-badge.is-update {
+            background: rgba(255, 193, 7, 0.22);
+            border: 1px solid rgba(255, 193, 7, 0.65);
+            color: #ffe082;
+        }
         .jmguide-card-desc {
             font-size: 12px;
             color: #b7c9be;
             line-height: 1.45;
-            margin: 0 0 9px;
-        }
-        .jmguide-feature-chips {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-            margin-bottom: 10px;
-        }
-        .jmguide-feature-chips span {
-            font-size: 11px;
-            font-weight: 700;
-            color: #d6ebe0;
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(154, 196, 170, 0.18);
-            border-radius: 999px;
-            padding: 3px 8px;
+            margin: 0 0 10px;
         }
         .jmguide-primary-btn {
             display: flex;
@@ -608,12 +645,13 @@
             margin-bottom: 9px;
             text-align: center;
         }
+        .jmguide-note[hidden] { display: none !important; }
         .jmguide-sub-actions {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
+            display: flex;
             gap: 6px;
         }
         .jmguide-sub-btn {
+            flex: 1;
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -629,7 +667,36 @@
             cursor: pointer;
             white-space: nowrap;
         }
+        .jmguide-sub-btn[hidden] { display: none !important; }
         .jmguide-sub-btn:active { opacity: 0.78; }
+        #androidApkInstallBox[hidden] { display: none !important; }
+        #androidApkInstallBox.is-uptodate {
+            padding: 9px 12px !important;
+            background: rgba(46, 125, 50, 0.08) !important;
+            border-color: rgba(129, 199, 132, 0.28) !important;
+        }
+        .pm-apk-uptodate-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 12px;
+            color: #cfe4d2;
+            text-align: left;
+        }
+        .pm-apk-uptodate-row[hidden] { display: none !important; }
+        .pm-apk-redl-link {
+            border: 1px solid rgba(129, 199, 132, 0.35);
+            background: rgba(255, 255, 255, 0.05);
+            color: #a5d6a7;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 4px 8px;
+            border-radius: 7px;
+            text-decoration: none;
+            white-space: nowrap;
+            cursor: pointer;
+        }
         .jg-guide-tabs {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -756,55 +823,67 @@
                 <div class="jmguide-card-titles">
                     <div class="jmguide-card-title-row">
                         <span class="jmguide-card-title">JM<span>Guide</span></span>
-                        <span id="jmguidePlatformPill" class="jmguide-pill">現場アプリ</span>
                         <span id="jmguideApkUpdateBadge" class="jmguide-ver-badge"></span>
                     </div>
                 </div>
             </div>
-            <p class="jmguide-card-desc">作業ログ・圃場マップ・農機点検・在庫を片手で素早く記録できる軽量アプリです。</p>
-            <div class="jmguide-feature-chips">
-                <span>📝 作業ログ</span>
-                <span>🗺️ 圃場マップ</span>
-                <span>🚜 農機点検</span>
-                <span>📦 在庫</span>
-            </div>
+            <p class="jmguide-card-desc">作業ログ・圃場マップ・農機点検・在庫の軽量現場アプリ</p>
             <a id="btnJmguideApkDownload" href="downloads/jounetsu-jmguide.apk?v=1.1" download="jounetsu-jmguide-v1.1.apk" class="jmguide-primary-btn">
-                <span id="btnJmguideApkDownloadLabel">JMGuide アプリ (APK) をインストール (v1.1)</span>
+                <span id="btnJmguideApkDownloadLabel">JMGuide をインストール (v1.1)</span>
             </a>
             <button type="button" id="btnJmguidePwaInstall" class="jmguide-pwa-btn" hidden>
                 ＋ ホーム画面に追加（APK不要・すぐ使える）
             </button>
             <div id="jmguideApkInstallNote" class="jmguide-note">
-                Android専用 (v1.1) ／ ダウンロード後に通知をタップしてインストール（初回のみ「提供元不明のアプリ」を許可）
+                ダウンロード後、通知をタップしてインストール
             </div>
             <div class="jmguide-sub-actions">
-                <a href="jmguide.html" class="jmguide-sub-btn">🚀 Web版</a>
+                <a id="btnJmguideOpenWeb" href="jmguide.html" class="jmguide-sub-btn">🚀 Web版</a>
                 <button type="button" id="btnJmguideInstallGuide" class="jmguide-sub-btn">📖 導入手順</button>
+                <button type="button" id="btnJmguideCheckUpdate" class="jmguide-sub-btn" hidden>🔄 更新確認</button>
                 <button type="button" id="btnJmguideShareLink" class="jmguide-sub-btn">🔗 URL共有</button>
             </div>
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
-            <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
-            <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.7" download="jounetsu-map.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
-                <img src="icon.png" alt="" style="width:22px; height:22px; border-radius:5px; object-fit:cover;">
-                <span id="btnAndroidApkDownloadLabel">📱 Androidアプリ (APK) をインストール</span>
-            </a>
-            <div id="androidApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
-                Android専用 (v1.7) ／ ダウンロード後に通知をタップしてインストール<br>（初回のみ「提供元不明のアプリ」を許可）
+            <div id="androidApkUpToDateRow" class="pm-apk-uptodate-row" hidden>
+                <span id="androidApkUpToDateText">✅ 情熱MAP アプリ v1.7（最新版）</span>
+                <a id="btnAndroidApkRedownload" href="downloads/jounetsu-map.apk?v=1.7" download="jounetsu-map-v1.7.apk" class="pm-apk-redl-link">再ダウンロード</a>
+            </div>
+            <div id="androidApkFullContent">
+                <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
+                <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.7" download="jounetsu-map-v1.7.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
+                    <img src="icon.png" alt="" style="width:22px; height:22px; border-radius:5px; object-fit:cover;">
+                    <span id="btnAndroidApkDownloadLabel">情熱MAP アプリをインストール (v1.7)</span>
+                </a>
+                <div id="androidApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
+                    Android専用 ／ ダウンロード後に通知からインストール
+                </div>
             </div>
         </div>
         <script>
             (function () {
                 var LATEST_VER = '1.7';
+                var ua = String((navigator && navigator.userAgent) || '');
+                var isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator && navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
                 var installBox = document.getElementById('androidApkInstallBox');
+                if (isIos) {
+                    if (installBox) installBox.hidden = true;
+                    return;
+                }
+                var upToDateRow = document.getElementById('androidApkUpToDateRow');
+                var upToDateText = document.getElementById('androidApkUpToDateText');
+                var redlLink = document.getElementById('btnAndroidApkRedownload');
+                var fullContent = document.getElementById('androidApkFullContent');
                 var updateBadge = document.getElementById('androidApkUpdateBadge');
                 var apkLink = document.getElementById('btnAndroidApkDownload');
                 var apkLbl = document.getElementById('btnAndroidApkDownloadLabel');
                 var apkNote = document.getElementById('androidApkInstallNote');
                 var dlBridge = window.PassionMapAndroidDownload;
                 var inAndroidApp = !!(dlBridge || window.PassionMapAndroidGallery || window.PassionMapAndroidAuth);
+                var isJMGuideApp = !!(window.JMGuideNative || window.JGuideNative);
+                var isMapApp = inAndroidApp && !isJMGuideApp;
                 var installedVer = '';
-                if (dlBridge && typeof dlBridge.getAppVersionName === 'function') {
+                if (isMapApp && dlBridge && typeof dlBridge.getAppVersionName === 'function') {
                     try {
                         installedVer = String(dlBridge.getAppVersionName() || '').trim();
                     } catch (e) {}
@@ -815,20 +894,19 @@
                     fileName: 'jounetsu-map-v' + LATEST_VER + '.apk',
                     notes: ''
                 };
+                var btnResetTimer = null;
 
-                function setInstallNoteLines(lines) {
+                function setInstallNote(text) {
                     if (!apkNote) return;
-                    apkNote.textContent = '';
-                    for (var i = 0; i < lines.length; i++) {
-                        if (i > 0) apkNote.appendChild(document.createElement('br'));
-                        apkNote.appendChild(document.createTextNode(lines[i]));
-                    }
+                    apkNote.textContent = text || '';
+                    apkNote.style.display = text ? 'block' : 'none';
                 }
 
                 function applyApkState(state) {
                     if (!state || !state.latest) return;
                     var latest = state.latest;
-                    var inst = state.installed || { inAndroidApp: inAndroidApp, versionName: installedVer };
+                    var inst = state.installed || { inAndroidApp: isMapApp, versionName: installedVer };
+                    var inMap = isMapApp && !inst.isJMGuideApp && !!inst.inAndroidApp;
                     var ver = String(latest.versionName || LATEST_VER).trim() || LATEST_VER;
                     var apkUrl = String(latest.apkUrl || ('downloads/jounetsu-map.apk?v=' + ver));
                     var fileName = String(latest.fileName || ('jounetsu-map-v' + ver + '.apk'));
@@ -843,60 +921,74 @@
                         apkLink.setAttribute('href', apkUrl);
                         apkLink.setAttribute('download', fileName);
                     }
-                    if (inst.inAndroidApp && state.hasUpdate) {
+                    if (redlLink) {
+                        redlLink.setAttribute('href', apkUrl);
+                        redlLink.setAttribute('download', fileName);
+                    }
+                    if (inMap && state.hasUpdate) {
                         if (installBox) {
+                            installBox.classList.remove('is-uptodate');
                             installBox.style.borderColor = 'rgba(255, 193, 7, 0.85)';
                             installBox.style.background = 'rgba(255, 179, 0, 0.14)';
                         }
+                        if (upToDateRow) upToDateRow.hidden = true;
+                        if (fullContent) fullContent.hidden = false;
                         if (updateBadge) {
                             updateBadge.textContent = inst.versionName
-                                ? ('🆕 最新版があります (v' + inst.versionName + ' → v' + ver + ')')
-                                : ('🆕 最新版があります (v' + ver + ')');
+                                ? ('🆕 情熱MAP アプリ最新版 (v' + inst.versionName + ' → v' + ver + ')')
+                                : ('🆕 情熱MAP アプリ最新版 (v' + ver + ')');
                             updateBadge.style.display = 'inline-block';
                         }
                         if (apkLbl) {
-                            apkLbl.textContent = '📱 Androidアプリを最新版に更新 (v' + ver + ')';
+                            apkLbl.textContent = '情熱MAP アプリを更新 (v' + ver + ')';
                         }
-                        var lines = [
-                            (inst.versionName ? ('現在 v' + inst.versionName + ' ／ ') : '') + '最新 v' + ver + ' ／ ダウンロード後にインストール画面が開きます'
-                        ];
-                        if (currentLatest.notes) lines.push(currentLatest.notes);
-                        lines.push('（初回のみ「提供元不明のアプリ」を許可）');
-                        setInstallNoteLines(lines);
-                    } else if (inst.inAndroidApp && !state.hasUpdate) {
+                        setInstallNote(currentLatest.notes || '完了後にインストール画面が開きます');
+                    } else if (inMap && !state.hasUpdate) {
                         if (installBox) {
+                            installBox.classList.add('is-uptodate');
+                            installBox.style.borderColor = '';
+                            installBox.style.background = '';
+                        }
+                        if (upToDateText) upToDateText.textContent = '✅ 情熱MAP アプリ v' + (inst.versionName || ver) + '（最新版）';
+                        if (upToDateRow) upToDateRow.hidden = false;
+                        if (fullContent) fullContent.hidden = true;
+                        if (updateBadge) updateBadge.style.display = 'none';
+                    } else if (isJMGuideApp) {
+                        if (installBox) {
+                            installBox.classList.remove('is-uptodate');
+                            installBox.style.borderColor = 'rgba(129,199,132,0.35)';
+                            installBox.style.background = 'rgba(46,125,50,0.08)';
+                        }
+                        if (upToDateRow) upToDateRow.hidden = true;
+                        if (fullContent) fullContent.hidden = false;
+                        if (updateBadge) updateBadge.style.display = 'none';
+                        if (apkLbl) apkLbl.textContent = '情熱MAP 本体アプリ (APK v' + ver + ')';
+                        setInstallNote('ブラウザが開いてAPKをダウンロードします');
+                    } else {
+                        if (installBox) {
+                            installBox.classList.remove('is-uptodate');
                             installBox.style.borderColor = 'rgba(129,199,132,0.45)';
                             installBox.style.background = 'rgba(46,125,50,0.12)';
                         }
+                        if (upToDateRow) upToDateRow.hidden = true;
+                        if (fullContent) fullContent.hidden = false;
                         if (updateBadge) updateBadge.style.display = 'none';
-                        if (apkLbl) {
-                            apkLbl.textContent = '📱 Androidアプリ (APK) を再ダウンロード (v' + ver + ')';
-                        }
-                        setInstallNoteLines([
-                            '✅ 最新版を利用中です (v' + ver + ')',
-                            '（再インストールしたい場合はボタンからダウンロード）'
-                        ]);
-                    } else {
-                        if (updateBadge) updateBadge.style.display = 'none';
-                        setInstallNoteLines([
-                            'Android専用 (v' + ver + ') ／ ダウンロード後に通知をタップしてインストール',
-                            '（初回のみ「提供元不明のアプリ」を許可）'
-                        ]);
+                        if (apkLbl) apkLbl.textContent = '情熱MAP アプリをインストール (v' + ver + ')';
+                        setInstallNote('Android専用 ／ ダウンロード後に通知からインストール');
                     }
                 }
 
-                if (inAndroidApp) {
-                    if (apkLbl) {
-                        apkLbl.textContent = (installedVer === LATEST_VER)
-                            ? '📱 Androidアプリ (APK) を再ダウンロード (v' + LATEST_VER + ')'
-                            : '📱 Androidアプリ (APK) を最新版に更新 (v' + LATEST_VER + ')';
-                    }
-                    if (installedVer) {
-                        setInstallNoteLines([
-                            '現在 v' + installedVer + ' ／ 最新 v' + LATEST_VER + ' ／ ダウンロード後に通知をタップしてインストール',
-                            '（初回のみ「提供元不明のアプリ」を許可）'
-                        ]);
-                    }
+                if (isJMGuideApp) {
+                    if (apkLbl) apkLbl.textContent = '情熱MAP 本体アプリ (APK v' + LATEST_VER + ')';
+                    setInstallNote('ブラウザが開いてAPKをダウンロードします');
+                } else if (isMapApp && installedVer === LATEST_VER) {
+                    if (installBox) installBox.classList.add('is-uptodate');
+                    if (upToDateText) upToDateText.textContent = '✅ 情熱MAP アプリ v' + LATEST_VER + '（最新版）';
+                    if (upToDateRow) upToDateRow.hidden = false;
+                    if (fullContent) fullContent.hidden = true;
+                } else if (isMapApp && installedVer) {
+                    if (apkLbl) apkLbl.textContent = '情熱MAP アプリを更新 (v' + LATEST_VER + ')';
+                    setInstallNote('現在 v' + installedVer + ' → 最新 v' + LATEST_VER);
                 }
 
                 window.addEventListener('pm:apk-update-checked', function (ev) {
@@ -912,47 +1004,66 @@
                     applyApkState(window.PassionMapApkUpdater.getState());
                 }
 
-                if (apkLink) {
-                    apkLink.addEventListener('click', function (e) {
-                        if (window.PassionMapApkUpdater && typeof window.PassionMapApkUpdater.startDownload === 'function') {
-                            var mode = window.PassionMapApkUpdater.startDownload(currentLatest);
-                            if (mode === 'native') {
-                                e.preventDefault();
-                                if (typeof showAppShareToast_ === 'function') {
-                                    showAppShareToast_('⬇️ APKのダウンロードを開始しました（完了後にインストール画面または通知から更新できます）');
-                                }
-                                return;
-                            }
-                            if (mode === 'browser') {
-                                e.preventDefault();
-                                if (typeof showAppShareToast_ === 'function') {
-                                    showAppShareToast_('⬇️ ブラウザでAPKのダウンロードを開きました');
-                                }
-                                return;
+                function handleMapApkClick(e) {
+                    if (window.PassionMapApkUpdater && typeof window.PassionMapApkUpdater.startDownload === 'function') {
+                        var mode = window.PassionMapApkUpdater.startDownload(currentLatest);
+                        if (mode === 'native') {
+                            e.preventDefault();
+                            if (apkLbl && !fullContent.hidden) {
+                                var prevLbl = apkLbl.textContent;
+                                apkLbl.textContent = 'ダウンロード中…';
+                                clearTimeout(btnResetTimer);
+                                btnResetTimer = setTimeout(function () {
+                                    if (apkLbl) apkLbl.textContent = prevLbl;
+                                }, 5000);
                             }
                             return;
                         }
-                        var absUrl = '';
-                        try {
-                            absUrl = new URL(currentLatest.apkUrl || apkLink.getAttribute('href'), window.location.href).href;
-                        } catch (err) {
-                            absUrl = apkLink.href || '';
-                        }
-                        if (dlBridge && typeof dlBridge.downloadApk === 'function') {
+                        if (mode === 'external' || mode === 'browser') {
                             e.preventDefault();
-                            dlBridge.downloadApk(absUrl, currentLatest.fileName || ('jounetsu-map-v' + LATEST_VER + '.apk'));
                             if (typeof showAppShareToast_ === 'function') {
-                                showAppShareToast_('⬇️ APKのダウンロードを開始しました（完了後にインストール画面または通知から更新できます）');
+                                showAppShareToast_('ブラウザでダウンロードを開きました');
+                            }
+                            return;
+                        }
+                        return;
+                    }
+                    var absUrl = '';
+                    try {
+                        absUrl = new URL(currentLatest.apkUrl || (apkLink && apkLink.getAttribute('href')) || 'downloads/jounetsu-map.apk', window.location.href).href;
+                    } catch (err) {
+                        absUrl = (apkLink && apkLink.href) || '';
+                    }
+                    if (isJMGuideApp) {
+                        if (dlBridge && typeof dlBridge.openExternalUrl === 'function') {
+                            e.preventDefault();
+                            dlBridge.openExternalUrl(absUrl);
+                            if (typeof showAppShareToast_ === 'function') {
+                                showAppShareToast_('ブラウザでダウンロードを開きました');
                             }
                         } else if (window.PassionMapAndroidAuth && typeof window.PassionMapAndroidAuth.openGoogleAuth === 'function' && absUrl.indexOf('https://jounetsu-map.pages.dev/') === 0) {
                             e.preventDefault();
                             window.PassionMapAndroidAuth.openGoogleAuth(absUrl);
                             if (typeof showAppShareToast_ === 'function') {
-                                showAppShareToast_('⬇️ ブラウザでAPKのダウンロードを開きました');
+                                showAppShareToast_('ブラウザでダウンロードを開きました');
                             }
                         }
-                    });
+                        return;
+                    }
+                    if (dlBridge && typeof dlBridge.downloadApk === 'function') {
+                        e.preventDefault();
+                        dlBridge.downloadApk(absUrl, currentLatest.fileName || ('jounetsu-map-v' + LATEST_VER + '.apk'));
+                    } else if (window.PassionMapAndroidAuth && typeof window.PassionMapAndroidAuth.openGoogleAuth === 'function' && absUrl.indexOf('https://jounetsu-map.pages.dev/') === 0) {
+                        e.preventDefault();
+                        window.PassionMapAndroidAuth.openGoogleAuth(absUrl);
+                        if (typeof showAppShareToast_ === 'function') {
+                            showAppShareToast_('ブラウザでダウンロードを開きました');
+                        }
+                    }
                 }
+
+                if (apkLink) apkLink.addEventListener('click', handleMapApkClick);
+                if (redlLink) redlLink.addEventListener('click', handleMapApkClick);
             })();
         </script>
         <button type="button" id="btnBootSplashBar" class="boot-splash-bar-btn" onclick="openBootSplashModal()">
@@ -1109,10 +1220,10 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000659"></script>
+    <script src="api-client.js?v=1788600000668"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000644"></script>
-    <script src="jmguide-apk.js?v=1788600000659"></script>
+    <script src="supabase-bridge.js?v=1788600000668"></script>
+    <script src="jmguide-apk.js?v=1788600000668"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
