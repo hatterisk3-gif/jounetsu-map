@@ -1849,6 +1849,227 @@ function openMaintenanceHistoryModal() {
 }
 
 // ======================
+// 作業履歴（作業記録の使用農機・車両から逆引き）
+// ======================
+let workLogRecordsCache = null;
+let workLogRecordsPromise = null;
+let workHistoryState = { kind: 'machine', id: '', filter: '' };
+
+async function loadWorkLogRecords_(forceRefresh) {
+    if (workLogRecordsCache && !forceRefresh) return workLogRecordsCache;
+    if (workLogRecordsPromise && !forceRefresh) return workLogRecordsPromise;
+    workLogRecordsPromise = callGAS('getWorkLogRecords', {})
+        .then(rows => {
+            workLogRecordsCache = Array.isArray(rows) ? rows : [];
+            return workLogRecordsCache;
+        })
+        .finally(() => { workLogRecordsPromise = null; });
+    return workLogRecordsPromise;
+}
+
+function normEquipId_(raw) {
+    return String(raw == null ? '' : raw).trim().replace(/^veh:/, '');
+}
+
+function normEquipName_(raw) {
+    return String(raw == null ? '' : raw).replace(/\s+/g, '');
+}
+
+function getEquipmentMatchKeys_(target, kind) {
+    const ids = new Set();
+    const names = new Set();
+    if (!target) return { ids, names };
+    [target.id, target._id].forEach(v => { const k = normEquipId_(v); if (k) ids.add(k); });
+    const nameCands = kind === 'vehicle'
+        ? [getVehicleDisplayName(target), target.name, target.plateNumber]
+        : [target.name, target._displayName];
+    nameCands.forEach(v => { const k = normEquipName_(v); if (k) names.add(k); });
+    return { ids, names };
+}
+
+function equipRefMatches_(ref, keys) {
+    if (!ref) return false;
+    if (typeof ref === 'string') return keys.names.has(normEquipName_(ref)) || keys.ids.has(normEquipId_(ref));
+    const id = normEquipId_(ref.id);
+    if (id && keys.ids.has(id)) return true;
+    const name = normEquipName_(ref.name || ref.vehicleName || ref.plateNumber);
+    return !!(name && keys.names.has(name));
+}
+
+function equipListMatches_(list, keys) {
+    return Array.isArray(list) && list.some(ref => equipRefMatches_(ref, keys));
+}
+
+function legacyMachineNamesFromMaterials_(usedMaterials) {
+    const sec = String(usedMaterials || '').match(/【使用農機】([\s\S]*?)(?=\n\s*【|$)/);
+    if (!sec) return [];
+    return sec[1].split(/\r?\n/).map(line => line.replace(/^[\s・]+/, '').trim()).filter(Boolean);
+}
+
+function formatDetailedWorks_(list) {
+    if (!Array.isArray(list)) return String(list || '').trim();
+    return list.map(x => (x && typeof x === 'object') ? (x.name || x.workName || x.label || '') : String(x || ''))
+        .map(s => String(s).trim()).filter(Boolean).join('、');
+}
+
+function normWorkDateYmd_(rec) {
+    const d = (rec && rec.data) || {};
+    const raw = String(d.workDate || rec.date || '').trim().replace(/\//g, '-');
+    const m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!m) return raw;
+    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+}
+
+function collectEquipmentWorkHistory_(records, target, kind) {
+    const keys = getEquipmentMatchKeys_(target, kind);
+    if (!keys.ids.size && !keys.names.size) return [];
+    const byKey = new Map();
+    (records || []).forEach(rec => {
+        if (!rec || (rec.type && rec.type !== 'work')) return;
+        const d = rec.data || {};
+        const hits = [];
+        if (equipListMatches_(d.usedMachines, keys) || equipListMatches_(d.usedVehicles, keys)) {
+            hits.push({ workName: d.workName, detail: formatDetailedWorks_(d.detailedWorks) });
+        } else if (!Array.isArray(d.usedMachines) && d.usedMaterials) {
+            if (legacyMachineNamesFromMaterials_(d.usedMaterials).some(n => keys.names.has(normEquipName_(n)))) {
+                hits.push({ workName: d.workName, detail: formatDetailedWorks_(d.detailedWorks) });
+            }
+        }
+        if (Array.isArray(d.concurrentWorks)) {
+            d.concurrentWorks.forEach(cw => {
+                if (!cw) return;
+                if (equipListMatches_(cw.usedMachines, keys) || equipListMatches_(cw.usedVehicles, keys)) {
+                    hits.push({ workName: cw.workName, detail: formatDetailedWorks_(cw.detailedWorks) });
+                }
+            });
+        }
+        if (!hits.length) return;
+        const ymd = normWorkDateYmd_(rec);
+        hits.forEach((h, idx) => {
+            const workName = String(h.workName || '').trim() || '（作業名なし）';
+            const key = `${rec.id || ''}|${idx}|${workName}`;
+            const fieldName = String(rec.fieldName || '').trim();
+            const existing = byKey.get(key);
+            if (existing) {
+                if (fieldName && !existing.fieldNames.includes(fieldName)) existing.fieldNames.push(fieldName);
+                return;
+            }
+            byKey.set(key, {
+                id: rec.id || '',
+                ymd,
+                time: String(d.startTime || rec.time || '').trim(),
+                endTime: String(d.endTime || '').trim(),
+                workName,
+                detail: h.detail,
+                author: String(rec.author || '').trim(),
+                multiFieldNames: String(d.multiFieldNames || '').trim(),
+                fieldNames: fieldName ? [fieldName] : []
+            });
+        });
+    });
+    return Array.from(byKey.values()).sort((a, b) =>
+        String(b.ymd).localeCompare(String(a.ymd)) || String(b.time).localeCompare(String(a.time)));
+}
+
+function getWorkHistoryTarget_(kind) {
+    if (kind === 'vehicle') {
+        return currentVehicleId && vehicles[currentVehicleId]
+            ? Object.assign({ id: currentVehicleId }, vehicles[currentVehicleId], { _id: currentVehicleId }) : null;
+    }
+    return currentMachineId && machines[currentMachineId]
+        ? Object.assign({ id: currentMachineId }, machines[currentMachineId], { _id: currentMachineId }) : null;
+}
+
+async function openWorkHistoryModal(kind, forceRefresh) {
+    const k = kind === 'vehicle' ? 'vehicle' : 'machine';
+    const target = getWorkHistoryTarget_(k);
+    if (!target) return;
+    const sameTarget = workHistoryState.kind === k && workHistoryState.id === target._id;
+    workHistoryState = { kind: k, id: target._id, filter: sameTarget ? workHistoryState.filter : '' };
+    const title = k === 'vehicle' ? (getVehicleDisplayName(target) || target.id) : (target.name || target.id);
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+    document.getElementById('dynamicModals').innerHTML = buildDynamicOverlay('modalWorkHistory', `
+        <h3>🚜 作業履歴</h3>
+        <p>対象: <b>${esc(title)}</b></p>
+        <div style="padding:20px; text-align:center; color:#666;">作業記録を読み込み中...</div>
+        <button class="btn btn-close" style="width:100%;" onclick="removeDynamicModal('modalWorkHistory')">閉じる</button>
+    `);
+
+    let records;
+    try {
+        records = await loadWorkLogRecords_(!!forceRefresh);
+    } catch (e) {
+        const box = document.getElementById('modalWorkHistory');
+        if (box) {
+            box.querySelector('.modal-content').innerHTML = `
+                <h3>🚜 作業履歴</h3>
+                <p style="color:#c62828;">作業記録の取得に失敗しました: ${esc(e && e.message || e)}</p>
+                <button class="btn btn-close" style="width:100%;" onclick="removeDynamicModal('modalWorkHistory')">閉じる</button>`;
+        }
+        return;
+    }
+    if (!document.getElementById('modalWorkHistory')) return;
+    if (workHistoryState.kind !== k || workHistoryState.id !== target._id) return;
+    renderWorkHistoryModal_(target, title, collectEquipmentWorkHistory_(records, target, k));
+}
+
+function setWorkHistoryFilter(workName) {
+    workHistoryState.filter = workHistoryState.filter === workName ? '' : workName;
+    const target = getWorkHistoryTarget_(workHistoryState.kind);
+    if (!target || !workLogRecordsCache) return;
+    const title = workHistoryState.kind === 'vehicle' ? (getVehicleDisplayName(target) || target.id) : (target.name || target.id);
+    renderWorkHistoryModal_(target, title, collectEquipmentWorkHistory_(workLogRecordsCache, target, workHistoryState.kind));
+}
+
+function renderWorkHistoryModal_(target, title, entries) {
+    const box = document.getElementById('modalWorkHistory');
+    if (!box) return;
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const jsArg = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+    const counts = {};
+    entries.forEach(e => { counts[e.workName] = (counts[e.workName] || 0) + 1; });
+    const countList = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    const filter = workHistoryState.filter && counts[workHistoryState.filter] ? workHistoryState.filter : '';
+    const shown = filter ? entries.filter(e => e.workName === filter) : entries;
+
+    const chipsHtml = countList.map(name => {
+        const on = name === filter;
+        return `<button type="button" onclick="setWorkHistoryFilter('${jsArg(name)}')" style="border:1px solid ${on ? '#E65100' : '#FFCC80'}; background:${on ? '#E65100' : '#FFF3E0'}; color:${on ? '#fff' : '#E65100'}; border-radius:14px; padding:4px 10px; font-size:12px; font-weight:bold; cursor:pointer;">${esc(name)} ${counts[name]}回</button>`;
+    }).join('');
+
+    let listHtml = '';
+    if (!entries.length) {
+        listHtml = '<p style="color:#666;">作業記録での使用履歴はありません。</p>';
+    } else {
+        shown.forEach(e => {
+            const fields = e.multiFieldNames || e.fieldNames.join('、');
+            const timeRange = e.time ? (e.endTime ? `${e.time}〜${e.endTime}` : e.time) : '';
+            listHtml += `
+            <div style="border-bottom:1px solid #eee; padding:10px 0;">
+                <div style="font-size:12px; color:#888;">${esc(e.ymd)}${timeRange ? ' ' + esc(timeRange) : ''}${e.author ? ' / ' + esc(e.author) : ''}</div>
+                <div style="font-weight:bold;">${esc(e.workName)}${e.detail ? `<span style="font-weight:normal; color:#555;">（${esc(e.detail)}）</span>` : ''}</div>
+                ${fields ? `<div style="font-size:13px; color:#555;">📍 ${esc(fields)}</div>` : ''}
+            </div>`;
+        });
+    }
+
+    box.querySelector('.modal-content').innerHTML = `
+        <h3>🚜 作業履歴</h3>
+        <p>対象: <b>${esc(title)}</b></p>
+        <div style="font-size:13px; color:#333; margin-bottom:8px;">作業記録 <b>${entries.length}</b> 件${filter ? `（「${esc(filter)}」で絞り込み中: ${shown.length} 件）` : ''}</div>
+        ${chipsHtml ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${chipsHtml}</div>` : ''}
+        <div style="max-height:55vh; overflow-y:auto; margin-bottom:15px; border:1px solid #eee; padding:0 10px;">
+            ${listHtml}
+        </div>
+        <div style="display:flex; gap:8px;">
+            <button class="btn" style="flex:1; background:#546E7A; min-height:44px; flex-direction:row;" onclick="openWorkHistoryModal('${workHistoryState.kind}', true)">🔄 最新に更新</button>
+            <button class="btn btn-close" style="flex:1; min-height:44px; flex-direction:row;" onclick="removeDynamicModal('modalWorkHistory')">閉じる</button>
+        </div>`;
+}
+
+// ======================
 // 整備登録
 // ======================
 function openMaintenanceRegisterModal() {

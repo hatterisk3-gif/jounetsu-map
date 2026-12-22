@@ -465,6 +465,32 @@
   display: inline-block;
 }
 
+.cm-ridge-3d-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 3px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid #7dd3fc;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cm-ridge-3d-btn:hover {
+  background: #bae6fd;
+}
+
+.cm-ridge-3d-btn.has-3d {
+  background: #0284c7;
+  border-color: #0369a1;
+  color: #ffffff;
+}
+
 .cm-col-crop {
   width: 96px;
   text-align: center;

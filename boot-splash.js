@@ -1,5 +1,5 @@
 /**
- * 情熱MAP 共通起動画面演出（Android APK・PWA・Web 初回起動時・暗闇からアイコン登場・約3.05秒）＆
+ * 情熱MAP 共通起動画面演出（Android APK・PWA・Web 初回起動時・約1.1秒・タップでスキップ可）＆
  * 屋外・作業現場向けカスタムチャイムエンジン (window.PassionMapChime)
  *
  * - 通知音 (play / playNotification)：約1.05秒・5音上昇チャイム
@@ -13,11 +13,14 @@
   var SPLASH_SESSION_KEY = 'pmBootSplashShown';
   var WEB_BOOT_ENABLED_KEY = 'pmWebBootSplashEnabled';
 
-  var FADE_START_MS = 2050;
-  var TOTAL_DURATION_MS = 3050;
-  var POINTER_RELEASE_MS = 2200;
-  var REMOVE_MS = 3080;
-  var SAFETY_REMOVE_MS = 3500;
+  var FADE_START_MS = 750;
+  var FADE_DURATION_MS = 320;
+  var POINTER_RELEASE_MS = 750;
+  var REMOVE_MS = 1100;
+  var SAFETY_REMOVE_MS = 1600;
+
+  var REDUCED_FADE_START_MS = 400;
+  var REDUCED_REMOVE_MS = 750;
 
   var scriptEl = (typeof document !== 'undefined') ? document.currentScript : null;
   var splashIcon = (scriptEl && scriptEl.getAttribute('data-splash-icon')) || 'splash_icon.png';
@@ -344,87 +347,104 @@
     if (document.getElementById(SPLASH_STYLE_ID)) return;
     var style = document.createElement('style');
     style.id = SPLASH_STYLE_ID;
+    var easeIn = 'cubic-bezier(0.2,0.8,0.2,1)';
+    var easeOut = 'cubic-bezier(0.4,0,1,1)';
+    var sel = '#' + SPLASH_EL_ID;
     style.textContent =
       'html.pm-splash-active::before{' +
-      '  content:"";position:fixed;inset:0;z-index:39999;background:#040608;pointer-events:auto;' +
+      '  content:"";position:fixed;inset:0;z-index:39999;background:#070c09;pointer-events:auto;' +
       '}' +
-      '#' + SPLASH_EL_ID + '{' +
-      '  position:fixed;inset:0;z-index:40000;background:#040608;' +
+      sel + '{' +
+      '  position:fixed;inset:0;z-index:40000;' +
+      '  background:' +
+      '    radial-gradient(ellipse 70% 50% at 50% 44%, rgba(56,142,60,0.20) 0%, rgba(56,142,60,0) 70%),' +
+      '    linear-gradient(180deg, #0b1410 0%, #030504 100%);' +
       '  display:flex;align-items:center;justify-content:center;' +
-      '  overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;' +
-      '  opacity:1;transition:opacity 1000ms cubic-bezier(0.22,0.61,0.36,1);' +
+      '  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);' +
+      '  box-sizing:border-box;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;' +
+      '  -webkit-tap-highlight-color:transparent;cursor:pointer;' +
+      '  opacity:1;transition:opacity ' + FADE_DURATION_MS + 'ms ' + easeOut + ';' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-backdrop{' +
-      '  position:absolute;inset:0;' +
-      '  background:radial-gradient(circle at 50% 48%, rgba(27,94,32,0.22) 0%, rgba(4,6,8,0) 58%);' +
-      '  opacity:0;animation:pmBootBackdropIn 1.4s ease-out 0.12s forwards;' +
+      sel + ' .pm-boot-vignette{' +
+      '  position:absolute;inset:0;pointer-events:none;' +
+      '  background:radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 52%, rgba(0,0,0,0.55) 100%);' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-stage{' +
+      sel + ' .pm-boot-stage{' +
       '  position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
-      '  transform:scale(1);transition:transform 1000ms cubic-bezier(0.22,0.61,0.36,1);' +
+      '  transform:translateY(-3vh) scale(1);' +
+      '  transition:transform ' + FADE_DURATION_MS + 'ms ' + easeOut + ';' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-glow{' +
-      '  position:absolute;width:min(76vw,340px);height:min(76vw,340px);border-radius:50%;' +
-      '  background:radial-gradient(circle, rgba(76,175,80,0.42) 0%, rgba(27,94,32,0.18) 46%, rgba(4,6,8,0) 74%);' +
-      '  opacity:0;transform:scale(0.55);pointer-events:none;' +
-      '  animation:pmBootGlowIn 1.6s cubic-bezier(0.22,0.61,0.36,1) 0.22s forwards;' +
-      '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-ring{' +
-      '  position:absolute;width:min(40vw,160px);height:min(40vw,160px);border-radius:50%;' +
-      '  border:1.5px solid rgba(129,199,132,0.62);opacity:0;transform:scale(0.76);' +
-      '  pointer-events:none;' +
-      '  animation:pmBootRingExpand 1.35s cubic-bezier(0.16,1,0.3,1) 0.62s forwards;' +
-      '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-icon-wrap{' +
-      '  position:relative;width:min(34vw,136px);height:min(34vw,136px);border-radius:28px;' +
+      sel + ' .pm-boot-icon-wrap{' +
+      '  position:relative;width:min(30vw,120px);height:min(30vw,120px);border-radius:22%;' +
       '  overflow:hidden;background:#0a0f0c;' +
-      '  box-shadow:0 0 42px rgba(76,175,80,0.42), 0 18px 42px rgba(0,0,0,0.88);' +
-      '  opacity:0;transform:scale(0.72) translateY(14px);filter:brightness(0.06) blur(10px);' +
-      '  animation:pmBootIconEmerge 1.35s cubic-bezier(0.22,0.61,0.36,1) 0.25s forwards;' +
-      '  will-change:transform,opacity,filter;' +
+      '  box-shadow:0 0 0 1px rgba(255,255,255,0.08), 0 12px 32px rgba(0,0,0,0.55), 0 0 36px rgba(76,175,80,0.16);' +
+      '  opacity:0;transform:scale(0.92);' +
+      '  animation:pmBootIconIn 420ms ' + easeIn + ' 40ms forwards;' +
+      '  will-change:transform,opacity;' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-icon{' +
+      sel + ' .pm-boot-icon{' +
       '  width:100%;height:100%;object-fit:cover;display:block;' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-title{' +
-      '  position:relative;margin-top:22px;font-family:sans-serif;font-size:24px;font-weight:800;' +
-      '  letter-spacing:0.14em;color:#f1f8e9;text-shadow:0 2px 18px rgba(76,175,80,0.45);' +
-      '  opacity:0;transform:translateY(10px);' +
-      '  animation:pmBootTextIn 0.75s ease-out 0.85s forwards;' +
+      sel + ' .pm-boot-shine{' +
+      '  position:absolute;top:-10%;left:0;width:55%;height:120%;pointer-events:none;' +
+      '  background:linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.32) 50%, rgba(255,255,255,0) 100%);' +
+      '  transform:translateX(-180%) skewX(-16deg);' +
+      '  animation:pmBootShine 400ms ' + easeIn + ' 380ms forwards;' +
       '}' +
-      '#' + SPLASH_EL_ID + ' .pm-boot-sub{' +
-      '  position:relative;margin-top:6px;font-family:sans-serif;font-size:12px;font-weight:600;' +
-      '  letter-spacing:0.22em;color:rgba(200,230,201,0.78);' +
-      '  opacity:0;transform:translateY(10px);' +
-      '  animation:pmBootTextIn 0.75s ease-out 0.96s forwards;' +
+      sel + ' .pm-boot-title{' +
+      '  position:relative;margin-top:20px;' +
+      '  font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;' +
+      '  font-size:22px;font-weight:700;letter-spacing:0.08em;line-height:1.2;color:#eef5ec;' +
+      '  text-shadow:0 1px 10px rgba(0,0,0,0.35);' +
+      '  opacity:0;transform:translateY(8px);' +
+      '  animation:pmBootTextIn 350ms ' + easeIn + ' 120ms forwards;' +
       '}' +
-      '#' + SPLASH_EL_ID + '.is-fading{' +
+      sel + ' .pm-boot-sub{' +
+      '  position:relative;margin-top:6px;' +
+      '  font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;' +
+      '  font-size:11px;font-weight:600;letter-spacing:0.24em;color:rgba(190,214,190,0.62);' +
+      '  opacity:0;transform:translateY(8px);' +
+      '  animation:pmBootTextIn 350ms ' + easeIn + ' 170ms forwards;' +
+      '}' +
+      sel + ' .pm-boot-progress{' +
+      '  position:relative;margin-top:18px;width:48px;height:2px;border-radius:2px;' +
+      '  background:rgba(255,255,255,0.10);overflow:hidden;' +
+      '}' +
+      sel + ' .pm-boot-progress-bar{' +
+      '  width:100%;height:100%;border-radius:inherit;' +
+      '  background:linear-gradient(90deg, #66bb6a 0%, #c5e1a5 100%);' +
+      '  transform:scaleX(0);transform-origin:left center;' +
+      '  animation:pmBootProgress 700ms ' + easeIn + ' 60ms forwards;' +
+      '}' +
+      sel + '.is-fading{' +
       '  opacity:0;' +
       '}' +
-      '#' + SPLASH_EL_ID + '.is-fading .pm-boot-stage{' +
-      '  transform:scale(1.04);' +
+      sel + '.is-fading .pm-boot-stage{' +
+      '  transform:translateY(-3vh) scale(1.06);' +
       '}' +
-      '@keyframes pmBootBackdropIn{' +
-      '  0%{opacity:0;}100%{opacity:1;}' +
+      '@keyframes pmBootIconIn{' +
+      '  0%{opacity:0;transform:scale(0.92);}' +
+      '  100%{opacity:1;transform:scale(1);}' +
       '}' +
-      '@keyframes pmBootGlowIn{' +
-      '  0%{opacity:0;transform:scale(0.55);}' +
-      '  60%{opacity:1;transform:scale(1.12);}' +
-      '  100%{opacity:0.85;transform:scale(1.0);}' +
-      '}' +
-      '@keyframes pmBootRingExpand{' +
-      '  0%{opacity:0;transform:scale(0.76);}' +
-      '  28%{opacity:0.55;}' +
-      '  100%{opacity:0;transform:scale(1.52);}' +
-      '}' +
-      '@keyframes pmBootIconEmerge{' +
-      '  0%{opacity:0;transform:scale(0.72) translateY(14px);filter:brightness(0.06) blur(10px);}' +
-      '  58%{opacity:0.94;transform:scale(1.03) translateY(-2px);filter:brightness(1.12) blur(0px);}' +
-      '  100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1) blur(0px);}' +
+      '@keyframes pmBootShine{' +
+      '  0%{transform:translateX(-180%) skewX(-16deg);}' +
+      '  100%{transform:translateX(280%) skewX(-16deg);}' +
       '}' +
       '@keyframes pmBootTextIn{' +
-      '  0%{opacity:0;transform:translateY(10px);}' +
+      '  0%{opacity:0;transform:translateY(8px);}' +
       '  100%{opacity:1;transform:translateY(0);}' +
+      '}' +
+      '@keyframes pmBootProgress{' +
+      '  0%{transform:scaleX(0);}' +
+      '  100%{transform:scaleX(1);}' +
+      '}' +
+      '@media (prefers-reduced-motion: reduce){' +
+      '  ' + sel + ' .pm-boot-icon-wrap,' + sel + ' .pm-boot-title,' + sel + ' .pm-boot-sub{' +
+      '    animation:none;opacity:1;transform:none;' +
+      '  }' +
+      '  ' + sel + ' .pm-boot-shine{display:none;}' +
+      '  ' + sel + ' .pm-boot-progress-bar{animation:none;transform:scaleX(1);}' +
+      '  ' + sel + '.is-fading .pm-boot-stage{transform:translateY(-3vh);}' +
       '}';
 
     var target = document.head || document.documentElement;
@@ -439,8 +459,21 @@
     }
   }
 
+  function prefersReducedMotion() {
+    try {
+      return !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function onSplashKeydown() {
+    dismissSplash();
+  }
+
   function removeSplashElement() {
     clearSplashTimers();
+    try { document.removeEventListener('keydown', onSplashKeydown, true); } catch (e) {}
     try { document.documentElement.classList.remove('pm-splash-active'); } catch (e) {}
     var existing = document.getElementById(SPLASH_EL_ID);
     if (existing && existing.parentNode) {
@@ -464,39 +497,69 @@
     el.id = SPLASH_EL_ID;
     el.setAttribute('aria-hidden', 'true');
     el.innerHTML =
-      '<div class="pm-boot-backdrop"></div>' +
+      '<div class="pm-boot-vignette"></div>' +
       '<div class="pm-boot-stage">' +
-      '  <div class="pm-boot-glow"></div>' +
-      '  <div class="pm-boot-ring"></div>' +
       '  <div class="pm-boot-icon-wrap">' +
       '    <img class="pm-boot-icon" src="' + escapeHtml(iconSrc) + '" alt="情熱MAP" decoding="async" fetchpriority="high">' +
+      '    <div class="pm-boot-shine"></div>' +
       '  </div>' +
       '  <div class="pm-boot-title">情熱MAP</div>' +
       (subText ? '  <div class="pm-boot-sub">' + escapeHtml(subText) + '</div>' : '') +
+      '  <div class="pm-boot-progress"><div class="pm-boot-progress-bar"></div></div>' +
       '</div>';
+
+    // スキップ時のタップが下の画面へ伝わらないよう、削除まで overlay で受け止める
+    el.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismissSplash();
+    });
+    el.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+    document.addEventListener('keydown', onSplashKeydown, true);
 
     document.body.appendChild(el);
 
-    // 2.05s：最後の1秒フェードアウト開始
-    _activeTimers.push(setTimeout(function () {
-      try { document.documentElement.classList.remove('pm-splash-active'); } catch (e) {}
-      if (el.parentNode) el.classList.add('is-fading');
-    }, FADE_START_MS));
+    var reduced = prefersReducedMotion();
+    var fadeStartMs = reduced ? REDUCED_FADE_START_MS : FADE_START_MS;
+    var pointerReleaseMs = reduced ? REDUCED_FADE_START_MS : POINTER_RELEASE_MS;
+    var removeMs = reduced ? REDUCED_REMOVE_MS : REMOVE_MS;
 
-    // 2.20s：見え始めた下画面を操作可能にする
+    _activeTimers.push(setTimeout(function () {
+      startSplashFade(el);
+    }, fadeStartMs));
+
     _activeTimers.push(setTimeout(function () {
       if (el.parentNode) el.style.pointerEvents = 'none';
-    }, POINTER_RELEASE_MS));
+    }, pointerReleaseMs));
 
-    // 3.08s：DOM 削除
     _activeTimers.push(setTimeout(function () {
       removeSplashElement();
-    }, REMOVE_MS));
+    }, removeMs));
 
-    // 3.50s：保険の強制削除
     _activeTimers.push(setTimeout(function () {
       removeSplashElement();
     }, SAFETY_REMOVE_MS));
+  }
+
+  function startSplashFade(el) {
+    try { document.documentElement.classList.remove('pm-splash-active'); } catch (e) {}
+    if (el && el.parentNode) el.classList.add('is-fading');
+  }
+
+  function dismissSplash() {
+    var el = document.getElementById(SPLASH_EL_ID);
+    if (!el) return;
+    if (el.getAttribute('data-dismissing') === '1') return;
+    el.setAttribute('data-dismissing', '1');
+    clearSplashTimers();
+    try { document.removeEventListener('keydown', onSplashKeydown, true); } catch (e) {}
+    startSplashFade(el);
+    _activeTimers.push(setTimeout(function () {
+      removeSplashElement();
+    }, FADE_DURATION_MS + 30));
   }
 
   function initBootSplash() {

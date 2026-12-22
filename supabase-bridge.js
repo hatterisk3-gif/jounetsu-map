@@ -14778,15 +14778,52 @@
         'asset_logs',
         'org_id=eq.' + encodeURIComponent(orgId) + '&log_kind=eq.refuel&order=created_at.asc'
       ));
-      return rows.filter(function (r) { return !!String(r.asset_id || '').trim(); }).map(function (r) {
+      var validRows = rows.filter(function (r) { return !!String(r.asset_id || '').trim(); });
+      var prevHourByMachine = {};
+      var totalsByMachine = {};
+      var computed = validRows.map(function (r) {
+        var mid = String(r.asset_id || '').trim();
+        var hr = (r.hour_meter != null && r.hour_meter !== '' && isFinite(Number(r.hour_meter))) ? Number(r.hour_meter) : null;
+        var amt = (r.fuel_amount != null && r.fuel_amount !== '' && isFinite(Number(r.fuel_amount))) ? Number(r.fuel_amount) : null;
+        var deltaHours = null;
+        var lPerHour = null;
+        var hPerLiter = null;
+        if (hr !== null) {
+          var prevHr = prevHourByMachine[mid];
+          if (prevHr !== undefined && hr > prevHr) {
+            deltaHours = hr - prevHr;
+            if (amt !== null && amt > 0) {
+              lPerHour = amt / deltaHours;
+              hPerLiter = deltaHours / amt;
+              if (!totalsByMachine[mid]) totalsByMachine[mid] = { fuel: 0, hours: 0 };
+              totalsByMachine[mid].fuel += amt;
+              totalsByMachine[mid].hours += deltaHours;
+            }
+          }
+          prevHourByMachine[mid] = hr;
+        }
         return {
+          machineId: mid,
           machineName: String(r.asset_name || '-'),
           date: r.log_date || '',
           amount: r.fuel_amount != null ? r.fuel_amount : '',
           hourMeter: r.hour_meter != null ? r.hour_meter : '',
-          user: String(r.actor_name || '-')
+          user: String(r.actor_name || '-'),
+          deltaHours: deltaHours,
+          lPerHour: lPerHour,
+          hPerLiter: hPerLiter,
+          avgLPerHour: null,
+          avgHPerLiter: null
         };
-      }).reverse().slice(0, 30);
+      });
+      computed.forEach(function (item) {
+        var t = totalsByMachine[item.machineId];
+        if (t && t.hours > 0 && t.fuel > 0) {
+          item.avgLPerHour = t.fuel / t.hours;
+          item.avgHPerLiter = t.hours / t.fuel;
+        }
+      });
+      return computed.reverse().slice(0, 30);
     });
 
     registerAction('getMachineLastHourMeters', async function () {
@@ -25263,11 +25300,29 @@
       if (!rk || !src || typeof src !== 'object') return;
       var lm = (src.lengthM === '' || src.lengthM == null) ? '' : Number(src.lengthM);
       var wm = (src.widthM === '' || src.widthM == null) ? '' : Number(src.widthM);
-      out[rk] = {
+      var metaObj = {
         lengthM: (lm !== '' && isFinite(lm) && lm >= 0) ? Math.round(lm * 100) / 100 : '',
         widthM: (wm !== '' && isFinite(wm) && wm >= 0) ? Math.round(wm * 100) / 100 : '',
         note: String(src.note || '').trim().slice(0, 120)
       };
+      if (src.une3dPlan && typeof src.une3dPlan === 'object' && src.une3dPlan.version === 1 && src.une3dPlan.ridge && Array.isArray(src.une3dPlan.items)) {
+        metaObj.une3dPlan = {
+          version: 1,
+          ridge: {
+            name: String(src.une3dPlan.ridge.name || '').trim().slice(0, 80),
+            lengthCm: Number(src.une3dPlan.ridge.lengthCm) || 300,
+            widthCm: Number(src.une3dPlan.ridge.widthCm) || 90,
+            heightCm: Number(src.une3dPlan.ridge.heightCm) || 20,
+            mulchType: String(src.une3dPlan.ridge.mulchType || 'soil'),
+            orientationDeg: Number(src.une3dPlan.ridge.orientationDeg) || 0,
+            startDate: String(src.une3dPlan.ridge.startDate || '').slice(0, 10),
+            totalDays: Number(src.une3dPlan.ridge.totalDays) || 140,
+            hasNurseryZone: src.une3dPlan.ridge.hasNurseryZone !== false
+          },
+          items: src.une3dPlan.items.slice(0, 200)
+        };
+      }
+      out[rk] = metaObj;
     });
     return out;
   }

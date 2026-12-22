@@ -1,7 +1,7 @@
 <!-- 栽培計画モード選択モーダル（シンプルモード／通常モード／多品目モード） -->
 <div id="cpModeSelectModal"
   style="display:none; position:fixed; inset:0; z-index:11000; background:rgba(0,0,0,0.68); align-items:center; justify-content:center; padding:16px; box-sizing:border-box;">
-  <div style="background:#fff; border-radius:14px; width:min(96vw, 880px); max-height:92vh; overflow-y:auto; box-shadow:0 12px 40px rgba(0,0,0,0.3); display:flex; flex-direction:column; box-sizing:border-box; animation:cpStepPanelIn 0.2s ease forwards;">
+  <div style="background:#fff; border-radius:14px; width:min(96vw, 1080px); max-height:92vh; overflow-y:auto; box-shadow:0 12px 40px rgba(0,0,0,0.3); display:flex; flex-direction:column; box-sizing:border-box; animation:cpStepPanelIn 0.2s ease forwards;">
     
     <!-- モーダルヘッダー -->
     <div style="padding:18px 22px 14px; border-bottom:1px solid #ECEFF1; display:flex; justify-content:space-between; align-items:center;">
@@ -14,8 +14,8 @@
       <span style="cursor:pointer; font-size:26px; line-height:1; color:#9E9E9E; padding:0 4px;" onclick="closeCpModeSelectModal()">×</span>
     </div>
 
-    <!-- モーダルボディ: 3枚の選択カード -->
-    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:repeat(3, 1fr); gap:16px;">
+    <!-- モーダルボディ: 4枚の選択カード -->
+    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:repeat(4, 1fr); gap:14px;">
       
       <!-- カード1: ⚡ シンプルモード（おすすめ） -->
       <div onclick="selectCultivationMode('simple')" class="cp-mode-choice-card cp-mode-choice-card--simple"
@@ -68,6 +68,25 @@
         </div>
         <button type="button" class="cp-btn-primary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; background:linear-gradient(135deg, #00897B 0%, #00695C 100%); border:none; font-size:14px; font-weight:bold; border-radius:8px; box-shadow:0 2px 6px rgba(0,137,123,0.3); pointer-events:none;">
           🥗 多品目モードで作成
+        </button>
+      </div>
+
+      <!-- カード4: 🧊 1畝混植 3Dシミュレーター -->
+      <div onclick="closeCpModeSelectModal(); if (window.openUnePlan3dFromSchedule_) window.openUnePlan3dFromSchedule_(); else window.open('une-plan-3d/index.html?from=schedule', '_blank', 'noopener');" class="cp-mode-choice-card cp-mode-choice-card--une3d"
+        style="border:2px solid #90CAF9; background:linear-gradient(180deg, #F0F9FF 0%, #FFFFFF 100%); border-radius:12px; padding:18px 16px; cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; transition:all 0.2s ease; box-shadow:0 4px 14px rgba(2,132,199,0.12); position:relative;">
+        <div style="position:absolute; top:-10px; right:12px; background:linear-gradient(135deg, #0284C7 0%, #0369A1 100%); color:#fff; font-size:10px; font-weight:bold; padding:2px 8px; border-radius:999px; letter-spacing:0.04em; box-shadow:0 2px 6px rgba(2,132,199,0.35);">
+          🧊 3Dシミュレーション
+        </div>
+        <div>
+          <div style="font-size:32px; margin-bottom:6px; line-height:1;">🧊</div>
+          <div style="font-size:16px; font-weight:bold; color:#0C4A6E; margin-bottom:4px;">1畝混植 3Dシミュレーター</div>
+          <div style="font-size:11px; font-weight:bold; color:#0284C7; margin-bottom:8px;">3Dで混植・経日成長・移植計画</div>
+          <div style="font-size:12px; color:#555; line-height:1.5;">
+            1つの畝で混植・<b>何日後の生育3D確認・区間植え付け＆移植計画</b>をシミュレーションできます。
+          </div>
+        </div>
+        <button type="button" class="cp-btn-primary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; background:linear-gradient(135deg, #0284C7 0%, #0369A1 100%); border:none; font-size:14px; font-weight:bold; border-radius:8px; box-shadow:0 2px 6px rgba(2,132,199,0.3); pointer-events:none;">
+          🧊 3Dで開く
         </button>
       </div>
 
@@ -131,6 +150,8 @@
             <span id="cpDraftStatus" class="cp-header-save-status"></span>
           </div>
         </div>
+        <button type="button" onclick="var _n=(document.getElementById('cpPlanName')||{}).value||''; if(window.openUnePlan3dFromSchedule_) window.openUnePlan3dFromSchedule_({ ridgeName: _n }); else window.open('une-plan-3d/index.html?from=schedule'+(_n?'&ridgeName='+encodeURIComponent(_n):''), '_blank', 'noopener');" title="1畝混植3Dシミュレーターを別タブで開きます"
+          style="flex-shrink:0; padding:6px 10px; background:#E0F2FE; color:#0369A1; border:1px solid #7DD3FC; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; white-space:nowrap;">🧊 1畝混植3D</button>
         <button type="button" onclick="window.openAgriGrowthCareModal && window.openAgriGrowthCareModal({ fromCultivation: true })" title="天候に合わせた生育予測・肥料・農薬シミュレーションを開きます"
           style="flex-shrink:0; padding:6px 10px; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; white-space:nowrap;">🌦️ 生育・施肥防除予測</button>
         <button type="button" id="btnCpSavePlan" onclick="saveCultivationPlan()" title="栽培計画を保存します（保存ボタンを押すまで保存されません）"
@@ -2430,6 +2451,10 @@
         border-color: #00897B !important;
         box-shadow: 0 6px 20px rgba(0,137,123,0.24) !important;
       }
+      .cp-mode-choice-card--une3d:hover {
+        border-color: #0284C7 !important;
+        box-shadow: 0 6px 20px rgba(2,132,199,0.24) !important;
+      }
 
       .cp-simple-layout {
         display: grid;
@@ -2562,7 +2587,15 @@
         }
       }
 
-      @media (max-width: 780px) {
+      @media (max-width: 1020px) {
+        #cpModeSelectModal .cp-mode-choice-grid {
+          grid-template-columns: repeat(2, 1fr) !important;
+          padding: 16px !important;
+          gap: 12px !important;
+        }
+      }
+
+      @media (max-width: 640px) {
         #cpModeSelectModal .cp-mode-choice-grid {
           grid-template-columns: 1fr !important;
           padding: 14px !important;

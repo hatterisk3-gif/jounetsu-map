@@ -10321,6 +10321,10 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
     window.closeFieldPhotoBurstCamera_();
   }
   window._fieldPhotoFormGen = (window._fieldPhotoFormGen || 0) + 1;
+  if (typeof window.closeFieldPhotoBatchTextModal === 'function') {
+    window._fieldPhotoBatchTextBusy = false;
+    window.closeFieldPhotoBatchTextModal();
+  }
   clearFieldPhotoPendingFiles_();
   window.fieldPhotoSelectMode = false;
   window.fieldPhotoSelectedItems = [];
@@ -10461,12 +10465,17 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
       <div id="field_photo_dedup_notice"></div>
 
       <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
-        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます
+        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます。写真があるときは<b>「🔤 全写真に同じ文字」</b>で同じ文言をまとめて入れられます
       </div>
 
       <!-- プレビュー表示 -->
-      <div id="field_photos_preview_box" style="display:flex; gap:12px; overflow-x:auto; padding:10px 8px; min-height:55px; margin-bottom:16px; border:2px dashed #C8E6C9; border-radius:8px; background:#FAFAFA; align-items:center;">
+      <div id="field_photos_preview_box" style="display:flex; gap:12px; overflow-x:auto; padding:10px 8px; min-height:55px; margin-bottom:8px; border:2px dashed #C8E6C9; border-radius:8px; background:#FAFAFA; align-items:center;">
         <span style="color:#999; font-size:12px; width:100%; text-align:center;">ここに撮影または選択した写真が表示されます</span>
+      </div>
+      <div id="field_photo_batch_text_wrap" style="display:none; margin-bottom:16px;">
+        <button type="button" id="field_photo_batch_text_btn" onclick="openFieldPhotoBatchTextModal()" style="width:100%; background:#6A1B9A; color:#fff; border:none; border-radius:8px; padding:11px 12px; font-size:13.5px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(106,27,154,0.28);">
+          🔤 全写真に同じ文字
+        </button>
       </div>
 
       <!-- 🌱 いつ播種した分か（定植登録がある圃場のみ表示・写真選択の下） -->
@@ -11646,6 +11655,14 @@ window.closeFieldPhotoBurstCamera_ = () => {
   window._fpBurstCamState = null;
 };
 
+function syncFieldPhotoBatchTextButton_() {
+  const wrap = document.getElementById('field_photo_batch_text_wrap');
+  if (!wrap) return;
+  const keptCount = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.filter(Boolean).length : 0;
+  const pendingCount = Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles.length : 0;
+  wrap.style.display = (keptCount + pendingCount) > 0 ? 'block' : 'none';
+}
+
 window.renderFieldPhotoPreviews = () => {
   const box = document.getElementById('field_photos_preview_box');
   if (!box) return;
@@ -11654,6 +11671,7 @@ window.renderFieldPhotoPreviews = () => {
 
   if (keptList.length === 0 && pendingList.length === 0) {
     box.innerHTML = `<span style="color:#999; font-size:12px; width:100%; text-align:center;">ここに撮影または選択した写真が表示されます</span>`;
+    syncFieldPhotoBatchTextButton_();
     return;
   }
 
@@ -11690,6 +11708,7 @@ window.renderFieldPhotoPreviews = () => {
   });
 
   box.innerHTML = html;
+  syncFieldPhotoBatchTextButton_();
 };
 
 window.removeFieldPhotoKeptUrl = (idx) => {
@@ -11707,6 +11726,518 @@ window.removeFieldPhotoPreview = (idx) => {
   }
   renderFieldPhotoPreviews();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+};
+
+const FIELD_PHOTO_BATCH_TEXT_COLORS_ = ['#FFFFFF', '#FF1744', '#FFD600', '#00E676', '#2979FF', '#212121'];
+const FIELD_PHOTO_BATCH_TEXT_DEFAULTS_ = {
+  text: '',
+  vAlign: 'bottom',
+  hAlign: 'center',
+  color: '#FFFFFF',
+  size: 'medium'
+};
+
+function escapeFieldPhotoBatchText_(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fieldPhotoBatchStrokeColor_(color) {
+  return color === '#212121' ? '#FFFFFF' : 'rgba(0,0,0,0.8)';
+}
+
+function countFieldPhotoBatchTargets_() {
+  const keptCount = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.filter(Boolean).length : 0;
+  const pendingCount = Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles.length : 0;
+  return keptCount + pendingCount;
+}
+
+function getFieldPhotoBatchPreviewSrc_() {
+  const keptList = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls : [];
+  for (let i = 0; i < keptList.length; i++) {
+    if (keptList[i]) return { src: String(keptList[i]).replace('sz=w1600', 'sz=w800'), revoke: false };
+  }
+  const pendingList = Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles : [];
+  const first = pendingList[0];
+  if (!first) return { src: '', revoke: false };
+  if (first.batchStamped && first.batchStampBaseFile && !first.individuallyEditedAfterBatch) {
+    return { src: URL.createObjectURL(first.batchStampBaseFile), revoke: true };
+  }
+  return { src: first.previewUrl || '', revoke: false };
+}
+
+function loadFieldPhotoImageFromUrl_(urlToLoad, allowServerFallback) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (String(urlToLoad || '').indexOf('http') === 0) img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const testC = document.createElement('canvas');
+        testC.width = 2;
+        testC.height = 2;
+        const testCtx = testC.getContext('2d');
+        testCtx.drawImage(img, 0, 0, 2, 2);
+        testC.toDataURL('image/jpeg');
+        resolve(img);
+      } catch (corsErr) {
+        if (allowServerFallback && typeof callGAS === 'function') {
+          callGAS('getDriveImageBase64', { url: urlToLoad })
+            .then(b64Url => loadFieldPhotoImageFromUrl_(b64Url, false))
+            .then(resolve)
+            .catch(reject);
+        } else {
+          reject(corsErr);
+        }
+      }
+    };
+    img.onerror = () => {
+      if (allowServerFallback && String(urlToLoad || '').indexOf('http') === 0 && typeof callGAS === 'function') {
+        callGAS('getDriveImageBase64', { url: urlToLoad })
+          .then(b64Url => loadFieldPhotoImageFromUrl_(b64Url, false))
+          .then(resolve)
+          .catch(reject);
+      } else {
+        reject(new Error('画像の読み込みに失敗しました'));
+      }
+    };
+    img.src = urlToLoad;
+  });
+}
+
+function loadFieldPhotoImageFromFile_(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('画像ファイルがありません'));
+      return;
+    }
+    const objUrl = URL.createObjectURL(file);
+    loadFieldPhotoImageFromUrl_(objUrl, false).then((img) => {
+      URL.revokeObjectURL(objUrl);
+      resolve(img);
+    }).catch((err) => {
+      URL.revokeObjectURL(objUrl);
+      reject(err);
+    });
+  });
+}
+
+function canvasToJpegFile_(canvas, filename) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('JPEG変換に失敗しました'));
+        return;
+      }
+      resolve(new File([blob], filename || ('photo_' + Date.now() + '.jpg'), { type: 'image/jpeg' }));
+    }, 'image/jpeg', 0.88);
+  });
+}
+
+function computeFieldPhotoBatchFontSize_(ctx, text, width, height, sizeKey) {
+  const shortSide = Math.max(1, Math.min(width, height));
+  const ratio = sizeKey === 'small' ? 0.042 : (sizeKey === 'large' ? 0.078 : 0.058);
+  let fontSize = Math.max(16, Math.round(shortSide * ratio));
+  const maxWidth = Math.max(24, width * 0.90);
+  ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  while (fontSize > 12 && ctx.measureText(text).width > maxWidth) {
+    fontSize -= 1;
+    ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  }
+  return fontSize;
+}
+
+function drawFieldPhotoBatchText_(ctx, text, opts, width, height) {
+  if (!ctx || !text) return;
+  const fontSize = computeFieldPhotoBatchFontSize_(ctx, text, width, height, opts.size);
+  const pad = Math.max(10, Math.round(Math.min(width, height) * 0.04));
+  let x = width / 2;
+  let align = 'center';
+  if (opts.hAlign === 'left') {
+    x = pad;
+    align = 'left';
+  } else if (opts.hAlign === 'right') {
+    x = width - pad;
+    align = 'right';
+  }
+  let y = height / 2;
+  if (opts.vAlign === 'top') y = pad + fontSize / 2;
+  else if (opts.vAlign === 'bottom') y = height - pad - fontSize / 2;
+
+  ctx.save();
+  ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = align;
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.lineWidth = Math.max(4, Math.round(fontSize / 6));
+  ctx.strokeStyle = fieldPhotoBatchStrokeColor_(opts.color);
+  ctx.fillStyle = opts.color || '#FFFFFF';
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+async function stampFieldPhotoImageToFile_(img, opts, filename) {
+  const w = Math.max(1, img.naturalWidth || img.width || 1);
+  const h = Math.max(1, img.naturalHeight || img.height || 1);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('画像の描画に失敗しました');
+  ctx.drawImage(img, 0, 0, w, h);
+  drawFieldPhotoBatchText_(ctx, opts.text, opts, w, h);
+  return canvasToJpegFile_(canvas, filename);
+}
+
+async function imageToJpegFile_(img, filename) {
+  const w = Math.max(1, img.naturalWidth || img.width || 1);
+  const h = Math.max(1, img.naturalHeight || img.height || 1);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('画像の描画に失敗しました');
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvasToJpegFile_(canvas, filename);
+}
+
+function refreshPendingFieldPhotoAfterStamp_(item, stampedFile) {
+  if (item.previewUrl) {
+    try { URL.revokeObjectURL(item.previewUrl); } catch (e) { }
+  }
+  if (!item.originalFingerprint && item.fingerprint) {
+    item.originalFingerprint = item.fingerprint;
+  }
+  item.file = stampedFile;
+  item.filename = stampedFile.name || item.filename;
+  item.previewUrl = URL.createObjectURL(stampedFile);
+  item.resizePromise = fastResizeFieldPhoto_(stampedFile).catch(() => {
+    return typeof resizeImg === 'function' ? resizeImg(stampedFile) : '';
+  });
+  item.batchStamped = true;
+  item.individuallyEditedAfterBatch = false;
+  if (typeof computeFieldPhotoFingerprint_ === 'function') {
+    computeFieldPhotoFingerprint_(stampedFile).then(fp => {
+      if (fp) {
+        item.fingerprint = fp;
+        if (!item.originalFingerprint) item.originalFingerprint = fp;
+      }
+    }).catch(() => { });
+  }
+  if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(item, true);
+}
+
+async function applyBatchTextToPendingItem_(item, opts) {
+  const canRestamp = !!(item && item.batchStamped && item.batchStampBaseFile && !item.individuallyEditedAfterBatch);
+  const sourceFile = canRestamp ? item.batchStampBaseFile : (item.file || item);
+  if (!canRestamp) item.batchStampBaseFile = sourceFile;
+  const img = await loadFieldPhotoImageFromFile_(sourceFile);
+  const baseName = String(item.filename || sourceFile.name || 'photo.jpg').replace(/\.[^.]+$/, '').replace(/_text$/i, '');
+  const stampedFile = await stampFieldPhotoImageToFile_(img, opts, baseName + '_text.jpg');
+  if (!item.originalFile) item.originalFile = sourceFile;
+  refreshPendingFieldPhotoAfterStamp_(item, stampedFile);
+}
+
+function findKeptFieldPhotoFingerprint_(keptUrl) {
+  if (!keptUrl || !window.fieldPhotoEditingRecordId || !activePolyId) return null;
+  const poly = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[activePolyId] : null;
+  if (!poly || !Array.isArray(poly.photos)) return null;
+  const rec = poly.photos.find(r => r && String(r.id) === String(window.fieldPhotoEditingRecordId));
+  const oldFps = (rec && rec.data && Array.isArray(rec.data.photoFingerprints)) ? rec.data.photoFingerprints : [];
+  return oldFps.find(fp => fp && fp.url === keptUrl) || null;
+}
+
+async function stampKeptFieldPhotoUrl_(keptUrl, opts) {
+  const srcUrl = String(keptUrl || '').replace('sz=w800', 'sz=w1600');
+  const img = await loadFieldPhotoImageFromUrl_(srcUrl, true);
+  const stamp = Date.now();
+  const originalFile = await imageToJpegFile_(img, 'kept_photo_' + stamp + '.jpg');
+  const stampedFile = await stampFieldPhotoImageToFile_(img, opts, 'kept_photo_' + stamp + '_text.jpg');
+  const keptOrigFp = findKeptFieldPhotoFingerprint_(keptUrl);
+  const item = {
+    file: stampedFile,
+    originalFile: originalFile,
+    filename: stampedFile.name,
+    previewUrl: URL.createObjectURL(stampedFile),
+    resizePromise: fastResizeFieldPhoto_(stampedFile).catch(() => {
+      return typeof resizeImg === 'function' ? resizeImg(stampedFile) : '';
+    }),
+    fingerprint: keptOrigFp ? Object.assign({}, keptOrigFp, { url: '' }) : null,
+    originalFingerprint: keptOrigFp ? Object.assign({}, keptOrigFp, { url: '' }) : null,
+    batchStampBaseFile: originalFile,
+    batchStamped: true,
+    individuallyEditedAfterBatch: false
+  };
+  if (typeof computeFieldPhotoFingerprint_ === 'function') {
+    computeFieldPhotoFingerprint_(stampedFile).then(fp => {
+      if (fp) {
+        item.fingerprint = fp;
+        if (!item.originalFingerprint) item.originalFingerprint = fp;
+      }
+    }).catch(() => { });
+  }
+  if (typeof ensureDraftPhotoTag_ === 'function') ensureDraftPhotoTag_(item, true);
+  return item;
+}
+
+function readFieldPhotoBatchTextForm_() {
+  const textEl = document.getElementById('fp_batch_text_input');
+  const text = textEl ? String(textEl.value || '').trim() : '';
+  const vBtn = document.querySelector('#fieldPhotoBatchTextModal .fp-batch-valign.is-active');
+  const hBtn = document.querySelector('#fieldPhotoBatchTextModal .fp-batch-halign.is-active');
+  const cBtn = document.querySelector('#fieldPhotoBatchTextModal .fp-batch-color.is-active');
+  const sBtn = document.querySelector('#fieldPhotoBatchTextModal .fp-batch-size.is-active');
+  return {
+    text: text,
+    vAlign: (vBtn && vBtn.getAttribute('data-val')) || 'bottom',
+    hAlign: (hBtn && hBtn.getAttribute('data-val')) || 'center',
+    color: (cBtn && cBtn.getAttribute('data-color')) || '#FFFFFF',
+    size: (sBtn && sBtn.getAttribute('data-size')) || 'medium'
+  };
+}
+
+function updateFieldPhotoBatchTextPreview_() {
+  const previewText = document.getElementById('fp_batch_text_preview_label');
+  if (!previewText) return;
+  const opts = readFieldPhotoBatchTextForm_();
+  const sizeMap = { small: '15px', medium: '20px', large: '26px' };
+  previewText.textContent = opts.text || '文字プレビュー';
+  previewText.style.color = opts.color;
+  previewText.style.webkitTextStroke = '0';
+  previewText.style.textShadow = opts.color === '#212121'
+    ? '0 0 2px #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff'
+    : '0 0 2px rgba(0,0,0,0.85), 1px 1px 0 rgba(0,0,0,0.8), -1px -1px 0 rgba(0,0,0,0.8), 1px -1px 0 rgba(0,0,0,0.8), -1px 1px 0 rgba(0,0,0,0.8)';
+  previewText.style.fontSize = sizeMap[opts.size] || sizeMap.medium;
+  previewText.style.opacity = opts.text ? '1' : '0.55';
+  previewText.style.top = opts.vAlign === 'top' ? '10px' : (opts.vAlign === 'bottom' ? 'auto' : '50%');
+  previewText.style.bottom = opts.vAlign === 'bottom' ? '10px' : 'auto';
+  previewText.style.left = opts.hAlign === 'left' ? '10px' : (opts.hAlign === 'right' ? 'auto' : '50%');
+  previewText.style.right = opts.hAlign === 'right' ? '10px' : 'auto';
+  previewText.style.transform = (opts.vAlign === 'middle' && opts.hAlign === 'center')
+    ? 'translate(-50%, -50%)'
+    : (opts.vAlign === 'middle' ? 'translateY(-50%)' : (opts.hAlign === 'center' ? 'translateX(-50%)' : 'none'));
+  previewText.style.textAlign = opts.hAlign === 'left' ? 'left' : (opts.hAlign === 'right' ? 'right' : 'center');
+}
+
+function setFieldPhotoBatchChoiceActive_(selector, activeEl) {
+  document.querySelectorAll(selector).forEach((btn) => {
+    const on = btn === activeEl;
+    btn.classList.toggle('is-active', on);
+    if (btn.classList.contains('fp-batch-color')) {
+      btn.style.border = on ? '3px solid #fff' : '2px solid #90A4AE';
+      btn.style.boxShadow = on ? '0 0 0 2px #6A1B9A' : 'none';
+    } else {
+      btn.style.background = on ? '#6A1B9A' : '#fff';
+      btn.style.color = on ? '#fff' : '#37474F';
+      btn.style.borderColor = on ? '#6A1B9A' : '#CFD8DC';
+    }
+  });
+}
+
+window.closeFieldPhotoBatchTextModal = () => {
+  if (window._fieldPhotoBatchTextBusy) return;
+  if (window._fieldPhotoBatchPreviewUrl) {
+    try { URL.revokeObjectURL(window._fieldPhotoBatchPreviewUrl); } catch (e) { }
+    window._fieldPhotoBatchPreviewUrl = '';
+  }
+  const modal = document.getElementById('fieldPhotoBatchTextModal');
+  if (modal) modal.remove();
+};
+
+window.openFieldPhotoBatchTextModal = () => {
+  if (countFieldPhotoBatchTargets_() <= 0) {
+    if (typeof customAlert === 'function') customAlert('先に写真を追加してください');
+    return;
+  }
+  window.closeFieldPhotoBatchTextModal();
+  const last = window._fieldPhotoBatchTextLast || FIELD_PHOTO_BATCH_TEXT_DEFAULTS_;
+  const previewInfo = getFieldPhotoBatchPreviewSrc_();
+  const previewSrc = previewInfo.src;
+  if (previewInfo.revoke) window._fieldPhotoBatchPreviewUrl = previewSrc;
+  const total = countFieldPhotoBatchTargets_();
+  const colorBtns = FIELD_PHOTO_BATCH_TEXT_COLORS_.map((color) => {
+    const active = color === (last.color || '#FFFFFF');
+    return `<button type="button" class="fp-batch-color${active ? ' is-active' : ''}" data-color="${color}" style="width:28px; height:28px; border-radius:50%; background:${color}; border:${active ? '3px solid #fff' : '2px solid #90A4AE'}; box-shadow:${active ? '0 0 0 2px #6A1B9A' : 'none'}; cursor:pointer; padding:0;"></button>`;
+  }).join('');
+
+  const modal = document.createElement('div');
+  modal.id = 'fieldPhotoBatchTextModal';
+  modal.setAttribute('data-no-swipe-back', '1');
+  modal.style.cssText = 'position:fixed; inset:0; z-index:1600000; background:rgba(15,20,25,0.72); display:flex; align-items:flex-end; justify-content:center; padding:12px; box-sizing:border-box;';
+  modal.innerHTML = `
+    <div style="width:100%; max-width:440px; max-height:92vh; overflow:auto; background:#fff; border-radius:14px 14px 10px 10px; box-shadow:0 10px 28px rgba(0,0,0,0.28);">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid #EEE;">
+        <div style="font-weight:bold; font-size:15px; color:#4A148C;">🔤 全写真に同じ文字</div>
+        <button type="button" id="fp_batch_text_close" style="background:transparent; border:none; font-size:20px; color:#607D8B; cursor:pointer; padding:2px 6px;">✕</button>
+      </div>
+      <div style="padding:12px 14px 14px;">
+        <div style="font-size:12px; color:#546E7A; margin-bottom:10px; line-height:1.45;">いま追加されている写真 <b>${total}枚</b> に、同じ文字を同じ位置で入れます。</div>
+        <div style="position:relative; width:100%; background:#111; border-radius:10px; overflow:hidden; margin-bottom:12px; min-height:160px; display:flex; align-items:center; justify-content:center;">
+          ${previewSrc ? `<img id="fp_batch_text_preview_img" src="${escapeFieldPhotoBatchText_(previewSrc)}" alt="プレビュー" style="display:block; width:100%; max-height:220px; object-fit:contain; background:#111;">` : `<div style="color:#bbb; font-size:12px; padding:40px 12px;">プレビューを表示できません</div>`}
+          <div id="fp_batch_text_preview_label" style="position:absolute; font-weight:bold; font-family:sans-serif; line-height:1.2; max-width:90%; word-break:break-all; pointer-events:none;">文字プレビュー</div>
+        </div>
+        <label style="display:block; font-size:12px; font-weight:bold; color:#333; margin-bottom:5px;">入れる文字</label>
+        <input type="text" id="fp_batch_text_input" maxlength="40" value="${escapeFieldPhotoBatchText_(last.text || '')}" placeholder="例：東側畝、定植後、害虫注意" style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #CFD8DC; border-radius:8px; font-size:15px; font-weight:bold; margin-bottom:12px;">
+        <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">縦位置</div>
+        <div style="display:flex; gap:6px; margin-bottom:10px;">
+          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'top' ? ' is-active' : ''}" data-val="top" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">上</button>
+          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'middle' ? ' is-active' : ''}" data-val="middle" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">中央</button>
+          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'bottom' ? ' is-active' : ''}" data-val="bottom" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">下</button>
+        </div>
+        <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">横位置</div>
+        <div style="display:flex; gap:6px; margin-bottom:10px;">
+          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'left' ? ' is-active' : ''}" data-val="left" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">左</button>
+          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'center' ? ' is-active' : ''}" data-val="center" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">中央</button>
+          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'right' ? ' is-active' : ''}" data-val="right" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">右</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+          <div>
+            <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">色</div>
+            <div style="display:flex; gap:8px; align-items:center;">${colorBtns}</div>
+          </div>
+          <div>
+            <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">大きさ</div>
+            <div style="display:flex; gap:4px;">
+              <button type="button" class="fp-batch-size${(last.size || 'medium') === 'small' ? ' is-active' : ''}" data-size="small" style="border:1px solid #CFD8DC; border-radius:6px; padding:6px 8px; font-size:11px; font-weight:bold; cursor:pointer;">小</button>
+              <button type="button" class="fp-batch-size${(last.size || 'medium') === 'medium' ? ' is-active' : ''}" data-size="medium" style="border:1px solid #CFD8DC; border-radius:6px; padding:6px 8px; font-size:11px; font-weight:bold; cursor:pointer;">中</button>
+              <button type="button" class="fp-batch-size${(last.size || 'medium') === 'large' ? ' is-active' : ''}" data-size="large" style="border:1px solid #CFD8DC; border-radius:6px; padding:6px 8px; font-size:11px; font-weight:bold; cursor:pointer;">大</button>
+            </div>
+          </div>
+        </div>
+        <div id="fp_batch_text_progress" style="display:none; font-size:12px; font-weight:bold; color:#6A1B9A; margin-bottom:8px;"></div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="fp_batch_text_apply" style="flex:1; background:#6A1B9A; color:#fff; border:none; border-radius:8px; padding:12px; font-size:14px; font-weight:bold; cursor:pointer;">全写真に入れる</button>
+          <button type="button" id="fp_batch_text_cancel" style="background:#ECEFF1; color:#37474F; border:none; border-radius:8px; padding:12px 14px; font-size:13px; font-weight:bold; cursor:pointer;">キャンセル</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  ['fp-batch-valign', 'fp-batch-halign', 'fp-batch-size'].forEach((cls) => {
+    const active = modal.querySelector('.' + cls + '.is-active') || modal.querySelector('.' + cls);
+    if (active) setFieldPhotoBatchChoiceActive_('#fieldPhotoBatchTextModal .' + cls, active);
+  });
+
+  const refreshPreview = () => updateFieldPhotoBatchTextPreview_();
+  modal.querySelectorAll('.fp-batch-valign').forEach((btn) => {
+    btn.onclick = () => { setFieldPhotoBatchChoiceActive_('#fieldPhotoBatchTextModal .fp-batch-valign', btn); refreshPreview(); };
+  });
+  modal.querySelectorAll('.fp-batch-halign').forEach((btn) => {
+    btn.onclick = () => { setFieldPhotoBatchChoiceActive_('#fieldPhotoBatchTextModal .fp-batch-halign', btn); refreshPreview(); };
+  });
+  modal.querySelectorAll('.fp-batch-size').forEach((btn) => {
+    btn.onclick = () => { setFieldPhotoBatchChoiceActive_('#fieldPhotoBatchTextModal .fp-batch-size', btn); refreshPreview(); };
+  });
+  modal.querySelectorAll('.fp-batch-color').forEach((btn) => {
+    btn.onclick = () => { setFieldPhotoBatchChoiceActive_('#fieldPhotoBatchTextModal .fp-batch-color', btn); refreshPreview(); };
+  });
+  const inputEl = document.getElementById('fp_batch_text_input');
+  if (inputEl) {
+    inputEl.addEventListener('input', refreshPreview);
+    setTimeout(() => { try { inputEl.focus(); } catch (e) { } }, 50);
+  }
+  document.getElementById('fp_batch_text_close').onclick = () => window.closeFieldPhotoBatchTextModal();
+  document.getElementById('fp_batch_text_cancel').onclick = () => window.closeFieldPhotoBatchTextModal();
+  document.getElementById('fp_batch_text_apply').onclick = () => window.applyFieldPhotoBatchText();
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal && !window._fieldPhotoBatchTextBusy) window.closeFieldPhotoBatchTextModal();
+  });
+  refreshPreview();
+};
+
+window.applyFieldPhotoBatchText = async () => {
+  const modal = document.getElementById('fieldPhotoBatchTextModal');
+  if (!modal || window._fieldPhotoBatchTextBusy) return;
+  const opts = readFieldPhotoBatchTextForm_();
+  if (!opts.text) {
+    if (typeof customAlert === 'function') customAlert('入れる文字を入力してください');
+    return;
+  }
+  const pendingList = Array.isArray(window.fieldPhotoPendingFiles) ? window.fieldPhotoPendingFiles.slice() : [];
+  const keptList = Array.isArray(window.fieldPhotoKeptUrls) ? window.fieldPhotoKeptUrls.filter(Boolean) : [];
+  const total = pendingList.length + keptList.length;
+  if (total <= 0) {
+    if (typeof customAlert === 'function') customAlert('先に写真を追加してください');
+    return;
+  }
+
+  const applyBtn = document.getElementById('fp_batch_text_apply');
+  const cancelBtn = document.getElementById('fp_batch_text_cancel');
+  const closeBtn = document.getElementById('fp_batch_text_close');
+  const progressEl = document.getElementById('fp_batch_text_progress');
+  window._fieldPhotoBatchTextBusy = true;
+  if (applyBtn) { applyBtn.disabled = true; applyBtn.style.opacity = '0.6'; }
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (closeBtn) closeBtn.disabled = true;
+  if (progressEl) {
+    progressEl.style.display = 'block';
+    progressEl.textContent = `0 / ${total} 枚`;
+  }
+
+  const formGen = window._fieldPhotoFormGen || 0;
+  let done = 0;
+  let failed = 0;
+  const remainingKept = [];
+
+  const bumpProgress = () => {
+    done += 1;
+    if (progressEl) progressEl.textContent = `${done} / ${total} 枚`;
+  };
+
+  try {
+    for (let i = 0; i < pendingList.length; i++) {
+      if ((window._fieldPhotoFormGen || 0) !== formGen) break;
+      try {
+        await applyBatchTextToPendingItem_(pendingList[i], opts);
+      } catch (e) {
+        failed += 1;
+      }
+      bumpProgress();
+    }
+
+    if ((window._fieldPhotoFormGen || 0) === formGen) {
+      if (!Array.isArray(window.fieldPhotoPendingFiles)) window.fieldPhotoPendingFiles = [];
+      for (let i = 0; i < keptList.length; i++) {
+        if ((window._fieldPhotoFormGen || 0) !== formGen) break;
+        try {
+          const newItem = await stampKeptFieldPhotoUrl_(keptList[i], opts);
+          window.fieldPhotoPendingFiles.push(newItem);
+        } catch (e) {
+          failed += 1;
+          remainingKept.push(keptList[i]);
+        }
+        bumpProgress();
+      }
+      if ((window._fieldPhotoFormGen || 0) === formGen) {
+        window.fieldPhotoKeptUrls = remainingKept;
+      }
+    }
+  } finally {
+    window._fieldPhotoBatchTextBusy = false;
+  }
+
+  if ((window._fieldPhotoFormGen || 0) !== formGen) {
+    window._fieldPhotoBatchTextBusy = false;
+    window.closeFieldPhotoBatchTextModal();
+    return;
+  }
+
+  window._fieldPhotoBatchTextLast = opts;
+  if (typeof renderFieldPhotoPreviews === 'function') renderFieldPhotoPreviews();
+  if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
+  window.closeFieldPhotoBatchTextModal();
+
+  const okCount = total - failed;
+  const msg = failed > 0
+    ? `🔤 ${okCount}枚に文字を入れました（${failed}枚は失敗）`
+    : `🔤 ${okCount}枚に同じ文字を入れました`;
+  if (typeof window.showRecordSyncToast === 'function') window.showRecordSyncToast(msg, failed > 0 ? 'info' : 'ok');
+  else if (typeof window.showToast === 'function') window.showToast(msg);
 };
 
 function readFieldPhotoFormSnapshot_() {
@@ -13947,6 +14478,7 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
           item.file = editedFile;
           item.previewUrl = newPreviewUrl;
           item.resizePromise = newResizePromise;
+          item.individuallyEditedAfterBatch = true;
           if (typeof computeFieldPhotoFingerprint_ === 'function') {
             computeFieldPhotoFingerprint_(editedFile).then(fp => {
               if (fp) {
@@ -50142,18 +50674,47 @@ window.openRefuelUI = async (signId) => {
       return;
     }
 
-    let html = `<div style="margin-bottom:15px; font-size:12px; color:#666;">最近の給油履歴です。</div>`;
+    let html = `<div style="margin-bottom:12px; font-size:12px; color:#666;">最近の給油履歴です。</div>`;
     if (history.length === 0) {
       html += `<div style="text-align:center; color:#666; padding:15px; background:#fff; border-radius:8px; border:1px solid #ddd;">給油履歴はありません。</div>`;
     } else {
+      const avgMap = new Map();
       history.forEach(h => {
+        const key = String(h.machineId || h.machineName || '');
+        if (!key || avgMap.has(key)) return;
+        if (h.avgLPerHour != null && isFinite(Number(h.avgLPerHour)) && h.avgHPerLiter != null && isFinite(Number(h.avgHPerLiter))) {
+          avgMap.set(key, {
+            name: h.machineName || '-',
+            avgLPerHour: Number(h.avgLPerHour),
+            avgHPerLiter: Number(h.avgHPerLiter)
+          });
+        }
+      });
+      if (avgMap.size > 0) {
+        html += `<div style="background:#fff5f8; border:1px solid #f8bbd0; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+          <div style="font-size:12px; font-weight:bold; color:#c2185b; margin-bottom:6px;">📊 機械ごとの平均燃費（通算）</div>`;
+        avgMap.forEach(info => {
+          html += `<div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:3px 0; border-top:1px dashed #f8bbd0;">
+            <span style="color:#333; font-weight:bold;">${info.name}</span>
+            <span style="color:#ad1457; font-weight:bold;">${info.avgLPerHour.toFixed(2)} L/h <span style="font-weight:normal; color:#666;">(${info.avgHPerLiter.toFixed(2)} h/L)</span></span>
+          </div>`;
+        });
+        html += `</div>`;
+      }
+      history.forEach(h => {
+        const hasEff = h.lPerHour != null && isFinite(Number(h.lPerHour)) && h.hPerLiter != null && isFinite(Number(h.hPerLiter));
+        const deltaTxt = (h.deltaHours != null && isFinite(Number(h.deltaHours))) ? ` / +${Number(h.deltaHours).toFixed(1)}h` : '';
+        const effHtml = hasEff
+          ? `<div style="font-size:11px; color:#ad1457; background:#fce4ec; display:inline-block; padding:2px 7px; border-radius:4px; margin-top:6px; font-weight:bold;">燃費: ${Number(h.lPerHour).toFixed(2)} L/h（${Number(h.hPerLiter).toFixed(2)} h/L）${deltaTxt}</div>`
+          : '';
         html += `
-                    <div style="background:white; border:1px solid #ddd; border-radius:8px; padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,0.05); display:flex; justify-content:space-between; align-items:center;">
+                    <div style="background:white; border:1px solid #ddd; border-radius:8px; padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,0.05); display:flex; justify-content:space-between; align-items:center; gap:8px;">
                       <div>
                         <div style="font-weight:bold; font-size:14px; color:#333;">${h.machineName}</div>
                         <div style="font-size:11px; color:#888; margin-top:4px;">👤 ${h.user} / ⏱️ ${h.hourMeter}h</div>
+                        ${effHtml}
                       </div>
-                      <div style="text-align:right;">
+                      <div style="text-align:right; flex-shrink:0;">
                         <div style="font-size:11px; color:#666;">${h.date}</div>
                         <div style="font-size:18px; font-weight:bold; color:#E91E63; margin-top:2px;">${h.amount} L</div>
                       </div>

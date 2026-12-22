@@ -9,7 +9,7 @@
   <link rel="icon" href="icon_schedule.png">
   <link rel="manifest" href="manifest_schedule.json">
   <link rel="preload" as="image" href="splash_icon_schedule.png">
-  <script src="boot-splash.js?v=1788600000668" data-splash-icon="splash_icon_schedule.png" data-splash-subtitle="予定確認"></script>
+  <script src="boot-splash.js?v=1788600000671" data-splash-icon="splash_icon_schedule.png" data-splash-subtitle="予定確認"></script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000644">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
-  <link rel="stylesheet" href="cultivation-multi.css?v=1788600000600">
+  <link rel="stylesheet" href="cultivation-multi.css?v=1788600000671">
   <link rel="stylesheet" href="find-hub.css?v=1788600000644">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <link rel="stylesheet" href="notifications.css?v=1788600000668">
@@ -1463,6 +1463,9 @@
         onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'">🥗
         多品目栽培計画（圃場別）</button>
       <button
+        onclick="window.openUnePlan3dFromSchedule_(); document.getElementById('mobileCultivationMenu').style.display='none'">🧊
+        1畝混植3Dシミュレーター</button>
+      <button
         onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'">📍
         圃場から栽培計画</button>
       <button
@@ -1555,7 +1558,70 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000668';
+    const cacheBust = '1788600000671';
+    // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
+    window.openUnePlan3dFromSchedule_ = function (opts) {
+      opts = opts || {};
+      var params = new URLSearchParams();
+      params.set('from', 'schedule');
+      if (opts.bridgeId) params.set('bridgeId', String(opts.bridgeId));
+      if (opts.ridgeName) params.set('ridgeName', String(opts.ridgeName).trim());
+      if (opts.lengthCm && isFinite(Number(opts.lengthCm))) params.set('lengthCm', String(Math.round(Number(opts.lengthCm))));
+      if (opts.widthCm && isFinite(Number(opts.widthCm))) params.set('widthCm', String(Math.round(Number(opts.widthCm))));
+      if (opts.startDate) params.set('startDate', String(opts.startDate).trim());
+      if (!opts.skipInboundOverwrite) {
+        try {
+          var fieldList = [];
+          if (window.loadedPolygons && typeof window.loadedPolygons === 'object') {
+            Object.keys(window.loadedPolygons).forEach(function (id) {
+              var p = window.loadedPolygons[id];
+              if (p && p.name) fieldList.push({ id: String(id), name: String(p.name) });
+            });
+          }
+          var bridgeId = opts.bridgeId || ('sch_' + Date.now());
+          params.set('bridgeId', bridgeId);
+          localStorage.setItem('pm_une3d_inbound_v1', JSON.stringify({
+            bridgeId: bridgeId,
+            sentAt: Date.now(),
+            source: 'schedule',
+            ridgeNo: String(opts.ridgeNo || '1'),
+            planTitle: String(opts.ridgeName || ''),
+            fields: fieldList
+          }));
+        } catch (e) { }
+      }
+      var url = 'une-plan-3d/index.html?' + params.toString();
+      var opened = null;
+      try { opened = window.open(url, '_blank', 'noopener'); } catch (e) { }
+      if (!opened) {
+        window.location.href = url;
+      }
+    };
+
+    function consumePendingUne3dApproval_() {
+      try {
+        var raw = localStorage.getItem('pm_une3d_outbound_v1');
+        if (!raw) return;
+        var payload = JSON.parse(raw);
+        if (payload && typeof window.applyUne3dApprovedPayload_ === 'function') {
+          window.applyUne3dApprovedPayload_(payload);
+        }
+      } catch (e) { }
+    }
+
+    window.addEventListener('message', function (ev) {
+      if (ev.origin !== window.location.origin) return;
+      if (!ev.data || ev.data.type !== 'PM_UNE3D_APPROVED') return;
+      if (typeof window.applyUne3dApprovedPayload_ === 'function') {
+        window.applyUne3dApprovedPayload_(ev.data.payload);
+      }
+    });
+
+    window.addEventListener('storage', function (ev) {
+      if (ev.key === 'pm_une3d_outbound_v1' && ev.newValue) {
+        consumePendingUne3dApproval_();
+      }
+    });
     // 豚糞共有：台数＋短いGoogleマップURL＋座標（v1.49）
     // ※ https://maps.google.com/?q=緯度,経度
     // アカウントメニューはスマホ上部バーからはみ出して fixed 表示（v1.46）
@@ -1606,6 +1672,9 @@
         && typeof window.openCultivationPlanModal === 'function') {
         cultivationRegistrationOpened = true;
         requestAnimationFrame(() => requestAnimationFrame(() => window.openCultivationPlanModal()));
+      }
+      if (params.get('applyUne3d') === '1' || localStorage.getItem('pm_une3d_outbound_v1')) {
+        setTimeout(consumePendingUne3dApproval_, 300);
       }
     }
 

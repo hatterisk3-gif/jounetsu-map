@@ -687,6 +687,7 @@
       '    <div class="cm-header-actions">',
       '      <button type="button" class="cm-btn" id="cmBtnList">📂 計画一覧</button>',
       '      <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 地図から圃場を選択</button>',
+      '      <button type="button" class="cm-btn" id="cmBtnUne3d" title="1畝混植3Dシミュレーターを開く">🧊 1畝混植3D</button>',
       '      <button type="button" class="cm-btn cm-btn--warn" id="cmBtnCheck">⚠️ 連作チェック</button>',
       '      <button type="button" class="cm-btn" id="cmBtnPrint">🖨️ 印刷</button>',
       '      <button type="button" class="cm-btn" id="cmBtnCsv">📥 CSV</button>',
@@ -841,7 +842,10 @@
       '      </div>',
       '    </div>',
       '    <div class="cm-submodal-foot">',
-      '      <button type="button" class="cm-btn cm-btn--primary" id="cmRidgeAddCropBtn">＋ この畝に作物を追加</button>',
+      '      <div style="display:flex; gap:6px; flex-wrap:wrap;">',
+      '        <button type="button" class="cm-btn cm-btn--primary" id="cmRidgeAddCropBtn">＋ この畝に作物を追加</button>',
+      '        <button type="button" class="cm-btn" id="cmRidgeOpen3dBtn" style="border-color:#7dd3fc; background:#e0f2fe; color:#0369a1;">🧊 3D編集</button>',
+      '      </div>',
       '      <div style="display:flex; gap:6px;">',
       '        <button type="button" class="cm-btn" id="cmRidgeEditCancel">キャンセル</button>',
       '        <button type="button" class="cm-btn cm-btn--save" id="cmRidgeEditSave">保存</button>',
@@ -1162,10 +1166,12 @@
 
         var ridgeCell = '';
         if (itemPos === 0) {
+          var has3d = !!(meta && meta.une3dPlan && Array.isArray(meta.une3dPlan.items) && meta.une3dPlan.items.length);
           ridgeCell = '<td class="cm-col-ridge" rowspan="' + spanLen + '" data-ridge="' + esc(rk) + '" title="クリックで畝設定・作物の追加">' +
             '<span class="cm-ridge-num">' + esc(rk) + '</span>' +
             (lenTxt ? '<span class="cm-ridge-sub">' + esc(lenTxt) + '</span>' : '') +
             '<button type="button" class="cm-ridge-add-btn" data-add-ridge="' + esc(rk) + '">＋</button>' +
+            '<button type="button" class="cm-ridge-3d-btn' + (has3d ? ' has-3d' : '') + '" data-ridge-3d="' + esc(rk) + '" title="' + (has3d ? '保存済み3D混植計画を再編集' : 'この畝を3D混植シミュレーターで開く') + '">🧊3D</button>' +
             '</td>';
         }
 
@@ -1674,6 +1680,7 @@
     var wm = document.getElementById('cmRidgeWidthInput').value;
     var nt = String(document.getElementById('cmRidgeNoteInput').value || '').trim();
 
+    var prevMeta = (state.plan.ridgeMeta && state.plan.ridgeMeta[oldNo]) || {};
     state.plan.ridgeMeta = state.plan.ridgeMeta || {};
     if (newNo !== oldNo) {
       (state.plan.rows || []).forEach(function (r) {
@@ -1681,11 +1688,11 @@
       });
       delete state.plan.ridgeMeta[oldNo];
     }
-    state.plan.ridgeMeta[newNo] = {
+    state.plan.ridgeMeta[newNo] = Object.assign({}, prevMeta, {
       lengthM: lm === '' ? '' : Number(lm),
       widthM: wm === '' ? '' : Number(wm),
       note: nt
-    };
+    });
     sortPlanRowsInPlace(state.plan);
     closeRidgeEditModal();
     markDirty(true);
@@ -2817,6 +2824,13 @@
     document.getElementById('cmBtnSave').onclick = saveCurrentPlan;
     document.getElementById('cmBtnList').onclick = openPlanListModal;
     document.getElementById('cmBtnCadImport').onclick = startMapFieldPickForMultiCrop;
+    var une3dBtn = document.getElementById('cmBtnUne3d');
+    if (une3dBtn) {
+      une3dBtn.onclick = function () {
+        var firstRidgeNo = (state.plan && state.plan.rows && state.plan.rows[0]) ? String(state.plan.rows[0].ridgeNo) : '1';
+        openRidgeInUne3d(firstRidgeNo);
+      };
+    }
     document.getElementById('cmBtnCheck').onclick = openCheckModal;
     document.getElementById('cmBtnPrint').onclick = function () {
       if (state.viewMode === 'workplan') printWorkPlan();
@@ -2830,6 +2844,14 @@
       });
     });
 
+    var ridgeOpen3dBtn = document.getElementById('cmRidgeOpen3dBtn');
+    if (ridgeOpen3dBtn) {
+      ridgeOpen3dBtn.onclick = function () {
+        var rNo = state.editingRidgeNo || '1';
+        closeRidgeEditModal();
+        openRidgeInUne3d(rNo);
+      };
+    }
     document.getElementById('cmBtnAddRidge').onclick = addNewRidge;
     document.getElementById('cmBtnAddRow').onclick = function () { addRowToRidge(''); };
     document.getElementById('cmBtnCloneYear').onclick = cloneToNextYear;
@@ -2881,6 +2903,12 @@
       var wpCell = ev.target.closest('td.cm-wp-cell[data-wp-cell]');
       if (wpCell) {
         openWorkCellModal(wpCell.getAttribute('data-wp-cell'));
+        return;
+      }
+      var une3dRidgeBtn = ev.target.closest('[data-ridge-3d]');
+      if (une3dRidgeBtn) {
+        ev.stopPropagation();
+        openRidgeInUne3d(une3dRidgeBtn.getAttribute('data-ridge-3d'));
         return;
       }
       var addBtn = ev.target.closest('[data-add-ridge]');
@@ -3119,11 +3147,233 @@
     if (modal) modal.style.display = 'none';
   }
 
+  var UNE3D_INBOUND_KEY = 'pm_une3d_inbound_v1';
+  var UNE3D_OUTBOUND_KEY = 'pm_une3d_outbound_v1';
+  var UNE3D_PROCESSED_KEY = 'pm_une3d_processed_ids_v1';
+  var processedApprovalIdsMem = {};
+
+  function collectAvailableFields_() {
+    var out = [];
+    try {
+      var polys = global.loadedPolygons;
+      if (polys && typeof polys === 'object') {
+        Object.keys(polys).forEach(function (id) {
+          var p = polys[id];
+          if (p && p.name) out.push({ id: String(id), name: String(p.name) });
+        });
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  function openRidgeInUne3d(ridgeNo) {
+    var rNo = String(ridgeNo || '1').trim() || '1';
+    var meta = (state.plan && state.plan.ridgeMeta && state.plan.ridgeMeta[rNo]) || {};
+    var rows = (state.plan && Array.isArray(state.plan.rows))
+      ? state.plan.rows.filter(function (r) { return String(r.ridgeNo) === rNo; })
+      : [];
+    var bridgeId = 'br_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    var ctx = {
+      bridgeId: bridgeId,
+      sentAt: Date.now(),
+      source: 'multi_crop',
+      ridgeNo: rNo,
+      planTitle: (state.plan && state.plan.title) || '',
+      fieldId: (state.plan && state.plan.fieldId) || '',
+      fieldName: (state.plan && state.plan.fieldName) || '',
+      fiscalYear: (state.plan && state.plan.fiscalYear) || String(new Date().getFullYear()),
+      ridgeMeta: meta,
+      rows: rows,
+      fields: collectAvailableFields_()
+    };
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(UNE3D_INBOUND_KEY, JSON.stringify(ctx));
+      }
+    } catch (e) {}
+    var opts = { bridgeId: bridgeId, ridgeName: (ctx.fieldName || ctx.planTitle || '') + ' 畝' + rNo };
+    if (meta.lengthM && isFinite(Number(meta.lengthM)) && Number(meta.lengthM) > 0) {
+      opts.lengthCm = Math.round(Number(meta.lengthM) * 100);
+    }
+    if (meta.widthM && isFinite(Number(meta.widthM)) && Number(meta.widthM) > 0) {
+      opts.widthCm = Math.round(Number(meta.widthM) * 100);
+    }
+    if (typeof global.openUnePlan3dFromSchedule_ === 'function') {
+      global.openUnePlan3dFromSchedule_(Object.assign({}, opts, { skipInboundOverwrite: true }));
+    } else {
+      var qs = new URLSearchParams({ from: 'schedule', bridgeId: bridgeId });
+      global.open('une-plan-3d/index.html?' + qs.toString(), '_blank', 'noopener');
+    }
+  }
+
+  function hasProcessedApproval_(approvalId) {
+    if (!approvalId) return false;
+    if (processedApprovalIdsMem[approvalId]) return true;
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(UNE3D_PROCESSED_KEY);
+      if (!raw) return false;
+      var list = JSON.parse(raw);
+      return Array.isArray(list) && list.indexOf(approvalId) >= 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function markProcessedApproval_(approvalId) {
+    if (!approvalId) return;
+    processedApprovalIdsMem[approvalId] = true;
+    try {
+      if (!global.localStorage) return;
+      var raw = global.localStorage.getItem(UNE3D_PROCESSED_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+      if (list.indexOf(approvalId) < 0) list.unshift(approvalId);
+      global.localStorage.setItem(UNE3D_PROCESSED_KEY, JSON.stringify(list.slice(0, 30)));
+      global.localStorage.removeItem(UNE3D_OUTBOUND_KEY);
+    } catch (e) {}
+  }
+
+  async function applyUne3dApprovedPayload(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    var approvalId = String(payload.approvalId || '');
+    if (approvalId && hasProcessedApproval_(approvalId)) return false;
+    markProcessedApproval_(approvalId);
+
+    var targetRidgeNo = String(payload.targetRidgeNo || '1').trim() || '1';
+    var fieldName = String(payload.fieldName || '').trim();
+    var polyId = String(payload.fieldId || '').trim();
+    var multiUpdated = false;
+    var multiSavedCloud = false;
+    var schedAdded = 0;
+    var schedFailed = 0;
+
+    if (payload.applyToMultiCrop) {
+      ensureModalDom();
+      if (!state.plan) {
+        var draft = loadDraftLocal();
+        state.plan = (draft && draft.plan) ? draft.plan : createEmptyPlan({ fieldId: polyId, fieldName: fieldName });
+      }
+      if (!state.plan.fieldId && polyId) state.plan.fieldId = polyId;
+      if (!state.plan.fieldName && fieldName) state.plan.fieldName = fieldName;
+
+      var incomingRows = (Array.isArray(payload.multiCropRows) ? payload.multiCropRows : []).map(function (r, idx) {
+        var preset = findCropPreset(r.crop);
+        return normalizeRow(Object.assign({}, r, {
+          id: genId('mcr'),
+          ridgeNo: targetRidgeNo,
+          family: r.family || (preset ? preset.family : ''),
+          rotation: r.rotation != null && r.rotation !== '' ? r.rotation : (preset ? preset.rotation : ''),
+          ph: r.ph || (preset ? preset.ph : ''),
+          light: r.light || (preset ? preset.light : ''),
+          sortOrder: idx
+        }), idx);
+      });
+
+      var keptRows = (state.plan.rows || []).filter(function (r) {
+        return String(r.ridgeNo) !== targetRidgeNo;
+      });
+      state.plan.rows = keptRows.concat(incomingRows);
+      sortPlanRowsInPlace(state.plan);
+
+      state.plan.ridgeMeta = state.plan.ridgeMeta || {};
+      var patch = payload.ridgeMetaPatch || {};
+      state.plan.ridgeMeta[targetRidgeNo] = {
+        lengthM: patch.lengthM != null ? patch.lengthM : '',
+        widthM: patch.widthM != null ? patch.widthM : '',
+        note: patch.note || '',
+        une3dPlan: patch.une3dPlan || payload.une3dPlan || null
+      };
+
+      markDirty(true);
+      var modal = document.getElementById('cmPlanModal');
+      if (modal) modal.style.display = 'flex';
+      renderPlan();
+      multiUpdated = true;
+
+      if (payload.saveMultiCropToCloud && typeof global.callGAS === 'function') {
+        try {
+          var saveUser = '';
+          try { saveUser = (global.currentLoginUser && global.currentLoginUser.name) || global.currentUserName || ''; } catch (e) {}
+          var saveRes = await global.callGAS('multiCropPlan_save', { item: state.plan, userName: saveUser });
+          if (saveRes && saveRes.item) {
+            state.plan = saveRes.item;
+            clearDraftLocal();
+            markDirty(false);
+            renderPlan();
+            multiSavedCloud = true;
+          }
+        } catch (err) {
+          console.warn('multiCropPlan_save after 3D approval failed:', err);
+        }
+      }
+    }
+
+    if (payload.applyToWorkSchedule && Array.isArray(payload.workSchedules) && payload.workSchedules.length > 0) {
+      if (typeof global.callGAS === 'function') {
+        var userName = '';
+        try {
+          userName = (global.localStorage && (global.localStorage.getItem('passionMapUserName') || global.localStorage.getItem('passionMapUserId'))) || '';
+        } catch (e) {}
+        for (var i = 0; i < payload.workSchedules.length; i++) {
+          var ws = payload.workSchedules[i];
+          try {
+            await global.callGAS('addWorkSchedule', {
+              workName: ws.workName,
+              fieldName: ws.fieldName || fieldName,
+              cropName: ws.cropName,
+              category: ws.category || '栽培計画',
+              person: userName,
+              schedDate: ws.schedDate,
+              deadline: ws.deadline || ws.schedDate,
+              polyId: ws.polyId || polyId,
+              userName: userName,
+              notes: ws.notes || ''
+            });
+            schedAdded += 1;
+          } catch (err) {
+            schedFailed += 1;
+            console.error('addWorkSchedule from 3D approval failed:', err);
+          }
+        }
+        if (schedAdded > 0) {
+          try {
+            var schedData = await global.callGAS('getScheduleData');
+            if (schedData) {
+              try { global.localStorage.setItem('passionMapScheduleData', JSON.stringify(schedData)); } catch (e) {}
+              if (typeof global.globalSchedules !== 'undefined') {
+                global.globalSchedules = schedData.activeSchedules || [];
+              }
+              if (typeof global.updateMapVisuals === 'function') global.updateMapVisuals();
+            }
+          } catch (e) {}
+        }
+      }
+    }
+
+    var lines = ['✅ 畝' + targetRidgeNo + ' の3D混植計画を承認・反映しました！'];
+    if (multiUpdated) {
+      lines.push('・多品目栽培計画: 反映済み' + (multiSavedCloud ? '（クラウド保存完了）' : '（未保存・右上の💾保存で確定）'));
+    }
+    if (payload.applyToWorkSchedule) {
+      lines.push('・作業予定: ' + schedAdded + '件を追加' + (schedFailed > 0 ? '（' + schedFailed + '件失敗）' : ''));
+    }
+    var summary = lines.join('\n');
+    if (typeof global.customAlert === 'function') {
+      global.customAlert(summary);
+    } else {
+      alert(summary);
+    }
+    return true;
+  }
+
   global.openMultiCropPlanModal = openMultiCropPlanModal;
   global.closeMultiCropPlanModal = closeMultiCropPlanModal;
+  global.applyUne3dApprovedPayload_ = applyUne3dApprovedPayload;
   global.MultiCropPlanUI = {
     open: openMultiCropPlanModal,
     close: closeMultiCropPlanModal,
+    openRidgeIn3D: openRidgeInUne3d,
+    applyUne3dApprovedPayload: applyUne3dApprovedPayload,
     listPlans: fetchPlanList,
     deletePlan: function (id) { return global.callGAS('multiCropPlan_delete', { id: id }); },
     findCropPreset: findCropPreset,
