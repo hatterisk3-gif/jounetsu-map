@@ -63,7 +63,7 @@ interface TrackerItem {
   id: string;
   findDeviceId: string;
   findDeviceName: string;
-  assetType: "vehicle" | "machine" | "tool" | "material" | "unlinked";
+  assetType: string;
   assetId: string;
   assetName: string;
   icon: string;
@@ -200,8 +200,11 @@ function isValidCoords(lat: number | null, lng: number | null): boolean {
 }
 
 function normalizeAssetType(v: unknown): TrackerItem["assetType"] {
-  const s = cleanStr(v, 20).toLowerCase();
+  const s = cleanStr(v, 40).toLowerCase();
   if (s === "vehicle" || s === "machine" || s === "tool" || s === "material") {
+    return s;
+  }
+  if (/^cat_[a-z0-9_-]{1,32}$/i.test(s)) {
     return s;
   }
   return "unlinked";

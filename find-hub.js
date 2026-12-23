@@ -21,6 +21,17 @@
     unlinked: { key: 'unlinked', label: '未紐付', emoji: '🏷️', color: '#546E7A', bg: '#ECEFF1', ink: '#1E293B', border: '#475569' }
   };
 
+  var CATEGORY_COLOR_PRESETS = [
+    { color: '#0284c7', bg: '#e0f2fe', ink: '#075985', border: '#0284c7', name: 'ブルー' },
+    { color: '#16a34a', bg: '#dcfce7', ink: '#166534', border: '#16a34a', name: 'グリーン' },
+    { color: '#ea580c', bg: '#ffedd5', ink: '#9a3412', border: '#ea580c', name: 'オレンジ' },
+    { color: '#7c3aed', bg: '#ede9fe', ink: '#5b21b6', border: '#7c3aed', name: 'パープル' },
+    { color: '#db2777', bg: '#fce7f3', ink: '#9d174d', border: '#db2777', name: 'ピンク' },
+    { color: '#0d9488', bg: '#ccfbf1', ink: '#115e59', border: '#0d9488', name: 'ティール' },
+    { color: '#dc2626', bg: '#fee2e2', ink: '#991b1b', border: '#dc2626', name: 'レッド' },
+    { color: '#475569', bg: '#f1f5f9', ink: '#1e293b', border: '#475569', name: 'グレー' }
+  ];
+
   var CUSTOM_SVG_ICONS = {
     'svg:dolly': {
       label: '手押し台車',
@@ -76,6 +87,9 @@
     filterType: 'all',
     filterMenuOpen: false,
     trackers: [],
+    categories: [],
+    catEditingKey: '',
+    catDraft: null,
     webhookConfig: {
       hasToken: false,
       tokenPrefix: '',
@@ -397,8 +411,63 @@
     });
   }
 
+  function isBuiltinAssetType_(assetType) {
+    return assetType === 'vehicle' || assetType === 'machine' || assetType === 'tool' || assetType === 'material';
+  }
+
+  function resolveCategoryColorStyle_(hex) {
+    var norm = String(hex || '').trim().toLowerCase();
+    for (var i = 0; i < CATEGORY_COLOR_PRESETS.length; i++) {
+      if (CATEGORY_COLOR_PRESETS[i].color === norm) return CATEGORY_COLOR_PRESETS[i];
+    }
+    var c = /^#[0-9a-f]{6}$/i.test(norm) ? norm : '#0284c7';
+    return { color: c, bg: c + '1f', ink: c, border: c };
+  }
+
   function getCategoryMeta_(assetType) {
-    return CATEGORY_META[assetType] || CATEGORY_META.unlinked;
+    if (CATEGORY_META[assetType]) return CATEGORY_META[assetType];
+    if (assetType && Array.isArray(state_.categories)) {
+      for (var i = 0; i < state_.categories.length; i++) {
+        var c = state_.categories[i];
+        if (c && c.key === assetType) {
+          var st = resolveCategoryColorStyle_(c.color);
+          return {
+            key: c.key,
+            label: c.label || c.key,
+            emoji: c.emoji || '🏷️',
+            color: st.color,
+            bg: st.bg,
+            ink: st.ink,
+            border: st.border,
+            isCustom: true
+          };
+        }
+      }
+    }
+    return CATEGORY_META.unlinked;
+  }
+
+  function getOrderedCategoryKeys_() {
+    var keys = ['all', 'vehicle', 'machine', 'tool', 'material'];
+    if (Array.isArray(state_.categories)) {
+      state_.categories.forEach(function (c) {
+        if (c && c.key && keys.indexOf(c.key) < 0) keys.push(c.key);
+      });
+    }
+    keys.push('unlinked');
+    return keys;
+  }
+
+  function buildCategoryBadgeHtml_(assetType) {
+    var meta = getCategoryMeta_(assetType);
+    if (meta.isCustom) {
+      return '<span class="fh-iw-badge" style="background:' + escHtml_(meta.bg) + ';color:' + escHtml_(meta.ink) + ';border:1px solid ' + escHtml_(meta.border) + ';">' +
+        escHtml_(meta.emoji) + ' ' + escHtml_(meta.label) +
+      '</span>';
+    }
+    return '<span class="fh-iw-badge fh-badge-' + escHtml_(meta.key || 'unlinked') + '">' +
+      meta.emoji + ' ' + escHtml_(meta.label) +
+    '</span>';
   }
 
   function getDisplayTitle_(t) {
@@ -638,7 +707,9 @@
       bindBarPositionObservers_();
     }
 
-    var counts = { all: 0, vehicle: 0, machine: 0, tool: 0, material: 0, unlinked: 0 };
+    var chipOrder = getOrderedCategoryKeys_();
+    var counts = {};
+    chipOrder.forEach(function (k) { counts[k] = 0; });
     var lowBatteryCount = 0;
     state_.trackers.forEach(function (t) {
       if (isArchived_(t) || t.enabled === false) return;
@@ -647,11 +718,10 @@
       }
       if (!isValidCoords_(t.lat, t.lng)) return;
       counts.all++;
-      var k = CATEGORY_META[t.assetType] ? t.assetType : 'unlinked';
+      var k = counts.hasOwnProperty(t.assetType) ? t.assetType : 'unlinked';
       counts[k]++;
     });
 
-    var chipOrder = ['all', 'vehicle', 'machine', 'tool', 'material', 'unlinked'];
     var chipsHtml = chipOrder.map(function (key) {
       var meta = getCategoryMeta_(key);
       var activeCls = state_.filterType === key ? ' is-active' : '';
@@ -848,9 +918,7 @@
       '<div class="fh-iw-head">' +
         (photoUrl ? '<img class="fh-iw-thumb" src="' + escHtml_(photoUrl) + '" alt="">' : '') +
         '<div class="fh-iw-title-wrap">' +
-          '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
-            meta.emoji + ' ' + escHtml_(meta.label) +
-          '</span>' +
+          buildCategoryBadgeHtml_(t.assetType) +
           '<div class="fh-iw-name">' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + ' ' + escHtml_(title) + '</div>' +
           (subText ? '<div class="fh-iw-sub">' + escHtml_(subText) + '</div>' : '') +
         '</div>' +
@@ -991,6 +1059,9 @@
       var prevSig = state_.lastTrackerSignature;
       if (res && Array.isArray(res.trackers)) {
         state_.trackers = res.trackers;
+      }
+      if (res && Array.isArray(res.categories)) {
+        state_.categories = res.categories;
       }
       var nextSig = buildTrackersSignature_(state_.trackers);
       state_.lastTrackerSignature = nextSig;
@@ -1309,7 +1380,6 @@
         clearPhoto: false,
         shareUrl: '',
         latText: '',
-        batteryText: '',
         memo: '',
         enabled: true
       };
@@ -1330,9 +1400,6 @@
       shareUrl: tracker.shareUrl || '',
       latText: isValidCoords_(tracker.lat, tracker.lng)
         ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
-        : '',
-      batteryText: (tracker.battery != null && isFinite(Number(tracker.battery)))
-        ? String(Math.round(Number(tracker.battery)))
         : '',
       memo: tracker.memo || '',
       enabled: tracker.enabled !== false
@@ -1362,7 +1429,6 @@
       }
       d.shareUrl = val('fhFieldShareUrl');
       d.latText = val('fhFieldCoords');
-      d.batteryText = val('fhFieldBattery');
       d.memo = val('fhFieldMemo');
       var enEl = document.getElementById('fhFieldEnabled');
       d.enabled = enEl ? !!enEl.checked : true;
@@ -1385,6 +1451,7 @@
         '</div>' +
         '<div class="fh-tabs">' +
           '<button type="button" class="fh-tab" data-fh-tab="list">🏷️ タグ一覧・紐付け</button>' +
+          '<button type="button" class="fh-tab" data-fh-tab="categories">📂 カテゴリ</button>' +
           '<button type="button" class="fh-tab" data-fh-tab="webhook">🔄 自動同期（Webhook）</button>' +
         '</div>' +
         '<div class="fh-modal-body" id="fhModalBody"></div>' +
@@ -1497,21 +1564,30 @@
       '</div>' +
       '<div class="fh-grid-2">' +
         '<div class="fh-field">' +
-          '<label for="fhFieldAssetType">紐付け対象カテゴリ</label>' +
+          '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
+            '<label for="fhFieldAssetType" style="margin-bottom:0;">紐付け対象カテゴリ</label>' +
+            '<button type="button" class="fh-btn" id="fhGoAddCategoryBtn" style="padding:2px 8px; font-size:11px;">＋ カテゴリ追加</button>' +
+          '</div>' +
           '<select id="fhFieldAssetType" class="fh-select">' +
             '<option value="vehicle"' + (d.assetType === 'vehicle' ? ' selected' : '') + '>🛻 車両（軽トラ等）</option>' +
             '<option value="machine"' + (d.assetType === 'machine' ? ' selected' : '') + '>🚜 農機・機械</option>' +
             '<option value="tool"' + (d.assetType === 'tool' ? ' selected' : '') + '>🔧 道具</option>' +
             '<option value="material"' + (d.assetType === 'material' ? ' selected' : '') + '>📦 資材</option>' +
+            (Array.isArray(state_.categories) ? state_.categories.map(function (c) {
+              return '<option value="' + escHtml_(c.key) + '"' + (d.assetType === c.key ? ' selected' : '') + '>' +
+                escHtml_((c.emoji || '🏷️') + ' ' + c.label) + '</option>';
+            }).join('') : '') +
             '<option value="unlinked"' + (d.assetType === 'unlinked' ? ' selected' : '') + '>🏷️ 未紐付け</option>' +
           '</select>' +
         '</div>' +
-        '<div class="fh-field">' +
-          '<label for="fhFieldAssetQuery">対象を絞り込み検索</label>' +
-          '<input id="fhFieldAssetQuery" class="fh-input" type="search" placeholder="名前・型式・ナンバーで絞り込み" value="' + escHtml_(d.assetQuery) + '">' +
-        '</div>' +
+        (isBuiltinAssetType_(d.assetType)
+          ? '<div class="fh-field">' +
+              '<label for="fhFieldAssetQuery">対象を絞り込み検索</label>' +
+              '<input id="fhFieldAssetQuery" class="fh-input" type="search" placeholder="名前・型式・ナンバーで絞り込み" value="' + escHtml_(d.assetQuery) + '">' +
+            '</div>'
+          : '<div class="fh-field"><label>&nbsp;</label><div class="fh-hint" style="margin-top:6px;">カスタムカテゴリはタグ名そのまま分類表示されます</div></div>') +
       '</div>' +
-      (d.assetType !== 'unlinked'
+      (isBuiltinAssetType_(d.assetType)
         ? '<div class="fh-field">' +
             '<label for="fhFieldAssetId">紐付ける資産（' + escHtml_(getCategoryMeta_(d.assetType).label) + '）</label>' +
             '<select id="fhFieldAssetId" class="fh-select">' + assetOptsHtml + '</select>' +
@@ -1531,15 +1607,9 @@
           '<button type="button" class="fh-btn" id="fhFormMapPickBtn">👆 地図をタップして指定</button>' +
         '</div>' +
       '</div>' +
-      '<div class="fh-grid-2">' +
-        '<div class="fh-field">' +
-          '<label for="fhFieldBattery">バッテリー残量（%・任意）</label>' +
-          '<input id="fhFieldBattery" class="fh-input" type="number" min="0" max="100" step="1" placeholder="例: 85（空欄で未取得）" value="' + escHtml_(d.batteryText) + '">' +
-        '</div>' +
-        '<div class="fh-field">' +
-          '<label for="fhFieldShareUrl">Find Hub 直リンクURL（任意）</label>' +
-          '<input id="fhFieldShareUrl" class="fh-input" type="url" placeholder="https://www.google.com/android/find/..." value="' + escHtml_(d.shareUrl) + '">' +
-        '</div>' +
+      '<div class="fh-field">' +
+        '<label for="fhFieldShareUrl">Find Hub 直リンクURL（任意）</label>' +
+        '<input id="fhFieldShareUrl" class="fh-input" type="url" placeholder="https://www.google.com/android/find/..." value="' + escHtml_(d.shareUrl) + '">' +
       '</div>' +
       '<div class="fh-field">' +
         '<label for="fhFieldMemo">メモ（置き場所・タグ電池など）</label>' +
@@ -1614,9 +1684,7 @@
           (photoUrl ? '<img class="fh-item-thumb" src="' + escHtml_(photoUrl) + '" alt="">' : '') +
           '<div class="fh-item-main">' +
             '<div class="fh-item-title">' +
-              '<span class="fh-iw-badge fh-badge-' + escHtml_(t.assetType || 'unlinked') + '">' +
-                meta.emoji + ' ' + escHtml_(meta.label) +
-              '</span>' +
+              buildCategoryBadgeHtml_(t.assetType) +
               '<span>' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + ' ' + escHtml_(title) + '</span>' +
               buildBatteryPillHtml_(t.battery) +
               (archived
@@ -1647,6 +1715,10 @@
           '<option value="machine"' + (state_.modalFilterType === 'machine' ? ' selected' : '') + '>🚜 農機</option>' +
           '<option value="tool"' + (state_.modalFilterType === 'tool' ? ' selected' : '') + '>🔧 道具</option>' +
           '<option value="material"' + (state_.modalFilterType === 'material' ? ' selected' : '') + '>📦 資材</option>' +
+          (Array.isArray(state_.categories) ? state_.categories.map(function (c) {
+            return '<option value="' + escHtml_(c.key) + '"' + (state_.modalFilterType === c.key ? ' selected' : '') + '>' +
+              escHtml_((c.emoji || '🏷️') + ' ' + c.label) + '</option>';
+          }).join('') : '') +
           '<option value="unlinked"' + (state_.modalFilterType === 'unlinked' ? ' selected' : '') + '>🏷️ 未紐付</option>' +
           '<option value="archived"' + (state_.modalFilterType === 'archived' ? ' selected' : '') + '>🗂️ 候補 (' + archivedCount + ')</option>' +
         '</select>' +
@@ -1746,6 +1818,17 @@
         state_.formDraft.assetId = '';
         state_.formDraft.assetName = '';
         state_.formDraft.assetQuery = '';
+        renderModalContent_();
+      };
+    }
+
+    var goAddCatBtn = document.getElementById('fhGoAddCategoryBtn');
+    if (goAddCatBtn) {
+      goAddCatBtn.onclick = function () {
+        readFormIntoDraft_();
+        state_.catEditingKey = '';
+        state_.catDraft = { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+        state_.modalTab = 'categories';
         renderModalContent_();
       };
     }
@@ -1894,17 +1977,6 @@
       showToast_('タグ名または紐付ける資産を入力してください', 'error');
       return;
     }
-    var batteryVal = null;
-    var batteryRaw = String(d.batteryText || '').trim();
-    if (batteryRaw !== '') {
-      var parsedBatt = Number(batteryRaw);
-      if (!isFinite(parsedBatt) || parsedBatt < 0 || parsedBatt > 100) {
-        showToast_('バッテリー残量は 0〜100 の数値で入力してください', 'error');
-        return;
-      }
-      batteryVal = Math.round(parsedBatt);
-    }
-
     var btn = document.getElementById('fhFormSaveBtn');
     if (btn) btn.disabled = true;
     try {
@@ -1913,14 +1985,13 @@
         findDeviceName: String(d.findDeviceName || '').trim(),
         findDeviceId: String(d.findDeviceId || '').trim(),
         assetType: d.assetType || 'unlinked',
-        assetId: d.assetType === 'unlinked' ? '' : String(d.assetId || '').trim(),
-        assetName: d.assetType === 'unlinked' ? '' : String(d.assetName || '').trim(),
+        assetId: isBuiltinAssetType_(d.assetType) ? String(d.assetId || '').trim() : '',
+        assetName: isBuiltinAssetType_(d.assetType) ? String(d.assetName || '').trim() : '',
         icon: String(d.icon || '').trim().slice(0, ICON_MAX_LEN),
         photo: d.clearPhoto ? '' : String(d.photo || '').trim(),
         shareUrl: String(d.shareUrl || '').trim(),
         lat: coords ? coords.lat : null,
         lng: coords ? coords.lng : null,
-        battery: batteryVal,
         memo: String(d.memo || '').trim(),
         enabled: !!d.enabled
       };
@@ -2438,6 +2509,214 @@
     }
   }
 
+  function renderCategoriesTab_(body) {
+    var draft = state_.catDraft || { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+    var isEdit = !!draft.key;
+    var cats = Array.isArray(state_.categories) ? state_.categories : [];
+
+    var emojiChoices = ['🔑', '👤', '📦', '🧺', '🧰', '🛒', '🏠', '🚰', '⚡', '🔋', '🧯', '🌾', '📱', '🎒', '🏷️', '⭐'];
+    var emojiBtnsHtml = emojiChoices.map(function (em) {
+      var act = draft.emoji === em ? ' is-selected' : '';
+      return '<button type="button" class="fh-icon-chip' + act + '" data-fh-cat-emoji="' + escHtml_(em) + '">' + escHtml_(em) + '</button>';
+    }).join('');
+
+    var colorBtnsHtml = CATEGORY_COLOR_PRESETS.map(function (p) {
+      var sel = String(draft.color || '').toLowerCase() === p.color;
+      return '<button type="button" class="fh-btn" data-fh-cat-color="' + escHtml_(p.color) + '" title="' + escHtml_(p.name) + '" style="padding:4px 10px; border:2px solid ' + (sel ? '#0f172a' : p.border) + '; background:' + p.bg + '; color:' + p.ink + '; font-weight:700;">' +
+        (sel ? '✓ ' : '') + escHtml_(p.name) +
+      '</button>';
+    }).join('');
+
+    var builtinHtml = ['vehicle', 'machine', 'tool', 'material'].map(function (k) {
+      return buildCategoryBadgeHtml_(k);
+    }).join(' ');
+
+    var listHtml = '';
+    if (!cats.length) {
+      listHtml = '<div class="fh-empty">カスタムカテゴリはまだありません。上のフォームから「鍵」「作業員」「コンテナ」などを自由に追加できます。</div>';
+    } else {
+      listHtml = '<div class="fh-list">' + cats.map(function (c) {
+        var usedCount = state_.trackers.filter(function (t) {
+          return !isArchived_(t) && t.assetType === c.key;
+        }).length;
+        return '<div class="fh-item-card">' +
+          '<div class="fh-item-main">' +
+            '<div class="fh-item-title">' +
+              buildCategoryBadgeHtml_(c.key) +
+              '<span style="font-size:12px; color:#64748b;">使用中の端末: ' + usedCount + '件</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="fh-item-actions">' +
+            '<button type="button" class="fh-btn" data-fh-cat-act="edit" data-fh-cat-key="' + escHtml_(c.key) + '">編集</button>' +
+            '<button type="button" class="fh-btn fh-btn-danger" data-fh-cat-act="delete" data-fh-cat-key="' + escHtml_(c.key) + '">削除</button>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
+    body.innerHTML =
+      '<div class="fh-webhook-box" style="margin-bottom:12px;">' +
+        '<div style="font-size:12px; font-weight:800; color:#334155; margin-bottom:6px;">標準カテゴリ（マスタ資産と紐付け可能）</div>' +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap;">' + builtinHtml + '</div>' +
+      '</div>' +
+      '<div class="fh-form">' +
+        '<div class="fh-form-title">' +
+          '<span>' + (isEdit ? '✏️ カスタムカテゴリを編集' : '＋ カスタムカテゴリを追加') + '</span>' +
+          (isEdit ? '<button type="button" class="fh-btn" id="fhCatCancelBtn">新規作成に戻る</button>' : '') +
+        '</div>' +
+        '<div class="fh-grid-2">' +
+          '<div class="fh-field">' +
+            '<label for="fhCatLabelInput">カテゴリ名 *</label>' +
+            '<input id="fhCatLabelInput" class="fh-input" type="text" maxlength="30" placeholder="例: 鍵 / 作業員 / コンテナ" value="' + escHtml_(draft.label) + '">' +
+          '</div>' +
+          '<div class="fh-field">' +
+            '<label for="fhCatEmojiInput">アイコン（絵文字）</label>' +
+            '<input id="fhCatEmojiInput" class="fh-input" type="text" maxlength="16" placeholder="例: 🔑" value="' + escHtml_(draft.emoji) + '">' +
+          '</div>' +
+        '</div>' +
+        '<div class="fh-field">' +
+          '<div class="fh-icon-grid">' + emojiBtnsHtml + '</div>' +
+        '</div>' +
+        '<div class="fh-field">' +
+          '<label>ピン・バッジの色</label>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' + colorBtnsHtml + '</div>' +
+        '</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">' +
+          '<button type="button" class="fh-btn fh-btn-primary" id="fhCatSaveBtn">💾 ' + (isEdit ? '変更を保存' : 'カテゴリを追加') + '</button>' +
+        '</div>' +
+      '</div>' +
+      listHtml;
+
+    var labelEl = document.getElementById('fhCatLabelInput');
+    var emojiEl = document.getElementById('fhCatEmojiInput');
+    var syncCatDraft = function () {
+      if (!state_.catDraft) state_.catDraft = { key: draft.key || '', label: '', emoji: '🏷️', color: draft.color || '#0284c7' };
+      if (labelEl) state_.catDraft.label = labelEl.value;
+      if (emojiEl) state_.catDraft.emoji = emojiEl.value;
+    };
+
+    var cancelBtn = document.getElementById('fhCatCancelBtn');
+    if (cancelBtn) {
+      cancelBtn.onclick = function () {
+        state_.catEditingKey = '';
+        state_.catDraft = { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+        renderModalContent_();
+      };
+    }
+
+    body.querySelectorAll('[data-fh-cat-emoji]').forEach(function (btn) {
+      btn.onclick = function () {
+        syncCatDraft();
+        state_.catDraft.emoji = btn.getAttribute('data-fh-cat-emoji') || '🏷️';
+        renderModalContent_();
+      };
+    });
+
+    body.querySelectorAll('[data-fh-cat-color]').forEach(function (btn) {
+      btn.onclick = function () {
+        syncCatDraft();
+        state_.catDraft.color = btn.getAttribute('data-fh-cat-color') || '#0284c7';
+        renderModalContent_();
+      };
+    });
+
+    var saveBtn = document.getElementById('fhCatSaveBtn');
+    if (saveBtn) {
+      saveBtn.onclick = function () {
+        syncCatDraft();
+        saveCategory_();
+      };
+    }
+
+    body.querySelectorAll('[data-fh-cat-act]').forEach(function (btn) {
+      btn.onclick = function () {
+        var act = btn.getAttribute('data-fh-cat-act');
+        var key = btn.getAttribute('data-fh-cat-key') || '';
+        if (act === 'edit') {
+          var target = cats.find(function (x) { return x.key === key; });
+          if (target) {
+            state_.catEditingKey = target.key;
+            state_.catDraft = { key: target.key, label: target.label, emoji: target.emoji, color: target.color };
+            renderModalContent_();
+          }
+        } else if (act === 'delete') {
+          deleteCategory_(key);
+        }
+      };
+    });
+  }
+
+  async function saveCategory_() {
+    var d = state_.catDraft || { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+    var label = String(d.label || '').trim();
+    if (!label) {
+      showToast_('カテゴリ名を入力してください', 'error');
+      return;
+    }
+    var btn = document.getElementById('fhCatSaveBtn');
+    if (btn) btn.disabled = true;
+    try {
+      var res = await global.callGAS('findHub_saveCategory', {
+        category: {
+          key: d.key || undefined,
+          label: label,
+          emoji: String(d.emoji || '').trim() || '🏷️',
+          color: String(d.color || '#0284c7').trim()
+        }
+      });
+      if (res && Array.isArray(res.categories)) state_.categories = res.categories;
+      state_.catEditingKey = '';
+      state_.catDraft = { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      }
+      renderModalContent_();
+      showToast_(d.key ? 'カテゴリを更新しました' : 'カテゴリを追加しました', 'success');
+    } catch (err) {
+      showToast_((err && err.message) || 'カテゴリの保存に失敗しました', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function deleteCategory_(key) {
+    var target = (state_.categories || []).find(function (c) { return c.key === key; });
+    var label = target ? target.label : key;
+    var usedCount = state_.trackers.filter(function (t) { return t.assetType === key; }).length;
+    var msg = usedCount > 0
+      ? 'カテゴリ「' + label + '」を削除しますか？\n（このカテゴリを使用中の端末 ' + usedCount + '件 は「未紐付け」に戻ります）'
+      : 'カテゴリ「' + label + '」を削除しますか？';
+    var ok = true;
+    if (typeof global.customConfirm === 'function') {
+      ok = await global.customConfirm(msg);
+    } else if (typeof global.confirm === 'function') {
+      ok = global.confirm(msg);
+    }
+    if (!ok) return;
+    try {
+      var res = await global.callGAS('findHub_deleteCategory', { key: key });
+      if (res && Array.isArray(res.categories)) state_.categories = res.categories;
+      if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      if (state_.filterType === key) state_.filterType = 'all';
+      if (state_.modalFilterType === key) state_.modalFilterType = 'all';
+      if (state_.catEditingKey === key) {
+        state_.catEditingKey = '';
+        state_.catDraft = { key: '', label: '', emoji: '🏷️', color: '#0284c7' };
+      }
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      renderModalContent_();
+      showToast_('カテゴリを削除しました', 'success');
+    } catch (err) {
+      showToast_((err && err.message) || 'カテゴリの削除に失敗しました', 'error');
+    }
+  }
+
   function renderModalContent_() {
     var modal = ensureModal_();
     modal.querySelectorAll('[data-fh-tab]').forEach(function (tabBtn) {
@@ -2448,6 +2727,8 @@
     if (!body) return;
     if (state_.modalTab === 'webhook') {
       renderWebhookTab_(body);
+    } else if (state_.modalTab === 'categories') {
+      renderCategoriesTab_(body);
     } else {
       renderListTab_(body);
     }
@@ -2455,7 +2736,7 @@
 
   async function openFindHubManagerModal(initialTab, editTrackerId) {
     var modal = ensureModal_();
-    state_.modalTab = initialTab === 'webhook' ? 'webhook' : 'list';
+    state_.modalTab = initialTab === 'webhook' ? 'webhook' : (initialTab === 'categories' ? 'categories' : 'list');
     if (!state_.loadedOnce || !state_.assetsLoaded) {
       modal.style.display = 'flex';
       var body = document.getElementById('fhModalBody');

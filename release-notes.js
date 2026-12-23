@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000678',
+    date: '2026-12-23',
+    tags: ['JMGuide', '栽培計画', '畝CAD'],
+    message: 'JMGuide 3D混植で圃場を地図選択・畝CADから畝選択/自動生成'
+  },
+  {
     id: '1788600000677',
     date: '2026-12-23',
     tags: ['JMGuide', '栽培計画', '機械・車両'],

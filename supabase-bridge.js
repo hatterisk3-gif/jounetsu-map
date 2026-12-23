@@ -26462,6 +26462,9 @@
   function registerFindHubHandlers_() {
     var FIND_HUB_TRACKERS_KEY_ = 'find_hub_trackers';
     var FIND_HUB_WEBHOOK_KEY_ = 'find_hub_webhook_config';
+    var FIND_HUB_CATEGORIES_KEY_ = 'find_hub_categories';
+    var FIND_HUB_MAX_CATEGORIES_ = 30;
+    var FIND_HUB_CUSTOM_CAT_RE_ = /^cat_[a-z0-9_-]{1,32}$/i;
     var FIND_HUB_MAX_ITEMS_ = 200;
     var FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_ = 3;
     var FIND_HUB_DEFAULT_HIST_MIN_DIST_M_ = 15;
@@ -26536,9 +26539,36 @@
     }
 
     function fhNormAssetType_(v) {
-      var s = fhStr_(v, 20).toLowerCase();
+      var s = fhStr_(v, 40).toLowerCase();
       if (s === 'vehicle' || s === 'machine' || s === 'tool' || s === 'material') return s;
+      if (FIND_HUB_CUSTOM_CAT_RE_.test(s)) return s;
       return 'unlinked';
+    }
+
+    function fhIsBuiltinAssetType_(v) {
+      return v === 'vehicle' || v === 'machine' || v === 'tool' || v === 'material';
+    }
+
+    function fhCleanCategoryColor_(v) {
+      var s = fhStr_(v, 20);
+      if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+      return '#0284c7';
+    }
+
+    function fhCleanCategory_(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      var key = fhStr_(raw.key, 40).toLowerCase();
+      if (!FIND_HUB_CUSTOM_CAT_RE_.test(key)) return null;
+      var label = fhStr_(raw.label, 30);
+      if (!label) return null;
+      var emoji = fhStr_(raw.emoji, 16) || '🏷️';
+      var color = fhCleanCategoryColor_(raw.color);
+      return {
+        key: key,
+        label: label,
+        emoji: emoji,
+        color: color
+      };
     }
 
     function fhPhotoUrl_(v) {
@@ -26676,6 +26706,38 @@
         body: JSON.stringify({
           org_id: orgId,
           setting_key: FIND_HUB_TRACKERS_KEY_,
+          value: { items: items },
+          updated_by: fhStr_(userName, 60)
+        })
+      });
+    }
+
+    async function findHubReadCategories_(orgId) {
+      var rows = await restFetch(
+        'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+        '&setting_key=eq.' + encodeURIComponent(FIND_HUB_CATEGORIES_KEY_) + '&select=value&limit=1'
+      );
+      var value = parseJsonMaybe_(Array.isArray(rows) && rows.length ? rows[0].value : null, {});
+      var list = Array.isArray(value && value.items) ? value.items : [];
+      var out = [];
+      var seen = {};
+      list.forEach(function (row) {
+        var cat = fhCleanCategory_(row);
+        if (cat && !seen[cat.key]) {
+          seen[cat.key] = true;
+          out.push(cat);
+        }
+      });
+      return out;
+    }
+
+    async function findHubWriteCategories_(orgId, items, userName) {
+      await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          org_id: orgId,
+          setting_key: FIND_HUB_CATEGORIES_KEY_,
           value: { items: items },
           updated_by: fhStr_(userName, 60)
         })
@@ -26985,7 +27047,8 @@
       var tasks = [
         findHubReadTrackers_(orgId),
         findHubReadWebhookMeta_(orgId),
-        findHubResolveIsAdmin_(orgId)
+        findHubResolveIsAdmin_(orgId),
+        findHubReadCategories_(orgId)
       ];
       if (includeAssets) {
         tasks.push(findHubBuildAssetCatalog_(orgId));
@@ -26996,7 +27059,8 @@
         trackers: res[0],
         webhookConfig: res[1],
         isAdmin: !!res[2],
-        assets: includeAssets ? res[3] : null,
+        categories: res[3],
+        assets: includeAssets ? res[4] : null,
         supabaseUrl: baseUrl,
         webhookUrl: baseUrl ? (baseUrl + '/functions/v1/find-hub-sync') : ''
       };
@@ -27036,7 +27100,7 @@
       }
 
       var nextAssetType = fhNormAssetType_(src.assetType !== undefined ? src.assetType : prev.assetType);
-      var nextAssetId = nextAssetType === 'unlinked'
+      var nextAssetId = !fhIsBuiltinAssetType_(nextAssetType)
         ? ''
         : fhStr_(src.assetId !== undefined ? src.assetId : prev.assetId, 80);
       var assetRow = null;
@@ -27174,6 +27238,81 @@
       }));
       await findHubWriteTrackers_(orgId, items, userName);
       return { item: items[idx], items: items };
+    });
+
+    registerAction('findHub_saveCategory', async function (params) {
+      params = params || {};
+      var src = (params.category && typeof params.category === 'object') ? params.category : params;
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var categories = await findHubReadCategories_(orgId);
+      var label = fhStr_(src.label, 30);
+      if (!label) throw new Error('カテゴリ名を入力してください');
+
+      var key = fhStr_(src.key, 40).toLowerCase();
+      var idx = -1;
+      if (key) {
+        if (!FIND_HUB_CUSTOM_CAT_RE_.test(key)) {
+          throw new Error('カテゴリキーの形式が不正です');
+        }
+        for (var i = 0; i < categories.length; i++) {
+          if (categories[i].key === key) { idx = i; break; }
+        }
+      } else {
+        if (categories.length >= FIND_HUB_MAX_CATEGORIES_) {
+          throw new Error('カスタムカテゴリは最大' + FIND_HUB_MAX_CATEGORIES_ + '件までです');
+        }
+        key = 'cat_' + genUuid_().replace(/-/g, '').slice(0, 10);
+      }
+
+      var cleaned = fhCleanCategory_({
+        key: key,
+        label: label,
+        emoji: src.emoji,
+        color: src.color
+      });
+      if (!cleaned) throw new Error('カテゴリ情報が不正です');
+
+      if (idx >= 0) categories[idx] = cleaned;
+      else categories.push(cleaned);
+
+      await findHubWriteCategories_(orgId, categories, userName);
+      return { category: cleaned, categories: categories };
+    });
+
+    registerAction('findHub_deleteCategory', async function (params) {
+      params = params || {};
+      var key = fhStr_(params.key, 40).toLowerCase();
+      if (!key || !FIND_HUB_CUSTOM_CAT_RE_.test(key)) {
+        throw new Error('削除対象のカテゴリが指定されていません');
+      }
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var categories = await findHubReadCategories_(orgId);
+      var nextCats = categories.filter(function (c) { return c.key !== key; });
+      if (nextCats.length === categories.length) {
+        throw new Error('対象のカテゴリが見つかりません。再読み込みしてください');
+      }
+      await findHubWriteCategories_(orgId, nextCats, userName);
+
+      var trackers = await findHubReadTrackers_(orgId);
+      var changed = false;
+      var nextTrackers = trackers.map(function (t) {
+        if (t && t.assetType === key) {
+          changed = true;
+          return fhCleanItem_(Object.assign({}, t, {
+            assetType: 'unlinked',
+            assetId: '',
+            assetName: '',
+            updatedBy: userName
+          }));
+        }
+        return t;
+      });
+      if (changed) {
+        await findHubWriteTrackers_(orgId, nextTrackers, userName);
+      }
+      return { categories: nextCats, items: nextTrackers };
     });
 
     registerAction('findHub_updateLocation', async function (params) {
