@@ -3974,22 +3974,21 @@
     if (ssoInFlight_) return false;
     ssoInFlight_ = true;
     clearLoginOrgPicker_();
-    setLoginStatus_('総合案内所のログインを引き継いでいます...', true);
-    toast('ログインを引き継いでいます...');
+    setLoginStatus_('ログインしています...', true);
     setLoginButtonsBusy_(true);
     try {
       var data = await call('exchangeAppHandoff', { code: code });
       if (!data || !data.success) {
-        throw new Error((data && data.message) || 'ログイン引き継ぎに失敗しました');
+        throw new Error((data && data.message) || 'ログインに失敗しました');
       }
       applyAuthResult_(data, data.userId || data.name || '', '');
       setLoginStatus_('', false);
       await enterApp();
       refreshPortalProfile_();
-      toast('ログインを引き継ぎました（' + (data.name || data.userId || '') + '）');
+      toast('ログインしました（' + (data.name || data.userId || '') + '）');
       return true;
     } catch (e) {
-      var msg = (e && e.message) || 'ログイン引き継ぎに失敗しました';
+      var msg = (e && e.message) || 'ログインに失敗しました';
       setLoginStatus_(msg, false);
       toast(msg, true);
       if (!state.appReady) showLogin();

@@ -1939,6 +1939,197 @@ function renderAdminOrgSelector_(orgs, onPick) {
     wrap.style.display = 'block';
 }
 
+function hasStoredAdminSupabaseSession_() {
+    try {
+        if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.hasSession === 'function') {
+            return !!window.PassionMapSupabaseBridge.hasSession();
+        }
+        const raw = localStorage.getItem('passionMapSupabaseSession');
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return !!(parsed && (parsed.access_token || parsed.refresh_token));
+    } catch (e) {
+        return false;
+    }
+}
+
+async function restoreAdminSupabaseSession_(options = {}) {
+    const fromCache = !!(options && options.fromCache);
+    const hasCache = !!localStorage.getItem('pMapAdminInitData');
+    const loginScreen = document.getElementById('loginScreen');
+    const err = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
+
+    if (fromCache) {
+        continueCachedAdminSession_(null, 'info');
+    }
+
+    const scheduleRetry_ = () => {
+        const retryN = (window._adminCacheLoginRetryCount || 0) + 1;
+        window._adminCacheLoginRetryCount = retryN;
+        if (retryN > 2 || window._adminCacheLoginRetryTimer) return;
+        window._adminCacheLoginRetryTimer = setTimeout(() => {
+            window._adminCacheLoginRetryTimer = null;
+            if (window._adminLoginBusy) return;
+            try {
+                window._adminLoginBusy = true;
+                Promise.resolve(restoreAdminSupabaseSession_({ fromCache: true }))
+                    .finally(() => { window._adminLoginBusy = false; });
+            } catch (e2) {
+                window._adminLoginBusy = false;
+            }
+        }, retryN === 1 ? 4000 : 10000);
+    };
+
+    const showLogin_ = (msg) => {
+        window._adminLoginConfirmed = false;
+        window._adminCacheSessionActive = false;
+        try {
+            if (typeof restoreAdminLoginForm === 'function') restoreAdminLoginForm();
+        } catch (ePrefill) { }
+        if (loginScreen) loginScreen.style.display = 'flex';
+        if (err) {
+            err.style.color = 'red';
+            err.innerText = msg || '';
+        }
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = "管理者としてログイン";
+        }
+    };
+
+    window._adminLoginBusy = true;
+    let loginOk = false;
+    try {
+        let sessRes = null;
+        if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.restoreSession === 'function') {
+            try {
+                sessRes = await window.PassionMapSupabaseBridge.restoreSession({ clearOnInvalid: false });
+            } catch (eRestore) {
+                sessRes = {
+                    ok: false,
+                    reason: 'network_error',
+                    hasStoredToken: hasStoredAdminSupabaseSession_(),
+                    message: (eRestore && eRestore.message) ? String(eRestore.message) : '通信エラー'
+                };
+            }
+        } else {
+            sessRes = hasStoredAdminSupabaseSession_()
+                ? { ok: true, refreshed: false }
+                : { ok: false, reason: 'no_session' };
+        }
+
+        if (sessRes && sessRes.ok) {
+            if (window.__pmLoggingOut) return;
+
+            let role = localStorage.getItem('passionMapUserRole') || '';
+            let userId = localStorage.getItem('pMapAdminId') || localStorage.getItem('passionMapUserId') || '';
+            let userName = localStorage.getItem('pMapAdminName') || localStorage.getItem('passionMapUserName') || '';
+            let orgSlug = localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default';
+
+            if (role !== '管理者' || !userName || !userId) {
+                try {
+                    const profile = await callGAS('getMyPortalProfile', {}, 1, { timeoutMs: 25000 });
+                    if (profile && profile.success) {
+                        if (profile.role) {
+                            role = profile.role;
+                            localStorage.setItem('passionMapUserRole', profile.role);
+                        }
+                        if (profile.rawRole) localStorage.setItem('passionMapUserRawRole', profile.rawRole);
+                        if (profile.userId) {
+                            userId = profile.userId;
+                            localStorage.setItem('passionMapUserId', profile.userId);
+                        }
+                        if (profile.userName) {
+                            userName = profile.userName;
+                            localStorage.setItem('passionMapUserName', profile.userName);
+                        }
+                        if (profile.orgName) localStorage.setItem('passionMapOrgName', profile.orgName);
+                        if (profile.orgSlug) {
+                            orgSlug = profile.orgSlug;
+                            localStorage.setItem('passionMapOrgId', profile.orgSlug);
+                        }
+                        if (profile.spreadsheetId) localStorage.setItem('spreadsheetId', profile.spreadsheetId);
+                    }
+                } catch (eProf) {
+                    console.warn('getMyPortalProfile failed during admin session restore:', eProf);
+                }
+            }
+
+            if (role !== '管理者') {
+                showLogin_("⛔ 管理者権限がありません");
+                try {
+                    if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
+                    if (typeof window.closeCADMode === 'function') window.closeCADMode({ force: true });
+                } catch (eClose) { }
+                return;
+            }
+
+            loginOk = true;
+            window._adminLoginConfirmed = true;
+            window._adminCacheLoginRetryCount = 0;
+            currentUser = userName || userId || currentUser || '';
+
+            try {
+                if (orgSlug) localStorage.setItem('pMapAdminOrgId', orgSlug);
+                if (userId) localStorage.setItem('pMapAdminId', userId);
+                if (userName) localStorage.setItem('pMapAdminName', userName);
+            } catch (eStore) { }
+
+            if (loginScreen) loginScreen.style.display = 'none';
+            if (err) err.innerText = '';
+            setTimeout(refreshAdminMapSize, 50);
+
+            if (typeof window.refreshAccountNameButtons === 'function') {
+                window.refreshAccountNameButtons();
+            }
+
+            if (window.PassionMapTerms && typeof PassionMapTerms.ensureAccepted === 'function') {
+                Promise.resolve(PassionMapTerms.ensureAccepted({ userId: userId })).catch(() => { });
+            }
+
+            ensureAdminInitDataLoad_('supabase-session');
+            startLocationWatch();
+            mapInitPromise.then(() => {
+                applyPendingMapDeepLink();
+                if (typeof window.flushPendingCadOpenAfterLogin_ === 'function') {
+                    window.flushPendingCadOpenAfterLogin_();
+                }
+            });
+            if (typeof window.flushPendingCadOpenAfterLogin_ === 'function') {
+                window.flushPendingCadOpenAfterLogin_();
+            }
+            return;
+        }
+
+        if (sessRes && sessRes.reason === 'network_error') {
+            if (fromCache || hasCache || sessRes.hasStoredToken) {
+                continueCachedAdminSession_(null, 'info');
+                scheduleRetry_();
+                ensureAdminInitDataLoad_('supabase-neterr-cache');
+                return;
+            }
+            showLogin_('⚠️ 通信エラー: ' + (sessRes.message || 'セッション確認に失敗しました'));
+            return;
+        }
+
+        // invalid_session または no_session：保存済みID/PWがあれば従来ログインへフォールバック
+        const savedId = localStorage.getItem('pMapAdminId') || localStorage.getItem('passionMapUserId') || '';
+        const savedPw = localStorage.getItem('pMapAdminPw') || localStorage.getItem('passionMapUserPw') || '';
+        if (savedId && savedPw) {
+            window._adminLoginBusy = false;
+            return executeLogin(true, options);
+        }
+
+        showLogin_('セッションの有効期限が切れました。再度ログインしてください。');
+    } finally {
+        window._adminLoginBusy = false;
+        if (!loginOk && localStorage.getItem('spreadsheetId') && !window._adminInitDataInFlight && !initDataLoadStarted) {
+            ensureAdminInitDataLoad_('supabase-finally');
+        }
+    }
+}
+
 async function executeLogin(isAuto = false, options = {}) {
     const fromCache = !!(options && options.fromCache);
     const orgInputEl = document.getElementById('loginOrgId');
@@ -16279,12 +16470,46 @@ document.addEventListener('DOMContentLoaded', () => {
     const adminPw = localStorage.getItem('pMapAdminPw') || '';
     const id = adminId || localStorage.getItem('passionMapUserId');
     const pw = adminPw || localStorage.getItem('passionMapUserPw');
-    const savedName = localStorage.getItem('pMapAdminName');
+    const savedName = localStorage.getItem('pMapAdminName') || localStorage.getItem('passionMapUserName');
     const isAdminRole = role === '管理者';
     const hasAdminCreds = !!(adminId && adminPw);
+    const hasSupabaseSession = hasStoredAdminSupabaseSession_();
 
-    // 作業員ログイン情報だけでは Admin を開けない（管理者資格 or 管理者ロールが必要）
-    if (orgId && id && pw && (isAdminRole || hasAdminCreds)) {
+    // 1) 総合案内所等でログイン済みの Supabase セッションを優先して自動復元（パスワード非保存・Googleログイン対応）
+    if (hasSupabaseSession && (isAdminRole || !role)) {
+        const loginScreen = document.getElementById('loginScreen');
+        if (loginScreen) loginScreen.style.display = 'none';
+        setTimeout(refreshAdminMapSize, 50);
+
+        if (savedName) currentUser = savedName;
+        if (document.getElementById('loginOrgId') && orgId && orgId !== 'default') document.getElementById('loginOrgId').value = orgId;
+        if (document.getElementById('loginId') && id) document.getElementById('loginId').value = id;
+        if (document.getElementById('loginPw') && pw) document.getElementById('loginPw').value = pw;
+
+        const bootData = readAdminBootInitData_();
+        if (bootData && countInitPolygons_(bootData) > 0) {
+            try { renderInitData(bootData, { interim: true }); } catch (e) { }
+            continueCachedAdminSession_(null, 'info');
+            restoreAdminSupabaseSession_({ fromCache: true });
+        } else if (bootData) {
+            try { renderInitData(bootData, { interim: true }); } catch (e) { }
+            continueCachedAdminSession_(null, 'info');
+            if (localStorage.getItem('spreadsheetId')) ensureAdminInitDataLoad_('boot-thin-cache');
+            restoreAdminSupabaseSession_({ fromCache: true });
+        } else {
+            if (localStorage.getItem('spreadsheetId')) {
+                ensureAdminInitDataLoad_('boot-no-cache');
+            }
+            restoreAdminSupabaseSession_({});
+        }
+        mapInitPromise.then(() => {
+            try { flushPendingInitData(); } catch (e) { }
+            if (!initDataLoadStarted && localStorage.getItem('spreadsheetId')) {
+                ensureAdminInitDataLoad_('map-promise');
+            }
+        });
+    } else if (orgId && id && pw && (isAdminRole || hasAdminCreds)) {
+        // 2) 作業員ログイン情報だけでは Admin を開けない（管理者資格 or 管理者ロールが必要）
         const loginScreen = document.getElementById('loginScreen');
         if (loginScreen) loginScreen.style.display = 'none';
         setTimeout(refreshAdminMapSize, 50);

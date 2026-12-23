@@ -254,15 +254,15 @@
       // ---- 1. 総合案内所 → JMGuide アプリ SSO 引き継ぎモード ----
       if (isHandoffMode) {
         document.body.classList.add('is-handoff');
-        document.title = 'JMGuide へログイン引き継ぎ';
-        if (headingEl) headingEl.textContent = 'JMGuide へログイン引き継ぎ';
+        document.title = 'JMGuide アプリを起動';
+        if (headingEl) headingEl.textContent = 'JMGuide アプリを起動';
         if (startBtnEl) startBtnEl.style.display = 'none';
         if (webFallbackEl) webFallbackEl.style.display = 'inline-block';
 
         var code = String(params.get('code') || '').trim();
         var validCode = /^sso\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(code);
         if (!validCode) {
-          setStatus('ログイン引き継ぎコードが無効です。総合案内所からもう一度開いてください。');
+          setStatus('起動コードが無効です。総合案内所からもう一度開いてください。');
           if (returnBtnEl) returnBtnEl.style.display = 'none';
           if (cancelBtnEl) {
             cancelBtnEl.href = 'index.html';
@@ -344,7 +344,7 @@
             if (!awaitingPopup || authCompleted) return;
             awaitingPopup = false;
             setStatus(
-              'Google認証の結果を受け取れませんでした。もう一度お試しいただくか、総合案内所の「JMGuide アプリを開く（ログイン引き継ぎ）」からログインしてください。'
+              'Google認証の結果を受け取れませんでした。もう一度お試しいただくか、総合案内所の「JMGuide アプリを開く」から起動してください。'
             );
             if (startBtnEl) {
               startBtnEl.style.display = 'flex';

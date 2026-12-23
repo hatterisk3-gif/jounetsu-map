@@ -668,7 +668,7 @@
     } catch (e) {}
     return global.callGAS('createAppHandoff', { orgId: orgSlug }).then(function (res) {
       if (!res || !res.success || !res.code) {
-        throw new Error((res && res.message) || 'ログイン引き継ぎコードを発行できませんでした');
+        throw new Error((res && res.message) || 'アプリ起動コードを発行できませんでした');
       }
       var handoffRel = 'app-google-auth.html?mode=handoff&code='
         + encodeURIComponent(String(res.code))
@@ -691,13 +691,13 @@
     var prevText = labelEl ? labelEl.textContent : '';
     btnEl.setAttribute('data-sso-busy', '1');
     if (typeof btnEl.disabled === 'boolean') btnEl.disabled = true;
-    if (labelEl) labelEl.textContent = '引き継ぎ準備中…';
+    if (labelEl) labelEl.textContent = '起動準備中…';
     openAppWithSso().then(function (r) {
       notify_(r && r.mode === 'external'
         ? 'ブラウザ経由でJMGuideアプリを起動します'
         : 'JMGuideアプリを起動します');
     }).catch(function (err) {
-      notify_((err && err.message) || 'ログイン引き継ぎに失敗しました', true);
+      notify_((err && err.message) || 'JMGuideアプリの起動に失敗しました', true);
     }).then(function () {
       setTimeout(function () {
         btnEl.removeAttribute('data-sso-busy');
@@ -787,10 +787,10 @@
         primaryBtn.removeAttribute('download');
         primaryBtn.setAttribute('data-jg-primary-mode', 'sso-open');
       }
-      if (primaryLbl) primaryLbl.textContent = '🚀 JMGuide アプリを開く（ログイン引き継ぎ）';
+      if (primaryLbl) primaryLbl.textContent = '🚀 JMGuide アプリを開く';
       if (note) {
-        note.hidden = false;
-        note.textContent = '情熱MAPのログイン状態のままJMGuideアプリを起動します';
+        note.hidden = true;
+        note.textContent = '';
       }
       if (pwaBtn) pwaBtn.hidden = true;
       if (subApkBtn) subApkBtn.hidden = false;

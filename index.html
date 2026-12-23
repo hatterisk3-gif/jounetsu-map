@@ -832,7 +832,7 @@
                 <span id="btnJmguideApkDownloadLabel">JMGuide をインストール (v1.1)</span>
             </a>
             <button type="button" id="btnJmguideSsoOpen" class="jmguide-pwa-btn" hidden>
-                🔑 JMGuideアプリへログイン引き継ぎ
+                🚀 JMGuideアプリを開く
             </button>
             <button type="button" id="btnJmguidePwaInstall" class="jmguide-pwa-btn" hidden>
                 ＋ ホーム画面に追加（APK不要・すぐ使える）
@@ -1109,7 +1109,7 @@
 
             <!-- ログインフォーム -->
             <div id="authSectionLogin">
-                <p class="account-hint">既存のアカウントでログインします。<br>ログイン状態はすべてのMAPに自動引き継ぎされます。</p>
+                <p class="account-hint">既存のアカウントでログインします。</p>
                 <div id="loginMsg" class="account-msg" aria-live="polite"></div>
                 <div id="portalOrgSelectWrap" style="display:none; background:#1b262c; border:1px solid #4fc3f7; border-radius:8px; padding:10px; margin-bottom:10px;">
                     <div style="font-size:12px; font-weight:bold; color:#81d4fa; margin-bottom:6px;">ログインする農園を選択してください</div>
@@ -1227,7 +1227,7 @@
     <script src="api-client.js?v=1788600000672"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
     <script src="supabase-bridge.js?v=1788600000675"></script>
-    <script src="jmguide-apk.js?v=1788600000672"></script>
+    <script src="jmguide-apk.js?v=1788600000676"></script>
   <script>
       function getPortalUrlOrg_() {
         return (window.PassionMapOrg && typeof window.PassionMapOrg.getUrlOrgSlug === 'function')
@@ -1480,7 +1480,6 @@
               <span class="account-session-label">役職・権限</span>
               <span class="account-role-badge" style="background:${roleMeta.color};">${roleMeta.icon} ${escapeHtml(roleMeta.label)}</span>
             </div>
-            <div style="font-size:11px; color:#81c784; margin-top:8px; line-height:1.4;">ログイン状態はすべてのMAPに引き継がれます。</div>
           `;
         }
       }
