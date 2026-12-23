@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000677',
+    date: '2026-12-23',
+    tags: ['JMGuide', '栽培計画', '機械・車両'],
+    message: 'JMGuideホームに3D混植計画とガレージ写真表示を追加'
+  },
+  {
     id: '1788600000676',
     date: '2026-12-23',
     tags: ['お知らせ・システム', 'JMGuide'],

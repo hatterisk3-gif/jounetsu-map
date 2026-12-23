@@ -244,6 +244,16 @@
       layersToggleBtn.textContent = '👁 表示';
     }
 
+    // (d2) JMGuide 起動時は戻るボタン文言を合わせる
+    try {
+      if (new URLSearchParams(window.location.search).get('from') === 'jmguide') {
+        var backBtn = rootEl.querySelector('.top-header .back-schedule-btn');
+        if (backBtn && backBtn.textContent !== '← JMGuideへ戻る') {
+          backBtn.textContent = '← JMGuideへ戻る';
+        }
+      }
+    } catch (eBack) {}
+
     // (e) ボトムナビのアクティブ表示
     var openSheet = getOpenSheet();
     var rightIdx = getActiveRightTabIndex();

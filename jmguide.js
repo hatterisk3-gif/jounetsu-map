@@ -1166,6 +1166,11 @@
     });
     html += '</div></section>';
 
+    html += '<button type="button" class="pg-une3d-card" data-home="une3d">';
+    html += '<span class="pg-une3d-ico" aria-hidden="true">🧊</span>';
+    html += '<span><b>3D混植シミュレーター</b><small>畝の栽培計画を立てる</small></span>';
+    html += '<span class="pg-une3d-arrow">›</span></button>';
+
     // Shortcut Grid
     html += '<section class="pg-home-links">';
     html += '<button type="button" class="pg-home-tile" data-home="manual"><div class="pg-ht-top"><span class="pg-ht-title">📖 マニュアル</span><span class="pg-ht-count">' + state.manuals.length + '</span></div><small>作業手順・注意事項</small></button>';
@@ -2240,7 +2245,294 @@
     );
   }
 
+  /* ---------- 3D mixed planting ---------- */
+  var UNE3D_INBOUND_KEY = 'pm_une3d_inbound_v1';
+  var UNE3D_OUTBOUND_KEY = 'pm_une3d_outbound_v1';
+  var UNE3D_PROCESSED_KEY = 'pm_une3d_processed_ids_v1';
+  var UNE3D_RETURN_KEY = 'pm_une3d_return_v1';
+
+  function openUne3dSetup() {
+    var html = '<p class="pg-muted">圃場と畝を選んで、1畝の混植計画を3Dで作成します。</p>';
+    html += '<label class="pg-label">圃場</label><select class="pg-select" id="pgUne3dField"><option value="">（指定なし）</option>' + fieldOptions('') + '</select>';
+    html += '<label class="pg-label">畝番号</label><input class="pg-input" id="pgUne3dRidge" value="1" inputmode="text" placeholder="例: 1">';
+    html += '<label class="pg-label">栽培開始日</label><input class="pg-input" id="pgUne3dStart" type="date" value="' + esc(todayYmd()) + '">';
+    html += '<button type="button" class="pg-btn" id="pgOpenUne3dBtn">シミュレーターを開く</button>';
+    openSheet('3D混植シミュレーター', html, 'une3d-setup');
+  }
+
+  function findMultiCropPlanForField_(items, fieldId, fieldName) {
+    var year = String(new Date().getFullYear());
+    var list = Array.isArray(items) ? items : [];
+    var matched = list.filter(function (p) {
+      if (!p) return false;
+      if (fieldId && String(p.fieldId || '') === String(fieldId)) return true;
+      if (!fieldId && fieldName && String(p.fieldName || '') === String(fieldName)) return true;
+      return false;
+    });
+    if (!matched.length) return null;
+    var yearHit = matched.filter(function (p) { return String(p.fiscalYear || '') === year; });
+    return (yearHit[0] || matched[0]) || null;
+  }
+
+  async function launchUne3dFromSheet() {
+    var btn = $('pgOpenUne3dBtn');
+    var fieldId = (($('pgUne3dField') && $('pgUne3dField').value) || '').trim();
+    var field = fieldById(fieldId);
+    var fieldName = field ? String(field.name || '') : '';
+    var ridgeNo = (($('pgUne3dRidge') && $('pgUne3dRidge').value) || '1').trim() || '1';
+    var startDate = (($('pgUne3dStart') && $('pgUne3dStart').value) || '').trim();
+    if (btn) btn.disabled = true;
+    try {
+      var plan = null;
+      try {
+        var listRes = await call('multiCropPlan_list', {});
+        var items = (listRes && Array.isArray(listRes.items)) ? listRes.items : (Array.isArray(listRes) ? listRes : []);
+        plan = findMultiCropPlanForField_(items, fieldId, fieldName);
+      } catch (eList) {}
+
+      var ridgeMeta = {};
+      var ridgeRows = [];
+      if (plan) {
+        ridgeMeta = (plan.ridgeMeta && plan.ridgeMeta[ridgeNo]) || {};
+        ridgeRows = (plan.rows || []).filter(function (r) { return String(r.ridgeNo) === String(ridgeNo); });
+      }
+      var hasExisting = !!(ridgeMeta && (ridgeMeta.une3dPlan || ridgeRows.length));
+      var bridgeId = 'jg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      var fieldList = fields().map(function (f) { return { id: String(f.id), name: String(f.name) }; });
+      var inbound = {
+        bridgeId: bridgeId,
+        sentAt: Date.now(),
+        source: hasExisting ? 'multi_crop' : 'jmguide',
+        ridgeNo: ridgeNo,
+        planTitle: (plan && plan.title) || '',
+        fieldId: fieldId,
+        fieldName: fieldName,
+        fiscalYear: (plan && plan.fiscalYear) || String(new Date().getFullYear()),
+        ridgeMeta: hasExisting ? ridgeMeta : {},
+        rows: hasExisting ? ridgeRows : [],
+        fields: fieldList
+      };
+      try {
+        localStorage.setItem(UNE3D_INBOUND_KEY, JSON.stringify(inbound));
+        localStorage.setItem(UNE3D_RETURN_KEY, 'jmguide');
+      } catch (eStore) {}
+
+      var params = new URLSearchParams();
+      params.set('from', 'jmguide');
+      params.set('bridgeId', bridgeId);
+      params.set('ridgeName', ((fieldName || '畝') + ' 畝' + ridgeNo).slice(0, 80));
+      if (ridgeMeta.lengthM && isFinite(Number(ridgeMeta.lengthM)) && Number(ridgeMeta.lengthM) > 0) {
+        params.set('lengthCm', String(Math.round(Number(ridgeMeta.lengthM) * 100)));
+      }
+      if (ridgeMeta.widthM && isFinite(Number(ridgeMeta.widthM)) && Number(ridgeMeta.widthM) > 0) {
+        params.set('widthCm', String(Math.round(Number(ridgeMeta.widthM) * 100)));
+      }
+      if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) params.set('startDate', startDate);
+      closeSheet();
+      window.location.href = 'une-plan-3d/index.html?' + params.toString();
+    } catch (e) {
+      toast((e && e.message) || 'シミュレーターを開けませんでした', true);
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function hasProcessedUne3dApproval_(approvalId) {
+    if (!approvalId) return false;
+    try {
+      var raw = localStorage.getItem(UNE3D_PROCESSED_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) && list.indexOf(approvalId) >= 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function markProcessedUne3dApproval_(approvalId) {
+    if (!approvalId) return;
+    try {
+      var raw = localStorage.getItem(UNE3D_PROCESSED_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+      if (list.indexOf(approvalId) < 0) list.unshift(approvalId);
+      localStorage.setItem(UNE3D_PROCESSED_KEY, JSON.stringify(list.slice(0, 30)));
+      localStorage.removeItem(UNE3D_OUTBOUND_KEY);
+    } catch (e) {}
+  }
+
+  function emptyMultiCropPlan_(fieldId, fieldName) {
+    var year = String(new Date().getFullYear());
+    return {
+      id: '',
+      settingKey: '',
+      title: year + '年 ' + (fieldName || '多品目栽培計画'),
+      fiscalYear: year,
+      location: '',
+      fieldId: fieldId || '',
+      fieldName: fieldName || '',
+      startMonth: 1,
+      endMonth: 12,
+      monthSpan: 12,
+      ridgeMeta: {},
+      rows: [],
+      workPlan: {},
+      memo: '',
+      createdAt: '',
+      updatedAt: '',
+      updatedBy: ''
+    };
+  }
+
+  async function applyUne3dApprovedPayloadJm_(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    var approvalId = String(payload.approvalId || '');
+    if (approvalId && hasProcessedUne3dApproval_(approvalId)) {
+      try { localStorage.removeItem(UNE3D_OUTBOUND_KEY); } catch (eDup) {}
+      return false;
+    }
+
+    var targetRidgeNo = String(payload.targetRidgeNo || '1').trim() || '1';
+    var fieldName = String(payload.fieldName || '').trim();
+    var polyId = String(payload.fieldId || '').trim();
+    var multiSaved = false;
+    var schedAdded = 0;
+    var schedFailed = 0;
+    var multiError = '';
+
+    if (payload.applyToMultiCrop) {
+      try {
+        var listRes = await call('multiCropPlan_list', {});
+        var items = (listRes && Array.isArray(listRes.items)) ? listRes.items : (Array.isArray(listRes) ? listRes : []);
+        var plan = findMultiCropPlanForField_(items, polyId, fieldName) || emptyMultiCropPlan_(polyId, fieldName);
+        if (!plan.fieldId && polyId) plan.fieldId = polyId;
+        if (!plan.fieldName && fieldName) plan.fieldName = fieldName;
+        var incomingRows = (Array.isArray(payload.multiCropRows) ? payload.multiCropRows : []).map(function (r, idx) {
+          var row = Object.assign({}, r || {});
+          row.id = String(row.id || ('mcr_' + Date.now() + '_' + idx));
+          row.ridgeNo = targetRidgeNo;
+          row.sortOrder = idx;
+          return row;
+        });
+        plan.rows = (plan.rows || []).filter(function (r) {
+          return String(r.ridgeNo) !== targetRidgeNo;
+        }).concat(incomingRows);
+        plan.ridgeMeta = plan.ridgeMeta || {};
+        var patch = payload.ridgeMetaPatch || {};
+        plan.ridgeMeta[targetRidgeNo] = {
+          lengthM: patch.lengthM != null ? patch.lengthM : '',
+          widthM: patch.widthM != null ? patch.widthM : '',
+          note: patch.note || '',
+          une3dPlan: patch.une3dPlan || payload.une3dPlan || null
+        };
+        var saveRes = await call('multiCropPlan_save', { item: plan, userName: state.userName || '' });
+        if (saveRes && saveRes.item) multiSaved = true;
+        else multiSaved = true;
+      } catch (err) {
+        multiError = (err && err.message) || '多品目計画を保存できませんでした';
+      }
+    }
+
+    if (payload.applyToWorkSchedule && Array.isArray(payload.workSchedules) && payload.workSchedules.length) {
+      for (var i = 0; i < payload.workSchedules.length; i++) {
+        var ws = payload.workSchedules[i] || {};
+        try {
+          await call('addWorkSchedule', {
+            workName: ws.workName,
+            fieldName: ws.fieldName || fieldName,
+            cropName: ws.cropName,
+            category: ws.category || '栽培計画',
+            person: state.userName || '',
+            schedDate: ws.schedDate,
+            deadline: ws.deadline || ws.schedDate,
+            polyId: ws.polyId || polyId,
+            userName: state.userName || '',
+            notes: ws.notes || ''
+          });
+          schedAdded += 1;
+        } catch (eSched) {
+          schedFailed += 1;
+        }
+      }
+      if (schedAdded > 0) {
+        try { state.schedule = await call('getScheduleData', {}); } catch (eReload) {}
+      }
+    }
+
+    if (multiError) {
+      toast(multiError, true);
+      return false;
+    }
+    markProcessedUne3dApproval_(approvalId);
+    try { localStorage.removeItem(UNE3D_RETURN_KEY); } catch (eRet) {}
+    var msg = '畝' + targetRidgeNo + ' の3D混植計画を反映しました';
+    if (payload.applyToMultiCrop) msg += multiSaved ? '（計画保存済み）' : '';
+    if (payload.applyToWorkSchedule) msg += ' 予定' + schedAdded + '件' + (schedFailed ? '・失敗' + schedFailed + '件' : '');
+    toast(msg);
+    if (state.tab === 'home') renderHome();
+    return true;
+  }
+
+  async function consumePendingUne3dApproval_() {
+    var params = new URLSearchParams(location.search);
+    var applyFlag = params.get('applyUne3d') === '1';
+    var returnFlag = '';
+    try { returnFlag = localStorage.getItem(UNE3D_RETURN_KEY) || ''; } catch (eFlag) {}
+    if (!applyFlag && returnFlag !== 'jmguide') return;
+    if (applyFlag) {
+      try { history.replaceState({}, '', location.pathname); } catch (eHist) {}
+    }
+    var raw = '';
+    try { raw = localStorage.getItem(UNE3D_OUTBOUND_KEY) || ''; } catch (eRaw) {}
+    if (!raw) {
+      try { localStorage.removeItem(UNE3D_RETURN_KEY); } catch (eClr) {}
+      return;
+    }
+    try {
+      var payload = JSON.parse(raw);
+      await applyUne3dApprovedPayloadJm_(payload);
+    } catch (eParse) {
+      toast('3D混植計画の反映に失敗しました', true);
+    }
+  }
+
   /* ---------- GARAGE ---------- */
+  function toDriveThumbUrl(url) {
+    var s = String(url || '').trim();
+    if (!s) return '';
+    if (s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return s;
+    var m = s.match(/drive\.google\.com\/(?:.*[?&]id=|file\/d\/)([\w-]{20,})/);
+    return m ? ('https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w600') : s;
+  }
+
+  function firstPhotoRaw_(primary, secondary) {
+    var raw = String(primary || '').trim();
+    if (raw) return raw;
+    var extra = String(secondary || '').trim();
+    if (!extra) return '';
+    return extra.split(',')[0].trim();
+  }
+
+  function garagePhotoUrl(item, kind) {
+    if (!item) return '';
+    if (kind === 'tool') return toDriveThumbUrl(item.url || item.photo || '');
+    return toDriveThumbUrl(firstPhotoRaw_(item.photo, item.photo2));
+  }
+
+  function garageThumbHtml(url) {
+    if (!url) return '';
+    return '<span class="pg-item-thumb"><img src="' + esc(url) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.remove()"></span>';
+  }
+
+  function vehicleDisplayName(v) {
+    if (!v) return '車両';
+    return v.aliasName || v.name || v.model || v.plateNumber || '車両';
+  }
+
+  function machineById(id) {
+    if (!id) return null;
+    if (state.machines && state.machines[id]) return state.machines[id];
+    return machineList().find(function (m) { return String(m.id) === String(id); }) || null;
+  }
+
   function renderGarage() {
     var ms = machineList();
     var vs = vehicleList();
@@ -2273,6 +2565,7 @@
         var name = m.displayName || m.name || m.model || '農機';
         var last = latestInspectionFor(m.id);
         return '<button type="button" class="pg-item" data-insp="' + esc(m.id) + '" data-inspname="' + esc(name) + '" data-insptype="' + esc(m.type || m.machineType || '') + '">' +
+          garageThumbHtml(garagePhotoUrl(m, 'machine')) +
           '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(name) + '</b>' +
           (m.status ? '<span class="pg-pill is-green">' + esc(m.status) + '</span>' : '') + '</div>' +
           '<small>' + esc(m.type || m.machineType || '農機') + (m.fuel || m.fuelType ? (' ／ ' + esc(m.fuel || m.fuelType)) : '') +
@@ -2283,12 +2576,14 @@
     if (kind === 'vehicle') {
       var vs = vehicleList().filter(function (v) {
         if (!q) return true;
-        return [v.name, v.model, v.plateNumber, v.vehicleType, v.status].join(' ').toLowerCase().indexOf(q) >= 0;
+        return [v.aliasName, v.name, v.model, v.plateNumber, v.vehicleType, v.status].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!vs.length) return '<div class="pg-empty">該当する車両はありません</div>';
-      return vs.map(function (v, idx) {
-        return '<button type="button" class="pg-item" data-veh-idx="' + idx + '">' +
-          '<div class="pg-grow"><b>' + esc(v.name || v.model || v.plateNumber || '車両') + '</b>' +
+      return vs.map(function (v) {
+        var vName = vehicleDisplayName(v);
+        return '<button type="button" class="pg-item" data-veh-id="' + esc(v.id) + '">' +
+          garageThumbHtml(garagePhotoUrl(v, 'vehicle')) +
+          '<div class="pg-grow"><b>' + esc(vName) + '</b>' +
           '<small>' + esc(v.vehicleType || '車両') + (v.plateNumber ? (' ／ ' + esc(v.plateNumber)) : '') + (v.status ? (' ／ ' + esc(v.status)) : '') + '</small></div>' +
           '<span class="pg-item-chev">›</span></button>';
       }).join('');
@@ -2296,12 +2591,13 @@
     if (kind === 'tool') {
       var ts = (state.tools || []).filter(function (t) {
         if (!q) return true;
-        return [t.name, t.category, t.status, t.note].join(' ').toLowerCase().indexOf(q) >= 0;
+        return [t.name, t.workTypes, t.category, t.status, t.note, t.regNumber].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!ts.length) return '<div class="pg-empty">該当する道具はありません</div>';
       return ts.map(function (t) {
-        return '<div class="pg-item"><div class="pg-grow"><b>' + esc(t.name || '道具') + '</b>' +
-          '<small>' + esc(t.category || '') + (t.status ? (' ／ ' + esc(t.status)) : '') + '</small></div></div>';
+        return '<div class="pg-item">' + garageThumbHtml(garagePhotoUrl(t, 'tool')) +
+          '<div class="pg-grow"><b>' + esc(t.name || '道具') + '</b>' +
+          '<small>' + esc(t.workTypes || t.category || '') + (t.status ? (' ／ ' + esc(t.status)) : '') + '</small></div></div>';
       }).join('');
     }
     var rows = (state.inspections || []).filter(function (r) {
@@ -2313,7 +2609,9 @@
     if (!rows.length) return '<div class="pg-empty">点検履歴はまだありません</div>';
     return rows.slice(0, 60).map(function (r) {
       var warn = /要整備|異常|故障/.test(String(r.summary || '')) || Number(r.abnormalCount) > 0;
-      return '<div class="pg-item"><div class="pg-grow">' +
+      var machine = machineById(r.machineId);
+      return '<div class="pg-item">' + garageThumbHtml(garagePhotoUrl(machine, 'machine')) +
+        '<div class="pg-grow">' +
         '<div class="pg-item-title-row"><span class="pg-pill ' + (warn ? 'is-danger' : 'is-green') + '">' + esc(r.inspectionType || '点検') + '</span>' +
         '<b>' + esc(r.machineName || r.machineId || '農機') + '</b></div>' +
         '<small>' + esc(r.date || '-') + (r.inspector ? (' ／ ' + esc(r.inspector)) : '') +
@@ -3512,6 +3810,7 @@
         if (h === 'report') openReports();
         if (h === 'calendar') openCalendar(false);
         if (h === 'log') setTab('log');
+        if (h === 'une3d') openUne3dSetup();
         return;
       }
 
@@ -3548,17 +3847,21 @@
         openInspect(insp.getAttribute('data-insp'), insp.getAttribute('data-inspname'), insp.getAttribute('data-insptype'), 'form');
         return;
       }
-      var vehBtn = el.closest('[data-veh-idx]');
+      var vehBtn = el.closest('[data-veh-id], [data-veh-idx]');
       if (vehBtn) {
-        var v = vehicleList()[Number(vehBtn.getAttribute('data-veh-idx'))];
+        var vehId = vehBtn.getAttribute('data-veh-id');
+        var v = vehId
+          ? vehicleList().find(function (item) { return String(item.id) === String(vehId); })
+          : vehicleList()[Number(vehBtn.getAttribute('data-veh-idx'))];
         if (v) {
+          var vName = vehicleDisplayName(v);
           var vHtml = '<dl class="pg-detail-grid">' +
-            '<dt>名称</dt><dd>' + esc(v.name || v.model || '-') + '</dd>' +
+            '<dt>名称</dt><dd>' + esc(vName) + '</dd>' +
             '<dt>種別</dt><dd>' + esc(v.vehicleType || '-') + '</dd>' +
             '<dt>ナンバー</dt><dd>' + esc(v.plateNumber || '-') + '</dd>' +
             '<dt>状態</dt><dd>' + esc(v.status || '-') + '</dd>' +
             '</dl>';
-          openSheet(v.name || v.model || '車両詳細', vHtml, 'vehicle');
+          openSheet(vName || '車両詳細', vHtml, 'vehicle');
         }
         return;
       }
@@ -3622,6 +3925,7 @@
       if (el.closest('#pgMoveSubmitBtn')) { moveStock(); return; }
       if (el.closest('#pgSaveInspBtn')) { saveInspect(); return; }
       if (el.closest('#pgSaveAssetBtn')) { saveAsset(); return; }
+      if (el.closest('#pgOpenUne3dBtn')) { launchUne3dFromSheet(); return; }
       if (el.closest('#pgNotifySetBtn')) { if (global.PassionMapNotifications) PassionMapNotifications.openSettings(); return; }
       if (el.closest('#pgMeSkinBtn')) { openSkinSettings(); return; }
       if (el.closest('#pgMeCalBtn')) { state.calFilter = 'mine'; openCalendar(false); return; }
@@ -3862,6 +4166,7 @@
     state.appReady = true;
     setTab('home');
     nativeNotifyReady();
+    consumePendingUne3dApproval_().catch(function () {});
     if (state.pendingShortcut) {
       var sc = state.pendingShortcut;
       state.pendingShortcut = '';
