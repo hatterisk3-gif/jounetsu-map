@@ -2262,6 +2262,310 @@
 
   var une3dPicked_ = { fieldId: '', fieldName: '', ridgeNo: '1', label: '', lengthM: 0, widthM: 0 };
   var une3dPickerEl_ = null;
+  var adminCadModalEl_ = null;
+  var adminCadIframe_ = null;
+  var adminCadLoadedOrg_ = '';
+  var adminCadIframeReady_ = false;
+  var adminCadActiveFieldId_ = '';
+  var adminCadUpdated_ = false;
+  var adminCadCallbacks_ = null;
+  var adminCadMsgBound_ = false;
+
+  function distMeters_(a, b) {
+    if (!a || !b) return Infinity;
+    var R = 6371000;
+    var toRad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * toRad;
+    var dLng = (b.lng - a.lng) * toRad;
+    var lat1 = a.lat * toRad;
+    var lat2 = b.lat * toRad;
+    var s1 = Math.sin(dLat / 2);
+    var s2 = Math.sin(dLng / 2);
+    var h = s1 * s1 + Math.cos(lat1) * Math.cos(lat2) * s2 * s2;
+    return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+  }
+
+  function readSavedMapView_() {
+    var keySets = [
+      ['lastLat', 'lastLng', 'lastZoom'],
+      ['pMapAdminLastLat', 'pMapAdminLastLng', 'pMapAdminLastZoom']
+    ];
+    for (var i = 0; i < keySets.length; i++) {
+      try {
+        var lat = parseFloat(localStorage.getItem(keySets[i][0]));
+        var lng = parseFloat(localStorage.getItem(keySets[i][1]));
+        var zoom = parseInt(localStorage.getItem(keySets[i][2]), 10);
+        if (isFinite(lat) && isFinite(lng)) {
+          return { lat: lat, lng: lng, zoom: isFinite(zoom) ? zoom : 17 };
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function savePickerMapView_(lat, lng, zoom) {
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    try {
+      localStorage.setItem('lastLat', String(lat));
+      localStorage.setItem('lastLng', String(lng));
+      if (isFinite(zoom)) localStorage.setItem('lastZoom', String(zoom));
+    } catch (e) {}
+  }
+
+  function filterFieldsByLocation_(fieldEntries, trimmedUserLoc) {
+    if (!trimmedUserLoc || !Array.isArray(fieldEntries) || !fieldEntries.length) return [];
+    var tokens = String(trimmedUserLoc).split(/[・,、\/｜|]+/).map(function (s) { return String(s || '').trim(); }).filter(Boolean);
+    var target = fieldEntries.filter(function (entry) {
+      var fLoc = String((entry && entry.field && entry.field.location) || '').trim();
+      return fLoc === trimmedUserLoc || tokens.indexOf(fLoc) >= 0;
+    });
+    if (!target.length && tokens.length) {
+      target = fieldEntries.filter(function (entry) {
+        var fLoc = String((entry && entry.field && entry.field.location) || '').trim();
+        if (!fLoc) return false;
+        return tokens.some(function (ul) { return fLoc.indexOf(ul) >= 0 || ul.indexOf(fLoc) >= 0; });
+      });
+    }
+    return target;
+  }
+
+  function hasFieldNear_(fieldEntries, pt, maxMeters) {
+    if (!pt || !Array.isArray(fieldEntries)) return false;
+    for (var i = 0; i < fieldEntries.length; i++) {
+      if (fieldEntries[i].center && distMeters_(pt, fieldEntries[i].center) <= maxMeters) return true;
+    }
+    return false;
+  }
+
+  function resolvePickerInitialView_(fieldEntries) {
+    if (state.map && typeof state.map.getCenter === 'function') {
+      try {
+        var mc = state.map.getCenter();
+        var mz = state.map.getZoom() || 0;
+        if (mc && mz >= 15) {
+          var mapPt = { lat: mc.lat(), lng: mc.lng() };
+          if (hasFieldNear_(fieldEntries, mapPt, 5000)) {
+            return { center: mapPt, zoom: Math.max(17, Math.min(19, mz)), fitBounds: null };
+          }
+        }
+      } catch (eMap) {}
+    }
+
+    var userLoc = currentUserBaseLocation();
+    var vps = filterViewpointsForUser(collectViewpointsFromCache(), userLoc);
+    if (vps.length) {
+      var vLat = Number(vps[0].lat);
+      var vLng = Number(vps[0].lng);
+      var vZoom = Number(vps[0].zoom) || 17;
+      if (isFinite(vLat) && isFinite(vLng)) {
+        return { center: { lat: vLat, lng: vLng }, zoom: Math.max(16, Math.min(19, vZoom)), fitBounds: null };
+      }
+    }
+
+    var saved = readSavedMapView_();
+    if (saved && hasFieldNear_(fieldEntries, { lat: saved.lat, lng: saved.lng }, 5000)) {
+      return {
+        center: { lat: saved.lat, lng: saved.lng },
+        zoom: Math.max(17, Math.min(19, saved.zoom || 17)),
+        fitBounds: null
+      };
+    }
+
+    var candidates = filterFieldsByLocation_(fieldEntries, userLoc);
+    if (!candidates.length) candidates = fieldEntries;
+
+    if (candidates.length) {
+      var minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+      for (var i = 0; i < candidates.length; i++) {
+        var c = candidates[i].center;
+        if (!c) continue;
+        if (c.lat < minLat) minLat = c.lat;
+        if (c.lat > maxLat) maxLat = c.lat;
+        if (c.lng < minLng) minLng = c.lng;
+        if (c.lng > maxLng) maxLng = c.lng;
+      }
+      if (isFinite(minLat) && (maxLat - minLat) <= 0.0065 && (maxLng - minLng) <= 0.008) {
+        var candBounds = new google.maps.LatLngBounds();
+        var hasCandPt = false;
+        candidates.forEach(function (entry) {
+          entry.path.forEach(function (p) { candBounds.extend(p); hasCandPt = true; });
+        });
+        if (hasCandPt) {
+          return { center: candidates[0].center || firstCoord(), zoom: 17, fitBounds: candBounds };
+        }
+      }
+      var best = candidates[0];
+      var bestCount = -1;
+      for (var j = 0; j < candidates.length; j++) {
+        var cj = candidates[j].center;
+        if (!cj) continue;
+        var cnt = 0;
+        for (var k = 0; k < candidates.length; k++) {
+          if (k === j || !candidates[k].center) continue;
+          if (distMeters_(cj, candidates[k].center) <= 600) cnt++;
+        }
+        if (cnt > bestCount) {
+          bestCount = cnt;
+          best = candidates[j];
+        }
+      }
+      if (best && best.center) {
+        return { center: best.center, zoom: 17, fitBounds: null };
+      }
+    }
+
+    return { center: firstCoord(), zoom: 17, fitBounds: null };
+  }
+
+  function isRegularAdminCadOpen() {
+    return !!(adminCadModalEl_ && !adminCadModalEl_.hidden);
+  }
+
+  function bindAdminCadMessageListener_() {
+    if (adminCadMsgBound_) return;
+    adminCadMsgBound_ = true;
+    window.addEventListener('message', function (ev) {
+      if (!ev || !ev.data) return;
+      if (ev.origin && window.location.origin && ev.origin !== window.location.origin) return;
+      var data = ev.data;
+      if (data.type === 'cadDrawingUpdated') {
+        var fid = String(data.fieldId || '');
+        if (fid) {
+          var list = fields();
+          for (var i = 0; i < list.length; i++) {
+            if (String(list[i].id) === fid) {
+              list[i].uneSimData = data.uneSimData || '';
+              break;
+            }
+          }
+        }
+        if (fid && fid === String(adminCadActiveFieldId_)) {
+          adminCadUpdated_ = true;
+        }
+        if (adminCadCallbacks_ && typeof adminCadCallbacks_.onUpdated === 'function') {
+          try { adminCadCallbacks_.onUpdated(data); } catch (eUpd) {}
+        }
+        return;
+      }
+      if (data.type === 'cadModeClosed') {
+        if (data.saved && isRegularAdminCadOpen() && (!data.fieldId || String(data.fieldId) === String(adminCadActiveFieldId_))) {
+          closeRegularAdminCadModal({ saved: true, fieldId: String(data.fieldId || '') });
+          toast('畝CADを反映しました。畝を選んでください');
+        }
+      }
+    });
+  }
+
+  function openRegularAdminCadModal(field, callbacks) {
+    if (!field || !field.id) return;
+    bindAdminCadMessageListener_();
+
+    if (!adminCadModalEl_) {
+      var modal = document.createElement('div');
+      modal.id = 'pgAdminCadModal';
+      modal.className = 'pg-cad-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-label', '畝CAD');
+      modal.hidden = true;
+      modal.innerHTML =
+        '<div class="pg-cad-modal-head">' +
+          '<div class="pg-cad-modal-title" id="pgAdminCadTitle">🚜 畝CAD</div>' +
+          '<button type="button" class="pg-cad-modal-close" id="pgAdminCadCloseBtn">閉じる</button>' +
+        '</div>' +
+        '<iframe id="pgAdminCadIframe" class="pg-cad-modal-iframe" title="畝CAD"></iframe>';
+      document.body.appendChild(modal);
+      adminCadModalEl_ = modal;
+      adminCadIframe_ = modal.querySelector('#pgAdminCadIframe');
+      var headClose = modal.querySelector('#pgAdminCadCloseBtn');
+      if (headClose) {
+        headClose.onclick = function () { closeRegularAdminCadModal({ manual: true }); };
+      }
+    }
+
+    var titleEl = adminCadModalEl_.querySelector('#pgAdminCadTitle');
+    if (titleEl) {
+      titleEl.textContent = '🚜 畝CAD' + (field.name ? ('（' + field.name + '）') : '');
+    }
+
+    adminCadActiveFieldId_ = String(field.id);
+    adminCadUpdated_ = false;
+    adminCadCallbacks_ = callbacks || null;
+
+    if (isAdmin()) {
+      try {
+        if (!localStorage.getItem('passionMapUserRole')) {
+          localStorage.setItem('passionMapUserRole', '管理者');
+        }
+      } catch (eRole) {}
+    }
+
+    var mid = polygonCenter(polygonPath(field));
+    var params = new URLSearchParams({ openCad: '1', fieldId: String(field.id) });
+    if (mid && isFinite(mid.lat) && isFinite(mid.lng)) {
+      params.set('lat', String(mid.lat));
+      params.set('lng', String(mid.lng));
+      params.set('zoom', '18');
+    }
+    var targetUrl = 'admin.html?' + params.toString();
+    var curOrg = '';
+    try { curOrg = localStorage.getItem('passionMapOrgId') || 'default'; } catch (eOrg) { curOrg = 'default'; }
+
+    adminCadModalEl_.hidden = false;
+
+    if (adminCadIframeReady_ && adminCadLoadedOrg_ === curOrg && adminCadIframe_.src && adminCadIframe_.src.indexOf('admin.html') >= 0) {
+      try {
+        var cw = adminCadIframe_.contentWindow;
+        if (cw) {
+          if (typeof cw.cadIsCadOverlayOpen_ === 'function' && cw.cadIsCadOverlayOpen_() && typeof cw.closeCADMode === 'function') {
+            cw.closeCADMode({ force: true });
+          }
+          cw.postMessage({ type: 'openCadField', fieldId: String(field.id), fromBulkMemo: false }, window.location.origin || '*');
+        } else {
+          adminCadIframe_.src = targetUrl;
+        }
+      } catch (eReuse) {
+        adminCadIframe_.src = targetUrl;
+      }
+    } else {
+      adminCadIframe_.src = targetUrl;
+      adminCadIframeReady_ = true;
+      adminCadLoadedOrg_ = curOrg;
+    }
+  }
+
+  function closeRegularAdminCadModal(opts) {
+    if (!isRegularAdminCadOpen()) return;
+    opts = opts || {};
+    if (opts.manual && adminCadIframe_ && adminCadIframe_.contentWindow) {
+      try {
+        var cwChk = adminCadIframe_.contentWindow;
+        if (typeof cwChk.cadIsCadOverlayOpen_ === 'function' && cwChk.cadIsCadOverlayOpen_() &&
+            typeof cwChk.cadHasUnsavedChanges_ === 'function' && cwChk.cadHasUnsavedChanges_()) {
+          if (!window.confirm('未保存の変更があります。畝CADを閉じますか？')) return;
+        }
+      } catch (eChk) {}
+    }
+    if (adminCadIframe_ && adminCadIframe_.contentWindow) {
+      try {
+        var cw = adminCadIframe_.contentWindow;
+        if (typeof cw.cadIsCadOverlayOpen_ === 'function' && cw.cadIsCadOverlayOpen_() && typeof cw.closeCADMode === 'function') {
+          cw.closeCADMode({ force: true });
+        }
+        if (typeof cw.cadCloseRegistryModal_ === 'function') {
+          cw.cadCloseRegistryModal_();
+        }
+      } catch (eCl) {}
+    }
+    adminCadModalEl_.hidden = true;
+    var cb = adminCadCallbacks_;
+    var updated = adminCadUpdated_;
+    var fid = adminCadActiveFieldId_;
+    adminCadCallbacks_ = null;
+    if (cb && typeof cb.onClosed === 'function') {
+      try { cb.onClosed({ fieldId: fid, saved: !!opts.saved, updated: updated }); } catch (eCb) {}
+    }
+  }
 
   function isUne3dPickerOpen() {
     return !!(une3dPickerEl_ && une3dPickerEl_.parentNode);
@@ -2297,6 +2601,20 @@
       toast('地図を読み込めませんでした', true);
       return;
     }
+
+    var allFields = fields();
+    var fieldEntries = [];
+    for (var fi = 0; fi < allFields.length; fi++) {
+      var ff = allFields[fi];
+      var fp = polygonPath(ff);
+      if (fp.length < 3) continue;
+      fieldEntries.push({
+        field: ff,
+        path: fp,
+        center: polygonCenter(fp)
+      });
+    }
+
     var overlay = document.createElement('div');
     overlay.id = 'pgUne3dPicker';
     overlay.className = 'pg-une3d-picker';
@@ -2306,7 +2624,17 @@
         '<div class="pg-une3d-picker-title">圃場と畝を選ぶ</div>' +
         '<button type="button" class="pg-une3d-picker-ok" id="pgUne3dPickerOk" disabled>決定</button>' +
       '</div>' +
-      '<div class="pg-une3d-picker-map" id="pgUne3dPickerMap"></div>' +
+      '<div class="pg-une3d-picker-map-wrap">' +
+        '<div class="pg-une3d-picker-map" id="pgUne3dPickerMap"></div>' +
+        '<div class="pg-une3d-picker-search">' +
+          '<input type="search" id="pgUne3dPickerSearch" placeholder="🔍 圃場名で探す..." autocomplete="off">' +
+          '<div class="pg-une3d-picker-sugs" id="pgUne3dPickerSugs" hidden></div>' +
+        '</div>' +
+        '<div class="pg-une3d-picker-fabs">' +
+          '<button type="button" class="pg-une3d-fab" id="pgUne3dPickerVpBtn" aria-label="視野地点を切替" title="視野地点を切替" hidden>🔭</button>' +
+          '<button type="button" class="pg-une3d-fab" id="pgUne3dPickerGpsBtn" aria-label="現在地へ移動" title="現在地へ移動">📍</button>' +
+        '</div>' +
+      '</div>' +
       '<div class="pg-une3d-picker-panel" id="pgUne3dPickerPanel">' +
         '<div class="pg-une3d-picker-hint">地図上の圃場をタップしてください</div>' +
       '</div>';
@@ -2317,10 +2645,15 @@
     var panelEl = overlay.querySelector('#pgUne3dPickerPanel');
     var okBtn = overlay.querySelector('#pgUne3dPickerOk');
     var closeBtn = overlay.querySelector('#pgUne3dPickerClose');
+    var searchInp = overlay.querySelector('#pgUne3dPickerSearch');
+    var sugsEl = overlay.querySelector('#pgUne3dPickerSugs');
+    var vpBtn = overlay.querySelector('#pgUne3dPickerVpBtn');
+    var gpsBtn = overlay.querySelector('#pgUne3dPickerGpsBtn');
 
+    var initView = resolvePickerInitialView_(fieldEntries);
     var pMap = new google.maps.Map(mapEl, {
-      center: firstCoord(),
-      zoom: 16,
+      center: initView.center,
+      zoom: initView.zoom,
       maxZoom: 22,
       mapTypeId: 'satellite',
       gestureHandling: 'greedy',
@@ -2332,15 +2665,67 @@
       styles: [{ featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] }]
     });
 
+    if (!une3dPicked_.fieldId && initView.fitBounds) {
+      pMap.fitBounds(initView.fitBounds, { top: 72, bottom: 130, left: 24, right: 24 });
+      google.maps.event.addListenerOnce(pMap, 'idle', function () {
+        var z = pMap.getZoom();
+        if (z < 16) pMap.setZoom(16);
+        else if (z > 18) pMap.setZoom(18);
+      });
+    }
+
     var fieldPolys = {};
+    var pickerLabelMarkers = [];
     var ridgeOverlays = [];
-    var previewOverlays = [];
+    var pickerUserMarker = null;
+    var pickerUserInteracted = false;
     var selectedField = null;
     var selectedFieldPath = [];
-    var loadedUneSimData = null;
     var loadedRidges = [];
     var selectedRidge = null;
-    var previewRidges = [];
+
+    var pickerAllVps = collectViewpointsFromCache();
+    var pickerVps = filterViewpointsForUser(pickerAllVps, currentUserBaseLocation());
+    if (!pickerVps.length) pickerVps = pickerAllVps;
+    var pickerVpIdx = -1;
+    if (vpBtn && pickerVps.length) {
+      vpBtn.hidden = false;
+    }
+
+    pMap.addListener('dragstart', function () {
+      pickerUserInteracted = true;
+      if (sugsEl) sugsEl.hidden = true;
+    });
+
+    function updatePickerUserDot_(pos) {
+      if (!pos || !isFinite(pos.lat) || !isFinite(pos.lng)) return;
+      if (!pickerUserMarker) {
+        pickerUserMarker = new google.maps.Marker({
+          map: pMap,
+          position: pos,
+          clickable: false,
+          zIndex: 15,
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 7,
+            fillColor: '#4285F4',
+            fillOpacity: 1,
+            strokeColor: '#FFFFFF',
+            strokeWeight: 2.5
+          }
+        });
+      } else {
+        pickerUserMarker.setPosition(pos);
+      }
+    }
+
+    function updatePickerLabelVisibility_() {
+      var z = pMap.getZoom() || 0;
+      var vis = z >= 15;
+      for (var i = 0; i < pickerLabelMarkers.length; i++) {
+        pickerLabelMarkers[i].setVisible(vis);
+      }
+    }
 
     function clearOverlays_(arr) {
       for (var i = 0; i < arr.length; i++) {
@@ -2387,33 +2772,30 @@
       }
     }
 
-    function drawRidgesOnMap_(ridges, isPreview) {
-      var target = isPreview ? previewOverlays : ridgeOverlays;
-      clearOverlays_(target);
+    function drawRidgesOnMap_(ridges) {
+      clearOverlays_(ridgeOverlays);
       (ridges || []).forEach(function (r, idx) {
         var poly = new google.maps.Polygon({
           paths: r.coords,
           map: pMap,
-          strokeColor: isPreview ? '#00E5FF' : '#FF6F00',
-          fillColor: isPreview ? '#00E5FF' : '#FF9800',
-          fillOpacity: isPreview ? 0.3 : 0.28,
+          strokeColor: '#FF6F00',
+          fillColor: '#FF9800',
+          fillOpacity: 0.28,
           strokeOpacity: 1,
-          strokeWeight: isPreview ? 2 : 1.5,
-          zIndex: isPreview ? 11 : 10,
-          clickable: !isPreview
+          strokeWeight: 1.5,
+          zIndex: 10,
+          clickable: true
         });
-        poly._isRidgePoly = !isPreview;
+        poly._isRidgePoly = true;
         poly._ridgeIdx = idx;
-        if (!isPreview) {
-          poly.addListener('click', function () { selectRidge_(idx); });
-        }
-        target.push(poly);
+        poly.addListener('click', function () { selectRidge_(idx); });
+        ridgeOverlays.push(poly);
         var mid = polygonCenter(r.coords);
         if (mid) {
           var mk = new google.maps.Marker({
             map: pMap,
             position: mid,
-            clickable: !isPreview,
+            clickable: true,
             zIndex: 13,
             label: {
               text: r.label,
@@ -2424,16 +2806,36 @@
             },
             icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
           });
-          if (!isPreview) {
-            mk.addListener('click', function () { selectRidge_(idx); });
+          mk.addListener('click', function () { selectRidge_(idx); });
+          ridgeOverlays.push(mk);
+        }
+      });
+    }
+
+    function openCadForSelectedField_() {
+      if (!selectedField) return;
+      openRegularAdminCadModal(selectedField, {
+        onUpdated: function (data) {
+          if (selectedField && String(selectedField.id) === String(data.fieldId)) {
+            reloadSelectedFieldRidges_(true);
           }
-          target.push(mk);
+        },
+        onClosed: function (info) {
+          if (selectedField && String(selectedField.id) === String(info.fieldId)) {
+            reloadSelectedFieldRidges_(!!info.updated);
+          }
         }
       });
     }
 
     function renderRidgePanel_() {
-      var html = '<div class="pg-une3d-picker-head"><b>' + esc(selectedField.name || '圃場') + '</b><span>' + loadedRidges.length + '本の畝</span></div>';
+      var cadBtnHtml = isAdmin()
+        ? '<button type="button" class="pg-une3d-cad-btn" id="pgOpenRegularCadBtn">🚜 畝CAD</button>'
+        : '';
+      var html = '<div class="pg-une3d-picker-head">' +
+        '<b>' + esc(selectedField.name || '圃場') + '</b>' +
+        '<div class="pg-une3d-picker-head-meta"><span>' + loadedRidges.length + '本の畝</span>' + cadBtnHtml + '</div>' +
+      '</div>';
       html += '<div class="pg-une3d-chips">';
       loadedRidges.forEach(function (r, idx) {
         html += '<button type="button" class="pg-une3d-chip" data-ridge-chip="' + idx + '">' +
@@ -2444,6 +2846,10 @@
       html += '</div>';
       panelEl.innerHTML = html;
       panelEl.onclick = function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#pgOpenRegularCadBtn')) {
+          openCadForSelectedField_();
+          return;
+        }
         var chip = ev.target && ev.target.closest ? ev.target.closest('[data-ridge-chip]') : null;
         if (chip) selectRidge_(Number(chip.getAttribute('data-ridge-chip')));
       };
@@ -2458,138 +2864,73 @@
         panelEl.onclick = null;
         return;
       }
-      var defAngle = global.JmRidgeCad ? JmRidgeCad.defaultAngle(selectedFieldPath) : 0;
-      html += '<div class="pg-une3d-gen">' +
-        '<div class="pg-une3d-gen-row">' +
-          '<label>向き <b id="pgGenAngleVal">' + defAngle + '°</b></label>' +
-          '<input type="range" id="pgGenAngle" min="0" max="179" value="' + defAngle + '">' +
-        '</div>' +
-        '<div class="pg-une3d-gen-grid">' +
-          '<div><label>畝幅(cm)</label><select id="pgGenPitch" class="pg-select">' +
-            '<option value="100">100</option><option value="120">120</option>' +
-            '<option value="150" selected>150</option><option value="180">180</option><option value="200">200</option>' +
-          '</select></div>' +
-          '<div><label>側面余白(cm)</label><input id="pgGenSide" class="pg-input" type="number" value="50" min="0" max="500"></div>' +
-          '<div><label>端部余白(cm)</label><input id="pgGenEnd" class="pg-input" type="number" value="200" min="0" max="1000"></div>' +
-        '</div>' +
-        '<div class="pg-une3d-gen-actions">' +
-          '<button type="button" class="pg-btn ghost sm" id="pgGenPreviewBtn">プレビュー</button>' +
-          '<button type="button" class="pg-btn sm" id="pgGenSaveBtn" disabled>畝CADへ保存</button>' +
-        '</div>' +
-        '<div class="pg-une3d-gen-msg" id="pgGenMsg"></div>' +
-      '</div>';
+      html += '<div class="pg-une3d-picker-hint">この圃場にはまだ畝CADが登録されていません。通常の畝CADで畝を作成すると、ここから畝を選べます。</div>';
+      html += '<button type="button" class="pg-btn sm pg-une3d-open-cad" id="pgOpenRegularCadBtn">🚜 通常の畝CADを開く</button>';
       panelEl.innerHTML = html;
-      var angleInp = panelEl.querySelector('#pgGenAngle');
-      var angleVal = panelEl.querySelector('#pgGenAngleVal');
-      if (angleInp && angleVal) {
-        angleInp.oninput = function () { angleVal.textContent = angleInp.value + '°'; };
-      }
-      panelEl.onclick = async function (ev) {
-        var prevBtn = ev.target && ev.target.closest ? ev.target.closest('#pgGenPreviewBtn') : null;
-        var saveBtn = ev.target && ev.target.closest ? ev.target.closest('#pgGenSaveBtn') : null;
-        var msgEl = panelEl.querySelector('#pgGenMsg');
-        var saveBtnEl = panelEl.querySelector('#pgGenSaveBtn');
-        var getOpts = function () {
-          return {
-            angle: Number((panelEl.querySelector('#pgGenAngle') || {}).value) || 0,
-            pitchCm: Number((panelEl.querySelector('#pgGenPitch') || {}).value) || 150,
-            marginSideCm: Number((panelEl.querySelector('#pgGenSide') || {}).value),
-            marginEndCm: Number((panelEl.querySelector('#pgGenEnd') || {}).value),
-            ridgeRatio: 0.8,
-            drawingName: 'JMGuide自動生成'
-          };
-        };
-        if (prevBtn) {
-          prevBtn.disabled = true;
-          if (msgEl) msgEl.textContent = '畝を計算中...';
-          try {
-            await JmRidgeCad.ensureTurf();
-            previewRidges = JmRidgeCad.generateRidges(selectedFieldPath, getOpts());
-            drawRidgesOnMap_(previewRidges, true);
-            if (previewRidges.length) {
-              if (msgEl) msgEl.textContent = previewRidges.length + '本の畝をプレビュー表示しました';
-              if (saveBtnEl) saveBtnEl.disabled = false;
-            } else {
-              if (msgEl) msgEl.textContent = 'この条件では畝を生成できませんでした。余白や幅を調整してください。';
-              if (saveBtnEl) saveBtnEl.disabled = true;
-            }
-          } catch (e) {
-            if (msgEl) msgEl.textContent = (e && e.message) || '生成に失敗しました';
-          } finally {
-            prevBtn.disabled = false;
-          }
-          return;
-        }
-        if (saveBtn && previewRidges.length) {
-          saveBtn.disabled = true;
-          if (msgEl) msgEl.textContent = '畝CADへ保存中...';
-          try {
-            var opts = getOpts();
-            var uneSimData = JmRidgeCad.buildUneSimData(loadedUneSimData, previewRidges, opts);
-            var jsonStr = JSON.stringify(uneSimData);
-            await call('updatePolygon', {
-              id: selectedField.id,
-              name: selectedField.name,
-              uneSimData: jsonStr,
-              drawingName: opts.drawingName,
-              userName: state.userName || state.userId || ''
-            });
-            selectedField.uneSimData = jsonStr;
-            loadedUneSimData = uneSimData;
-            loadedRidges = previewRidges.slice();
-            previewRidges = [];
-            clearOverlays_(previewOverlays);
-            drawRidgesOnMap_(loadedRidges, false);
-            renderRidgePanel_();
-            toast('畝CADへ保存しました');
-          } catch (e) {
-            if (msgEl) msgEl.textContent = (e && e.message) || '保存に失敗しました';
-            saveBtn.disabled = false;
-          }
+      panelEl.onclick = function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#pgOpenRegularCadBtn')) {
+          openCadForSelectedField_();
         }
       };
     }
 
+    async function reloadSelectedFieldRidges_(preferLocal) {
+      if (!selectedField) return;
+      var fid = String(selectedField.id);
+      var f = selectedField;
+      try {
+        var res = global.JmRidgeCad
+          ? await JmRidgeCad.loadFieldRidges(f.id, f, { preferLocal: !!preferLocal })
+          : { uneSimData: null, ridges: [] };
+        if (!selectedField || String(selectedField.id) !== fid) return;
+        loadedRidges = res.ridges || [];
+        if (loadedRidges.length) {
+          drawRidgesOnMap_(loadedRidges);
+          renderRidgePanel_();
+        } else {
+          clearOverlays_(ridgeOverlays);
+          selectedRidge = null;
+          renderNoRidgePanel_();
+        }
+      } catch (e) {
+        if (!selectedField || String(selectedField.id) !== fid) return;
+        clearOverlays_(ridgeOverlays);
+        selectedRidge = null;
+        renderNoRidgePanel_();
+      }
+    }
+
     async function onFieldTap_(f) {
+      pickerUserInteracted = true;
+      if (sugsEl) sugsEl.hidden = true;
       selectedField = f;
       selectedFieldPath = polygonPath(f);
       selectedRidge = null;
       loadedRidges = [];
-      previewRidges = [];
       clearOverlays_(ridgeOverlays);
-      clearOverlays_(previewOverlays);
       highlightPickerField_(f.id);
       okBtn.disabled = false;
 
       var b = new google.maps.LatLngBounds();
       selectedFieldPath.forEach(function (p) { b.extend(p); });
-      pMap.fitBounds(b, { top: 64, bottom: 220, left: 24, right: 24 });
+      pMap.fitBounds(b, { top: 72, bottom: 200, left: 24, right: 24 });
+      google.maps.event.addListenerOnce(pMap, 'idle', function () {
+        var z = pMap.getZoom();
+        if (z > 20) pMap.setZoom(20);
+        var c = pMap.getCenter();
+        if (c) savePickerMapView_(c.lat(), c.lng(), z);
+      });
 
       panelEl.innerHTML = '<div class="pg-une3d-picker-head"><b>' + esc(f.name || '圃場') + '</b><span>読み込み中...</span></div>';
-      try {
-        var res = global.JmRidgeCad ? await JmRidgeCad.loadFieldRidges(f.id, f) : { uneSimData: null, ridges: [] };
-        if (!selectedField || String(selectedField.id) !== String(f.id)) return;
-        loadedUneSimData = res.uneSimData;
-        loadedRidges = res.ridges || [];
-        if (loadedRidges.length) {
-          drawRidgesOnMap_(loadedRidges, false);
-          renderRidgePanel_();
-        } else {
-          renderNoRidgePanel_();
-        }
-      } catch (e) {
-        renderNoRidgePanel_();
-      }
+      await reloadSelectedFieldRidges_(false);
     }
 
-    var bounds = new google.maps.LatLngBounds();
-    var hasBounds = false;
-    fields().forEach(function (f) {
+    fieldEntries.forEach(function (entry) {
+      var f = entry.field;
       var item = createFieldPolygon(pMap, f, function (field) { onFieldTap_(field); });
       if (!item) return;
       fieldPolys[String(f.id)] = item;
-      item.path.forEach(function (p) { bounds.extend(p); hasBounds = true; });
-      var mid = polygonCenter(item.path);
+      var mid = entry.center || polygonCenter(item.path);
       if (mid) {
         var lb = new google.maps.Marker({
           map: pMap,
@@ -2606,18 +2947,127 @@
           icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
         });
         lb.addListener('click', function () { onFieldTap_(f); });
+        pickerLabelMarkers.push(lb);
       }
     });
-    if (hasBounds) pMap.fitBounds(bounds, { top: 64, bottom: 120, left: 20, right: 20 });
+    updatePickerLabelVisibility_();
+    pMap.addListener('zoom_changed', updatePickerLabelVisibility_);
+
+    if (searchInp && sugsEl) {
+      var renderSugs_ = function (q) {
+        var needle = String(q || '').trim().toLowerCase();
+        var matches = needle
+          ? fieldEntries.filter(function (entry) {
+              return String(entry.field.name || '').toLowerCase().indexOf(needle) >= 0;
+            })
+          : fieldEntries;
+        matches = matches.slice(0, 12);
+        if (!matches.length) {
+          sugsEl.innerHTML = '<div class="pg-une3d-picker-sug" style="color:var(--muted);cursor:default;">該当する圃場がありません</div>';
+          sugsEl.hidden = false;
+          return;
+        }
+        sugsEl.innerHTML = matches.map(function (entry) {
+          var f = entry.field;
+          var loc = f.location ? '<small>' + esc(f.location) + '</small>' : '';
+          return '<button type="button" class="pg-une3d-picker-sug" data-picker-fid="' + esc(String(f.id)) + '"><span>' + esc(f.name || '圃場') + '</span>' + loc + '</button>';
+        }).join('');
+        sugsEl.hidden = false;
+      };
+      searchInp.oninput = function () { renderSugs_(searchInp.value); };
+      searchInp.onfocus = function () { if (searchInp.value.trim()) renderSugs_(searchInp.value); };
+      sugsEl.onclick = function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest('[data-picker-fid]') : null;
+        if (!btn) return;
+        var fid = btn.getAttribute('data-picker-fid');
+        var hit = fieldById(fid);
+        sugsEl.hidden = true;
+        searchInp.blur();
+        if (hit) {
+          searchInp.value = String(hit.name || '');
+          onFieldTap_(hit);
+        }
+      };
+    }
+
+    if (gpsBtn) {
+      gpsBtn.onclick = function () {
+        pickerUserInteracted = true;
+        if (!navigator.geolocation) {
+          toast('現在地を取得できませんでした', true);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          function (p) {
+            if (!isUne3dPickerOpen()) return;
+            var pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+            updatePickerUserDot_(pos);
+            pMap.setCenter(pos);
+            pMap.setZoom(17);
+            savePickerMapView_(pos.lat, pos.lng, 17);
+          },
+          function () { toast('現在地を取得できませんでした', true); },
+          { enableHighAccuracy: true, timeout: 6000 }
+        );
+      };
+    }
+
+    if (vpBtn) {
+      vpBtn.onclick = function () {
+        if (!pickerVps.length) return;
+        pickerUserInteracted = true;
+        pickerVpIdx = (pickerVpIdx + 1) % pickerVps.length;
+        var vp = pickerVps[pickerVpIdx];
+        var vLat = Number(vp.lat);
+        var vLng = Number(vp.lng);
+        if (!isFinite(vLat) || !isFinite(vLng)) return;
+        var vZoom = Math.max(16, Number(vp.zoom) || 17);
+        pMap.setCenter({ lat: vLat, lng: vLng });
+        pMap.setZoom(vZoom);
+        savePickerMapView_(vLat, vLng, vZoom);
+        toast('🔭 ' + (vp.name || '視野地点') + ' (' + (pickerVpIdx + 1) + '/' + pickerVps.length + ')');
+      };
+    }
 
     if (une3dPicked_.fieldId) {
       var initF = fieldById(une3dPicked_.fieldId);
       if (initF) onFieldTap_(initF);
+    } else if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        function (p) {
+          if (!isUne3dPickerOpen()) return;
+          var pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+          updatePickerUserDot_(pos);
+          if (pickerUserInteracted || selectedField) return;
+          var nearest = null;
+          var bestDist = Infinity;
+          for (var i = 0; i < fieldEntries.length; i++) {
+            var ce = fieldEntries[i].center;
+            if (!ce) continue;
+            var d = distMeters_(pos, ce);
+            if (d < bestDist) {
+              bestDist = d;
+              nearest = fieldEntries[i];
+            }
+          }
+          if (bestDist <= 600) {
+            pMap.setCenter(pos);
+            pMap.setZoom(17);
+          } else if (bestDist <= 5000 && nearest && nearest.center) {
+            pMap.setCenter(nearest.center);
+            pMap.setZoom(17);
+          }
+        },
+        function () {},
+        { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 }
+      );
     }
 
     closeBtn.onclick = function () { closeUne3dFieldPicker(); };
     okBtn.onclick = function () {
       if (!selectedField) return;
+      var c = pMap.getCenter();
+      if (c) savePickerMapView_(c.lat(), c.lng(), pMap.getZoom());
       var result = {
         fieldId: String(selectedField.id),
         fieldName: String(selectedField.name || ''),
@@ -4032,7 +4482,10 @@
     $('pgSheetClose').onclick = requestCloseSheet;
     $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) requestCloseSheet(); };
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && isSheetOpen()) requestCloseSheet();
+      if (ev.key !== 'Escape') return;
+      if (isRegularAdminCadOpen()) { closeRegularAdminCadModal({ manual: true }); return; }
+      if (isUne3dPickerOpen()) { closeUne3dFieldPicker(); return; }
+      if (isSheetOpen()) requestCloseSheet();
     });
     var sheetFoot = $('pgSheetFoot');
     if (sheetFoot) {
@@ -4758,6 +5211,10 @@
   }
 
   global.__jgHandleAndroidBack = function () {
+    if (isRegularAdminCadOpen()) {
+      closeRegularAdminCadModal({ manual: true });
+      return true;
+    }
     if (isUne3dPickerOpen()) {
       closeUne3dFieldPicker();
       return true;

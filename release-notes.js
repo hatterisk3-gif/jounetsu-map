@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000679',
+    date: '2026-12-24',
+    tags: ['畝CAD・図面', 'マップ・圃場', '栽培計画'],
+    message: 'JMGuide混植計画を通常畝CAD連携・地図初期ズーム改善'
+  },
+  {
     id: '1788600000678',
     date: '2026-12-23',
     tags: ['JMGuide', '栽培計画', '畝CAD'],

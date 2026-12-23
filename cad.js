@@ -3101,6 +3101,15 @@ window.closeCADMode = (opts) => {
         window._onCadClosedForMultiCrop = null;
         try { cb({ fieldId: closingFieldId, saved: !!(opts && opts.saved) }); } catch (eCb) { }
     }
+    if (window.parent && window.parent !== window) {
+        try {
+            window.parent.postMessage({
+                type: 'cadModeClosed',
+                fieldId: String(closingFieldId || ''),
+                saved: !!(opts && opts.saved)
+            }, '*');
+        } catch (eCadMsg) { }
+    }
 };
 
 /** 栽培計画の畝間をCAD基準畝幅へ連動 */
@@ -12600,6 +12609,17 @@ window.saveUneSim = async (opts) => {
         if (typeof window.cadUpdateTargetNameHeader_ === 'function') {
             window.cadUpdateTargetNameHeader_();
         }
+        if (window.parent && window.parent !== window) {
+            try {
+                window.parent.postMessage({
+                    type: 'cadDrawingUpdated',
+                    fieldId: String(p.id || ''),
+                    fieldName: String(p.name || ''),
+                    uneSimData: simDataStr,
+                    source: 'save'
+                }, '*');
+            } catch (eCadMsg) { }
+        }
         const fromBulkMemo = !!window._cadOpenedFromBulkMemo;
         const savedLabel = overwrite ? '上書き保存しました' : '保存しました';
         if (fromBulkMemo) {
@@ -13063,6 +13083,17 @@ window.cadApplyRegistryItem_ = async (id, item) => {
         p.uneSimData = item.data;
         if (typeof window.onCadDataSaved === 'function') {
             try { window.onCadDataSaved(p.id, item.data); } catch (eSync) { }
+        }
+        if (window.parent && window.parent !== window) {
+            try {
+                window.parent.postMessage({
+                    type: 'cadDrawingUpdated',
+                    fieldId: String(p.id || ''),
+                    fieldName: String(p.name || ''),
+                    uneSimData: item.data || '',
+                    source: 'apply'
+                }, '*');
+            } catch (eCadMsg) { }
         }
         if (window._cadOpenedFromBulkMemo) {
             try {
