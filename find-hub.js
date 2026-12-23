@@ -8,7 +8,7 @@
   'use strict';
 
   var STORAGE_ACTIVE_KEY = 'passionMapFindHubLayerActive';
-  var POLL_INTERVAL_MS = 60000;
+  var POLL_INTERVAL_MS = 20000;
   var STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000;
   var DEFAULT_FIND_URL = 'https://www.google.com/android/find/';
 
@@ -84,8 +84,8 @@
       lastWebhookSource: '',
       lastWebhookCount: 0,
       historyEnabled: true,
-      historyIntervalMinutes: 5,
-      historyMinDistanceM: 25
+      historyIntervalMinutes: 3,
+      historyMinDistanceM: 15
     },
     assets: {
       vehicle: [],
@@ -114,6 +114,9 @@
     historyOverlays: [],
     historyInfoWindow: null,
     pollTimer: null,
+    lastRefreshAt: 0,
+    visibilityListenerBound: false,
+    lastTrackerSignature: '',
     pickListener: null,
     pickContext: null,
     modalTab: 'list',
@@ -525,10 +528,14 @@
     }
   }
 
+  function isArchived_(t) {
+    return !!(t && t.archived === true);
+  }
+
   function updateCountBadges_() {
     var badge = document.getElementById('findHubCountBadge');
     var positionedCount = state_.trackers.filter(function (t) {
-      return t.enabled !== false && isValidCoords_(t.lat, t.lng);
+      return !isArchived_(t) && t.enabled !== false && isValidCoords_(t.lat, t.lng);
     }).length;
     if (badge) {
       if (positionedCount > 0) {
@@ -634,7 +641,7 @@
     var counts = { all: 0, vehicle: 0, machine: 0, tool: 0, material: 0, unlinked: 0 };
     var lowBatteryCount = 0;
     state_.trackers.forEach(function (t) {
-      if (t.enabled === false) return;
+      if (isArchived_(t) || t.enabled === false) return;
       if (t.battery != null && isFinite(Number(t.battery)) && Number(t.battery) <= 20) {
         lowBatteryCount++;
       }
@@ -917,7 +924,7 @@
     if (!map || !global.google || !global.google.maps) return;
 
     state_.trackers.forEach(function (t) {
-      if (t.enabled === false) return;
+      if (isArchived_(t) || t.enabled === false) return;
       if (!isValidCoords_(t.lat, t.lng)) return;
       if (state_.filterType !== 'all' && t.assetType !== state_.filterType) return;
 
@@ -946,6 +953,32 @@
     }
   }
 
+  function buildTrackersSignature_(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return list.map(function (t) {
+      if (!t) return '';
+      return [
+        t.id || '',
+        t.lastSeenAt || '',
+        t.lastHistoryAt || '',
+        t.lat != null ? t.lat : '',
+        t.lng != null ? t.lng : '',
+        t.archived ? '1' : '0'
+      ].join(':');
+    }).join('|');
+  }
+
+  function bindVisibilityRefresh_() {
+    if (state_.visibilityListenerBound || typeof document === 'undefined' || !document.addEventListener) return;
+    state_.visibilityListenerBound = true;
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      if (!state_.active) return;
+      if (Date.now() - state_.lastRefreshAt < 5000) return;
+      refreshScheduleFindHub({ includeAssets: false, showToast: false });
+    });
+  }
+
   async function refreshScheduleFindHub(opts) {
     opts = opts || {};
     if (typeof global.callGAS !== 'function') return null;
@@ -955,9 +988,13 @@
       var res = await global.callGAS('findHub_getBundle', {
         includeAssets: opts.includeAssets !== false
       });
+      var prevSig = state_.lastTrackerSignature;
       if (res && Array.isArray(res.trackers)) {
         state_.trackers = res.trackers;
       }
+      var nextSig = buildTrackersSignature_(state_.trackers);
+      state_.lastTrackerSignature = nextSig;
+      state_.lastRefreshAt = Date.now();
       if (res && res.webhookConfig) {
         state_.webhookConfig = res.webhookConfig;
       }
@@ -977,6 +1014,14 @@
         renderMarkers_();
       } else {
         updateCountBadges_();
+      }
+      if (
+        prevSig &&
+        nextSig !== prevSig &&
+        state_.historyOpen &&
+        state_.historyDate === getTodayJstYmd_()
+      ) {
+        loadFindHubHistory_({ fit: false, showToast: false });
       }
       if (opts.showToast) {
         showToast_('Find Hub 位置情報を更新しました', 'success');
@@ -999,6 +1044,7 @@
 
   function startPolling_() {
     stopPolling_();
+    bindVisibilityRefresh_();
     state_.pollTimer = setInterval(function () {
       if (!state_.active) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -1513,11 +1559,20 @@
 
   function renderListTab_(body) {
     var unlinkedCount = state_.trackers.filter(function (t) {
-      return t.assetType === 'unlinked' && t.enabled !== false;
+      return !isArchived_(t) && t.assetType === 'unlinked' && t.enabled !== false;
     }).length;
+    var archivedCount = state_.trackers.filter(function (t) {
+      return isArchived_(t);
+    }).length;
+    var viewingArchived = state_.modalFilterType === 'archived';
     var q = String(state_.modalQuery || '').trim().toLowerCase();
     var filtered = state_.trackers.filter(function (t) {
-      if (state_.modalFilterType !== 'all' && t.assetType !== state_.modalFilterType) return false;
+      if (viewingArchived) {
+        if (!isArchived_(t)) return false;
+      } else {
+        if (isArchived_(t)) return false;
+        if (state_.modalFilterType !== 'all' && t.assetType !== state_.modalFilterType) return false;
+      }
       if (!q) return true;
       return String(t.findDeviceName || '').toLowerCase().indexOf(q) >= 0 ||
         String(t.findDeviceId || '').toLowerCase().indexOf(q) >= 0 ||
@@ -1527,7 +1582,9 @@
 
     var listHtml = '';
     if (!filtered.length) {
-      listHtml = '<div class="fh-empty">登録された Find タグがありません。「＋ タグを追加」または Webhook 自動同期で追加できます。</div>';
+      listHtml = viewingArchived
+        ? '<div class="fh-empty">候補に移動された端末はありません。削除した端末はここに候補として残ります。</div>'
+        : '<div class="fh-empty">登録された Find タグがありません。「＋ タグを追加」または Webhook 自動同期で追加できます。</div>';
     } else {
       listHtml = '<div class="fh-list">' + filtered.map(function (t) {
         var meta = getCategoryMeta_(t.assetType);
@@ -1544,6 +1601,15 @@
         else subParts.push('位置未設定');
         if (t.memo) subParts.push('📝' + t.memo);
 
+        var archived = isArchived_(t);
+        var actionsHtml = archived
+          ? '<button type="button" class="fh-btn fh-btn-primary" data-fh-row-act="restore" data-fh-id="' + escHtml_(t.id) + '">♻️ 復元する</button>' +
+            '<button type="button" class="fh-btn" data-fh-row-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 紐付け・編集</button>'
+          : (hasPos ? '<button type="button" class="fh-btn fh-btn-blue" data-fh-row-act="focus" data-fh-id="' + escHtml_(t.id) + '">📍 地図</button>' : '') +
+            '<button type="button" class="fh-btn" data-fh-row-act="history" data-fh-id="' + escHtml_(t.id) + '">📈 軌跡</button>' +
+            '<button type="button" class="fh-btn" data-fh-row-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 紐付け・編集</button>' +
+            '<button type="button" class="fh-btn fh-btn-danger" data-fh-row-act="delete" data-fh-id="' + escHtml_(t.id) + '">削除</button>';
+
         return '<div class="fh-item-card' + (t.assetType === 'unlinked' ? ' is-unlinked' : '') + '">' +
           (photoUrl ? '<img class="fh-item-thumb" src="' + escHtml_(photoUrl) + '" alt="">' : '') +
           '<div class="fh-item-main">' +
@@ -1553,22 +1619,21 @@
               '</span>' +
               '<span>' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + ' ' + escHtml_(title) + '</span>' +
               buildBatteryPillHtml_(t.battery) +
-              (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '') +
+              (archived
+                ? '<span class="fh-iw-badge fh-badge-unlinked">候補</span>'
+                : (t.enabled === false ? '<span class="fh-iw-badge fh-badge-unlinked">非表示</span>' : '')) +
             '</div>' +
             '<div class="fh-item-sub">' + escHtml_(subParts.join(' ／ ')) + '</div>' +
           '</div>' +
           '<div class="fh-item-actions">' +
-            (hasPos ? '<button type="button" class="fh-btn fh-btn-blue" data-fh-row-act="focus" data-fh-id="' + escHtml_(t.id) + '">📍 地図</button>' : '') +
-            '<button type="button" class="fh-btn" data-fh-row-act="history" data-fh-id="' + escHtml_(t.id) + '">📈 軌跡</button>' +
-            '<button type="button" class="fh-btn" data-fh-row-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 紐付け・編集</button>' +
-            '<button type="button" class="fh-btn fh-btn-danger" data-fh-row-act="delete" data-fh-id="' + escHtml_(t.id) + '">削除</button>' +
+            actionsHtml +
           '</div>' +
         '</div>';
       }).join('') + '</div>';
     }
 
     body.innerHTML =
-      (unlinkedCount > 0
+      (unlinkedCount > 0 && !viewingArchived
         ? '<div class="fh-unlinked-alert">' +
             '<span>⚠️ 自動同期で受信した未紐付けタグが <b>' + unlinkedCount + '件</b> あります。車両・農機・道具・資材と紐付けてください。</span>' +
             '<button type="button" class="fh-btn" id="fhShowUnlinkedBtn">未紐付けだけ表示</button>' +
@@ -1583,6 +1648,7 @@
           '<option value="tool"' + (state_.modalFilterType === 'tool' ? ' selected' : '') + '>🔧 道具</option>' +
           '<option value="material"' + (state_.modalFilterType === 'material' ? ' selected' : '') + '>📦 資材</option>' +
           '<option value="unlinked"' + (state_.modalFilterType === 'unlinked' ? ' selected' : '') + '>🏷️ 未紐付</option>' +
+          '<option value="archived"' + (state_.modalFilterType === 'archived' ? ' selected' : '') + '>🗂️ 候補 (' + archivedCount + ')</option>' +
         '</select>' +
         '<button type="button" class="fh-btn fh-btn-primary" id="fhOpenNewFormBtn">＋ タグを追加</button>' +
       '</div>' +
@@ -1646,7 +1712,13 @@
           state_.formOpen = true;
           state_.editingId = id;
           state_.formDraft = defaultDraft_(t);
+          if (isArchived_(t)) {
+            state_.formDraft.restore = true;
+            state_.formDraft.enabled = true;
+          }
           renderModalContent_();
+        } else if (act === 'restore') {
+          restoreTracker_(id);
         } else if (act === 'delete') {
           deleteTracker_(id);
         }
@@ -1852,6 +1924,7 @@
         memo: String(d.memo || '').trim(),
         enabled: !!d.enabled
       };
+      if (d.restore) payload.restore = true;
       if (d.clearPhoto) payload.clearPhoto = true;
       if (d.photoBase64 && !d.clearPhoto) payload.photoBase64 = d.photoBase64;
       var res = await global.callGAS('findHub_saveTracker', { item: payload });
@@ -1878,11 +1951,12 @@
   async function deleteTracker_(id) {
     var t = state_.trackers.find(function (x) { return x.id === id; });
     var label = getDisplayTitle_(t) || id;
+    var msg = '「' + label + '」を候補に移動しますか？\n（地図表示・通知・履歴保存から除外され、あとから候補一覧から復元できます）';
     var ok = true;
     if (typeof global.customConfirm === 'function') {
-      ok = await global.customConfirm('「' + label + '」の Find 連携設定を削除しますか？');
+      ok = await global.customConfirm(msg);
     } else if (typeof global.confirm === 'function') {
-      ok = global.confirm('「' + label + '」の Find 連携設定を削除しますか？');
+      ok = global.confirm(msg);
     }
     if (!ok) return;
     try {
@@ -1896,9 +1970,26 @@
         updateCountBadges_();
       }
       renderModalContent_();
-      showToast_('削除しました', 'success');
+      showToast_('候補に移動しました', 'success');
     } catch (err) {
-      showToast_((err && err.message) || '削除に失敗しました', 'error');
+      showToast_((err && err.message) || '候補への移動に失敗しました', 'error');
+    }
+  }
+
+  async function restoreTracker_(id) {
+    try {
+      var res = await global.callGAS('findHub_restoreTracker', { id: id });
+      if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      renderModalContent_();
+      showToast_('端末を復元しました', 'success');
+    } catch (err) {
+      showToast_((err && err.message) || '復元に失敗しました', 'error');
     }
   }
 
@@ -1923,8 +2014,8 @@
 
     if (!state_.isAdmin) {
       var roHistEnabled = cfg.historyEnabled !== false;
-      var roHistMin = Math.max(1, Math.min(60, Math.round(Number(cfg.historyIntervalMinutes) || 5)));
-      var roHistDist = Math.max(0, Math.min(500, Math.round(cfg.historyMinDistanceM != null ? Number(cfg.historyMinDistanceM) : 25)));
+      var roHistMin = Math.max(1, Math.min(60, Math.round(Number(cfg.historyIntervalMinutes) || 3)));
+      var roHistDist = Math.max(0, Math.min(500, Math.round(cfg.historyMinDistanceM != null ? Number(cfg.historyMinDistanceM) : 15)));
       body.innerHTML =
         '<div class="fh-webhook-box">' +
           '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">🔄 自動同期の稼働状況</div>' +
@@ -1950,7 +2041,7 @@
     }
 
     var haConfigYaml =
-      '# configuration.yaml に追記（全 Find Hub / device_tracker を一括自動送信）\n' +
+      '# configuration.yaml に追記（全 Find Hub / device_tracker を一括自動送信・電池/最終測位時刻対応）\n' +
       'rest_command:\n' +
       '  sync_jounetsu_find_hub:\n' +
       '    url: "' + webhookUrl + '"\n' +
@@ -1964,36 +2055,109 @@
       '          | selectattr(\'attributes.latitude\', \'defined\')\n' +
       '          | selectattr(\'attributes.longitude\', \'defined\')\n' +
       '          | rejectattr(\'entity_id\', \'search\', \'_last_location$\') -%}\n' +
-      '        {%- set batt_attr = e.attributes.battery_level | default(e.attributes.battery | default(\'\')) -%}\n' +
-      '        {%- set batt_sensor = states(\'sensor.\' ~ e.object_id ~ \'_battery\') -%}\n' +
-      '        {%- set batt_sensor2 = states(\'sensor.\' ~ e.object_id ~ \'_battery_level\') -%}\n' +
-      '        {%- set batt_raw = batt_attr if (batt_attr | string) not in [\'\', \'None\', \'unknown\', \'unavailable\']\n' +
-      '            else (batt_sensor if batt_sensor not in [\'unknown\', \'unavailable\', \'none\', \'\']\n' +
-      '            else (batt_sensor2 if batt_sensor2 not in [\'unknown\', \'unavailable\', \'none\', \'\'] else none)) -%}\n' +
+      '        {%- set ns = namespace(batt=none, seen=none) -%}\n' +
+      '        {%- set batt_attr = e.attributes.battery_level | default(e.attributes.battery | default(none)) -%}\n' +
+      '        {%- if batt_attr is not none and is_number(batt_attr) -%}\n' +
+      '          {%- set ns.batt = batt_attr | float -%}\n' +
+      '        {%- else -%}\n' +
+      '          {%- for sid in [\n' +
+      '            \'sensor.\' ~ e.object_id ~ \'_ble_battery\',\n' +
+      '            \'sensor.\' ~ e.object_id ~ \'_battery\',\n' +
+      '            \'sensor.\' ~ e.object_id ~ \'_battery_level\'\n' +
+      '          ] -%}\n' +
+      '            {%- if ns.batt is none -%}\n' +
+      '              {%- set sv = states(sid) -%}\n' +
+      '              {%- if sv not in [\'unknown\', \'unavailable\', \'none\', \'\'] and is_number(sv) -%}\n' +
+      '                {%- set ns.batt = sv | float -%}\n' +
+      '              {%- endif -%}\n' +
+      '            {%- endif -%}\n' +
+      '          {%- endfor -%}\n' +
+      '        {%- endif -%}\n' +
+      '        {%- set did = device_id(e.entity_id) -%}\n' +
+      '        {%- if ns.batt is none and did -%}\n' +
+      '          {%- for ent_id in device_entities(did) -%}\n' +
+      '            {%- if ns.batt is none and ent_id.startswith(\'sensor.\') and state_attr(ent_id, \'device_class\') == \'battery\' -%}\n' +
+      '              {%- set sv = states(ent_id) -%}\n' +
+      '              {%- if sv not in [\'unknown\', \'unavailable\', \'none\', \'\'] and is_number(sv) -%}\n' +
+      '                {%- set ns.batt = sv | float -%}\n' +
+      '              {%- endif -%}\n' +
+      '            {%- endif -%}\n' +
+      '          {%- endfor -%}\n' +
+      '        {%- endif -%}\n' +
+      '        {%- set seen_attr = e.attributes.last_seen | default(none) -%}\n' +
+      '        {%- if seen_attr not in [none, \'\', \'unknown\', \'unavailable\', \'None\'] -%}\n' +
+      '          {%- set ns.seen = (seen_attr | float) if is_number(seen_attr) else (seen_attr | string) -%}\n' +
+      '        {%- else -%}\n' +
+      '          {%- set seen_s = states(\'sensor.\' ~ e.object_id ~ \'_last_seen\') -%}\n' +
+      '          {%- if seen_s not in [\'unknown\', \'unavailable\', \'none\', \'\'] -%}\n' +
+      '            {%- set ns.seen = seen_s -%}\n' +
+      '          {%- endif -%}\n' +
+      '        {%- endif -%}\n' +
+      '        {%- if ns.seen is none and did -%}\n' +
+      '          {%- for ent_id in device_entities(did) -%}\n' +
+      '            {%- if ns.seen is none and ent_id.startswith(\'sensor.\') and state_attr(ent_id, \'device_class\') == \'timestamp\' and \'last_seen\' in ent_id -%}\n' +
+      '              {%- set sv = states(ent_id) -%}\n' +
+      '              {%- if sv not in [\'unknown\', \'unavailable\', \'none\', \'\'] -%}\n' +
+      '                {%- set ns.seen = sv -%}\n' +
+      '              {%- endif -%}\n' +
+      '            {%- endif -%}\n' +
+      '          {%- endfor -%}\n' +
+      '        {%- endif -%}\n' +
       '        {%- set items.list = items.list + [{\n' +
       '          "deviceId": e.entity_id,\n' +
       '          "deviceName": e.name,\n' +
       '          "lat": e.attributes.latitude,\n' +
       '          "lng": e.attributes.longitude,\n' +
       '          "accuracy": e.attributes.gps_accuracy | default(none),\n' +
-      '          "battery": (batt_raw | float) if batt_raw is not none else none,\n' +
-      '          "lastSeenAt": e.last_updated.isoformat()\n' +
+      '          "battery": ns.batt,\n' +
+      '          "lastSeenAt": ns.seen if ns.seen is not none else e.last_updated.isoformat()\n' +
       '        }] -%}\n' +
       '      {%- endfor -%}\n' +
       '      {{ {"source": "home_assistant", "devices": items.list} | tojson }}';
 
     var haAutoYaml =
-      '# automations.yaml に追記（5分ごと＆起動時に全タグを自動送信）\n' +
-      '- id: "jounetsu_find_hub_sync_5m"\n' +
-      '  alias: "情熱MAPへFind Hub全タグを自動同期"\n' +
+      '# automations.yaml に追記（位置変化で即時送信[15秒集約]＋3分おきバックアップ＆起動時）\n' +
+      '- id: "jounetsu_find_hub_sync_realtime"\n' +
+      '  alias: "情熱MAPへFind Hub全タグを自動同期（即時＋定期）"\n' +
+      '  mode: restart\n' +
       '  trigger:\n' +
+      '    - platform: event\n' +
+      '      event_type: state_changed\n' +
+      '      id: "changed"\n' +
       '    - platform: time_pattern\n' +
-      '      minutes: "/5"\n' +
+      '      minutes: "/3"\n' +
+      '      id: "periodic"\n' +
       '    - platform: homeassistant\n' +
       '      event: start\n' +
+      '      id: "startup"\n' +
+      '  condition:\n' +
+      '    - condition: or\n' +
+      '      conditions:\n' +
+      '        - condition: trigger\n' +
+      '          id:\n' +
+      '            - "periodic"\n' +
+      '            - "startup"\n' +
+      '        - condition: template\n' +
+      '          value_template: >-\n' +
+      '            {% set eid = trigger.event.data.entity_id | default(\'\') %}\n' +
+      '            {% set ns = trigger.event.data.new_state %}\n' +
+      '            {% set os = trigger.event.data.old_state %}\n' +
+      '            {{ eid.startswith(\'device_tracker.\')\n' +
+      '               and not eid.endswith(\'_last_location\')\n' +
+      '               and ns is not none\n' +
+      '               and ns.attributes.latitude is defined\n' +
+      '               and ns.attributes.longitude is defined\n' +
+      '               and (os is none\n' +
+      '                    or os.attributes.latitude | default(none) != ns.attributes.latitude\n' +
+      '                    or os.attributes.longitude | default(none) != ns.attributes.longitude) }}\n' +
       '  action:\n' +
-      '    - service: rest_command.sync_jounetsu_find_hub\n' +
-      '  mode: single';
+      '    - if:\n' +
+      '        - condition: trigger\n' +
+      '          id: "changed"\n' +
+      '      then:\n' +
+      '        - delay:\n' +
+      '            seconds: 15\n' +
+      '    - service: rest_command.sync_jounetsu_find_hub';
 
     var curlSnippet =
       'curl -X POST "' + webhookUrl + '" \\\n' +
@@ -2008,8 +2172,8 @@
     }
 
     var histEnabled = cfg.historyEnabled !== false;
-    var histIntervalMin = Math.max(1, Math.min(60, Math.round(Number(cfg.historyIntervalMinutes) || 5)));
-    var histMinDistM = Math.max(0, Math.min(500, Math.round(cfg.historyMinDistanceM != null ? Number(cfg.historyMinDistanceM) : 25)));
+    var histIntervalMin = Math.max(1, Math.min(60, Math.round(Number(cfg.historyIntervalMinutes) || 3)));
+    var histMinDistM = Math.max(0, Math.min(500, Math.round(cfg.historyMinDistanceM != null ? Number(cfg.historyMinDistanceM) : 15)));
     var histIntervalOpts = [1, 3, 5, 10, 15, 30, 60].map(function (v) {
       return '<option value="' + v + '"' + (histIntervalMin === v ? ' selected' : '') + '>' + v + '分おき</option>';
     }).join('');
@@ -2022,12 +2186,13 @@
       '<div class="fh-callout-warn">' +
         '<b>🏷️ UGREEN FineTrack ＆ 現場スマホの設定ポイント</b><br>' +
         '・Android（Google Find Hub）で使う場合は <b>FineTrack G / Slim G / Finder Duo</b> を選択してください（<b>FineTrack Smart Finder は iPhone 専用</b>のため不可）。<br>' +
-        '・現場の Android スマホで「Find Hub → 設定 → オフラインのデバイスを探す → <b>すべてのエリアのネットワークを使用</b>」を ON にすると、圃場でも測位が安定します。' +
+        '・現場の Android スマホで「Find Hub → 設定 → オフラインのデバイスを探す → <b>すべてのエリアのネットワークを使用</b>」を ON にすると、圃場でも測位が安定します。<br>' +
+        '・Home Assistant の <b>GoogleFindMy-HA</b> 設定で <code>location_poll_interval</code> を <b>180秒（3分）</b>程度に短縮すると更新が早くなります。また「<b>ローカル Bluetooth 解決（Local BLE）</b>」を ON にすると BLE バッテリー残量も同期されます。' +
       '</div>' +
       '<div class="fh-webhook-box">' +
         '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 1テナント自動同期の仕組み</div>' +
         '<div style="font-size:12px; color:#475569; line-height:1.55;">' +
-          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ 5 分おきに一括送信すると、<b>同じ組織の全スタッフが予定確認・作業画面・管理画面のすべてから確認</b>できます。静止していたタグが 5 分以内に 100m 以上動いた場合は、全メンバーへ急移動通知が届きます。' +
+          'Google Find Hub は E2EE（暗号化）のため公式 API がありません。事務所 PC や Raspberry Pi の Home Assistant（Google Find My Device 連携）から下記 Webhook へ<b>位置変化で即時送信（15秒集約）＋ 3分おきバックアップ</b>で一括送信すると、<b>同じ組織の全スタッフが予定確認・作業画面・管理画面のすべてから確認</b>できます。静止していたタグが 5 分以内に 100m 以上動いた場合は、全メンバーへ急移動通知が届きます。' +
         '</div>' +
       '</div>' +
       '<div class="fh-webhook-box">' +
@@ -2103,7 +2268,7 @@
       '</div>' +
       '<div class="fh-webhook-box">' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">' +
-          '<b style="font-size:12px;">1-B. Home Assistant（automations.yaml：5分ごと自動実行）</b>' +
+          '<b style="font-size:12px;">1-B. Home Assistant（automations.yaml：位置変化で即時送信［15秒集約］＋ 3分おきバックアップ）</b>' +
           '<button type="button" class="fh-btn" id="fhCopyHaAutoBtn">コピー</button>' +
         '</div>' +
         '<pre class="fh-pre">' + escHtml_(haAutoYaml) + '</pre>' +
@@ -2355,6 +2520,7 @@
   // 初回ロード時、デフォルトON（明示的にOFF保存時のみ非表示）＆ログイン後に自動復元
   function scheduleAutoRestore_() {
     updateCountBadges_();
+    bindVisibilityRefresh_();
 
     if (!state_.sessionListenerBound && typeof global.addEventListener === 'function') {
       state_.sessionListenerBound = true;
@@ -2516,12 +2682,13 @@
 
     var optionsHtml = '<option value="ALL"' + (state_.historyTrackerId === 'ALL' ? ' selected' : '') + '>📡 すべてのタグ</option>';
     state_.trackers.forEach(function (t) {
+      if (isArchived_(t)) return;
       var label = getIconPlainText_(getTrackerIcon_(t)) + ' ' + getDisplayTitle_(t);
       var sel = state_.historyTrackerId === t.id ? ' selected' : '';
       optionsHtml += '<option value="' + escHtml_(t.id) + '"' + sel + '>' + escHtml_(label) + '</option>';
     });
     if (state_.historyTrackerId && state_.historyTrackerId !== 'ALL') {
-      var exists = state_.trackers.some(function (t) { return t.id === state_.historyTrackerId; });
+      var exists = state_.trackers.some(function (t) { return !isArchived_(t) && t.id === state_.historyTrackerId; });
       if (!exists) {
         optionsHtml += '<option value="' + escHtml_(state_.historyTrackerId) + '" selected>タグ (' + escHtml_(state_.historyTrackerId) + ')</option>';
       }

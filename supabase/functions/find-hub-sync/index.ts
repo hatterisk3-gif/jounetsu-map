@@ -21,8 +21,8 @@ const TRACKERS_KEY = "find_hub_trackers";
 const WEBHOOK_KEY = "find_hub_webhook_config";
 const MAX_DEVICES_PER_REQ = 100;
 const MAX_TRACKERS_PER_ORG = 200;
-const DEFAULT_HISTORY_INTERVAL_MINUTES = 5;
-const DEFAULT_HISTORY_MIN_DISTANCE_M = 25;
+const DEFAULT_HISTORY_INTERVAL_MINUTES = 3;
+const DEFAULT_HISTORY_MIN_DISTANCE_M = 15;
 const HISTORY_JITTER_TOLERANCE_MS = 15000;
 const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 const STATIONARY_MAX_M = 25;
@@ -82,6 +82,8 @@ interface TrackerItem {
   source: string;
   memo: string;
   enabled: boolean;
+  archived: boolean;
+  archivedAt: string;
   updatedBy: string;
   stationary: boolean;
   lastMoveDistanceM: number | null;
@@ -175,6 +177,20 @@ function parseFiniteNum(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function parseBatteryPercent(v: unknown): number | null {
+  if (v === "" || v == null) return null;
+  let n: number;
+  if (typeof v === "number") {
+    n = v;
+  } else {
+    const cleaned = String(v).trim().replace(/%+$/, "").trim();
+    if (!cleaned) return null;
+    n = Number(cleaned);
+  }
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return Math.round(n);
+}
+
 function isValidCoords(lat: number | null, lng: number | null): boolean {
   if (lat == null || lng == null) return false;
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
@@ -206,7 +222,7 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
   const lng = parseFiniteNum(r.lng);
   const valid = isValidCoords(lat, lng);
   const acc = parseFiniteNum(r.accuracy);
-  const batt = parseFiniteNum(r.battery);
+  const batt = parseBatteryPercent(r.battery);
   const lhLat = parseFiniteNum(r.lastHistoryLat);
   const lhLng = parseFiniteNum(r.lastHistoryLng);
   const lhValid = isValidCoords(lhLat, lhLng);
@@ -234,6 +250,8 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
     source: cleanStr(r.source, 40),
     memo: cleanStr(r.memo, 500),
     enabled: r.enabled !== false,
+    archived: r.archived === true,
+    archivedAt: cleanStr(r.archivedAt, 60),
     updatedBy: cleanStr(r.updatedBy, 60),
     stationary: r.stationary !== false,
     lastMoveDistanceM: lastMoveDistanceM != null && lastMoveDistanceM >= 0
@@ -599,7 +617,7 @@ function normalizeIsoTimestamp(raw: unknown, fallbackIso: string): string {
   }
   const s = cleanStr(raw, 60);
   if (!s) return fallbackIso;
-  if (/^\d{10,13}$/.test(s)) {
+  if (/^\d{10,13}(?:\.\d+)?$/.test(s)) {
     const n = Number(s);
     const ms = n < 1e12 ? n * 1000 : n;
     const d = new Date(ms);
@@ -677,14 +695,14 @@ function parseIncomingPayload(body: Record<string, unknown>, nowIso: string): {
       continue;
     }
     const acc = parseFiniteNum(r.accuracy ?? r.acc);
-    const batt = parseFiniteNum(r.battery ?? r.batt ?? r.batteryLevel);
+    const batt = parseBatteryPercent(r.battery ?? r.batt ?? r.batteryLevel);
     devices.push({
       findDeviceId,
       findDeviceName,
       lat: lat as number,
       lng: lng as number,
       accuracy: acc != null && acc >= 0 && acc <= 100000 ? Math.round(acc * 10) / 10 : null,
-      battery: batt != null && batt >= 0 && batt <= 100 ? Math.round(batt) : null,
+      battery: batt,
       lastSeenAt: normalizeIsoTimestamp(r.lastSeenAt ?? r.timestamp ?? r.tst, nowIso),
       semanticLocation: cleanStr(r.semanticLocation ?? r.locationName, 120),
       shareUrl: cleanStr(r.shareUrl, 500),
@@ -797,6 +815,48 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
 
     if (idx >= 0) {
       const prev = items[idx];
+      const prevSeenMs = Date.parse(prev.lastSeenAt);
+      const hasPrevSeen = Number.isFinite(prevSeenMs);
+      const isOlderReading = hasPrevSeen && rec.ms < prevSeenMs;
+
+      if (isOlderReading) {
+        items[idx] = {
+          ...prev,
+          findDeviceId: prev.findDeviceId || dev.findDeviceId,
+          findDeviceName: prev.findDeviceName || dev.findDeviceName,
+          shareUrl: prev.shareUrl || dev.shareUrl,
+          battery: dev.battery != null ? dev.battery : prev.battery,
+          lastSyncedAt: nowIso,
+          source: dev.source || prev.source || "webhook",
+          updatedBy: "webhook",
+        };
+        updated++;
+        continue;
+      }
+
+      if (prev.archived === true) {
+        items[idx] = {
+          ...prev,
+          findDeviceId: prev.findDeviceId || dev.findDeviceId,
+          findDeviceName: prev.findDeviceName || dev.findDeviceName,
+          shareUrl: prev.shareUrl || dev.shareUrl,
+          lat: dev.lat,
+          lng: dev.lng,
+          accuracy: dev.accuracy,
+          battery: dev.battery != null ? dev.battery : prev.battery,
+          semanticLocation: dev.semanticLocation || prev.semanticLocation,
+          lastSeenAt: rec.iso,
+          lastSyncedAt: nowIso,
+          source: dev.source || "webhook",
+          enabled: false,
+          archived: true,
+          archivedAt: prev.archivedAt || nowIso,
+          updatedBy: "webhook",
+        };
+        updated++;
+        continue;
+      }
+
       const motion = applyTrackerMotionState(
         prev,
         dev.lat,
@@ -888,6 +948,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         source: dev.source || "webhook",
         memo: "",
         enabled: true,
+        archived: false,
+        archivedAt: "",
         updatedBy: "webhook",
         stationary: true,
         lastMoveDistanceM: 0,

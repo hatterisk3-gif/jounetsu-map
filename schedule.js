@@ -8017,6 +8017,9 @@ window.loadWorkRecordAnalysis = async () => {
   const toEl = document.getElementById('wa_to');
   if (fromEl) st.fromYmd = fromEl.value || st.fromYmd;
   if (toEl) st.toYmd = toEl.value || st.toYmd;
+  st.shipData = null;
+  st.shipError = '';
+  const keepShippingView = st.view === 'shipping';
 
   let completedRequests = 0;
   let totalRequests = st.author ? 2 : 1;
@@ -8083,7 +8086,7 @@ window.loadWorkRecordAnalysis = async () => {
         }
       }
     }
-    st.view = st.author ? 'person' : 'people';
+    st.view = keepShippingView ? 'shipping' : (st.author ? 'person' : 'people');
     if (loading) loading.done();
     window.renderWorkRecordAnalysis_();
   } catch (e) {
@@ -8201,6 +8204,173 @@ window.renderWorkAnalysisMixBars_ = (rows, color) => {
   }).join('');
 };
 
+window.openWorkAnalysisShipping_ = () => {
+  window._workAnalysisState.view = 'shipping';
+  window.renderWorkRecordAnalysis_();
+};
+
+window.closeWorkAnalysisShipping_ = () => {
+  window._workAnalysisState.view = 'people';
+  window.renderWorkRecordAnalysis_();
+};
+
+window.loadWorkAnalysisShipData_ = async () => {
+  const st = window._workAnalysisState;
+  if (st.shipLoading) return;
+  st.shipLoading = true;
+  st.shipError = '';
+  const rangeKey = st.fromYmd + '|' + st.toYmd;
+  let res = null;
+  let err = '';
+  try {
+    res = await callGAS('getShipmentProductivity', { fromYmd: st.fromYmd, toYmd: st.toYmd });
+  } catch (e) {
+    err = String((e && e.message) || e);
+  }
+  st.shipLoading = false;
+  if (rangeKey !== st.fromYmd + '|' + st.toYmd) {
+    window.renderWorkRecordAnalysis_();
+    return;
+  }
+  st.shipData = err ? null : (res || { rows: [], totals: [], byPerson: [] });
+  st.shipError = err;
+  window.renderWorkRecordAnalysis_();
+};
+
+window.SHIP_JUDGMENT_LABELS_ = {
+  all_is_total: { label: '全員分＝全体', color: '#2E7D32', bg: '#E8F5E9', hint: '全員分の数が伝票と一致。個人分は全員分の内数として扱いました' },
+  all_plus_individual: { label: '全員＋個人', color: '#1565C0', bg: '#E3F2FD', hint: '全員分＋個人分の合計が伝票と一致しました' },
+  mismatch: { label: '不一致', color: '#C62828', bg: '#FFEBEE', hint: '伝票の数を正としています。差は記録漏れ・入力違いの可能性があります' },
+  no_slip: { label: '伝票未登録（仮）', color: '#EF6C00', bg: '#FFF3E0', hint: '伝票がまだ無いため、全員分＋個人分を仮の確定数にしています' }
+};
+
+/** 出荷生産性の表示。author を渡すとその人が関わった出荷だけに絞る */
+window.renderWorkAnalysisShippingHtml_ = (author) => {
+  const st = window._workAnalysisState;
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  if (st.shipError) {
+    return `<div style="color:#c62828; padding:12px;">出荷データの読込に失敗しました: ${esc(st.shipError)}</div>
+      <button type="button" onclick="loadWorkAnalysisShipData_()" style="background:#33691E; color:#fff; border:none; border-radius:6px; padding:8px 12px; font-weight:bold; cursor:pointer;">再読み込み</button>`;
+  }
+  if (!st.shipData) {
+    if (!st.shipLoading) setTimeout(() => window.loadWorkAnalysisShipData_(), 0);
+    return '<div style="color:#666; padding:16px; text-align:center;">出荷データを集計中...</div>';
+  }
+  const nk = (s) => String(s || '').replace(/\s+/g, '');
+  const me = nk(author);
+  const data = st.shipData;
+  const rows = (data.rows || []).filter(r => !me || (r.workers || []).some(w => nk(w) === me));
+  const num = (n) => {
+    const v = Number(n) || 0;
+    return String(Math.round(v * 10) / 10);
+  };
+  const hours = (mins) => window.formatAnalysisMinutes_(mins);
+  if (!rows.length) {
+    return `<div style="color:#888; text-align:center; padding:24px; line-height:1.6;">この期間の出荷数の記録がありません。<br><span style="font-size:12px;">作業マスタで「📦 出荷数を登録する」をオンにした作業で、出荷先と数を記録すると集計されます。</span></div>`;
+  }
+
+  let summaryHtml = '';
+  if (!me) {
+    summaryHtml = (data.totals || []).map(t => `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; margin-bottom:12px;">
+        <div style="background:#F1F8E9; border-radius:10px; padding:10px;">
+          <div style="font-size:11px; color:#33691E; font-weight:bold;">確定出荷数（${esc(t.unitLabel)}）</div>
+          <div style="font-size:22px; font-weight:bold; color:#1B5E20;">${num(t.confirmedQty)}</div>
+          <div style="font-size:11px; color:#558B2F;">${t.keys}件の出荷日×出荷先</div>
+        </div>
+        <div style="background:#E3F2FD; border-radius:10px; padding:10px;">
+          <div style="font-size:11px; color:#1565C0; font-weight:bold;">1人当たり（1日）</div>
+          <div style="font-size:22px; font-weight:bold; color:#0D47A1;">${num(t.perPersonDay)}<span style="font-size:12px;"> ${esc(t.unitLabel)}</span></div>
+          <div style="font-size:11px; color:#5472d2;">延べ ${t.personDays} 人</div>
+        </div>
+        <div style="background:#FFF3E0; border-radius:10px; padding:10px;">
+          <div style="font-size:11px; color:#EF6C00; font-weight:bold;">1人時当たり</div>
+          <div style="font-size:22px; font-weight:bold; color:#E65100;">${num(t.perPersonHour)}<span style="font-size:12px;"> ${esc(t.unitLabel)}/時</span></div>
+          <div style="font-size:11px; color:#F57C00;">延べ ${hours(t.personMinutes)}</div>
+        </div>
+      </div>`).join('');
+  } else {
+    const mine = (data.byPerson || []).filter(p => nk(p.name) === me);
+    summaryHtml = mine.map(p => `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; margin-bottom:12px;">
+        <div style="background:#E3F2FD; border-radius:10px; padding:10px;">
+          <div style="font-size:11px; color:#1565C0; font-weight:bold;">チーム按分の出荷数（${esc(p.unitLabel)}）</div>
+          <div style="font-size:22px; font-weight:bold; color:#0D47A1;">${num(p.teamShareQty)}</div>
+          <div style="font-size:11px; color:#5472d2;">${p.keys}件・${hours(p.minutes)}（${num(p.teamSharePerHour)} ${esc(p.unitLabel)}/時）</div>
+        </div>
+        <div style="background:#F3E5F5; border-radius:10px; padding:10px;">
+          <div style="font-size:11px; color:#6A1B9A; font-weight:bold;">本人実績（個人分の入力）</div>
+          <div style="font-size:22px; font-weight:bold; color:#4A148C;">${p.individualQty ? num(p.individualQty) : '-'}</div>
+          <div style="font-size:11px; color:#7B1FA2;">${p.individualQty ? (hours(p.individualMinutes) + '（' + num(p.individualPerHour) + ' ' + esc(p.unitLabel) + '/時）') : '個人分の入力なし'}</div>
+        </div>
+      </div>`).join('');
+  }
+
+  const badge = (j) => {
+    const b = window.SHIP_JUDGMENT_LABELS_[j] || { label: j, color: '#555', bg: '#eee', hint: '' };
+    return `<span title="${esc(b.hint)}" style="display:inline-block; font-size:11px; font-weight:bold; color:${b.color}; background:${b.bg}; border-radius:10px; padding:2px 8px; white-space:nowrap;">${esc(b.label)}</span>`;
+  };
+  const th = (s) => `<th style="padding:7px 6px; border-bottom:1px solid #AED581; white-space:nowrap;">${s}</th>`;
+  const td = (s, extra) => `<td style="padding:7px 6px; border-bottom:1px solid #eee; ${extra || ''}">${s}</td>`;
+  const tableHtml = `<div style="overflow:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;">
+      <thead><tr style="background:#F1F8E9; text-align:left;">
+        ${th('出荷日')}${th('出荷先')}${th('判定')}${th('確定数')}${th('伝票')}${th('全員分')}${th('個人分')}${th('人数')}${th('延べ時間')}${th('1人当たり')}${th('1人時当たり')}${th('伝票との差')}
+      </tr></thead><tbody>
+      ${rows.map(r => {
+        const u = esc(r.unitLabel);
+        const indTitle = (r.individuals || []).map(i => `${i.author}: ${num(i.quantity)}`).join(' / ');
+        const allTitle = (r.allEntries || []).map(a => `${a.author}: ${num(a.quantity)}`).join(' / ');
+        const notes = [];
+        if (r.slipUnitMismatch) notes.push('単位の違う伝票あり');
+        if (r.otherUnitEntries) notes.push(`単位の違う記録 ${r.otherUnitEntries}件は除外`);
+        return `<tr>
+          ${td(esc(r.shipDate), 'white-space:nowrap;')}
+          ${td(`<b>${esc(r.destination)}</b>${notes.length ? `<div style="font-size:10px; color:#EF6C00;">${esc(notes.join('・'))}</div>` : ''}`)}
+          ${td(badge(r.judgment))}
+          ${td(`<b>${num(r.confirmedQty)}</b> ${u}`, 'white-space:nowrap;')}
+          ${td(r.hasSlip ? `${num(r.slipQty)}（${r.slipCount}枚）` : '-', 'white-space:nowrap;')}
+          ${td(r.allQty ? `<span title="${esc(allTitle)}">${num(r.allQty)}</span>` : '-')}
+          ${td(r.individualQty ? `<span title="${esc(indTitle)}">${num(r.individualQty)}</span>` : '-')}
+          ${td(`<span title="${esc((r.workers || []).join('、'))}">${r.workerCount}人</span>`)}
+          ${td(hours(r.personMinutes), 'white-space:nowrap;')}
+          ${td(`<b>${num(r.perPerson)}</b>`, 'white-space:nowrap;')}
+          ${td(r.perPersonHour ? `${num(r.perPersonHour)}/時` : '-', 'white-space:nowrap;')}
+          ${td(r.judgment === 'mismatch' ? `<span style="color:#C62828; font-weight:bold;">${r.diff > 0 ? '+' : ''}${num(r.diff)}</span>` : '-')}
+        </tr>`;
+      }).join('')}
+      </tbody></table></div>`;
+
+  let peopleHtml = '';
+  if (!me) {
+    const people = data.byPerson || [];
+    peopleHtml = !people.length ? '' : `
+      <div style="font-weight:bold; color:#33691E; margin:16px 0 8px; font-size:13px;">👤 人別（チーム按分＝各出荷の確定数÷人数の合計）</div>
+      <div style="overflow:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;">
+        <thead><tr style="background:#F1F8E9; text-align:left;">
+          ${th('名前')}${th('単位')}${th('出荷件数')}${th('作業時間')}${th('チーム按分')}${th('按分/時')}${th('本人実績（個人分）')}${th('本人/時')}
+        </tr></thead><tbody>
+        ${people.map(p => `<tr>
+          ${td(`<b>${esc(p.name)}</b>`)}
+          ${td(esc(p.unitLabel))}
+          ${td(p.keys)}
+          ${td(hours(p.minutes), 'white-space:nowrap;')}
+          ${td(num(p.teamShareQty))}
+          ${td(p.teamSharePerHour ? num(p.teamSharePerHour) : '-')}
+          ${td(p.individualQty ? num(p.individualQty) : '-')}
+          ${td(p.individualPerHour ? num(p.individualPerHour) : '-')}
+        </tr>`).join('')}
+        </tbody></table></div>`;
+  }
+
+  return `
+    ${summaryHtml}
+    <div style="font-size:11px; color:#666; line-height:1.5; margin-bottom:8px;">
+      その日・その出荷先の伝票（出荷記録）の数を正として、全員分・個人分の記録と突き合わせています。判定にカーソルを合わせると説明が出ます。
+    </div>
+    ${tableHtml}
+    ${peopleHtml}`;
+};
+
 window.renderWorkRecordAnalysis_ = () => {
   const body = document.getElementById('workRecordAnalysisBody');
   const st = window._workAnalysisState;
@@ -8232,6 +8402,22 @@ window.renderWorkRecordAnalysis_ = () => {
             <button type="button" onclick="setWorkAnalysisPreset_('lastMonth')" style="background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:16px; padding:5px 10px; font-size:12px; font-weight:bold; cursor:pointer;">先月</button>
           </div>`;
 
+  // ---- 出荷生産性（全員）ビュー ----
+  if (st.view === 'shipping') {
+    body.innerHTML = `
+            ${filterBar}
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; background:#33691E; color:#fff; border-radius:12px; padding:12px 14px;">
+              <div style="font-size:26px; line-height:1;">📦</div>
+              <div style="flex:1; min-width:120px;">
+                <div style="font-size:17px; font-weight:bold;">出荷生産性（全員）</div>
+                <div style="font-size:12px; opacity:0.9;">${esc(st.fromYmd)} 〜 ${esc(st.toYmd)}　伝票で答え合わせした1人当たりの出荷数</div>
+              </div>
+              <button type="button" onclick="closeWorkAnalysisShipping_()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.5); border-radius:8px; padding:8px 12px; font-weight:bold; font-size:12px; cursor:pointer;">← 人一覧へ</button>
+            </div>
+            ${window.renderWorkAnalysisShippingHtml_('')}`;
+    return;
+  }
+
   // ---- 全員（人を選ぶ）ビュー ----
   if (st.view !== 'person' || !st.author) {
     const people = (team && team.byPerson) || [];
@@ -8247,6 +8433,7 @@ window.renderWorkRecordAnalysis_ = () => {
                 <div style="font-size:12px; color:#2E7D32;"><b>${window.formatAnalysisMinutes_(tsum.totalMinutes)}</b> 合計</div>
                 <div style="font-size:12px; color:#EF6C00;"><b>${tsum.count || 0}</b> 件</div>
               </div>
+              <button type="button" onclick="openWorkAnalysisShipping_()" style="margin-top:10px; background:#33691E; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-weight:bold; font-size:12px; cursor:pointer;">📦 出荷生産性（1人当たり何ケース）を見る</button>
             </div>
             ${!people.length ? '<div style="color:#888; text-align:center; padding:24px;">この期間の作業記録がありません</div>' : `
             <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px;">
@@ -8352,6 +8539,8 @@ window.renderWorkRecordAnalysis_ = () => {
               <td style="padding:7px 8px; border-bottom:1px solid #eee; white-space:nowrap;">${esc(r.startTime)}〜${esc(r.endTime)}</td>
               <td style="padding:7px 8px; border-bottom:1px solid #eee;">${window.formatAnalysisMinutes_(r.minutes)}</td>
             </tr>`).join('') + `</tbody></table></div>`;
+  } else if (tab === 'shipping') {
+    main = window.renderWorkAnalysisShippingHtml_(st.author);
   }
 
   body.innerHTML = `
@@ -8371,6 +8560,7 @@ window.renderWorkRecordAnalysis_ = () => {
             ${tabBtn('crop', '作物')}
             ${tabBtn('day', '日別')}
             ${tabBtn('list', '記録')}
+            ${tabBtn('shipping', '出荷生産性')}
           </div>
           <div>${main}</div>
         `;

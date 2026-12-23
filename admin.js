@@ -495,8 +495,8 @@ window.isAdminAuthenticatedForCad_ = () => {
     if (window._adminLoginConfirmed) return true;
     try {
         const role = localStorage.getItem('passionMapUserRole') || '';
-        const adminId = localStorage.getItem('pMapAdminId') || '';
-        const adminName = localStorage.getItem('pMapAdminName') || '';
+        const adminId = localStorage.getItem('pMapAdminId') || localStorage.getItem('passionMapUserId') || '';
+        const adminName = localStorage.getItem('pMapAdminName') || localStorage.getItem('passionMapUserName') || '';
         // キャッシュ起動中でも、管理者として保存済みの場合のみ許可
         if (window._adminCacheSessionActive && role === '管理者' && adminId && adminName) {
             return true;
@@ -8056,8 +8056,15 @@ function inferWorkRecordUiFlags_(workName, category) {
         showPeriodicInspection: n.indexOf('定期点検') >= 0,
         showFuelInspection: n.indexOf('給油時点検') >= 0,
         showMember: false,
-        showWorkRegistration: false
+        showWorkRegistration: false,
+        showShipmentQty: false,
+        shipmentQtyScope: 'all'
     };
+}
+
+function normalizeShipmentQtyScope_(v) {
+    const s = String(v || '').trim();
+    return (s === 'individual' || s === '個人分') ? 'individual' : 'all';
 }
 
 function resolveWorkRecordUiFlags_(work) {
@@ -8081,7 +8088,9 @@ function resolveWorkRecordUiFlags_(work) {
         showPeriodicInspection: pick(w.showPeriodicInspection, inferred.showPeriodicInspection),
         showFuelInspection: pick(w.showFuelInspection, inferred.showFuelInspection),
         showMember: pick(w.showMember, inferred.showMember),
-        showWorkRegistration: pick(w.showWorkRegistration, inferred.showWorkRegistration)
+        showWorkRegistration: pick(w.showWorkRegistration, inferred.showWorkRegistration),
+        showShipmentQty: pick(w.showShipmentQty, inferred.showShipmentQty),
+        shipmentQtyScope: normalizeShipmentQtyScope_(w.shipmentQtyScope)
     };
 }
 
@@ -8092,6 +8101,15 @@ function buildWorkRecordUiFlagsHtml_(prefix, flags) {
             <input type="checkbox" id="${prefix}_${id}" ${checked ? 'checked' : ''} onchange="window._adminWorkExtraFlagsTouched=true" style="margin-top:2px; transform:scale(1.15);">
             <span><b>${label}</b><br><span style="font-size:11px; color:#777; font-weight:normal;">${hint}</span></span>
         </label>`;
+    const scope = normalizeShipmentQtyScope_(f.shipmentQtyScope);
+    const scopeOpt = (val, label) => `<label style="display:inline-flex; align-items:center; gap:4px; margin-right:12px; cursor:pointer;">
+            <input type="radio" name="${prefix}_shipment_qty_scope" value="${val}" ${scope === val ? 'checked' : ''}> ${label}
+        </label>`;
+    const scopeRadio = `<div style="font-size:12px; color:#333; background:#fff; border:1px dashed #C5E1A5; border-radius:8px; padding:6px 10px; margin-left:22px;">
+            <div style="font-size:11px; color:#777; margin-bottom:4px;">出荷数の属性（既定値・記録時に変更できます）</div>
+            ${scopeOpt('all', '👥 全員分')}${scopeOpt('individual', '🙋 個人分')}
+            <div style="font-size:10px; color:#999; margin-top:4px; line-height:1.4;">全員分＝その日・その出荷先の全体数 ／ 個人分＝自分の分（全員分に足して統合）</div>
+        </div>`;
     return `<div style="margin:4px 0 8px; background:#F1F8E9; border:1px solid #C5E1A5; border-radius:8px; padding:10px;">
         <div style="font-size:12px; font-weight:bold; color:#33691E; margin-bottom:4px;">記録画面に出す項目</div>
         <div style="font-size:11px; color:#558B2F; margin-bottom:8px; line-height:1.4;">作業記録で、チェックした項目の選択欄を出します。資材・薬剤の記録ルートは再開発中のため一時停止しています。</div>
@@ -8107,6 +8125,8 @@ function buildWorkRecordUiFlagsHtml_(prefix, flags) {
             ${row('show_fuel_inspection', !!f.showFuelInspection, '⛽ 給油時点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の給油時点検の確認・記録ができます')}
             ${row('show_member', !!f.showMember, '👥 メンバー登録を出す', '所属拠点を選んでから、その拠点のメンバー名を選べます')}
             ${row('show_work_registration', !!f.showWorkRegistration, '📋 作業登録を出す', '作物名・作業名を選ぶUIを出します（選んだ作業の「記録画面に出す項目」も表示されます）')}
+            ${row('show_shipment_qty', !!f.showShipmentQty, '📦 出荷数を登録する', '出荷先・数・単位・今日出荷／明日出荷を入力できます（伝票と突き合わせて1人当たりの出荷数を分析）')}
+            ${scopeRadio}
         </div>
     </div>`;
 }
@@ -8142,7 +8162,11 @@ function collectWorkRecordUiFlagsFromForm_(prefix) {
         showPeriodicInspection: readOr('show_periodic_inspection', !!baseline.showPeriodicInspection),
         showFuelInspection: readOr('show_fuel_inspection', !!baseline.showFuelInspection),
         showMember: readOr('show_member', !!baseline.showMember),
-        showWorkRegistration: readOr('show_work_registration', !!baseline.showWorkRegistration)
+        showWorkRegistration: readOr('show_work_registration', !!baseline.showWorkRegistration),
+        showShipmentQty: readOr('show_shipment_qty', !!baseline.showShipmentQty),
+        shipmentQtyScope: normalizeShipmentQtyScope_(
+            document.querySelector(`input[name="${prefix}_shipment_qty_scope"]:checked`)?.value || baseline.shipmentQtyScope
+        )
     };
 }
 
@@ -8172,6 +8196,8 @@ window.syncAdminWorkUiFlagDefaults_ = (prefix) => {
     if (perInsp) perInsp.checked = !!inferred.showPeriodicInspection;
     if (fuelInsp) fuelInsp.checked = !!inferred.showFuelInspection;
     if (workReg) workReg.checked = !!inferred.showWorkRegistration;
+    const shipQty = document.getElementById(prefix + '_show_shipment_qty');
+    if (shipQty) shipQty.checked = !!inferred.showShipmentQty;
 };
 
 window.openEditWorkMaster = (encodedStr) => {

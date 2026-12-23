@@ -2593,7 +2593,8 @@
       photoFingerprints: 1,
       isPhotoAnalysis: 1, photoAnalysis: 1,
       bulkBatchId: 1, recordKind: 1, fromBulkMemo: 1,
-      workMembers: 1, sharedFromAuthor: 1, alsoSaveForMembers: 1, concurrentWorks: 1, registeredWork: 1, mapPins: 1
+      workMembers: 1, sharedFromAuthor: 1, alsoSaveForMembers: 1, concurrentWorks: 1, registeredWork: 1, mapPins: 1,
+      shipmentQty: 1
     };
     return trimmed.map(function (ph) {
       if (!ph || typeof ph !== 'object') return ph;
@@ -4428,6 +4429,8 @@
           showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
           showMember: d.showMember != null ? d.showMember : null,
           showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null,
+          showShipmentQty: d.showShipmentQty != null ? d.showShipmentQty : null,
+          shipmentQtyScope: d.shipmentQtyScope === 'individual' ? 'individual' : 'all',
           requiredGear: normalizeWorkGearList_(d.requiredGear),
           gearNote: String(d.gearNote || '').trim()
         });
@@ -7207,6 +7210,282 @@
         authors: Object.keys(authorSet).sort(function (a, b) { return a.localeCompare(b, 'ja'); }),
         workNames: Object.keys(workNameSet).sort(function (a, b) { return a.localeCompare(b, 'ja'); }),
         records: records
+      };
+    });
+
+    function shipProdAddDays_(ymd, n) {
+      var p = String(ymd || '').split('-');
+      if (p.length !== 3) return '';
+      var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n));
+      return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+    }
+
+    function shipProdNormDest_(s) {
+      return String(s || '').replace(/[\s　]+/g, '').trim();
+    }
+
+    function shipProdSameUnit_(a, b) {
+      var na = String(a || '').trim();
+      var nb = String(b || '').trim();
+      if (na === nb) return true;
+      var boxLike = { '箱': 1, 'ケース': 1, 'c/s': 1, 'cs': 1 };
+      return !!(boxLike[na] && boxLike[nb]);
+    }
+
+    function shipProdRound_(n) {
+      return Math.round((Number(n) || 0) * 1000) / 1000;
+    }
+
+    /**
+     * 作業記録の出荷数（payload.data.shipmentQty）と伝票（shipacc.ship.*）を
+     * 「出荷日 × 出荷先」で突き合わせ、確定数・1人当たり・1人時当たりを返す
+     */
+    registerAction('getShipmentProductivity', async function (params) {
+      params = params || {};
+      var todayYmd = formatJstNowParts_().dateDash;
+      var toYmd = normYmdStr_(params.toYmd) || todayYmd;
+      var fromYmd = normYmdStr_(params.fromYmd) || (toYmd.slice(0, 8) + '01');
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+
+      var workRows = await restSelectAll_(
+        'field_records',
+        'org_id=eq.' + encOrg +
+        '&record_type=eq.work&work_date=gte.' + encodeURIComponent(shipProdAddDays_(fromYmd, -1)) +
+        '&work_date=lte.' + encodeURIComponent(toYmd) +
+        '&select=id,legacy_id,author_name,work_date,work_name,start_time,end_time,break_minutes,net_minutes,payload' +
+        '&order=work_date.asc,recorded_at.asc'
+      );
+
+      var yms = [];
+      var cur = fromYmd.slice(0, 7);
+      var lastYm = toYmd.slice(0, 7);
+      while (cur && cur <= lastYm && yms.length < 36) {
+        yms.push(cur);
+        cur = shipAccNextYm_(cur);
+      }
+      var slipRowsList = await Promise.all(yms.map(function (ym) {
+        return restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.ship.' + ym + '.*') + '&select=setting_key,value').catch(function () { return []; });
+      }));
+      var partnerRows = await restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.partner.*') + '&select=setting_key,value').catch(function () { return []; });
+      var partnerNameById = {};
+      (partnerRows || []).forEach(function (r) {
+        var p = shipAccNormalizePartner_(r.value, r.setting_key);
+        if (p.id && p.name) partnerNameById[p.id] = p.name;
+      });
+
+      var groups = {};
+      var getGroup = function (shipDate, destName) {
+        var key = shipDate + '|' + shipProdNormDest_(destName);
+        if (!groups[key]) {
+          groups[key] = {
+            key: key, shipDate: shipDate, destination: destName,
+            entries: [], slips: [], workers: {}, personMinutes: 0, minutesByPerson: {}
+          };
+        }
+        return groups[key];
+      };
+
+      var seenOrig = {};
+      (workRows || []).forEach(function (r) {
+        var payload = r.payload || {};
+        var d = payload.data || {};
+        var sq = d.shipmentQty;
+        if (!sq || typeof sq !== 'object') return;
+        var origId = String(payload.origRecordId || String(r.legacy_id || '').split('::')[0] || r.id);
+        if (seenOrig[origId]) return;
+        seenOrig[origId] = true;
+
+        var workDateYmd = normYmdStr_(r.work_date);
+        var shipDate = normYmdStr_(sq.shipDate) || shipProdAddDays_(workDateYmd, sq.target === 'tomorrow' ? 1 : 0);
+        if (!shipDate || shipDate < fromYmd || shipDate > toYmd) return;
+        var destName = String((sq.partnerId && partnerNameById[sq.partnerId]) || sq.destination || '').trim();
+        if (!destName) return;
+        var g = getGroup(shipDate, destName);
+
+        var author = String(r.author_name || '').trim() || '（不明）';
+        var isSharedCopy = !!String(d.sharedFromAuthor || '').trim();
+        var mins = r.net_minutes != null ? Number(r.net_minutes) : parseWorkRecordMins_(d.totalTime, r.start_time, r.end_time, r.break_minutes);
+        mins = Number(mins) || 0;
+
+        var memberNames = [];
+        if (!isSharedCopy && Array.isArray(d.workMembers)) {
+          d.workMembers.forEach(function (m) {
+            var nm = String((m && (m.name || m.id)) || '').trim();
+            if (nm && nm !== author && memberNames.indexOf(nm) < 0) memberNames.push(nm);
+          });
+        }
+        var addMinutes = function (name, m) {
+          g.workers[name] = true;
+          g.minutesByPerson[name] = (g.minutesByPerson[name] || 0) + m;
+          g.personMinutes += m;
+        };
+        addMinutes(author, mins);
+        // 「メンバーにも保存」なら各メンバーの複製行が別にあるので、ここでは人数だけ数える
+        memberNames.forEach(function (nm) { addMinutes(nm, d.alsoSaveForMembers ? 0 : mins); });
+
+        if (isSharedCopy) return;
+        var qty = shipAccNum_(sq.quantity);
+        if (qty == null || qty <= 0) return;
+        g.entries.push({
+          recordId: origId,
+          author: author,
+          workDate: workDateYmd,
+          workName: String(r.work_name || '').trim(),
+          scope: sq.scope === 'individual' ? 'individual' : 'all',
+          quantity: shipProdRound_(qty),
+          unitLabel: String(sq.unitLabel || 'ケース').trim() || 'ケース',
+          target: sq.target === 'tomorrow' ? 'tomorrow' : 'today',
+          minutes: mins
+        });
+      });
+
+      slipRowsList.forEach(function (rows) {
+        (rows || []).forEach(function (r) {
+          var s = shipAccNormalizeShipment_(r.value, r.setting_key);
+          if (!s.id || !s.shipDate || s.shipDate < fromYmd || s.shipDate > toYmd) return;
+          var destName = String((s.partnerId && partnerNameById[s.partnerId]) || s.destination || '').trim();
+          if (!destName) return;
+          var key = s.shipDate + '|' + shipProdNormDest_(destName);
+          if (!groups[key]) return;
+          groups[key].slips.push(s);
+        });
+      });
+
+      var EPS = 0.0005;
+      var near = function (a, b) { return Math.abs(a - b) < EPS; };
+      var byPerson = {};
+      var totalsByUnit = {};
+
+      var results = Object.keys(groups).map(function (k) { return groups[k]; })
+        .filter(function (g) { return g.entries.length > 0; })
+        .map(function (g) {
+          var unitCount = {};
+          g.entries.forEach(function (e) { unitCount[e.unitLabel] = (unitCount[e.unitLabel] || 0) + 1; });
+          var unit = Object.keys(unitCount).sort(function (a, b) { return unitCount[b] - unitCount[a]; })[0] || 'ケース';
+
+          var allEntries = g.entries.filter(function (e) { return e.scope === 'all' && shipProdSameUnit_(e.unitLabel, unit); });
+          var indEntries = g.entries.filter(function (e) { return e.scope === 'individual' && shipProdSameUnit_(e.unitLabel, unit); });
+          var allQty = allEntries.reduce(function (m, e) { return Math.max(m, e.quantity); }, 0);
+          var indByPerson = {};
+          indEntries.forEach(function (e) {
+            if (!indByPerson[e.author]) indByPerson[e.author] = { author: e.author, quantity: 0, minutes: 0 };
+            indByPerson[e.author].quantity = shipProdRound_(indByPerson[e.author].quantity + e.quantity);
+            indByPerson[e.author].minutes += e.minutes;
+          });
+          var indQty = shipProdRound_(indEntries.reduce(function (s, e) { return s + e.quantity; }, 0));
+
+          var slipQty = 0;
+          var slipUnitMismatch = false;
+          g.slips.forEach(function (s) {
+            if (shipProdSameUnit_(s.unitLabel, unit)) slipQty += s.quantity;
+            else if (unit === '個') slipQty += s.totalPieces;
+            else slipUnitMismatch = true;
+          });
+          slipQty = shipProdRound_(slipQty);
+          var hasSlip = g.slips.length > 0 && slipQty > 0;
+
+          var judgment, confirmedQty, diff;
+          if (!hasSlip) {
+            judgment = 'no_slip';
+            confirmedQty = shipProdRound_(allQty + indQty);
+            diff = 0;
+          } else if (allQty > 0 && near(allQty, slipQty)) {
+            judgment = 'all_is_total';
+            confirmedQty = slipQty;
+            diff = 0;
+          } else if (near(allQty + indQty, slipQty)) {
+            judgment = 'all_plus_individual';
+            confirmedQty = slipQty;
+            diff = 0;
+          } else {
+            judgment = 'mismatch';
+            confirmedQty = slipQty;
+            diff = shipProdRound_(slipQty - (allQty + indQty));
+          }
+
+          var workers = Object.keys(g.workers).sort(function (a, b) { return a.localeCompare(b, 'ja'); });
+          var workerCount = workers.length;
+          var personHours = g.personMinutes / 60;
+          var perPerson = workerCount ? shipProdRound_(confirmedQty / workerCount) : 0;
+          var perPersonHour = personHours > 0 ? shipProdRound_(confirmedQty / personHours) : 0;
+
+          var tu = totalsByUnit[unit] || (totalsByUnit[unit] = { unitLabel: unit, confirmedQty: 0, personDays: 0, personMinutes: 0, keys: 0 });
+          tu.confirmedQty = shipProdRound_(tu.confirmedQty + confirmedQty);
+          tu.personDays += workerCount;
+          tu.personMinutes += g.personMinutes;
+          tu.keys += 1;
+
+          workers.forEach(function (nm) {
+            var bk = nm + '|' + unit;
+            var bp = byPerson[bk] || (byPerson[bk] = { name: nm, unitLabel: unit, keys: 0, minutes: 0, teamShareQty: 0, individualQty: 0, individualMinutes: 0 });
+            bp.keys += 1;
+            bp.minutes += g.minutesByPerson[nm] || 0;
+            bp.teamShareQty = shipProdRound_(bp.teamShareQty + perPerson);
+          });
+          Object.keys(indByPerson).forEach(function (nm) {
+            var bk = nm + '|' + unit;
+            var bp = byPerson[bk] || (byPerson[bk] = { name: nm, unitLabel: unit, keys: 0, minutes: 0, teamShareQty: 0, individualQty: 0, individualMinutes: 0 });
+            bp.individualQty = shipProdRound_(bp.individualQty + indByPerson[nm].quantity);
+            bp.individualMinutes += indByPerson[nm].minutes;
+          });
+
+          return {
+            key: g.key,
+            shipDate: g.shipDate,
+            destination: g.destination,
+            unitLabel: unit,
+            hasSlip: hasSlip,
+            slipCount: g.slips.length,
+            slipQty: slipQty,
+            slipUnitMismatch: slipUnitMismatch,
+            allQty: allQty,
+            allEntries: allEntries.map(function (e) { return { author: e.author, quantity: e.quantity, workDate: e.workDate, target: e.target }; }),
+            individualQty: indQty,
+            individuals: Object.keys(indByPerson).map(function (nm) {
+              var ip = indByPerson[nm];
+              return {
+                author: nm,
+                quantity: ip.quantity,
+                minutes: ip.minutes,
+                perHour: ip.minutes > 0 ? shipProdRound_(ip.quantity / (ip.minutes / 60)) : 0
+              };
+            }),
+            otherUnitEntries: g.entries.filter(function (e) { return !shipProdSameUnit_(e.unitLabel, unit); }).length,
+            judgment: judgment,
+            confirmedQty: confirmedQty,
+            diff: diff,
+            workers: workers,
+            workerCount: workerCount,
+            personMinutes: g.personMinutes,
+            perPerson: perPerson,
+            perPersonHour: perPersonHour
+          };
+        })
+        .sort(function (a, b) {
+          if (a.shipDate !== b.shipDate) return a.shipDate < b.shipDate ? 1 : -1;
+          return String(a.destination).localeCompare(String(b.destination), 'ja');
+        });
+
+      return {
+        fromYmd: fromYmd,
+        toYmd: toYmd,
+        rows: results,
+        totals: Object.keys(totalsByUnit).map(function (u) {
+          var t = totalsByUnit[u];
+          var hours = t.personMinutes / 60;
+          return Object.assign({}, t, {
+            perPersonDay: t.personDays ? shipProdRound_(t.confirmedQty / t.personDays) : 0,
+            perPersonHour: hours > 0 ? shipProdRound_(t.confirmedQty / hours) : 0
+          });
+        }),
+        byPerson: Object.keys(byPerson).map(function (k) {
+          var p = byPerson[k];
+          return Object.assign({}, p, {
+            teamSharePerHour: p.minutes > 0 ? shipProdRound_(p.teamShareQty / (p.minutes / 60)) : 0,
+            individualPerHour: p.individualMinutes > 0 ? shipProdRound_(p.individualQty / (p.individualMinutes / 60)) : 0
+          });
+        }).sort(function (a, b) { return b.teamShareQty - a.teamShareQty || a.name.localeCompare(b.name, 'ja'); })
       };
     });
 
@@ -17555,6 +17834,8 @@
         showFuelInspection: d.showFuelInspection != null ? d.showFuelInspection : null,
         showMember: d.showMember != null ? d.showMember : null,
         showWorkRegistration: d.showWorkRegistration != null ? d.showWorkRegistration : null,
+        showShipmentQty: d.showShipmentQty != null ? d.showShipmentQty : null,
+        shipmentQtyScope: d.shipmentQtyScope === 'individual' ? 'individual' : 'all',
         requiredGear: normalizeWorkGearList_(d.requiredGear),
         gearNote: String(d.gearNote || '').trim()
       };
@@ -17585,11 +17866,14 @@
       } else {
         next.gearNote = String(existingData.gearNote || '').trim();
       }
-      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showMapPin', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration'].forEach(function (fk) {
+      ['showMachine', 'showMaterial', 'showPesticide', 'showField', 'showMapPin', 'showFuel', 'showRidgePolygon', 'showMaintenance', 'showFieldMaintenance', 'showPreInspection', 'showPeriodicInspection', 'showFuelInspection', 'showMember', 'showWorkRegistration', 'showShipmentQty'].forEach(function (fk) {
         if (Object.prototype.hasOwnProperty.call(val, fk)) {
           next[fk] = val[fk] === true ? true : (val[fk] === false ? false : null);
         }
       });
+      if (Object.prototype.hasOwnProperty.call(val, 'shipmentQtyScope')) {
+        next.shipmentQtyScope = val.shipmentQtyScope === 'individual' ? 'individual' : 'all';
+      }
       return next;
     }
 
@@ -18046,7 +18330,9 @@
             showPeriodicInspection: orFlag(kObj.showPeriodicInspection, oObj && oObj.showPeriodicInspection, incM.showPeriodicInspection),
             showFuelInspection: orFlag(kObj.showFuelInspection, oObj && oObj.showFuelInspection, incM.showFuelInspection),
             showMember: orFlag(kObj.showMember, oObj && oObj.showMember, incM.showMember),
-            showWorkRegistration: orFlag(kObj.showWorkRegistration, oObj && oObj.showWorkRegistration, incM.showWorkRegistration)
+            showWorkRegistration: orFlag(kObj.showWorkRegistration, oObj && oObj.showWorkRegistration, incM.showWorkRegistration),
+            showShipmentQty: orFlag(kObj.showShipmentQty, oObj && oObj.showShipmentQty, incM.showShipmentQty),
+            shipmentQtyScope: (incM.shipmentQtyScope || kObj.shipmentQtyScope) === 'individual' ? 'individual' : 'all'
           });
           await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(keepRow.id), {
             method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -23769,6 +24055,19 @@
       return { success: true, id: id };
     });
 
+    registerAction('shipAcc_listPartners', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rows = await restSelectAll_('org_settings', 'org_id=eq.' + encodeURIComponent(orgId) + '&setting_key=like.' + encodeURIComponent('shipacc.partner.*') + '&select=setting_key,value');
+      return (rows || [])
+        .map(function (r) { return shipAccNormalizePartner_(r.value, r.setting_key); })
+        .filter(function (p) { return p.id && p.name && p.isActive !== false; })
+        .sort(function (a, b) {
+          if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+          return a.name.localeCompare(b.name, 'ja');
+        })
+        .map(function (p) { return { id: p.id, name: p.name, category: p.category }; });
+    });
+
     registerAction('shipAcc_sukitokuSaveCredentials', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();
@@ -26164,8 +26463,8 @@
     var FIND_HUB_TRACKERS_KEY_ = 'find_hub_trackers';
     var FIND_HUB_WEBHOOK_KEY_ = 'find_hub_webhook_config';
     var FIND_HUB_MAX_ITEMS_ = 200;
-    var FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_ = 5;
-    var FIND_HUB_DEFAULT_HIST_MIN_DIST_M_ = 25;
+    var FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_ = 3;
+    var FIND_HUB_DEFAULT_HIST_MIN_DIST_M_ = 15;
     var FIND_HUB_MAX_FUTURE_SKEW_MS_ = 10 * 60 * 1000;
     var FIND_HUB_UUID_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -26322,6 +26621,8 @@
         source: fhStr_(raw.source, 40),
         memo: fhStr_(raw.memo, 500),
         enabled: raw.enabled !== false,
+        archived: raw.archived === true,
+        archivedAt: fhStr_(raw.archivedAt, 60),
         updatedBy: fhStr_(raw.updatedBy, 60),
         stationary: raw.stationary !== false,
         lastMoveDistanceM: (lastMoveDistanceM != null && lastMoveDistanceM >= 0) ? Math.round(lastMoveDistanceM * 10) / 10 : null,
@@ -26763,6 +27064,14 @@
         photoVal = fhPhotoUrl_(src.photo);
       }
 
+      var shouldRestore = src.restore === true || params.restore === true;
+      var nextArchived = shouldRestore
+        ? false
+        : (src.archived !== undefined ? (src.archived === true) : (prev.archived === true));
+      var nextArchivedAt = nextArchived
+        ? (fhStr_(src.archivedAt, 60) || prev.archivedAt || nowIso)
+        : '';
+
       var cleaned = fhCleanItem_({
         id: id,
         findDeviceId: src.findDeviceId !== undefined ? src.findDeviceId : prev.findDeviceId,
@@ -26785,7 +27094,9 @@
         lastHistoryAt: prev.lastHistoryAt,
         source: fhStr_(src.source, 40) || (coordsChanged ? 'manual' : (prev.source || 'manual')),
         memo: src.memo !== undefined ? src.memo : prev.memo,
-        enabled: src.enabled !== undefined ? (src.enabled !== false) : (prev.enabled !== false),
+        enabled: src.enabled !== undefined ? (src.enabled !== false) : (shouldRestore ? true : (prev.enabled !== false)),
+        archived: nextArchived,
+        archivedAt: nextArchivedAt,
         updatedBy: userName,
         stationary: prev.stationary,
         lastMoveDistanceM: prev.lastMoveDistanceM,
@@ -26823,12 +27134,46 @@
       var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
       var orgId = await resolveCurrentOrgId_();
       var items = await findHubReadTrackers_(orgId);
-      var next = items.filter(function (it) { return it.id !== id; });
-      if (next.length === items.length) {
+      var idx = -1;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id === id) { idx = i; break; }
+      }
+      if (idx < 0) {
         throw new Error('対象のタグが見つかりません。再読み込みしてください');
       }
-      await findHubWriteTrackers_(orgId, next, userName);
-      return { items: next };
+      var nowIso = new Date().toISOString();
+      items[idx] = fhCleanItem_(Object.assign({}, items[idx], {
+        archived: true,
+        archivedAt: nowIso,
+        enabled: false,
+        updatedBy: userName
+      }));
+      await findHubWriteTrackers_(orgId, items, userName);
+      return { item: items[idx], items: items };
+    });
+
+    registerAction('findHub_restoreTracker', async function (params) {
+      params = params || {};
+      var id = fhStr_(params.id, 60);
+      if (!id) throw new Error('復元対象のIDが指定されていません');
+      var userName = fhStr_(params.userName || resolveCurrentActorName_(params), 60);
+      var orgId = await resolveCurrentOrgId_();
+      var items = await findHubReadTrackers_(orgId);
+      var idx = -1;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id === id) { idx = i; break; }
+      }
+      if (idx < 0) {
+        throw new Error('対象のタグが見つかりません。再読み込みしてください');
+      }
+      items[idx] = fhCleanItem_(Object.assign({}, items[idx], {
+        archived: false,
+        archivedAt: '',
+        enabled: true,
+        updatedBy: userName
+      }));
+      await findHubWriteTrackers_(orgId, items, userName);
+      return { item: items[idx], items: items };
     });
 
     registerAction('findHub_updateLocation', async function (params) {

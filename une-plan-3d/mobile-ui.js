@@ -1,5 +1,5 @@
 /* ==========================================================================
-   畝プラン 3D — スマホ用 UI コントローラー
+   畝プラン 3D — スマホ用シンプル UI コントローラー
    React の #root 配下ノードを移動・削除せず、#mobile-ui-root 内に専用 UI を描画する
    ========================================================================== */
 (function () {
@@ -20,17 +20,26 @@
   var lastObservedPlantKey = '';
   var syncRafId = 0;
 
+  // カメラ視点の循環定義（.viewport-controls-left .hud-btn の index 0, 1, 2 に対応）
+  var CAMERA_VIEWS = [
+    { index: 0, label: '🎥 斜め' },
+    { index: 1, label: '🎥 真上' },
+    { index: 2, label: '🎥 側面' }
+  ];
+  var cameraViewIdx = 0;
+
   // --------------------------------------------------------------------------
-  // 1. モバイル専用 UI 要素を #mobile-ui-root に生成
+  // 1. モバイル専用 UI 要素を #mobile-ui-root に生成（最小限・直感的構成）
   // --------------------------------------------------------------------------
   mountEl.innerHTML = [
     '<div id="mSheetBackdrop" class="m-sheet-backdrop" aria-hidden="true"></div>',
     '<div id="mSheetTopBar" class="m-sheet-topbar" aria-label="シート操作バー">',
     '  <span class="m-sheet-handle" aria-hidden="true"></span>',
-    '  <span id="mSheetTitle" class="m-sheet-title">作物・ツール</span>',
+    '  <span id="mSheetTitle" class="m-sheet-title">植える</span>',
     '  <button type="button" id="mSheetCloseBtn" class="m-sheet-close-btn">✕ 閉じる</button>',
     '</div>',
-    '<button type="button" id="mLayersToggleBtn" class="m-layers-toggle-btn" aria-expanded="false">⚙ 表示</button>',
+    '<button type="button" id="mCameraCycleBtn" class="m-camera-cycle-btn" aria-label="視点を切り替え">🎥 斜め</button>',
+    '<button type="button" id="mLayersToggleBtn" class="m-layers-toggle-btn" aria-expanded="false">👁 表示</button>',
     '<button type="button" id="mModeExitBtn" class="m-mode-exit-btn">✓ 完了</button>',
     '<div id="mSelectedPlantBar" class="m-selected-plant-bar" aria-label="選択中の株">',
     '  <span id="mSpbDot" class="m-spb-dot"></span>',
@@ -45,17 +54,12 @@
     '<nav id="mBottomNav" class="m-bottom-nav" aria-label="モバイルメニュー">',
     '  <button type="button" class="m-nav-btn" data-m-tab="tools">',
     '    <span class="m-nav-icon">🌱</span>',
-    '    <span class="m-nav-label">作物・ツール</span>',
+    '    <span class="m-nav-label">植える</span>',
     '    <span id="mToolDot" class="m-nav-dot"></span>',
-    '  </button>',
-    '  <button type="button" class="m-nav-btn" data-m-tab="inspector">',
-    '    <span class="m-nav-icon">🔍</span>',
-    '    <span class="m-nav-label">詳細</span>',
-    '    <span id="mInspectorDot" class="m-nav-dot"></span>',
     '  </button>',
     '  <button type="button" class="m-nav-btn" data-m-tab="schedule">',
     '    <span class="m-nav-icon">📅</span>',
-    '    <span class="m-nav-label">計画表</span>',
+    '    <span class="m-nav-label">計画</span>',
     '  </button>',
     '  <button type="button" class="m-nav-btn" data-m-tab="diagnosis">',
     '    <span class="m-nav-icon">✨</span>',
@@ -69,6 +73,7 @@
   var sheetTopBarEl = document.getElementById('mSheetTopBar');
   var sheetTitleEl = document.getElementById('mSheetTitle');
   var sheetCloseBtn = document.getElementById('mSheetCloseBtn');
+  var cameraCycleBtn = document.getElementById('mCameraCycleBtn');
   var layersToggleBtn = document.getElementById('mLayersToggleBtn');
   var modeExitBtn = document.getElementById('mModeExitBtn');
   var selectedPlantBar = document.getElementById('mSelectedPlantBar');
@@ -80,12 +85,11 @@
   var spbCloseBtn = document.getElementById('mSpbCloseBtn');
   var bottomNav = document.getElementById('mBottomNav');
   var toolDot = document.getElementById('mToolDot');
-  var inspectorDot = document.getElementById('mInspectorDot');
   var diagBadge = document.getElementById('mDiagBadge');
   var navButtons = Array.prototype.slice.call(bottomNav.querySelectorAll('.m-nav-btn'));
 
   // --------------------------------------------------------------------------
-  // 2. シート / レイヤー制御
+  // 2. シート / レイヤー / ツール制御
   // --------------------------------------------------------------------------
   function getOpenSheet() {
     if (body.classList.contains('m-sheet-left')) return 'left';
@@ -107,7 +111,7 @@
     closeLayers();
     body.classList.remove('m-sheet-right');
     body.classList.add('m-sheet-left');
-    sheetTitleEl.textContent = '作物・ツール・畝設定';
+    sheetTitleEl.textContent = '植える・設定';
     updateLayoutVars();
     scheduleSync();
   }
@@ -130,8 +134,8 @@
     if (btns[tabIndex]) {
       btns[tabIndex].click();
     }
-    var titles = ['選択・詳細', '栽培計画表', '混植診断'];
-    sheetTitleEl.textContent = titles[tabIndex] || '詳細';
+    var titles = ['選択・詳細', '計画', '診断'];
+    sheetTitleEl.textContent = titles[tabIndex] || '計画';
     body.classList.remove('m-sheet-left');
     body.classList.add('m-sheet-right');
     updateLayoutVars();
@@ -146,7 +150,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. 寸法の CSS 変数同期
+  // 3. 寸法の CSS 変数同期（--m-nav-total-h は CSS 側で定義し自己参照ロックを防止）
   // --------------------------------------------------------------------------
   var observedEls = new Set();
   var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(function () {
@@ -167,13 +171,12 @@
     observeIfPresent(timelineEl);
     observeIfPresent(bottomNav);
 
-    var headerH = headerEl ? Math.round(headerEl.getBoundingClientRect().height) : 48;
-    var timelineH = timelineEl ? Math.round(timelineEl.getBoundingClientRect().height) : 108;
-    var navH = bottomNav ? Math.round(bottomNav.getBoundingClientRect().height) : 58;
+    var headerH = headerEl ? Math.round(headerEl.getBoundingClientRect().height) : 46;
+    var timelineH = timelineEl ? Math.round(timelineEl.getBoundingClientRect().height) : 72;
+    var navH = bottomNav ? Math.round(bottomNav.getBoundingClientRect().height) : 54;
 
     docStyle.setProperty('--m-header-h', headerH + 'px');
     docStyle.setProperty('--m-timeline-h', timelineH + 'px');
-    docStyle.setProperty('--m-nav-total-h', navH + 'px');
 
     var activeSheet = getOpenSheet() === 'right'
       ? rootEl.querySelector('aside.right-panel')
@@ -188,11 +191,24 @@
   // --------------------------------------------------------------------------
   // 4. React DOM の状態からモバイル UI を同期
   // --------------------------------------------------------------------------
+  var SHORT_TOOL_LABELS = ['選択', '1株', '区間', '移植'];
+
+  function shortenToolLabels() {
+    var toolBtns = rootEl.querySelectorAll('.left-panel .tool-btn span');
+    for (var i = 0; i < toolBtns.length && i < SHORT_TOOL_LABELS.length; i++) {
+      var target = SHORT_TOOL_LABELS[i];
+      if (toolBtns[i].textContent !== target) {
+        toolBtns[i].textContent = target;
+      }
+    }
+  }
+
   function syncFromDom() {
     syncRafId = 0;
     if (!isMobile()) return;
 
     updateLayoutVars();
+    shortenToolLabels();
 
     // (a) 診断アラートバッジ
     var diagTabBtn = getRightTabButtons()[2];
@@ -223,30 +239,24 @@
     var hasCancelBtn = !!(modeBanner && modeBanner.querySelector('.banner-cancel-btn'));
     modeExitBtn.classList.toggle('is-visible', !!modeBanner && !hasCancelBtn);
 
-    // (d) レイヤー ON 件数
-    var layerChips = rootEl.querySelectorAll('.viewport-controls-right .hud-chip');
-    var layerOn = 0;
-    for (var j = 0; j < layerChips.length; j++) {
-      if (layerChips[j].classList.contains('active')) layerOn++;
+    // (d) 表示ボタンはシンプルに固定
+    if (layersToggleBtn.textContent !== '👁 表示') {
+      layersToggleBtn.textContent = '👁 表示';
     }
-    layersToggleBtn.textContent = layerChips.length > 0
-      ? '⚙ 表示 ' + layerOn + '/' + layerChips.length
-      : '⚙ 表示';
 
     // (e) ボトムナビのアクティブ表示
     var openSheet = getOpenSheet();
     var rightIdx = getActiveRightTabIndex();
     if (openSheet === 'right') {
-      var titles = ['選択・詳細', '栽培計画表', '混植診断'];
-      sheetTitleEl.textContent = titles[rightIdx] || '詳細';
+      var titles = ['選択・詳細', '計画', '診断'];
+      sheetTitleEl.textContent = titles[rightIdx] || '計画';
     }
     navButtons.forEach(function (btn) {
       var tab = btn.getAttribute('data-m-tab');
       var active = false;
       if (openSheet === 'left' && tab === 'tools') active = true;
       if (openSheet === 'right') {
-        if (tab === 'inspector' && rightIdx === 0) active = true;
-        if (tab === 'schedule' && rightIdx === 1) active = true;
+        if (tab === 'schedule' && (rightIdx === 0 || rightIdx === 1)) active = true;
         if (tab === 'diagnosis' && rightIdx === 2) active = true;
       }
       btn.classList.toggle('is-active', active);
@@ -272,15 +282,13 @@
 
       spbDot.style.backgroundColor = swatchEl ? swatchEl.style.backgroundColor : '#237a43';
       spbName.textContent = pName || '選択中の株';
-      spbSub.textContent = [pStatus, pHeight].filter(Boolean).join(' ・ ');
-      inspectorDot.classList.add('is-visible');
+      spbSub.textContent = [pStatus, pHeight].filter(Boolean).join(' · ');
 
       var shouldShowBar = isSelectMode && !openSheet && dismissedPlantKey !== pKey;
       selectedPlantBar.classList.toggle('is-visible', shouldShowBar);
     } else {
       lastObservedPlantKey = '';
       dismissedPlantKey = '';
-      inspectorDot.classList.remove('is-visible');
       selectedPlantBar.classList.remove('is-visible');
     }
   }
@@ -311,12 +319,20 @@
         else openLeftSheet();
         return;
       }
-      var tabMap = { inspector: 0, schedule: 1, diagnosis: 2 };
-      var targetIdx = tabMap[tab];
-      if (openSheet === 'right' && getActiveRightTabIndex() === targetIdx) {
-        closeSheets();
-      } else {
-        openRightSheet(targetIdx);
+      if (tab === 'schedule') {
+        if (openSheet === 'right' && getActiveRightTabIndex() === 1) {
+          closeSheets();
+        } else {
+          openRightSheet(1);
+        }
+        return;
+      }
+      if (tab === 'diagnosis') {
+        if (openSheet === 'right' && getActiveRightTabIndex() === 2) {
+          closeSheets();
+        } else {
+          openRightSheet(2);
+        }
       }
     });
   });
@@ -348,6 +364,17 @@
   sheetTopBarEl.addEventListener('touchcancel', function () {
     dragging = false;
   }, { passive: true });
+
+  // 1 ボタン視点循環切替（斜め → 真上 → 側面）
+  cameraCycleBtn.addEventListener('click', function () {
+    cameraViewIdx = (cameraViewIdx + 1) % CAMERA_VIEWS.length;
+    var view = CAMERA_VIEWS[cameraViewIdx];
+    var camBtns = rootEl.querySelectorAll('.viewport-controls-left .hud-btn');
+    if (camBtns[view.index]) {
+      camBtns[view.index].click();
+    }
+    cameraCycleBtn.textContent = view.label;
+  });
 
   layersToggleBtn.addEventListener('click', function (ev) {
     ev.stopPropagation();
@@ -444,10 +471,23 @@
   // --------------------------------------------------------------------------
   // 7. リサイズ対応（PC 幅に戻したらシート・ポップオーバー状態を解除）
   // --------------------------------------------------------------------------
+  var ORIGINAL_TOOL_LABELS = ['選択・確認', '1株配置', 'ここからそこまで', 'ここからそこへ移植'];
+
+  function restoreToolLabels() {
+    var toolBtns = rootEl.querySelectorAll('.left-panel .tool-btn span');
+    for (var i = 0; i < toolBtns.length && i < ORIGINAL_TOOL_LABELS.length; i++) {
+      var target = ORIGINAL_TOOL_LABELS[i];
+      if (toolBtns[i].textContent !== target) {
+        toolBtns[i].textContent = target;
+      }
+    }
+  }
+
   window.addEventListener('resize', function () {
     if (!isMobile()) {
       body.classList.remove('m-sheet-left', 'm-sheet-right', 'm-layers-open');
       layersToggleBtn.setAttribute('aria-expanded', 'false');
+      restoreToolLabels();
     } else {
       updateLayoutVars();
       scheduleSync();

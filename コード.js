@@ -4031,7 +4031,8 @@ const WORK_UI_FLAG_HEADERS_ = {
   showFieldMaintenance: ['圃場整備UIを出す', '圃場整備を出す'],
   showPreInspection: ['始動前点検UIを出す', '始動前点検を出す'],
   showPeriodicInspection: ['定期点検UIを出す', '定期点検を出す'],
-  showFuelInspection: ['給油時点検UIを出す', '給油時点検を出す']
+  showFuelInspection: ['給油時点検UIを出す', '給油時点検を出す'],
+  showShipmentQty: ['出荷数を登録する', '出荷数を出す']
 };
 
 function findHeaderIndexByNames_(headers, names) {

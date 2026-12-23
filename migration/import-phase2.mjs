@@ -354,7 +354,9 @@ async function importPhase2Masters(env, dumpDir, manifest, orgId, dryRun) {
       showPreInspection: ["始動前点検UIを出す", "始動前点検を出す"],
       showPeriodicInspection: ["定期点検UIを出す", "定期点検を出す"],
       showFuelInspection: ["給油時点検UIを出す", "給油時点検を出す"],
+      showShipmentQty: ["出荷数を登録する", "出荷数を出す"],
     };
+    const idxShipScope = findHeaderCol(h, ["出荷数の属性"]);
 
     const seen = new Set();
     const items = [];
@@ -393,6 +395,8 @@ async function importPhase2Masters(env, dumpDir, manifest, orgId, dryRun) {
         const fi = findHeaderCol(h, candidates);
         data[flagKey] = fi >= 0 ? parseWorkUiFlag(r[fi]) : null;
       }
+      const shipScopeRaw = idxShipScope >= 0 ? String(r[idxShipScope] ?? "").trim() : "";
+      data.shipmentQtyScope = (shipScopeRaw === "個人分" || shipScopeRaw === "individual") ? "individual" : "all";
 
       items.push({
         org_id: orgId,

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   畝プラン 3D — スマホ用レスポンシブ UI（<= 900px）
+   畝プラン 3D — スマホ用シンプル UI（<= 900px）
    デスクトップ（> 900px）のレイアウトには一切影響しない
    ========================================================================== */
 
@@ -9,11 +9,11 @@
 
 @media (max-width: 900px) {
   :root {
-    --m-header-h: 48px;
-    --m-timeline-h: 108px;
-    --m-nav-h: 58px;
+    --m-header-h: 46px;
+    --m-timeline-h: 72px;
+    --m-nav-h: 54px;
     --m-nav-total-h: calc(var(--m-nav-h) + env(safe-area-inset-bottom, 0px));
-    --m-sheet-h: min(74dvh, calc(100dvh - 110px));
+    --m-sheet-h: min(74dvh, calc(100dvh - 104px));
     --m-sheet-top: calc(100dvh - var(--m-nav-total-h) - var(--m-sheet-h));
   }
 
@@ -27,6 +27,7 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /* 暗黙のスタックコンテキストを作らないため display のみ指定 */
   #mobile-ui-root {
     display: block;
   }
@@ -150,18 +151,18 @@
   }
 
   /* ------------------------------------------------------------------------
-     3. 3D ビューポート HUD（重なりゼロ設計）
+     3. 3D ビューポート HUD（上2ピル・下2ボタンのみに厳選）
      ------------------------------------------------------------------------ */
   .viewport-stats {
     top: 8px;
-    left: 8px;
-    right: 8px;
+    left: 10px;
+    right: 10px;
     justify-content: flex-start;
-    gap: 4px;
+    gap: 6px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
-    pointer-events: auto;
+    pointer-events: none;
     z-index: 10;
   }
 
@@ -169,24 +170,35 @@
     display: none;
   }
 
+  /* 育苗・収穫期ピルを隠し「本畝 ○株」と「✨ ○点」だけシンプルに表示 */
+  .viewport-stats .stat-pill:nth-child(2),
+  .viewport-stats .stat-pill:nth-child(3) {
+    display: none;
+  }
+
   .stat-pill {
-    padding: 4px 7px;
-    font-size: 11px;
+    padding: 4px 9px;
+    font-size: 11.5px;
     white-space: nowrap;
     flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.86);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
   }
 
   .stat-label {
-    font-size: 10px;
+    font-size: 10.5px;
   }
 
   .mode-banner {
     top: 40px;
-    left: 8px;
-    right: 8px;
+    left: 10px;
+    right: 10px;
     max-width: none;
     border-radius: 10px;
-    padding: 7px 10px;
+    padding: 7px 11px;
     font-size: 11.5px;
     line-height: 1.35;
     flex-wrap: wrap;
@@ -201,33 +213,15 @@
     margin-left: auto;
   }
 
+  /* 4 つのカメラボタンは非表示にし、#mCameraCycleBtn 1 つに集約 */
   .viewport-controls-left {
-    bottom: 8px;
-    left: 8px;
-    gap: 4px;
-    flex-wrap: nowrap;
-    max-width: calc(100% - 102px);
-    overflow-x: auto;
-    scrollbar-width: none;
-    z-index: 11;
-  }
-
-  .viewport-controls-left::-webkit-scrollbar {
     display: none;
-  }
-
-  .hud-btn {
-    min-height: 34px;
-    padding: 5px 8px;
-    font-size: 11px;
-    white-space: nowrap;
-    flex-shrink: 0;
   }
 
   /* 表示レイヤー切替はポップオーバー化 */
   .viewport-controls-right {
-    bottom: 48px;
-    right: 8px;
+    bottom: 52px;
+    right: 10px;
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
@@ -261,75 +255,57 @@
   }
 
   /* ------------------------------------------------------------------------
-     4. コンパクト・タイムラインバー
+     4. 超スリム・タイムラインバー（再生ボタン＋現在日＋スライダーのみ）
      ------------------------------------------------------------------------ */
   .timeline-bar {
-    padding: 6px 10px 6px;
-    gap: 4px;
+    padding: 6px 12px 4px;
+    gap: 2px;
     position: relative;
     z-index: 15;
   }
 
   .timeline-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
 
   .timeline-playback {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     width: 100%;
   }
 
   .play-btn {
-    min-height: 32px;
-    padding: 5px 11px;
+    min-height: 34px;
+    padding: 5px 13px;
     font-size: 12px;
+    border-radius: 999px;
+    flex-shrink: 0;
   }
 
-  .speed-btn {
-    min-height: 32px;
-    min-width: 38px;
-    padding: 5px 8px;
-    font-size: 11.5px;
+  .speed-btn,
+  .timeline-jumps,
+  .timeline-legend {
+    display: none;
   }
 
   .current-day-badge {
     margin-left: auto;
-    padding: 4px 9px;
+    padding: 4px 10px;
     font-size: 12.5px;
     min-height: 32px;
+    border-radius: 999px;
   }
 
   .day-date {
     font-size: 11px;
   }
 
-  .timeline-jumps {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    width: 100%;
-    padding-bottom: 1px;
-  }
-
-  .timeline-jumps::-webkit-scrollbar {
-    display: none;
-  }
-
-  .jump-btn {
-    flex-shrink: 0;
-    min-height: 30px;
-    padding: 4px 9px;
-    font-size: 11px;
-    white-space: nowrap;
-  }
-
   .timeline-scrubber-wrap {
-    padding-bottom: 6px;
+    padding-bottom: 4px;
   }
 
   .timeline-slider {
@@ -372,8 +348,8 @@
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
   }
 
-  .timeline-legend {
-    display: none;
+  .timeline-markers {
+    height: 6px;
   }
 
   /* ------------------------------------------------------------------------
@@ -400,6 +376,8 @@
   }
 
   aside.left-panel {
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
@@ -415,10 +393,55 @@
     pointer-events: auto;
   }
 
-  /* ネストスクロール解消 & 2カラム作物カード */
-  .crop-palette-section {
+  /* 左シートの直感的な表示順:
+     1) 操作モード → 2) 植え方オプション → 3) 作物パレット → 4) テンプレート → 5) 畝の設定 */
+  aside.left-panel > .panel-section:nth-child(2) {
+    order: 1;
+    padding: 10px 12px;
+  }
+
+  aside.left-panel > .panel-section.compact-options {
+    order: 2;
+    padding: 9px 12px;
+  }
+
+  aside.left-panel > .panel-section.crop-palette-section {
+    order: 3;
     min-height: auto;
     flex: none;
+    padding: 10px 12px 14px;
+  }
+
+  aside.left-panel > .panel-section:first-child {
+    order: 4;
+    padding: 10px 12px;
+  }
+
+  aside.left-panel > .panel-section:last-child {
+    order: 5;
+    padding: 10px 12px 20px;
+  }
+
+  /* 操作モードをコンパクトな 1 行 4 列セグメントバー化 */
+  .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+
+  .tool-btn {
+    min-height: 44px;
+    padding: 6px 3px;
+    gap: 2px;
+    font-size: 10.5px;
+    border-radius: 9px;
+    line-height: 1.15;
+    text-align: center;
+  }
+
+  .tool-btn svg {
+    width: 15px;
+    height: 15px;
   }
 
   .category-chips {
@@ -436,8 +459,8 @@
 
   .chip-btn {
     flex-shrink: 0;
-    padding: 6px 11px;
-    font-size: 11.5px;
+    padding: 5px 10px;
+    font-size: 11px;
     white-space: nowrap;
   }
 
@@ -451,14 +474,8 @@
   }
 
   .crop-card {
-    padding: 9px 8px;
-    min-height: 54px;
-  }
-
-  .tool-btn {
-    min-height: 48px;
-    padding: 10px 6px;
-    font-size: 12px;
+    padding: 8px 8px;
+    min-height: 50px;
   }
 
   .icon-btn {
@@ -502,7 +519,7 @@
     position: fixed;
     inset: 0;
     bottom: var(--m-nav-total-h);
-    background: rgba(15, 23, 42, 0.36);
+    background: rgba(15, 23, 42, 0.34);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s ease;
@@ -564,7 +581,7 @@
   .m-sheet-close-btn {
     margin-top: 4px;
     min-height: 32px;
-    padding: 4px 10px;
+    padding: 4px 11px;
     border-radius: 999px;
     border: 1px solid var(--border-strong);
     background: #fff;
@@ -574,19 +591,22 @@
     cursor: pointer;
   }
 
+  /* 3D ビューポート下部の 2 ボタン（左下: 視点切替 / 右下: 表示） */
+  .m-camera-cycle-btn,
   .m-layers-toggle-btn {
     position: fixed;
-    right: 8px;
-    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 8px);
-    min-height: 34px;
-    padding: 5px 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(15, 23, 42, 0.16);
-    background: rgba(255, 255, 255, 0.94);
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 10px);
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    background: rgba(255, 255, 255, 0.92);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
     color: #1e293b;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
     pointer-events: auto;
     cursor: pointer;
     z-index: 30;
@@ -596,12 +616,22 @@
     white-space: nowrap;
   }
 
+  .m-camera-cycle-btn {
+    left: 10px;
+  }
+
+  .m-layers-toggle-btn {
+    right: 10px;
+  }
+
   body.m-layers-open .m-layers-toggle-btn {
     background: #1b4332;
     border-color: #1b4332;
     color: #ecfdf5;
   }
 
+  body.m-sheet-left .m-camera-cycle-btn,
+  body.m-sheet-right .m-camera-cycle-btn,
   body.m-sheet-left .m-layers-toggle-btn,
   body.m-sheet-right .m-layers-toggle-btn {
     opacity: 0;
@@ -610,15 +640,15 @@
 
   .m-mode-exit-btn {
     position: fixed;
-    right: 8px;
-    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 48px);
-    min-height: 34px;
-    padding: 5px 12px;
+    right: 10px;
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 52px);
+    min-height: 36px;
+    padding: 6px 14px;
     border-radius: 999px;
     border: none;
     background: #0f172a;
     color: #fff;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.3);
     pointer-events: auto;
@@ -638,14 +668,14 @@
     display: none;
   }
 
-  /* 選択中株フローティングバー */
+  /* 選択中株フローティングバー（株をタップした時だけ表示） */
   .m-selected-plant-bar {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 48px);
+    left: 10px;
+    right: 10px;
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 52px);
     height: 44px;
-    padding: 0 6px 0 10px;
+    padding: 0 6px 0 11px;
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.96);
     -webkit-backdrop-filter: blur(8px);
@@ -734,7 +764,7 @@
     flex-shrink: 0;
   }
 
-  /* ボトムナビゲーションバー */
+  /* 3 タブ ボトムナビゲーションバー */
   .m-bottom-nav {
     position: fixed;
     left: 0;
@@ -746,7 +776,7 @@
     background: #fff;
     border-top: 1px solid var(--border);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.08);
     pointer-events: auto;
   }
@@ -761,7 +791,7 @@
     justify-content: center;
     gap: 2px;
     padding: 4px 2px;
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 700;
     color: var(--text-muted);
     cursor: pointer;
@@ -776,15 +806,15 @@
     content: "";
     position: absolute;
     top: 0;
-    left: 20%;
-    right: 20%;
+    left: 22%;
+    right: 22%;
     height: 3px;
     border-radius: 0 0 3px 3px;
     background: var(--green);
   }
 
   .m-nav-icon {
-    font-size: 18px;
+    font-size: 17px;
     line-height: 1.1;
   }
 
@@ -794,8 +824,8 @@
 
   .m-nav-badge {
     position: absolute;
-    top: 5px;
-    right: calc(50% - 22px);
+    top: 4px;
+    right: calc(50% - 24px);
     min-width: 17px;
     height: 17px;
     padding: 0 4px;
@@ -816,8 +846,8 @@
 
   .m-nav-dot {
     position: absolute;
-    top: 7px;
-    right: calc(50% - 17px);
+    top: 6px;
+    right: calc(50% - 19px);
     width: 8px;
     height: 8px;
     border-radius: 999px;
@@ -857,12 +887,23 @@
     padding: 12px 14px;
   }
 
+  /* 「全選択」「全解除」が 2 行に折り返さないように固定 */
+  .approval-option-box .mini-actions {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .approval-option-box .mini-actions .link-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
   .approval-modal-foot {
     padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .toast {
-    top: calc(var(--m-header-h, 48px) + 42px);
+    top: calc(var(--m-header-h, 46px) + 42px);
     bottom: auto;
     max-width: calc(100vw - 24px);
     width: max-content;
@@ -874,9 +915,10 @@
 }
 
 /* --------------------------------------------------------------------------
-   8. 小型スマホ（<= 480px / <= 400px / <= 359px）微調整
+   8. 小型スマホ（<= 480px / <= 359px）微調整
    -------------------------------------------------------------------------- */
 @media (max-width: 480px) {
+  .brand-icon,
   .linked-badge {
     display: none;
   }
@@ -894,27 +936,13 @@
   }
 }
 
-@media (max-width: 400px) {
-  .viewport-controls-left {
-    max-width: calc(100% - 92px);
-  }
-
-  .hud-btn {
-    padding: 4px 6px;
-    font-size: 10.5px;
-    min-height: 32px;
-  }
-
-  .m-layers-toggle-btn {
-    padding: 4px 8px;
-    font-size: 10.5px;
-    min-height: 32px;
-  }
-}
-
 @media (max-width: 359px) {
   .crop-list {
     grid-template-columns: 1fr;
+  }
+
+  .tool-btn {
+    font-size: 10px;
   }
 }
 
@@ -923,8 +951,8 @@
    -------------------------------------------------------------------------- */
 @media (max-width: 900px) and (max-height: 500px) {
   :root {
-    --m-nav-h: 48px;
-    --m-sheet-h: min(82dvh, calc(100dvh - 56px));
+    --m-nav-h: 44px;
+    --m-sheet-h: min(82dvh, calc(100dvh - 52px));
   }
 
   .top-header {
@@ -933,12 +961,18 @@
   }
 
   .timeline-bar {
-    padding: 4px 10px 4px;
-    gap: 2px;
+    padding: 4px 12px 2px;
+    gap: 1px;
   }
 
-  .timeline-jumps {
-    display: none;
+  .play-btn {
+    min-height: 30px;
+    padding: 4px 11px;
+  }
+
+  .current-day-badge {
+    min-height: 28px;
+    padding: 3px 9px;
   }
 
   .timeline-scrubber-wrap {
@@ -956,7 +990,7 @@
   }
 
   .m-selected-plant-bar {
-    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 44px);
+    bottom: calc(var(--m-nav-total-h) + var(--m-timeline-h) + 46px);
     height: 38px;
   }
 }

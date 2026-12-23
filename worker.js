@@ -23380,9 +23380,13 @@ window.inferWorkRecordUiFlags_ = (workName, category) => {
     showPeriodicInspection: n.indexOf('定期点検') >= 0,
     showFuelInspection: n.indexOf('給油時点検') >= 0,
     showMember: false,
-    showWorkRegistration: false
+    showWorkRegistration: false,
+    showShipmentQty: false,
+    shipmentQtyScope: 'all'
   };
 };
+
+window.normalizeShipmentQtyScope_ = (v) => (String(v || '').trim() === 'individual' || String(v || '').trim() === '個人分') ? 'individual' : 'all';
 
 window.getWorkExtraUiFlags_ = (workName) => {
   const combined = String(workName || '').trim();
@@ -23419,7 +23423,9 @@ window.getWorkExtraUiFlags_ = (workName) => {
     showPeriodicInspection: pick(w && w.showPeriodicInspection, inferred.showPeriodicInspection),
     showFuelInspection: pick(w && w.showFuelInspection, inferred.showFuelInspection),
     showMember: pick(w && w.showMember, inferred.showMember),
-    showWorkRegistration: pick(w && w.showWorkRegistration, inferred.showWorkRegistration)
+    showWorkRegistration: pick(w && w.showWorkRegistration, inferred.showWorkRegistration),
+    showShipmentQty: pick(w && w.showShipmentQty, inferred.showShipmentQty),
+    shipmentQtyScope: window.normalizeShipmentQtyScope_(w && w.shipmentQtyScope)
   };
 };
 
@@ -23446,8 +23452,22 @@ window.buildWorkRecordUiFlagsHtml_ = (prefix, flags) => {
             ${row('show_fuel_inspection', !!f.showFuelInspection, '⛽ 給油時点検UIを出す', '一括入力等で機械カテゴリ→機械・車両を選び、当日の給油時点検の確認・記録ができます')}
             ${row('show_member', !!f.showMember, '👥 メンバー登録を出す', '所属拠点を選んでから、その拠点のメンバー名を選べます')}
             ${row('show_work_registration', !!f.showWorkRegistration, '📋 作業登録を出す', '作物名・作業名を選ぶUIを出します（選んだ作業の「記録画面に出す項目」も表示されます）')}
+            ${row('show_shipment_qty', !!f.showShipmentQty, '📦 出荷数を登録する', '出荷先・数・単位・今日出荷／明日出荷を入力できます（伝票と突き合わせて1人当たりの出荷数を分析）')}
+            ${window.buildShipmentQtyScopeRadioHtml_(prefix, f.shipmentQtyScope)}
           </div>
         </div>`;
+};
+
+window.buildShipmentQtyScopeRadioHtml_ = (prefix, scope) => {
+  const s = window.normalizeShipmentQtyScope_(scope);
+  const opt = (val, label) => `<label style="display:inline-flex; align-items:center; gap:4px; margin-right:12px; cursor:pointer;">
+      <input type="radio" name="${prefix}_shipment_qty_scope" id="${prefix}_shipment_qty_scope_${val}" value="${val}" ${s === val ? 'checked' : ''}> ${label}
+    </label>`;
+  return `<div style="font-size:12px; color:#333; background:#fff; border:1px dashed #C5E1A5; border-radius:8px; padding:6px 10px; margin-left:22px;">
+      <div style="font-size:11px; color:#777; margin-bottom:4px;">出荷数の属性（既定値・記録時に変更できます）</div>
+      ${opt('all', '👥 全員分')}${opt('individual', '🙋 個人分')}
+      <div style="font-size:10px; color:#999; margin-top:4px; line-height:1.4;">全員分＝その日・その出荷先の全体数 ／ 個人分＝自分の分（全員分に足して統合）</div>
+    </div>`;
 };
 
 window.collectWorkRecordUiFlagsFromForm_ = (prefix) => {
@@ -23479,7 +23499,12 @@ window.collectWorkRecordUiFlagsFromForm_ = (prefix) => {
     showPeriodicInspection: readOr('show_periodic_inspection', !!baseline.showPeriodicInspection),
     showFuelInspection: readOr('show_fuel_inspection', !!baseline.showFuelInspection),
     showMember: readOr('show_member', !!baseline.showMember),
-    showWorkRegistration: readOr('show_work_registration', !!baseline.showWorkRegistration)
+    showWorkRegistration: readOr('show_work_registration', !!baseline.showWorkRegistration),
+    showShipmentQty: readOr('show_shipment_qty', !!baseline.showShipmentQty),
+    shipmentQtyScope: (() => {
+      const checked = document.querySelector(`input[name="${prefix}_shipment_qty_scope"]:checked`);
+      return window.normalizeShipmentQtyScope_(checked ? checked.value : baseline.shipmentQtyScope);
+    })()
   };
 };
 
@@ -23904,6 +23929,9 @@ window._workRecordMemberLoc = window._workRecordMemberLoc !== undefined ? window
 window._workRecordAlsoSaveForMembers = !!window._workRecordAlsoSaveForMembers;
 
 window.renderWorkRecordMemberSection_ = () => {
+  if (typeof window.renderWorkRecordShipmentSection_ === 'function') {
+    try { window.renderWorkRecordShipmentSection_(); } catch (e) { console.warn('出荷数欄の描画に失敗:', e); }
+  }
   const el = document.getElementById('work_member_section');
   if (!el) return;
   const wName = String(document.getElementById('rec_work_name')?.value || '').trim();
@@ -23951,6 +23979,244 @@ window.toggleWorkRecordMember_ = (uid, scope, id, name, loc, on) => {
 
 window.toggleWorkRecordMemberAlsoSave_ = (uid, scope, checked) => {
   window._workRecordAlsoSaveForMembers = !!checked;
+};
+
+window.SHIPMENT_QTY_UNITS_ = ['ケース', '箱', '個', '袋', 'パック', '束', 'kg', 'ネット', 'コンテナ'];
+window._workRecordShipment = window._workRecordShipment || null;
+window._shipPartnersCache = window._shipPartnersCache || null;
+
+window.loadShipPartnersForWorkRecord_ = async () => {
+  if (Array.isArray(window._shipPartnersCache)) return window._shipPartnersCache;
+  if (window._shipPartnersLoading) return window._shipPartnersLoading;
+  window._shipPartnersLoading = (async () => {
+    try {
+      const res = (typeof callGAS === 'function') ? await callGAS('shipAcc_listPartners', {}) : [];
+      window._shipPartnersCache = Array.isArray(res) ? res : [];
+    } catch (e) {
+      console.warn('取引先の読み込みに失敗:', e);
+      window._shipPartnersCache = [];
+    }
+    window._shipPartnersLoading = null;
+    return window._shipPartnersCache;
+  })();
+  return window._shipPartnersLoading;
+};
+
+window.addDaysToYmd_ = (ymd, n) => {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n));
+  return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+};
+
+window.getWorkRecordWorkDateYmd_ = () => {
+  const v = String(document.getElementById('rec_work_date')?.value || '').trim().replace(/\//g, '-');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const d = new Date(Date.now() + 9 * 3600000);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+};
+
+window.ensureWorkRecordShipmentState_ = (defaultScope) => {
+  if (!window._workRecordShipment || typeof window._workRecordShipment !== 'object') {
+    window._workRecordShipment = window.newShipmentQtyState_(defaultScope);
+  } else if (!window._workRecordShipment.scopeTouched) {
+    window._workRecordShipment.scope = window.normalizeShipmentQtyScope_(defaultScope);
+  }
+  return window._workRecordShipment;
+};
+
+window.renderWorkRecordShipmentSection_ = () => {
+  const el = document.getElementById('work_shipment_section');
+  if (!el) return;
+  const wName = String(document.getElementById('rec_work_name')?.value || '').trim();
+  const flags = (typeof window.getEffectiveWorkRecordUiFlags_ === 'function')
+    ? window.getEffectiveWorkRecordUiFlags_(wName)
+    : ((typeof window.getWorkExtraUiFlags_ === 'function') ? window.getWorkExtraUiFlags_(wName) : {});
+  if (!flags || !flags.showShipmentQty) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  const st = window.ensureWorkRecordShipmentState_(flags.shipmentQtyScope);
+  if (!Array.isArray(window._shipPartnersCache)) {
+    window.loadShipPartnersForWorkRecord_().then(() => window.renderWorkRecordShipmentSection_());
+  }
+  el.style.display = 'block';
+  el.innerHTML = window.buildShipmentQtyInputHtml_(st, {
+    callPrefix: 'window.setWorkRecordShipmentField_(',
+    workYmd: window.getWorkRecordWorkDateYmd_(),
+    listId: 'work_shipment_partner_list'
+  });
+};
+
+/** opts.callPrefix: 「(key, value, noRender)」を受け取る関数呼び出しの先頭部分（例: "window.fn('uid', "） */
+window.buildShipmentQtyInputHtml_ = (st, opts) => {
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const call = String(opts.callPrefix || '');
+  const partners = Array.isArray(window._shipPartnersCache) ? window._shipPartnersCache : null;
+  const workYmd = opts.workYmd || window.getWorkRecordWorkDateYmd_();
+  const shipYmd = window.addDaysToYmd_(workYmd, st.target === 'tomorrow' ? 1 : 0);
+  const units = window.SHIPMENT_QTY_UNITS_.indexOf(st.unitLabel) >= 0
+    ? window.SHIPMENT_QTY_UNITS_
+    : window.SHIPMENT_QTY_UNITS_.concat([st.unitLabel]);
+  const btn = (active, label, onclick) => `<button type="button" onclick="${onclick}" style="flex:1; padding:8px 6px; border-radius:8px; font-size:13px; font-weight:bold; cursor:pointer; border:2px solid ${active ? '#2E7D32' : '#C8E6C9'}; background:${active ? '#2E7D32' : '#fff'}; color:${active ? '#fff' : '#2E7D32'};">${label}</button>`;
+  return `
+    <div style="background:#F1F8E9; border:2px solid #7CB342; border-radius:10px; padding:12px; margin-bottom:8px;">
+      <div style="font-weight:bold; color:#33691E; margin-bottom:8px;">📦 出荷数を登録</div>
+      <label class="form-label" style="margin-top:0;">出荷先</label>
+      <input type="text" class="form-input" list="${esc(opts.listId)}" value="${esc(st.destination)}" placeholder="取引先（出荷先）を選択または入力"
+        onchange="${call}'destination', this.value)">
+      <datalist id="${esc(opts.listId)}">
+        ${(partners || []).map(p => `<option value="${esc(p.name)}">${esc(p.category || '')}</option>`).join('')}
+      </datalist>
+      ${partners ? '' : '<div style="font-size:11px; color:#888; margin:-6px 0 8px;">取引先を読み込み中...</div>'}
+      <div style="display:flex; gap:8px;">
+        <div style="flex:1;">
+          <label class="form-label" style="margin-top:0;">数</label>
+          <input type="number" inputmode="decimal" min="0" step="any" class="form-input" value="${esc(st.quantity)}" placeholder="例: 120"
+            oninput="${call}'quantity', this.value, true)">
+        </div>
+        <div style="flex:1;">
+          <label class="form-label" style="margin-top:0;">単位</label>
+          <select class="form-input" onchange="${call}'unitLabel', this.value)">
+            ${units.map(u => `<option value="${esc(u)}" ${u === st.unitLabel ? 'selected' : ''}>${esc(u)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <label class="form-label" style="margin-top:0;">対象</label>
+      <div style="display:flex; gap:8px; margin-bottom:4px;">
+        ${btn(st.target !== 'tomorrow', '今日出荷', `${call}'target','today')`)}
+        ${btn(st.target === 'tomorrow', '明日出荷', `${call}'target','tomorrow')`)}
+      </div>
+      <div style="font-size:11px; color:#558B2F; margin-bottom:10px;">出荷日: ${esc(shipYmd)}（作業日 ${esc(workYmd)} 基準）</div>
+      <label class="form-label" style="margin-top:0;">出荷数の属性</label>
+      <div style="display:flex; gap:8px;">
+        ${btn(st.scope !== 'individual', '👥 全員分', `${call}'scope','all')`)}
+        ${btn(st.scope === 'individual', '🙋 個人分', `${call}'scope','individual')`)}
+      </div>
+      <div style="font-size:11px; color:#777; margin-top:6px; line-height:1.4;">全員分＝その日・その出荷先の全体数。個人分＝自分の分（全員分に足して統合）。最終的にはその日・その出荷先の伝票の数で答え合わせします。</div>
+    </div>`;
+};
+
+window.newShipmentQtyState_ = (defaultScope) => ({
+  destination: '',
+  partnerId: '',
+  quantity: '',
+  unitLabel: 'ケース',
+  target: 'today',
+  scope: window.normalizeShipmentQtyScope_(defaultScope),
+  scopeTouched: false
+});
+
+window.applyShipmentQtyField_ = (st, key, value) => {
+  if (key === 'destination') {
+    st.destination = String(value || '').trim();
+    const hit = (window._shipPartnersCache || []).find(p => p && p.name === st.destination);
+    st.partnerId = hit ? String(hit.id || '') : '';
+  } else if (key === 'scope') {
+    st.scope = window.normalizeShipmentQtyScope_(value);
+    st.scopeTouched = true;
+  } else if (key === 'target') {
+    st.target = value === 'tomorrow' ? 'tomorrow' : 'today';
+  } else {
+    st[key] = value;
+  }
+};
+
+/** 保存用に検証・整形。未入力なら value:null、入力不備なら error を返す */
+window.normalizeShipmentQtyForSave_ = (st, workYmd) => {
+  if (!st) return { value: null };
+  const raw = String(st.quantity == null ? '' : st.quantity).replace(/[０-９．]/g, c => c === '．' ? '.' : String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[,，\s]/g, '');
+  const qty = raw === '' ? null : Number(raw);
+  const dest = String(st.destination || '').trim();
+  if (qty == null && !dest) return { value: null };
+  if (qty == null || !Number.isFinite(qty) || qty <= 0) return { error: '出荷数は0より大きい数を入力してください。' };
+  if (!dest) return { error: '出荷先を選択または入力してください。' };
+  const target = st.target === 'tomorrow' ? 'tomorrow' : 'today';
+  return {
+    value: {
+      destination: dest,
+      partnerId: String(st.partnerId || ''),
+      quantity: Math.round(qty * 1000) / 1000,
+      unitLabel: String(st.unitLabel || 'ケース'),
+      target: target,
+      shipDate: window.addDaysToYmd_(workYmd, target === 'tomorrow' ? 1 : 0),
+      scope: window.normalizeShipmentQtyScope_(st.scope)
+    }
+  };
+};
+
+window.setWorkRecordShipmentField_ = (key, value, noRender) => {
+  const wName = String(document.getElementById('rec_work_name')?.value || '').trim();
+  const flags = (typeof window.getEffectiveWorkRecordUiFlags_ === 'function') ? window.getEffectiveWorkRecordUiFlags_(wName) : {};
+  const st = window.ensureWorkRecordShipmentState_(flags && flags.shipmentQtyScope);
+  window.applyShipmentQtyField_(st, key, value);
+  if (!noRender) window.renderWorkRecordShipmentSection_();
+};
+
+window.collectWorkRecordShipmentForSave_ = (flags) => {
+  if (!flags || !flags.showShipmentQty) return { value: null };
+  return window.normalizeShipmentQtyForSave_(window._workRecordShipment, window.getWorkRecordWorkDateYmd_());
+};
+
+window.getBulkWorkMemoYmdForShipment_ = () => window._bulkWorkMemoDate
+  || (typeof window.getBulkWorkMemoTodayYmd_ === 'function' ? window.getBulkWorkMemoTodayYmd_() : window.getWorkRecordWorkDateYmd_());
+
+window.bulkWorkMemoShowsShipmentQty_ = (d) => {
+  if (!d || typeof window.calcSingleWorkUiFlags_ !== 'function') return false;
+  const main = window.calcSingleWorkUiFlags_(d.workName, d.category || d.listFilterCategory, d);
+  if (main && main.showShipmentQty) return true;
+  const rw = (typeof window.getRegisteredWorkUiFlags_ === 'function') ? window.getRegisteredWorkUiFlags_(d) : null;
+  return !!(rw && rw.showShipmentQty);
+};
+
+window.buildBulkWorkMemoShipmentHtml_ = (d, uid, defaultScope) => {
+  if (!d._shipment || typeof d._shipment !== 'object') d._shipment = window.newShipmentQtyState_(defaultScope);
+  else if (!d._shipment.scopeTouched) d._shipment.scope = window.normalizeShipmentQtyScope_(defaultScope);
+  if (!Array.isArray(window._shipPartnersCache)) {
+    window.loadShipPartnersForWorkRecord_().then(() => {
+      if (typeof window.rerenderBulkConcurrentCard_ === 'function') window.rerenderBulkConcurrentCard_(uid);
+    });
+  }
+  const safeUid = String(uid || '').replace(/[^A-Za-z0-9_\-]/g, '');
+  return window.buildShipmentQtyInputHtml_(d._shipment, {
+    callPrefix: `window.setBulkWorkMemoShipmentField_('${safeUid}', `,
+    workYmd: window.getBulkWorkMemoYmdForShipment_(),
+    listId: 'bulk_shipment_partner_list_' + safeUid
+  });
+};
+
+window.setBulkWorkMemoShipmentField_ = (uid, key, value, noRender) => {
+  const d = (typeof window.findBulkWorkMemoDraftForInsp_ === 'function') ? window.findBulkWorkMemoDraftForInsp_(uid) : null;
+  if (!d) return;
+  if (!d._shipment) d._shipment = window.newShipmentQtyState_('all');
+  window.applyShipmentQtyField_(d._shipment, key, value);
+  if (noRender) return;
+  const inDrafts = (window._bulkWorkMemoDrafts || []).some(x => x && x._uid === uid);
+  if (inDrafts && typeof window.rerenderBulkConcurrentCard_ === 'function') {
+    window.rerenderBulkConcurrentCard_(uid);
+    return;
+  }
+  const extrasEl = document.getElementById('bulk_extras_' + uid);
+  if (extrasEl && typeof window.buildBulkWorkMemoExtrasHtml_ === 'function') {
+    extrasEl.innerHTML = window.buildBulkWorkMemoExtrasHtml_(d, uid);
+  }
+};
+
+window.hydrateWorkRecordShipment_ = (sq) => {
+  if (!sq || typeof sq !== 'object') {
+    window._workRecordShipment = null;
+    return;
+  }
+  window._workRecordShipment = {
+    destination: String(sq.destination || ''),
+    partnerId: String(sq.partnerId || ''),
+    quantity: sq.quantity != null ? String(sq.quantity) : '',
+    unitLabel: String(sq.unitLabel || 'ケース'),
+    target: sq.target === 'tomorrow' ? 'tomorrow' : 'today',
+    scope: window.normalizeShipmentQtyScope_(sq.scope),
+    scopeTouched: true
+  };
 };
 
 window._workRecordMapPins = Array.isArray(window._workRecordMapPins) ? window._workRecordMapPins : [];
@@ -24330,7 +24596,9 @@ window.getEffectiveWorkRecordUiFlags_ = (workName) => {
     showPeriodicInspection: !!(base.showPeriodicInspection || sub.showPeriodicInspection),
     showFuelInspection: !!(base.showFuelInspection || sub.showFuelInspection),
     showMember: !!(base.showMember || sub.showMember),
-    showWorkRegistration: !!base.showWorkRegistration
+    showWorkRegistration: !!base.showWorkRegistration,
+    showShipmentQty: !!(base.showShipmentQty || sub.showShipmentQty),
+    shipmentQtyScope: base.showShipmentQty ? base.shipmentQtyScope : (sub.shipmentQtyScope || base.shipmentQtyScope)
   };
 };
 
@@ -29384,6 +29652,8 @@ window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opt
     const perInsp = document.getElementById('wn_edit_show_periodic_inspection');
     const fuelInsp = document.getElementById('wn_edit_show_fuel_inspection');
     const workReg = document.getElementById('wn_edit_show_work_registration');
+    const shipQty = document.getElementById('wn_edit_show_shipment_qty');
+    if (shipQty) shipQty.checked = !!inferred.showShipmentQty;
     if (f) f.checked = inferred.showField !== false;
     const mapPin = document.getElementById('wn_edit_show_map_pin');
     if (mapPin) mapPin.checked = !!inferred.showMapPin;
@@ -42513,6 +42783,7 @@ window.renderRecordForm = () => {
   window._workRecordMapPins = [];
   window._workRecordMemberLoc = null;
   window._workRecordAlsoSaveForMembers = false;
+  window._workRecordShipment = null;
   window._workRecordRegisteredWork = null;
   if (typeof window.resetFieldMaintenanceFormState_ === 'function') {
     window.resetFieldMaintenanceFormState_();
@@ -42965,6 +43236,7 @@ window.renderRecordForm = () => {
                   <div id="field_machinery_section" style="display:none; background:#FFF3E0; border:1px solid #FFE0B2; border-radius:10px; padding:12px; margin-bottom:12px;"></div>
                   <div id="field_vehicle_section" style="background:#E0F2F1; border:1px solid #80CBC4; border-radius:10px; padding:12px; margin-bottom:12px;"></div>
                   <div id="work_member_section" style="display:none; margin-bottom:12px;"></div>
+                  <div id="work_shipment_section" style="display:none; margin-bottom:12px;"></div>
                   <div id="prep_target_work_section" style="display:none; background:#f3e5f5; border:1px solid #ce93d8; border-radius:8px; padding:12px; margin-bottom:15px;"></div>
                   <div id="delivery_destination_section" style="display:none; background:#E1F5FE; border:2px solid #0288D1; border-radius:10px; padding:12px; margin-bottom:15px;"></div>
                   <div id="detailed_works_section" style="display:none; background:#f0f8ff; padding:10px; border-radius:6px; border:1px solid #c6dafc; margin-bottom:15px;"></div>
@@ -43442,6 +43714,12 @@ window.renderRecordForm = () => {
           }
         }, 80);
       }
+      if (d.shipmentQty && typeof window.hydrateWorkRecordShipment_ === 'function') {
+        window.hydrateWorkRecordShipment_(d.shipmentQty);
+        setTimeout(() => {
+          if (typeof window.renderWorkRecordShipmentSection_ === 'function') window.renderWorkRecordShipmentSection_();
+        }, 80);
+      }
       if (Array.isArray(d.concurrentWorks) && d.concurrentWorks.length) {
         window.recordConcurrentWorks = d.concurrentWorks.map(cw => ({
           id: cw.id || ('cw_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
@@ -43780,6 +44058,7 @@ window.saveTempRecord = async (opts) => {
     recordConcurrentWorks: Array.isArray(window.recordConcurrentWorks) ? window.recordConcurrentWorks.slice() : [],
     workRecordMembers: Array.isArray(window._workRecordMembers) ? window._workRecordMembers.slice() : [],
     workRecordAlsoSaveForMembers: !!window._workRecordAlsoSaveForMembers,
+    workRecordShipment: window._workRecordShipment ? Object.assign({}, window._workRecordShipment) : null,
     registeredWork: (typeof window.serializeRegisteredWorkForSave_ === 'function')
       ? window.serializeRegisteredWorkForSave_(window._workRecordRegisteredWork)
       : (window._workRecordRegisteredWork || null),
@@ -43981,6 +44260,10 @@ window.loadTempRecord = async () => {
       if (typeof window.renderWorkRecordMemberSection_ === 'function') {
         window.renderWorkRecordMemberSection_();
       }
+    }
+    if (parsed.workRecordShipment && typeof parsed.workRecordShipment === 'object') {
+      window._workRecordShipment = Object.assign({}, parsed.workRecordShipment);
+      if (typeof window.renderWorkRecordShipmentSection_ === 'function') window.renderWorkRecordShipmentSection_();
     }
     if (parsed.registeredWork && typeof window.onWorkRecordRegisteredWorkChanged_ === 'function') {
       window.onWorkRecordRegisteredWorkChanged_();
@@ -46697,6 +46980,17 @@ async function submitRecord() {
       if (typeof currentUser !== 'undefined' && currentUser) uniqueWorkersForSave.add(String(currentUser).trim());
       savedWorkMembers.forEach(m => { if (m.name || m.id) uniqueWorkersForSave.add(m.name || m.id); });
       const alsoSaveForMembersFlag = !!(mainWorkFlagsForSave.showMember && savedWorkMembers.length && window._workRecordAlsoSaveForMembers && !isEditBtn);
+      const shipmentForSave = (typeof window.collectWorkRecordShipmentForSave_ === 'function')
+        ? window.collectWorkRecordShipmentForSave_(mainWorkFlagsForSave)
+        : { value: null };
+      if (shipmentForSave.error) {
+        if (typeof customAlert === 'function') customAlert(shipmentForSave.error);
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = isEditBtn ? "変更を保存" : "この内容で登録する";
+        }
+        return;
+      }
       data = {
         workDate: document.getElementById('rec_work_date')?.value || "",
         workName: wNameForSave,
@@ -46729,6 +47023,7 @@ async function submitRecord() {
           ? window.normalizeWorkMapPins_(window._workRecordMapPins)
           : [],
         alsoSaveForMembers: alsoSaveForMembersFlag,
+        shipmentQty: shipmentForSave.value,
         workerCount: Math.max(1, uniqueWorkersForSave.size),
         usedMaterials: usedItemsText,
         usedPesticides: (typeof window.collectUsedPesticidesForSave_ === 'function')
@@ -56678,6 +56973,10 @@ window.calcSingleWorkUiFlags_ = (workName, category, draftBase) => {
     showFuelInspection: pick(w && w.showFuelInspection, inferred.showFuelInspection),
     showMember: pick(w && w.showMember, !!inferred.showMember),
     showWorkRegistration: pick(w && w.showWorkRegistration, !!inferred.showWorkRegistration),
+    showShipmentQty: pick(w && w.showShipmentQty, !!inferred.showShipmentQty),
+    shipmentQtyScope: (typeof window.normalizeShipmentQtyScope_ === 'function')
+      ? window.normalizeShipmentQtyScope_(w && w.shipmentQtyScope)
+      : 'all',
     isPrep: false,
     isCleanup: false,
     isDelivery: !!isDelivery
@@ -56703,6 +57002,10 @@ window.getBulkWorkMemoUiFlags_ = (draft) => {
     if (extraFlags.showPeriodicInspection) combined.showPeriodicInspection = true;
     if (extraFlags.showFuelInspection) combined.showFuelInspection = true;
     if (extraFlags.showMember) combined.showMember = true;
+    if (extraFlags.showShipmentQty && !combined.showShipmentQty) {
+      combined.showShipmentQty = true;
+      combined.shipmentQtyScope = extraFlags.shipmentQtyScope || 'all';
+    }
     if (extraFlags.showField !== false && extraFlags.showField) combined.showField = true;
     if (extraFlags.showMapPin) combined.showMapPin = true;
     if (extraFlags.showMaterial) combined.showMaterial = true;
@@ -62796,6 +63099,12 @@ window.buildBulkWorkMemoExtrasHtml_ = (d, uid) => {
         alsoSave: !!d.alsoSaveForMembers
       });
     }
+    const shipFlagsSrc = (mainMemberFlags && mainMemberFlags.showShipmentQty)
+      ? mainMemberFlags
+      : ((rwFlagsForExtras && rwFlagsForExtras.showShipmentQty) ? rwFlagsForExtras : null);
+    if (shipFlagsSrc && typeof window.buildBulkWorkMemoShipmentHtml_ === 'function') {
+      html += window.buildBulkWorkMemoShipmentHtml_(d, uid, shipFlagsSrc.shipmentQtyScope);
+    }
     // 運搬元・運搬先の入力欄は出さない
   }
   // メイン作業名未選択でも、メモやドラフトから同時作業が付いていれば表示
@@ -68302,6 +68611,16 @@ window.executeBulkWorkMemoRegistration_ = async () => {
   if (!drafts) return;
   const dateEl = document.getElementById('bulk_work_memo_confirm_date');
   if (dateEl && dateEl.value) window._bulkWorkMemoDate = dateEl.value;
+  if (typeof window.normalizeShipmentQtyForSave_ === 'function') {
+    const shipYmdBase = window._bulkWorkMemoDate || window.getBulkWorkMemoTodayYmd_();
+    const badShip = drafts.find(d => d && d._shipment && window.bulkWorkMemoShowsShipmentQty_(d)
+      && window.normalizeShipmentQtyForSave_(d._shipment, shipYmdBase).error);
+    if (badShip) {
+      const msg = window.normalizeShipmentQtyForSave_(badShip._shipment, shipYmdBase).error;
+      if (typeof customAlert === 'function') customAlert(`「${badShip.workName || '作業'}」の出荷数: ${msg}`);
+      return;
+    }
+  }
   const btn = document.getElementById('bulk_work_memo_register_btn');
   if (btn) {
     btn.disabled = true;
@@ -68405,6 +68724,9 @@ window.executeBulkWorkMemoRegistration_ = async () => {
           return listM;
         })(),
         alsoSaveForMembers: !!(Array.isArray(d.workMembers) && d.workMembers.some(m => m && (m.id || m.name)) && d.alsoSaveForMembers),
+        shipmentQty: (!isRestSave && d._shipment && typeof window.normalizeShipmentQtyForSave_ === 'function' && window.bulkWorkMemoShowsShipmentQty_(d))
+          ? (window.normalizeShipmentQtyForSave_(d._shipment, ymd).value || null)
+          : null,
         workerCount: (() => {
           const set = new Set();
           if (userSnap) set.add(String(userSnap).trim());

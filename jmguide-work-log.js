@@ -178,7 +178,9 @@
       showMaintenance: pickFlag(w && w.showMaintenance, inferred.showMaintenance),
       showFieldMaintenance: pickFlag(w && w.showFieldMaintenance, inferred.showFieldMaintenance),
       showMember: pickFlag(w && w.showMember, inferred.showMember),
-      showWorkRegistration: pickFlag(w && w.showWorkRegistration, inferred.showWorkRegistration)
+      showWorkRegistration: pickFlag(w && w.showWorkRegistration, inferred.showWorkRegistration),
+      showShipmentQty: pickFlag(w && w.showShipmentQty, false),
+      shipmentQtyScope: (w && w.shipmentQtyScope === 'individual') ? 'individual' : 'all'
     };
   }
   function fieldSelectRules() {

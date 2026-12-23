@@ -13,22 +13,22 @@
   function glowScaleForZoom_(zoom) {
     var z = zoomNum_(zoom);
     if (z >= 16) return 1;
-    if (z >= 13) return 1.35;
-    if (z >= 10) return 1.8;
-    return 2.35;
+    if (z >= 13) return 1.15;
+    if (z >= 10) return 1.35;
+    return 1.6;
   }
 
   function iconPxForZoom_(zoom) {
     var z = zoomNum_(zoom);
     if (z >= 16) return 32;
-    if (z >= 13) return 44;
-    if (z >= 10) return 58;
-    return 74;
+    if (z >= 13) return 38;
+    if (z >= 10) return 46;
+    return 56;
   }
 
   function locationPinLabelConfig_(name, zoom) {
     var z = zoomNum_(zoom);
-    var font = z >= 16 ? '13px' : (z >= 12 ? '15px' : '18px');
+    var font = z >= 16 ? '13px' : (z >= 12 ? '14px' : '15px');
     return {
       text: String(name || '拠点'),
       color: '#3E2723',
