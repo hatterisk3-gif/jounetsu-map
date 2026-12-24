@@ -963,6 +963,10 @@
     state.manuals = man.manuals || [];
     var fh = settledVal(results[5], {});
     state.findTrackers = fh.trackers || [];
+    state.findCategories = fh.categories || [];
+    if (global.FindHubMarkerHelper && typeof global.FindHubMarkerHelper.setCategories === 'function') {
+      global.FindHubMarkerHelper.setCategories(state.findCategories);
+    }
     var insp = settledVal(results[6], {});
     var inspRows = Array.isArray(insp) ? insp : (insp.records || []);
     state.inspections = inspRows;
@@ -1476,7 +1480,7 @@
     restoreMapColorMode();
     state.map = null;
     var rainOn = !!state.mapRainOn;
-    var findCount = (state.findTrackers || []).length;
+    var findCount = visibleFindTrackers().length;
     var bellN = (state.deliveries || []).length;
     var html = '<div class="pg-map-wrap' + (state.mapSelected ? ' has-card' : '') + (rainOn ? ' is-radar' : '') + '">';
     html += '<div id="pgMap"></div>';
@@ -1960,28 +1964,77 @@
     restoreJmguideRainRadar();
   }
 
+  function visibleFindTrackers() {
+    var list = state.findTrackers || [];
+    var helper = global.FindHubMarkerHelper;
+    if (helper && typeof helper.isVisibleTracker === 'function') {
+      return list.filter(function (t) { return helper.isVisibleTracker(t); });
+    }
+    return list.filter(function (t) {
+      if (!t || t.archived || t.enabled === false) return false;
+      var lat = Number(t.lat != null ? t.lat : t.latitude);
+      var lng = Number(t.lng != null ? t.lng : t.longitude);
+      return isFinite(lat) && isFinite(lng);
+    });
+  }
+
+  function isSelectedFindTracker(t) {
+    var s = state.mapSelected;
+    if (!s || s.type !== 'find' || !s.tracker || !t) return false;
+    if (s.tracker.id != null && t.id != null) return String(s.tracker.id) === String(t.id);
+    return s.tracker === t;
+  }
+
+  function syncFindMarkerSelection() {
+    var helper = global.FindHubMarkerHelper;
+    if (!helper || typeof helper.buildMarkerVisual !== 'function') return;
+    (state.mapFindMarkers || []).forEach(function (marker) {
+      var t = marker && marker._fhTracker;
+      if (!t) return;
+      var vis = helper.buildMarkerVisual(t, isSelectedFindTracker(t));
+      try { marker.setIcon(vis.icon); } catch (e) {}
+      try { marker.setLabel(vis.label); } catch (e) {}
+      try { marker.setOpacity(vis.opacity); } catch (e) {}
+      try { marker.setZIndex(vis.zIndex); } catch (e) {}
+    });
+  }
+
   function renderFindMarkers() {
     (state.mapFindMarkers || []).forEach(function (m) { m.setMap(null); });
     state.mapFindMarkers = [];
     if (!state.map || !state.mapShowFind) return false;
+    var helper = global.FindHubMarkerHelper;
+    if (helper && typeof helper.setCategories === 'function' && Array.isArray(state.findCategories)) {
+      helper.setCategories(state.findCategories);
+    }
     var added = false;
-    (state.findTrackers || []).forEach(function (t) {
-      var lat = Number(t.lat || t.latitude);
-      var lng = Number(t.lng || t.longitude);
+    visibleFindTrackers().forEach(function (t) {
+      var lat = Number(t.lat != null ? t.lat : t.latitude);
+      var lng = Number(t.lng != null ? t.lng : t.longitude);
       if (!isFinite(lat) || !isFinite(lng)) return;
-      var marker = new google.maps.Marker({
+      var opts = {
         map: state.map,
         position: { lat: lat, lng: lng },
-        title: t.name || t.trackerName || 'Find',
-        icon: {
+        title: t.name || t.trackerName || 'Find'
+      };
+      if (helper && typeof helper.buildMarkerVisual === 'function') {
+        var vis = helper.buildMarkerVisual(t, isSelectedFindTracker(t));
+        opts.icon = vis.icon;
+        opts.label = vis.label;
+        opts.opacity = vis.opacity;
+        opts.zIndex = vis.zIndex;
+      } else {
+        opts.icon = {
           path: google.maps.SymbolPath.CIRCLE,
           scale: 9,
           fillColor: '#ffbe3b',
           fillOpacity: 1,
           strokeColor: '#0a0f0c',
           strokeWeight: 2
-        }
-      });
+        };
+      }
+      var marker = new google.maps.Marker(opts);
+      marker._fhTracker = t;
       marker.addListener('click', function (ev) {
         if (viewpointBlocksMapTap(ev)) return;
         state.mapSelected = { type: 'find', tracker: t, lat: lat, lng: lng };
@@ -1998,7 +2051,7 @@
   function refreshMapMarkers() {
     renderFindMarkers();
     var badge = $('pgMapFindBadge');
-    var findCount = (state.findTrackers || []).length;
+    var findCount = visibleFindTrackers().length;
     if (badge) {
       badge.textContent = String(findCount);
       badge.hidden = !findCount;
@@ -2082,6 +2135,7 @@
       host.innerHTML = '';
       setMapWrapCard(false);
       updateMapMarkerVisibility();
+      syncFindMarkerSelection();
       return;
     }
     var html = '<div class="pg-map-card">';
@@ -2127,6 +2181,7 @@
     html += '</div>';
     host.innerHTML = html;
     setMapWrapCard(true, !!(s.type === 'field' && s.field && isAdmin()));
+    syncFindMarkerSelection();
   }
 
   function updateMapLegend() {
@@ -3114,6 +3169,7 @@
     saveView: savePickerMapView_,
     openCad: openNativeCadModal,
     une3dReturnKey: UNE3D_RETURN_KEY,
+    openUne3dSetup: function () { openUne3dSetup(); },
     initData: function () { return state.init; },
     userName: function () { return state.userName || state.userId || ''; },
     prepareNative: function () {
@@ -3549,6 +3605,12 @@
     $('pgMain').innerHTML = html;
   }
 
+  function stockPhotoUrl(it) {
+    if (!it) return '';
+    var primary = it.photo || (Array.isArray(it.photos) && it.photos[0]) || '';
+    return toDriveThumbUrl(firstPhotoRaw_(primary, it.photo2));
+  }
+
   function renderStockItemsHtml(items) {
     if (!items.length) return '<div class="pg-empty">該当する在庫品目はありません</div>';
     return items.map(function (it) {
@@ -3560,6 +3622,7 @@
       var barCls = isZero ? 'is-zero' : (low ? 'is-low' : '');
       var qtyCls = isZero ? 'is-zero' : (low ? 'is-low' : '');
       return '<button type="button" class="pg-item" data-stockid="' + esc(it.id) + '">' +
+        garageThumbHtml(stockPhotoUrl(it)) +
         '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(it.name) + '</b>' +
         (isZero ? '<span class="pg-pill is-danger">在庫切れ</span>' : (low ? '<span class="pg-pill is-warn">残少</span>' : '')) + '</div>' +
         '<small>' + esc(it.category || '未分類') + (min > 0 ? (' ／ 最低 ' + fmtNum(min) + esc(it.stockUnit || '')) : '') + '</small>' +

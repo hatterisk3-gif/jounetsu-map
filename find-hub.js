@@ -73,6 +73,10 @@
   var ICON_MAX_LEN = 16;
   var FIT_MAX_ZOOM = 16;
   var HISTORY_FIT_MAX_ZOOM = 17;
+  var COARSE_ACCURACY_M = 100;
+  var ACCURACY_CIRCLE_MAX_M = 2000;
+  var GPS_CORRECTION_MAX_ACCURACY_M = 30;
+  var MANUAL_SOURCES = ['manual', 'map_tap', 'browser_gps'];
   var HISTORY_MAX_LABELED_PINS_PER_TRACKER = 36;
   var HISTORY_PALETTE = [
     '#0284c7', '#e11d48', '#16a34a', '#9333ea',
@@ -313,6 +317,57 @@
     return true;
   }
 
+  function getKnownAccuracy_(v) {
+    var n = Number(v);
+    return v != null && v !== '' && isFinite(n) && n > 0 ? n : null;
+  }
+
+  function formatMeters_(m) {
+    return m >= 1000 ? (Math.round(m / 100) / 10) + 'km' : Math.round(m) + 'm';
+  }
+
+  /**
+   * 表示中の位置の状態
+   * anchor: 補正位置を表示中 / away: 補正はあるが離れている / held: 粗い測位を避けて前の位置を保持
+   */
+  function getPositionInfo_(t) {
+    var acc = getKnownAccuracy_(t.accuracy);
+    var hasAnchor = isValidCoords_(t.anchorLat, t.anchorLng);
+    var showingAnchor = hasAnchor && Number(t.lat) === Number(t.anchorLat) && Number(t.lng) === Number(t.anchorLng);
+    var isManual = MANUAL_SOURCES.indexOf(t.source) >= 0;
+    var hasRaw = isValidCoords_(t.rawLat, t.rawLng);
+    var rawDiffers = hasRaw && (Number(t.rawLat) !== Number(t.lat) || Number(t.rawLng) !== Number(t.lng));
+    return {
+      mode: showingAnchor ? 'anchor' : (rawDiffers && !isManual ? 'held' : (hasAnchor ? 'away' : 'raw')),
+      hasAnchor: hasAnchor,
+      accuracy: acc,
+      coarse: !showingAnchor && !isManual && (acc == null || acc >= COARSE_ACCURACY_M),
+      rawDistanceM: rawDiffers ? calcDistanceM_(Number(t.lat), Number(t.lng), Number(t.rawLat), Number(t.rawLng)) : 0,
+      hasRaw: hasRaw,
+      rawAccuracy: getKnownAccuracy_(t.rawAccuracy)
+    };
+  }
+
+  function buildPositionNoteHtml_(t, pos) {
+    if (pos.mode === 'raw') return '';
+    var rawText = '';
+    if (pos.hasRaw) {
+      var rawUrl = 'https://www.google.com/maps/search/?api=1&query=' +
+        encodeURIComponent(Number(t.rawLat).toFixed(6) + ',' + Number(t.rawLng).toFixed(6));
+      rawText = '<br>Googleの測位: ' +
+        (pos.rawDistanceM >= 1 ? formatMeters_(pos.rawDistanceM) + '離れた位置' : '表示位置と同じ') +
+        '（誤差 ' + (pos.rawAccuracy != null ? '約' + formatMeters_(pos.rawAccuracy) : '不明') + '） ' +
+        '<a href="' + escHtml_(rawUrl) + '" target="_blank" rel="noopener">地図で確認</a>';
+    }
+    if (pos.mode === 'anchor') {
+      return '<div class="fh-iw-note is-anchor"><b>📌 補正位置を表示中</b><br>この近くでの小さな移動は地図に反映されません。' + rawText + '</div>';
+    }
+    if (pos.mode === 'held') {
+      return '<div class="fh-iw-note"><b>前回の位置を表示中</b><br>最新の測位は誤差が大きいため、位置を変えていません。' + rawText + '</div>';
+    }
+    return '<div class="fh-iw-note"><b>測位した位置を表示中</b><br>登録済みの補正位置から離れています。</div>';
+  }
+
   function parseCoordsFromInput_(raw) {
     var text = String(raw || '').trim();
     if (!text) return null;
@@ -543,7 +598,8 @@
     return {
       url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
       scaledSize: new global.google.maps.Size(46, 54),
-      anchor: new global.google.maps.Point(23, 51),
+      // ピン先端（SVG の y=55 付近）を 46x54 に縮小した位置。下の余白は影
+      anchor: new global.google.maps.Point(23, 45),
       labelOrigin: new global.google.maps.Point(23, 66)
     };
   }
@@ -557,6 +613,10 @@
     if (labelText.length > maxLen) labelText = labelText.slice(0, maxLen - 1) + '…';
     if (batt.hasValue) {
       labelText += ' ' + batt.shortText;
+    }
+    var pos = getPositionInfo_(tracker);
+    if (pos.coarse) {
+      labelText += pos.accuracy != null ? ' ±' + formatMeters_(pos.accuracy) : ' 誤差不明';
     }
     return {
       text: labelText,
@@ -862,7 +922,7 @@
       state_.accuracyCircle = null;
     }
     var acc = Number(tracker && tracker.accuracy);
-    if (!isFinite(acc) || acc < 5 || acc > 500) return;
+    if (!isFinite(acc) || acc < 5 || acc > ACCURACY_CIRCLE_MAX_M) return;
     if (!isValidCoords_(tracker.lat, tracker.lng)) return;
     var meta = getCategoryMeta_(tracker.assetType);
     state_.accuracyCircle = new global.google.maps.Circle({
@@ -884,6 +944,7 @@
     var asset = findAssetRecord_(t.assetType, t.assetId);
     var title = getDisplayTitle_(t);
     var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+    var pos = getPositionInfo_(t);
     var nearestField = isValidCoords_(t.lat, t.lng)
       ? findNearestFieldName_(Number(t.lat), Number(t.lng))
       : '';
@@ -896,10 +957,12 @@
       escHtml_(t.findDeviceName || '-') +
       (t.findDeviceId ? ' (' + escHtml_(t.findDeviceId) + ')' : '') + '</strong></div>';
     rowsHtml += '<div class="fh-iw-row"><span>最終測位</span><strong>' +
-      escHtml_(timeInfo.rel + ' / ' + timeInfo.abs) + '</strong></div>';
+      escHtml_(timeInfo.rel + ' / ' + timeInfo.abs + (t.lastSeenEstimated ? '（推定）' : '')) + '</strong></div>';
     rowsHtml += '<div class="fh-iw-row"><span>バッテリー</span><strong>' + buildBatteryPillHtml_(t.battery) + '</strong></div>';
-    if (t.accuracy != null) {
-      rowsHtml += '<div class="fh-iw-row"><span>精度</span><strong>約 ' + escHtml_(String(t.accuracy)) + ' m</strong></div>';
+    if (pos.accuracy != null) {
+      rowsHtml += '<div class="fh-iw-row"><span>誤差</span><strong>約 ' + escHtml_(formatMeters_(pos.accuracy)) + '</strong></div>';
+    } else if (pos.coarse) {
+      rowsHtml += '<div class="fh-iw-row"><span>誤差</span><strong>不明</strong></div>';
     }
     if (nearestField) {
       rowsHtml += '<div class="fh-iw-row"><span>最寄り圃場</span><strong>📍 ' + escHtml_(nearestField) + '</strong></div>';
@@ -924,6 +987,7 @@
         '</div>' +
       '</div>' +
       '<div class="fh-iw-meta">' + rowsHtml + '</div>' +
+      buildPositionNoteHtml_(t, pos) +
       (t.memo ? '<div class="fh-iw-memo">📝 ' + escHtml_(t.memo) + '</div>' : '') +
       '<div class="fh-iw-actions">' +
         '<a class="fh-iw-btn fh-iw-btn-blue" href="' + escHtml_(gmapUrl) + '" target="_blank" rel="noopener">🗺️ 経路</a>' +
@@ -931,6 +995,13 @@
         (isWorkerPage_() ? '' :
           '<a class="fh-iw-btn" href="' + escHtml_(findUrl) + '" target="_blank" rel="noopener">📡 Find Hub</a>' +
           '<button type="button" class="fh-iw-btn fh-iw-btn-primary" data-fh-iw-act="edit" data-fh-id="' + escHtml_(t.id) + '">🔗 編集・紐付け</button>') +
+      '</div>' +
+      '<div class="fh-iw-actions fh-iw-correct">' +
+        '<button type="button" class="fh-iw-btn" data-fh-iw-act="pick" data-fh-id="' + escHtml_(t.id) + '">👆 位置を補正</button>' +
+        '<button type="button" class="fh-iw-btn" data-fh-iw-act="gps" data-fh-id="' + escHtml_(t.id) + '">📍 現在地で補正</button>' +
+        (pos.hasAnchor
+          ? '<button type="button" class="fh-iw-btn" data-fh-iw-act="unanchor" data-fh-id="' + escHtml_(t.id) + '">↩️ 補正を解除</button>'
+          : '') +
       '</div>' +
     '</div>';
   }
@@ -952,6 +1023,8 @@
           startMapPick_('tracker', id);
         } else if (act === 'gps') {
           updateTrackerWithBrowserGps_(id);
+        } else if (act === 'unanchor') {
+          clearTrackerAnchor_(id);
         }
       };
     });
@@ -1004,6 +1077,7 @@
         map: map,
         icon: buildPinIcon_(t.assetType, timeInfo.stale, isSelected, t.battery, getTrackerIcon_(t)),
         label: buildMarkerLabel_(t, timeInfo, isSelected),
+        opacity: getPositionInfo_(t).coarse && !isSelected ? 0.6 : 1,
         zIndex: isSelected ? 9000 : 8500
       });
       marker._fhTracker = t;
@@ -1232,6 +1306,36 @@
     if (banner) banner.style.display = 'none';
   }
 
+  async function saveTrackerLocation_(params, successMsg, errorMsg) {
+    try {
+      var res = await global.callGAS('findHub_updateLocation', params);
+      if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      state_.selectedId = params.id;
+      if (state_.active) {
+        ensureMapBar_();
+        renderMarkers_();
+      } else {
+        updateCountBadges_();
+      }
+      var item = res && res.item;
+      if (params.setAnchor && item && isValidCoords_(item.rawLat, item.rawLng) && !isValidCoords_(item.anchorRawLat, item.anchorRawLng)) {
+        showToast_('位置を補正しました。Googleの測位と300m以上離れているため、次の測位で位置が変わることがあります', 'info');
+      } else {
+        showToast_(successMsg, 'success');
+      }
+    } catch (err) {
+      showToast_((err && err.message) || errorMsg, 'error');
+    }
+  }
+
+  function clearTrackerAnchor_(trackerId) {
+    return saveTrackerLocation_(
+      { id: trackerId, clearAnchor: true },
+      '補正を解除しました',
+      '補正の解除に失敗しました'
+    );
+  }
+
   function startMapPick_(mode, trackerId) {
     var map = resolveMainGoogleMap_();
     if (!map || !global.google || !global.google.maps) {
@@ -1254,7 +1358,7 @@
     if (sub) {
       sub.textContent = mode === 'form'
         ? '指定した緯度・経度を編集フォームに反映します'
-        : 'タップした場所へタグの現在位置を更新します';
+        : 'タグが実際にある場所をタップしてください（補正位置として保存します）';
     }
     banner.style.display = 'block';
     updateBarPosition_();
@@ -1277,25 +1381,11 @@
         renderModalContent_();
         showToast_('地図座標をフォームへ反映しました', 'success');
       } else if (ctx.mode === 'tracker' && ctx.trackerId) {
-        try {
-          var res = await global.callGAS('findHub_updateLocation', {
-            id: ctx.trackerId,
-            lat: lat,
-            lng: lng,
-            source: 'map_tap'
-          });
-          if (res && Array.isArray(res.items)) state_.trackers = res.items;
-          state_.selectedId = ctx.trackerId;
-          if (state_.active) {
-            ensureMapBar_();
-            renderMarkers_();
-          } else {
-            updateCountBadges_();
-          }
-          showToast_('位置を更新しました', 'success');
-        } catch (err) {
-          showToast_((err && err.message) || '位置の更新に失敗しました', 'error');
-        }
+        await saveTrackerLocation_(
+          { id: ctx.trackerId, lat: lat, lng: lng, source: 'map_tap', setAnchor: true },
+          '位置を補正しました',
+          '位置の補正に失敗しました'
+        );
       }
     });
   }
@@ -1310,27 +1400,17 @@
       async function (pos) {
         var lat = Math.round(pos.coords.latitude * 1e6) / 1e6;
         var lng = Math.round(pos.coords.longitude * 1e6) / 1e6;
-        var acc = isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
-        try {
-          var res = await global.callGAS('findHub_updateLocation', {
-            id: trackerId,
-            lat: lat,
-            lng: lng,
-            accuracy: acc,
-            source: 'browser_gps'
-          });
-          if (res && Array.isArray(res.items)) state_.trackers = res.items;
-          state_.selectedId = trackerId;
-          if (state_.active) {
-            ensureMapBar_();
-            renderMarkers_();
-          } else {
-            updateCountBadges_();
-          }
-          showToast_('現在地で位置を更新しました', 'success');
-        } catch (err) {
-          showToast_((err && err.message) || '現在地の保存に失敗しました', 'error');
+        var acc = getKnownAccuracy_(pos.coords.accuracy);
+        if (acc == null || acc > GPS_CORRECTION_MAX_ACCURACY_M) {
+          showToast_('GPSの誤差が大きいため補正しませんでした（' +
+            (acc != null ? '約' + formatMeters_(acc) : '誤差不明') + '）。空の開けた場所で再度お試しください', 'error');
+          return;
         }
+        await saveTrackerLocation_(
+          { id: trackerId, lat: lat, lng: lng, accuracy: Math.round(acc), source: 'browser_gps', setAnchor: true },
+          '現在地で位置を補正しました',
+          '現在地の保存に失敗しました'
+        );
       },
       function (err) {
         showToast_('現在地を取得できませんでした: ' + (err && err.message ? err.message : ''), 'error');
@@ -1380,10 +1460,14 @@
         clearPhoto: false,
         shareUrl: '',
         latText: '',
+        latOriginal: '',
         memo: '',
         enabled: true
       };
     }
+    var latText = isValidCoords_(tracker.lat, tracker.lng)
+      ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
+      : '';
     return {
       id: tracker.id || '',
       findDeviceName: tracker.findDeviceName || '',
@@ -1398,9 +1482,8 @@
       photoPreview: tracker.photo || '',
       clearPhoto: false,
       shareUrl: tracker.shareUrl || '',
-      latText: isValidCoords_(tracker.lat, tracker.lng)
-        ? (Number(tracker.lat).toFixed(6) + ', ' + Number(tracker.lng).toFixed(6))
-        : '',
+      latText: latText,
+      latOriginal: latText,
       memo: tracker.memo || '',
       enabled: tracker.enabled !== false
     };
@@ -1606,6 +1689,7 @@
           '<button type="button" class="fh-btn" id="fhFormGpsBtn">📍 今の現在地を取得</button>' +
           '<button type="button" class="fh-btn" id="fhFormMapPickBtn">👆 地図をタップして指定</button>' +
         '</div>' +
+        '<div class="fh-hint">座標を変更して保存すると補正位置として登録され、近くでの測位のずれでは動かなくなります。</div>' +
       '</div>' +
       '<div class="fh-field">' +
         '<label for="fhFieldShareUrl">Find Hub 直リンクURL（任意）</label>' +
@@ -1669,6 +1753,7 @@
         if (t.findDeviceId) subParts.push('ID: ' + t.findDeviceId);
         if (hasPos) subParts.push('測位: ' + timeInfo.rel + ' (' + timeInfo.abs + ')');
         else subParts.push('位置未設定');
+        if (hasPos && getPositionInfo_(t).mode === 'anchor') subParts.push('📌補正位置を表示中');
         if (t.memo) subParts.push('📝' + t.memo);
 
         var archived = isArchived_(t);
@@ -1990,11 +2075,15 @@
         icon: String(d.icon || '').trim().slice(0, ICON_MAX_LEN),
         photo: d.clearPhoto ? '' : String(d.photo || '').trim(),
         shareUrl: String(d.shareUrl || '').trim(),
-        lat: coords ? coords.lat : null,
-        lng: coords ? coords.lng : null,
         memo: String(d.memo || '').trim(),
         enabled: !!d.enabled
       };
+      // 座標を触っていなければ送らない（編集中に届いた新しい測位を古い値で上書きしない）
+      if (!d.id || String(d.latText || '').trim() !== String(d.latOriginal || '')) {
+        payload.lat = coords ? coords.lat : null;
+        payload.lng = coords ? coords.lng : null;
+        if (coords) payload.setAnchor = true;
+      }
       if (d.restore) payload.restore = true;
       if (d.clearPhoto) payload.clearPhoto = true;
       if (d.photoBase64 && !d.clearPhoto) payload.photoBase64 = d.photoBase64;
@@ -2174,14 +2263,16 @@
       '            {%- endif -%}\n' +
       '          {%- endfor -%}\n' +
       '        {%- endif -%}\n' +
+      '        {%- set acc = e.attributes.accuracy_m | default(e.attributes.gps_accuracy | default(none), true) -%}\n' +
       '        {%- set items.list = items.list + [{\n' +
       '          "deviceId": e.entity_id,\n' +
       '          "deviceName": e.name,\n' +
-      '          "lat": e.attributes.latitude,\n' +
-      '          "lng": e.attributes.longitude,\n' +
-      '          "accuracy": e.attributes.gps_accuracy | default(none),\n' +
+      '          "lat": e.attributes.measured_latitude | default(e.attributes.latitude, true),\n' +
+      '          "lng": e.attributes.measured_longitude | default(e.attributes.longitude, true),\n' +
+      '          "accuracy": none if e.attributes.accuracy_estimated | default(false) else acc,\n' +
       '          "battery": ns.batt,\n' +
-      '          "lastSeenAt": ns.seen if ns.seen is not none else e.last_updated.isoformat()\n' +
+      '          "lastSeenAt": ns.seen if ns.seen is not none else e.last_updated.isoformat(),\n' +
+      '          "lastSeenEstimated": ns.seen is none\n' +
       '        }] -%}\n' +
       '      {%- endfor -%}\n' +
       '      {{ {"source": "home_assistant", "devices": items.list} | tojson }}';
@@ -2258,7 +2349,13 @@
         '<b>🏷️ UGREEN FineTrack ＆ 現場スマホの設定ポイント</b><br>' +
         '・Android（Google Find Hub）で使う場合は <b>FineTrack G / Slim G / Finder Duo</b> を選択してください（<b>FineTrack Smart Finder は iPhone 専用</b>のため不可）。<br>' +
         '・現場の Android スマホで「Find Hub → 設定 → オフラインのデバイスを探す → <b>すべてのエリアのネットワークを使用</b>」を ON にすると、圃場でも測位が安定します。<br>' +
-        '・Home Assistant の <b>GoogleFindMy-HA</b> 設定で <code>location_poll_interval</code> を <b>180秒（3分）</b>程度に短縮すると更新が早くなります。また「<b>ローカル Bluetooth 解決（Local BLE）</b>」を ON にすると BLE バッテリー残量も同期されます。' +
+        '・Home Assistant の <b>GoogleFindMy-HA</b> は <b>v1.7.3 以降</b>に更新し、タグごとの「<b>Automatic location polling</b>」が ON か必ず確認してください（<b>初期値は OFF</b> で、OFF のままだと位置が自動更新されません）。取得間隔は 5〜1440 分で設定でき、Google から新しい位置が届くのは最短でも 5〜10 分おきです。<br>' +
+        '・精度を保つため、同じ設定画面の <code>accuracy_gate_enabled</code> と <code>outlier_hold_enabled</code> は ON のままにしてください。「<b>ローカル Bluetooth 解決（Local BLE）</b>」を ON にすると BLE バッテリー残量も同期されます。<br>' +
+        '・以前に下記 1-A を設定済みの場合は、<code>payload</code> 部分だけを最新の内容に差し替えてください（同期トークンの再発行は不要）。' +
+      '</div>' +
+      '<div class="fh-callout-warn">' +
+        '<b>📌 いつも同じ方向にずれるタグは「位置を補正」</b><br>' +
+        'タグの位置は近くを通ったスマホの位置から推定されるため、数十m ずれ続けることがあります。地図のタグを開いて「<b>位置を補正</b>」か「<b>現在地で補正</b>」で正しい場所を登録すると、その近くにいる間は補正位置を表示し、離れると測位した位置に切り替わります。' +
       '</div>' +
       '<div class="fh-webhook-box">' +
         '<div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">📡 1テナント自動同期の仕組み</div>' +
@@ -3266,6 +3363,30 @@
   global.closeFindHubManagerModal = closeFindHubManagerModal;
   global.refreshScheduleFindHub = refreshScheduleFindHub;
   global.openFindHubHistory = openFindHubHistory_;
+  global.FindHubMarkerHelper = {
+    setCategories: function (categories) {
+      if (Array.isArray(categories)) {
+        state_.categories = categories;
+      }
+    },
+    isVisibleTracker: function (t) {
+      if (!t || isArchived_(t) || t.enabled === false) return false;
+      var lat = t.lat != null ? t.lat : t.latitude;
+      var lng = t.lng != null ? t.lng : t.longitude;
+      return isValidCoords_(lat, lng);
+    },
+    buildMarkerVisual: function (t, isSelected) {
+      var timeInfo = formatRelativeAndAbsTime_(t && (t.lastSeenAt || t.lastSyncedAt));
+      var selected = !!isSelected;
+      var pos = getPositionInfo_(t || {});
+      return {
+        icon: buildPinIcon_(t && t.assetType, timeInfo.stale, selected, t && t.battery, getTrackerIcon_(t)),
+        label: buildMarkerLabel_(t || {}, timeInfo, selected),
+        opacity: pos.coarse && !selected ? 0.6 : 1,
+        zIndex: selected ? 9000 : 8500
+      };
+    }
+  };
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {

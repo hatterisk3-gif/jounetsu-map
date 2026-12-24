@@ -26508,6 +26508,9 @@
     var FIND_HUB_DEFAULT_HIST_INTERVAL_MIN_ = 3;
     var FIND_HUB_DEFAULT_HIST_MIN_DIST_M_ = 15;
     var FIND_HUB_MAX_FUTURE_SKEW_MS_ = 10 * 60 * 1000;
+    // 補正位置からこれ以上離れた測位は「ずれ」ではなく移動前の古い位置とみなし、補正と結び付けない
+    var FIND_HUB_ANCHOR_RAW_MAX_M_ = 300;
+    var FIND_HUB_MANUAL_SOURCES_ = ['manual', 'map_tap', 'browser_gps'];
     var FIND_HUB_UUID_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
     function fhClampHistInterval_(raw) {
@@ -26667,6 +26670,16 @@
       var lhLng = fhNum_(raw.lastHistoryLng);
       var lhValid = fhValidCoords_(lhLat, lhLng);
       var lastMoveDistanceM = fhNum_(raw.lastMoveDistanceM);
+      var anchorLat = fhNum_(raw.anchorLat);
+      var anchorLng = fhNum_(raw.anchorLng);
+      var anchorValid = fhValidCoords_(anchorLat, anchorLng);
+      var anchorRawLat = fhNum_(raw.anchorRawLat);
+      var anchorRawLng = fhNum_(raw.anchorRawLng);
+      var anchorRawValid = anchorValid && fhValidCoords_(anchorRawLat, anchorRawLng);
+      var rawLat = fhNum_(raw.rawLat);
+      var rawLng = fhNum_(raw.rawLng);
+      var rawValid = fhValidCoords_(rawLat, rawLng);
+      var rawAcc = fhNum_(raw.rawAccuracy);
       return {
         id: id,
         findDeviceId: fhStr_(raw.findDeviceId, 120),
@@ -26695,8 +26708,60 @@
         updatedBy: fhStr_(raw.updatedBy, 60),
         stationary: raw.stationary !== false,
         lastMoveDistanceM: (lastMoveDistanceM != null && lastMoveDistanceM >= 0) ? Math.round(lastMoveDistanceM * 10) / 10 : null,
-        lastMoveAlertAt: fhStr_(raw.lastMoveAlertAt, 60)
+        lastMoveAlertAt: fhStr_(raw.lastMoveAlertAt, 60),
+        positionAt: fhStr_(raw.positionAt, 60),
+        lastSeenEstimated: raw.lastSeenEstimated === true,
+        anchorLat: anchorValid ? anchorLat : null,
+        anchorLng: anchorValid ? anchorLng : null,
+        anchorAt: anchorValid ? fhStr_(raw.anchorAt, 60) : '',
+        anchorRawLat: anchorRawValid ? anchorRawLat : null,
+        anchorRawLng: anchorRawValid ? anchorRawLng : null,
+        rawLat: rawValid ? rawLat : null,
+        rawLng: rawValid ? rawLng : null,
+        rawAccuracy: (rawValid && rawAcc != null && rawAcc > 0 && rawAcc <= 100000) ? Math.round(rawAcc * 10) / 10 : null
       };
+    }
+
+    // item の現在座標を補正位置として登録する。prev は補正前のタグ
+    function fhSetAnchor_(item, prev, nowIso) {
+      if (!fhValidCoords_(item.lat, item.lng)) return item;
+      if (!fhValidCoords_(item.rawLat, item.rawLng) && prev && fhValidCoords_(prev.lat, prev.lng) &&
+          FIND_HUB_MANUAL_SOURCES_.indexOf(prev.source) < 0) {
+        item.rawLat = prev.lat;
+        item.rawLng = prev.lng;
+        item.rawAccuracy = prev.accuracy > 0 ? prev.accuracy : null;
+      }
+      var linkRaw = fhValidCoords_(item.rawLat, item.rawLng) &&
+        fhCalcDistanceM_(item.lat, item.lng, item.rawLat, item.rawLng) <= FIND_HUB_ANCHOR_RAW_MAX_M_;
+      item.anchorLat = item.lat;
+      item.anchorLng = item.lng;
+      item.anchorAt = nowIso;
+      item.anchorRawLat = linkRaw ? item.rawLat : null;
+      item.anchorRawLng = linkRaw ? item.rawLng : null;
+      item.positionAt = item.lastSeenAt || nowIso;
+      item.lastSeenEstimated = false;
+      // 補正は移動ではないので、次の急移動判定は静止状態から始める
+      item.stationary = true;
+      item.lastMoveDistanceM = 0;
+      return item;
+    }
+
+    // 補正を解除する。補正位置を表示中なら最新の測位値へ戻す
+    function fhClearAnchor_(item) {
+      var showingAnchor = item.anchorLat != null && item.lat === item.anchorLat && item.lng === item.anchorLng;
+      if (showingAnchor && fhValidCoords_(item.rawLat, item.rawLng)) {
+        item.lat = item.rawLat;
+        item.lng = item.rawLng;
+        item.accuracy = item.rawAccuracy;
+        item.stationary = true;
+        item.lastMoveDistanceM = 0;
+      }
+      item.anchorLat = null;
+      item.anchorLng = null;
+      item.anchorAt = '';
+      item.anchorRawLat = null;
+      item.anchorRawLng = null;
+      return item;
     }
 
     function fhApplyMotionState_(prev, next) {
@@ -27129,6 +27194,12 @@
       var lat = src.lat !== undefined ? fhNum_(src.lat) : fhNum_(prev.lat);
       var lng = src.lng !== undefined ? fhNum_(src.lng) : fhNum_(prev.lng);
       var hasValid = fhValidCoords_(lat, lng);
+      // 編集フォームは小数6桁で往復するため、丸めの差だけなら元の座標を保つ
+      if (hasValid && fhValidCoords_(prev.lat, prev.lng) &&
+          Math.abs(lat - prev.lat) < 1e-6 && Math.abs(lng - prev.lng) < 1e-6) {
+        lat = prev.lat;
+        lng = prev.lng;
+      }
       var coordsChanged = hasValid && (lat !== prev.lat || lng !== prev.lng);
       var nowIso = new Date().toISOString();
 
@@ -27175,7 +27246,7 @@
         ? (fhStr_(src.archivedAt, 60) || prev.archivedAt || nowIso)
         : '';
 
-      var cleaned = fhCleanItem_({
+      var cleaned = fhCleanItem_(Object.assign({}, prev, {
         id: id,
         findDeviceId: src.findDeviceId !== undefined ? src.findDeviceId : prev.findDeviceId,
         findDeviceName: findDeviceName || assetName,
@@ -27204,8 +27275,18 @@
         stationary: prev.stationary,
         lastMoveDistanceM: prev.lastMoveDistanceM,
         lastMoveAlertAt: prev.lastMoveAlertAt
-      });
+      }));
       fhApplyMotionState_(idx >= 0 ? prev : null, cleaned);
+      if (src.clearAnchor === true || !hasValid) {
+        fhClearAnchor_(cleaned);
+      } else if (coordsChanged) {
+        cleaned.positionAt = cleaned.lastSeenAt;
+        cleaned.lastSeenEstimated = false;
+        if (src.setAnchor === true) {
+          if (src.accuracy === undefined) cleaned.accuracy = null;
+          fhSetAnchor_(cleaned, prev, nowIso);
+        }
+      }
 
       if (hasValid && (coordsChanged || !prev.lastHistoryAt)) {
         var saveMeta = await findHubReadWebhookMeta_(orgId).catch(function () { return null; });
@@ -27370,7 +27451,8 @@
         var id = fhStr_(upd.id, 60);
         var lat = fhNum_(upd.lat);
         var lng = fhNum_(upd.lng);
-        if (!id || !fhValidCoords_(lat, lng)) {
+        var clearAnchor = upd.clearAnchor === true;
+        if (!id || (!clearAnchor && !fhValidCoords_(lat, lng))) {
           if (updates.length === 1) throw new Error('有効な緯度・経度を指定してください');
           continue;
         }
@@ -27383,10 +27465,18 @@
           continue;
         }
         var prev = items[idx];
+        if (clearAnchor) {
+          var cleared = fhClearAnchor_(fhCleanItem_(Object.assign({}, prev, { updatedBy: userName })));
+          items[idx] = cleared;
+          lastUpdated = cleared;
+          await findHubSyncAssetCoords_(orgId, cleared.assetType, cleared.assetId, cleared.lat, cleared.lng);
+          continue;
+        }
+        var setAnchor = upd.setAnchor === true;
         var next = fhCleanItem_(Object.assign({}, prev, {
           lat: lat,
           lng: lng,
-          accuracy: upd.accuracy !== undefined ? upd.accuracy : prev.accuracy,
+          accuracy: upd.accuracy !== undefined ? upd.accuracy : (setAnchor ? null : prev.accuracy),
           battery: upd.battery !== undefined ? upd.battery : prev.battery,
           semanticLocation: upd.semanticLocation !== undefined ? upd.semanticLocation : prev.semanticLocation,
           memo: upd.memo !== undefined ? upd.memo : prev.memo,
@@ -27402,6 +27492,9 @@
           lastMoveAlertAt: prev.lastMoveAlertAt
         }));
         fhApplyMotionState_(prev, next);
+        next.positionAt = next.lastSeenAt;
+        next.lastSeenEstimated = false;
+        if (setAnchor) fhSetAnchor_(next, prev, nowIso);
         var locChanged = (lat !== prev.lat || lng !== prev.lng) || !prev.lastHistoryAt;
         if (locChanged) {
           var updAnchor = await fhRecordManualHistoryBestEffort_(orgId, next, prev, metaForHist, nowIso);

@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="notifications.css?v=1788600000668">
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000644">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000644">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000608" defer></script>
 </head>
@@ -412,6 +412,7 @@
           <div style="font-size:12px; color:#fdba74; font-weight:bold; margin-bottom:4px;">🛌 枕畝</div>
           <div id="cadMakuraHint" style="font-size:10px; color:#ccc; line-height:1.35; margin-bottom:6px;">
             辺をタップすると、同じ方角の辺をまとめて選び、その約50cm内側に作ります。畝とはくっつけません。</div>
+          <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;"><label for="cadMakuraTopWidth" style="font-size:11px; color:#fdba74; white-space:nowrap;">天面幅(cm)</label><input type="number" id="cadMakuraTopWidth" min="15" max="350" step="1" inputmode="numeric" placeholder="空欄で畝と同じ幅" onchange="cadOnMakuraTopWidthChange()" style="flex:1; min-width:0; box-sizing:border-box; background:#111; color:#fff; border:1px solid #ea580c; border-radius:4px; padding:6px 8px; font-size:13px;"></div>
           <div style="display:flex; gap:5px;">
             <button type="button" id="cadMakuraPickBtn" onclick="cadBeginMakuraEdgePick()"
               style="flex:1; background:#333; color:#fdba74; border:1px solid #ea580c; padding:8px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">辺を選ぶ</button>
@@ -1066,23 +1067,23 @@
 
   <script src="api-client.js?v=1788600000672" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000680" defer></script>
+  <script src="supabase-bridge.js?v=1788600000684" defer></script>
   <script src="location-pin.js?v=1788600000675" defer></script>
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
   <script src="admin.js?v=1788600000676" defer></script>
-  <script src="find-hub.js?v=1788600000678" defer></script>
+  <script src="find-hub.js?v=1788600000684" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
-  <script src="notifications.js?v=1788600000668" defer></script>
+  <script src="notifications.js?v=1788600000684" defer></script>
   <script src="weather-gear-advisor.js?v=1788600000635" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000680" defer></script>
+  <script src="release-notes.js?v=1788600000684" defer></script>
   <script src="tracking.js?v=1788600000644" defer></script>
-  <script src="cad.js?v=1788600000680" defer></script>
+  <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>
   <script type="importmap">

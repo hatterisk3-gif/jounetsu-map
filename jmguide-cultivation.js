@@ -445,6 +445,18 @@
       if (Number(opts.widthCm) > 0) params.set('widthCm', String(Math.round(Number(opts.widthCm))));
       navigate('une-plan-3d/index.html?' + params.toString());
     };
+    // 畝が決まっていない呼び出しは、ホームの3Dと同じ圃場・畝の選択シートを経由する
+    if (!opts.bridgeId && !opts.skipInboundOverwrite && typeof host().openUne3dSetup === 'function') {
+      go = function () {
+        if (isShown(byId('cultivationPlanModal')) && typeof global.closeCultivationPlanModal === 'function') {
+          global.closeCultivationPlanModal({ force: true });
+        }
+        if (isShown(byId('cpModeSelectModal')) && typeof global.closeCpModeSelectModal === 'function') {
+          global.closeCpModeSelectModal();
+        }
+        host().openUne3dSetup();
+      };
+    }
     // 3Dの承認結果は保存済みの多品目計画へ反映されるので、未保存のままでは移動しない
     var draftBadge = byId('cmDraftBadge');
     if (isShown(byId('cmPlanModal')) && draftBadge && draftBadge.classList.contains('is-dirty')) {

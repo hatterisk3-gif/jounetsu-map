@@ -16,6 +16,7 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
+import { distanceMeters as calcDistanceMeters, knownAccuracy, resolvePosition } from "./position.ts";
 
 const TRACKERS_KEY = "find_hub_trackers";
 const WEBHOOK_KEY = "find_hub_webhook_config";
@@ -88,6 +89,19 @@ interface TrackerItem {
   stationary: boolean;
   lastMoveDistanceM: number | null;
   lastMoveAlertAt: string;
+  /** 表示中の位置を裏付けた測位の時刻（粗い測位で位置を保持した間は進まない） */
+  positionAt: string;
+  lastSeenEstimated: boolean;
+  /** 利用者が登録した補正位置と、登録時の測位位置 */
+  anchorLat: number | null;
+  anchorLng: number | null;
+  anchorAt: string;
+  anchorRawLat: number | null;
+  anchorRawLng: number | null;
+  /** 最新の測位値（補正・保持を適用する前） */
+  rawLat: number | null;
+  rawLng: number | null;
+  rawAccuracy: number | null;
 }
 
 interface FindMoveAlertEvent {
@@ -230,6 +244,16 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
   const lhLng = parseFiniteNum(r.lastHistoryLng);
   const lhValid = isValidCoords(lhLat, lhLng);
   const lastMoveDistanceM = parseFiniteNum(r.lastMoveDistanceM);
+  const anchorLat = parseFiniteNum(r.anchorLat);
+  const anchorLng = parseFiniteNum(r.anchorLng);
+  const anchorValid = isValidCoords(anchorLat, anchorLng);
+  const anchorRawLat = parseFiniteNum(r.anchorRawLat);
+  const anchorRawLng = parseFiniteNum(r.anchorRawLng);
+  const anchorRawValid = anchorValid && isValidCoords(anchorRawLat, anchorRawLng);
+  const rawLat = parseFiniteNum(r.rawLat);
+  const rawLng = parseFiniteNum(r.rawLng);
+  const rawValid = isValidCoords(rawLat, rawLng);
+  const rawAcc = knownAccuracy(parseFiniteNum(r.rawAccuracy));
   return {
     id,
     findDeviceId: cleanStr(r.findDeviceId, 120),
@@ -261,6 +285,16 @@ function cleanTrackerItem(raw: unknown): TrackerItem | null {
       ? Math.round(lastMoveDistanceM * 10) / 10
       : null,
     lastMoveAlertAt: cleanStr(r.lastMoveAlertAt, 60),
+    positionAt: cleanStr(r.positionAt, 60),
+    lastSeenEstimated: r.lastSeenEstimated === true,
+    anchorLat: anchorValid ? anchorLat : null,
+    anchorLng: anchorValid ? anchorLng : null,
+    anchorAt: anchorValid ? cleanStr(r.anchorAt, 60) : "",
+    anchorRawLat: anchorRawValid ? anchorRawLat : null,
+    anchorRawLng: anchorRawValid ? anchorRawLng : null,
+    rawLat: rawValid ? rawLat : null,
+    rawLng: rawValid ? rawLng : null,
+    rawAccuracy: rawValid && rawAcc != null && rawAcc <= 100000 ? Math.round(rawAcc * 10) / 10 : null,
   };
 }
 
@@ -274,18 +308,6 @@ function clampHistoryMinDistanceM(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_HISTORY_MIN_DISTANCE_M;
   return Math.max(0, Math.min(500, Math.round(n)));
-}
-
-function calcDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
 }
 
 function trackerDisplayName(item: TrackerItem): string {
@@ -638,6 +660,7 @@ interface IncomingDevice {
   accuracy: number | null;
   battery: number | null;
   lastSeenAt: string;
+  lastSeenEstimated: boolean;
   semanticLocation: string;
   shareUrl: string;
   source: string;
@@ -697,16 +720,17 @@ function parseIncomingPayload(body: Record<string, unknown>, nowIso: string): {
       skipped++;
       continue;
     }
-    const acc = parseFiniteNum(r.accuracy ?? r.acc);
+    const acc = knownAccuracy(parseFiniteNum(r.accuracy ?? r.acc));
     const batt = parseBatteryPercent(r.battery ?? r.batt ?? r.batteryLevel);
     devices.push({
       findDeviceId,
       findDeviceName,
       lat: lat as number,
       lng: lng as number,
-      accuracy: acc != null && acc >= 0 && acc <= 100000 ? Math.round(acc * 10) / 10 : null,
+      accuracy: acc != null && acc <= 100000 ? Math.round(acc * 10) / 10 : null,
       battery: batt,
       lastSeenAt: normalizeIsoTimestamp(r.lastSeenAt ?? r.timestamp ?? r.tst, nowIso),
+      lastSeenEstimated: r.lastSeenEstimated === true,
       semanticLocation: cleanStr(r.semanticLocation ?? r.locationName, 120),
       shareUrl: cleanStr(r.shareUrl, 500),
       source: cleanStr(r.source, 40) || defaultSource,
@@ -820,7 +844,10 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
       const prev = items[idx];
       const prevSeenMs = Date.parse(prev.lastSeenAt);
       const hasPrevSeen = Number.isFinite(prevSeenMs);
-      const isOlderReading = hasPrevSeen && rec.ms < prevSeenMs;
+      // 測位時刻が推定値で座標も前回と同じなら、新しい測位ではない
+      const isRepeatedReading = dev.lastSeenEstimated && hasPrevSeen &&
+        prev.rawLat === dev.lat && prev.rawLng === dev.lng;
+      const isOlderReading = (hasPrevSeen && rec.ms < prevSeenMs) || isRepeatedReading;
 
       if (isOlderReading) {
         items[idx] = {
@@ -837,17 +864,34 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         continue;
       }
 
+      const pos = resolvePosition(prev, {
+        lat: dev.lat,
+        lng: dev.lng,
+        accuracy: dev.accuracy,
+        seenAtMs: rec.ms,
+      });
+      const measured = {
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: pos.accuracy,
+        positionAt: pos.positionAt,
+        semanticLocation: pos.mode === "held"
+          ? prev.semanticLocation
+          : (dev.semanticLocation || prev.semanticLocation),
+        lastSeenEstimated: dev.lastSeenEstimated,
+        rawLat: dev.lat,
+        rawLng: dev.lng,
+        rawAccuracy: dev.accuracy,
+      };
+
       if (prev.archived === true) {
         items[idx] = {
           ...prev,
           findDeviceId: prev.findDeviceId || dev.findDeviceId,
           findDeviceName: prev.findDeviceName || dev.findDeviceName,
           shareUrl: prev.shareUrl || dev.shareUrl,
-          lat: dev.lat,
-          lng: dev.lng,
-          accuracy: dev.accuracy,
+          ...measured,
           battery: dev.battery != null ? dev.battery : prev.battery,
-          semanticLocation: dev.semanticLocation || prev.semanticLocation,
           lastSeenAt: rec.iso,
           lastSyncedAt: nowIso,
           source: dev.source || "webhook",
@@ -862,8 +906,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
 
       const motion = applyTrackerMotionState(
         prev,
-        dev.lat,
-        dev.lng,
+        pos.lat,
+        pos.lng,
         rec.ms,
         dev.accuracy,
         Date.parse(nowIso),
@@ -874,11 +918,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         findDeviceId: prev.findDeviceId || dev.findDeviceId,
         findDeviceName: prev.findDeviceName || dev.findDeviceName,
         shareUrl: prev.shareUrl || dev.shareUrl,
-        lat: dev.lat,
-        lng: dev.lng,
-        accuracy: dev.accuracy,
+        ...measured,
         battery: dev.battery != null ? dev.battery : prev.battery,
-        semanticLocation: dev.semanticLocation || prev.semanticLocation,
         lastSeenAt: rec.iso,
         lastSyncedAt: nowIso,
         lastHistoryLat: prev.lastHistoryLat,
@@ -897,17 +938,17 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         assetSyncTargets.push({
           assetType: next.assetType,
           assetId: next.assetId,
-          lat: dev.lat,
-          lng: dev.lng,
+          lat: pos.lat,
+          lng: pos.lng,
         });
       }
       const dedupKey = `${next.id}::${rec.iso}`;
-      if (!pendingHistoryKeys.has(dedupKey) && shouldRecordHistory(prev, dev.lat, dev.lng, rec.ms, matchedConfig)) {
+      if (!pendingHistoryKeys.has(dedupKey) && shouldRecordHistory(prev, pos.lat, pos.lng, rec.ms, matchedConfig)) {
         pendingHistoryKeys.add(dedupKey);
         pendingHistory.push({
           trackerId: next.id,
-          lat: dev.lat,
-          lng: dev.lng,
+          lat: pos.lat,
+          lng: pos.lng,
           recordedAt: rec.iso,
           row: {
             org_id: matchedOrgId,
@@ -916,8 +957,8 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
             tracker_name: next.assetName || next.findDeviceName || next.findDeviceId || next.id,
             asset_type: next.assetType,
             asset_id: next.assetId,
-            lat: dev.lat,
-            lng: dev.lng,
+            lat: pos.lat,
+            lng: pos.lng,
             accuracy: next.accuracy,
             battery: next.battery,
             semantic_location: next.semanticLocation,
@@ -957,6 +998,16 @@ async function handleWebhookIngest(req: Request, findToken: string, body: Record
         stationary: true,
         lastMoveDistanceM: 0,
         lastMoveAlertAt: "",
+        positionAt: rec.iso,
+        lastSeenEstimated: dev.lastSeenEstimated,
+        anchorLat: null,
+        anchorLng: null,
+        anchorAt: "",
+        anchorRawLat: null,
+        anchorRawLng: null,
+        rawLat: dev.lat,
+        rawLng: dev.lng,
+        rawAccuracy: dev.accuracy,
       };
       items.unshift(createdItem);
       created++;

@@ -2326,9 +2326,18 @@
     } catch (e) {}
   }
 
+  function isJmGuidePage() {
+    try {
+      if (global.location && /jmguide/i.test(String(global.location.pathname || ''))) return true;
+      if (typeof document !== 'undefined' && document.getElementById && document.getElementById('pgMain')) return true;
+    } catch (e) {}
+    return false;
+  }
+
   async function checkRainAlertInApp(opts) {
     opts = opts || {};
     if (!hasActiveSession()) return null;
+    const hideBannerOnJmGuide = isJmGuidePage();
     try {
       const orgId = (global.PassionMapSupabaseBridge && typeof global.PassionMapSupabaseBridge.getCurrentOrgId === 'function')
         ? await global.PassionMapSupabaseBridge.getCurrentOrgId().catch(function () { return 'default'; })
@@ -2342,7 +2351,9 @@
           if (cachedRaw) {
             const cached = JSON.parse(cachedRaw);
             if (cached && cached.at && (Date.now() - cached.at < RAIN_CACHE_TTL_MS)) {
-              if (cached.bannerInfo && !localStorage.getItem('pmRainAlertDismissed:' + cached.bannerInfo.targetDate)) {
+              if (hideBannerOnJmGuide) {
+                removeWeatherAlertBanner();
+              } else if (cached.bannerInfo && !localStorage.getItem('pmRainAlertDismissed:' + cached.bannerInfo.targetDate)) {
                 showWeatherAlertBanner(cached.bannerInfo);
               }
               if (cached.bannerInfo) pushWeatherNoticeToActivityFeed(cached.bannerInfo);
@@ -2397,14 +2408,18 @@
             ' ／ ' + loc.label
         };
 
-        try {
-          if (!localStorage.getItem('pmRainAlertDismissed:' + forecast.targetDate)) {
+        if (hideBannerOnJmGuide) {
+          removeWeatherAlertBanner();
+        } else {
+          try {
+            if (!localStorage.getItem('pmRainAlertDismissed:' + forecast.targetDate)) {
+              showWeatherAlertBanner(bannerInfo);
+            } else {
+              removeWeatherAlertBanner();
+            }
+          } catch (e) {
             showWeatherAlertBanner(bannerInfo);
-          } else {
-            removeWeatherAlertBanner();
           }
-        } catch (e) {
-          showWeatherAlertBanner(bannerInfo);
         }
         pushWeatherNoticeToActivityFeed(bannerInfo);
       } else {

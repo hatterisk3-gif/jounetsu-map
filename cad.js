@@ -1593,13 +1593,14 @@ window.saveCadStateToHistory = () => {
     if (window.isHistoryNavigating || !window.cadTargetId) return;
 
     let pins = window.cadPins.map(mk => ({ type: mk.cadPinType, lat: mk.getPosition().lat(), lng: mk.getPosition().lng() }));
-    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
+    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', makuraEdges: Array.isArray(poly.makuraEdges) ? poly.makuraEdges.slice() : undefined, customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
     let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
 
     const state = {
         angle: document.getElementById('cadAngle').value,
         width: document.getElementById('cadWidth').value,
         bedTopWidth: (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() != null) ? window.getCadBedTopWidthCm() : '',
+        makuraTopWidth: (typeof window.getCadMakuraTopWidthCm === 'function' && window.getCadMakuraTopWidthCm() != null) ? window.getCadMakuraTopWidthCm() : '',
         aisleWidth: (typeof window.getCadAisleWidthCm === 'function' && window.getCadAisleWidthCm() != null) ? window.getCadAisleWidthCm() : '',
         uneCount: document.getElementById('cadUneCount').value,
         marginSide: document.getElementById('cadMarginSide') ? document.getElementById('cadMarginSide').value : 0,
@@ -1648,6 +1649,7 @@ window.loadCadStateFromHistory = (index) => {
     window.cadRidgeGapRatio = Number.isFinite(Number(state.ridgeGapRatio))
         ? Math.max(0.02, Math.min(0.9, Number(state.ridgeGapRatio)))
         : (window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2);
+    window.cadSetMakuraTopWidthInput_(state.makuraTopWidth);
     const hasHistBedTop = state.bedTopWidth !== '' && state.bedTopWidth != null && Number(state.bedTopWidth) > 0;
     const hasHistAisle = state.aisleWidth !== '' && state.aisleWidth != null && Number.isFinite(Number(state.aisleWidth)) && Number(state.aisleWidth) >= 0;
     if (hasHistBedTop && hasHistAisle && typeof window.setCadBedAndAisleCm === 'function') {
@@ -1727,6 +1729,7 @@ window.loadCadStateFromHistory = (index) => {
             gPoly.uneIndex = shape.uneIndex || ('custom_' + idx);
             gPoly.uneGroup = uGroup;
             if (shape.customLabel) gPoly.customLabel = shape.customLabel;
+            if (Array.isArray(shape.makuraEdges)) gPoly.makuraEdges = shape.makuraEdges.slice();
             if (shape.plantingOverride && typeof shape.plantingOverride === 'object') gPoly.plantingOverride = JSON.parse(JSON.stringify(shape.plantingOverride));
             window.bindShapeHistoryEvents(gPoly);
             window.cadCustomShapes.push(gPoly);
@@ -2729,6 +2732,7 @@ window.openCADMode = async (id, opts) => {
         window.cadRidgeGapRatio = window.CAD_DEFAULT_RIDGE_GAP_RATIO || 0.2;
         const customWidthInputEl = document.getElementById('cadWidthCustom');
         if (customWidthInputEl) customWidthInputEl.value = '';
+        window.cadSetMakuraTopWidthInput_('');
         if (typeof window.setCadBedAndAisleCm === 'function') {
             window.setCadBedAndAisleCm(null, null, { syncPitch: false, gapRatio: window.cadRidgeGapRatio, updatePreview: false });
         } else {
@@ -2849,6 +2853,7 @@ window.renderCadSavedData = (savedDataStr) => {
         window.cadWidthCustomOpen = false;
         window.cadWidthLinkedFromPlan = false;
         const savedWidthNum = (saved.width !== undefined && saved.width !== '' && Number(saved.width) > 0) ? Number(saved.width) : null;
+        window.cadSetMakuraTopWidthInput_(saved.makuraTopWidth);
         const savedBedTopNum = (saved.bedTopWidth !== undefined && saved.bedTopWidth !== '' && Number(saved.bedTopWidth) > 0) ? Number(saved.bedTopWidth) : null;
         const savedAisleNum = (saved.aisleWidth !== undefined && saved.aisleWidth !== '' && Number.isFinite(Number(saved.aisleWidth)) && Number(saved.aisleWidth) >= 0) ? Number(saved.aisleWidth) : null;
         const savedGapRatio = (saved.ridgeGapRatio !== undefined && saved.ridgeGapRatio !== '' && Number.isFinite(Number(saved.ridgeGapRatio)))
@@ -2946,6 +2951,7 @@ window.renderCadSavedData = (savedDataStr) => {
                 let gPoly = window.cadCreateRidgePolygon(cPath, { fillColor: window.cadGetGroupColor ? window.cadGetGroupColor(uGroup) : '#8BC34A' });
                 gPoly.uneIndex = 'custom_' + idx;
                 gPoly.uneGroup = uGroup;
+                if (!Array.isArray(item) && item && Array.isArray(item.makuraEdges)) gPoly.makuraEdges = item.makuraEdges.slice();
                 if (!Array.isArray(item) && item && item.plantingOverride && typeof item.plantingOverride === 'object') {
                     gPoly.plantingOverride = JSON.parse(JSON.stringify(item.plantingOverride));
                 }
@@ -3206,6 +3212,19 @@ window.getCadBedTopWidthCm = () => {
     if (!el || el.value === '' || el.value == null) return null;
     const v = parseFloat(el.value);
     return (Number.isFinite(v) && v > 0) ? v : null;
+};
+
+/** 枕畝の天面幅(cm)。空欄なら null（畝の幅に合わせる） */
+window.getCadMakuraTopWidthCm = () => {
+    const el = document.getElementById('cadMakuraTopWidth');
+    if (!el || el.value === '' || el.value == null) return null;
+    const v = parseFloat(el.value);
+    return (Number.isFinite(v) && v > 0) ? Math.max(15, Math.min(350, v)) : null;
+};
+
+window.cadSetMakuraTopWidthInput_ = (v) => {
+    const el = document.getElementById('cadMakuraTopWidth');
+    if (el) el.value = (v !== '' && v != null && Number(v) > 0) ? String(Math.round(Number(v))) : '';
 };
 
 /** 通路幅(cm)を取得（0も有効値として扱う） */
@@ -3599,6 +3618,8 @@ window.estimateCadUneWidthMeters = (gPoly) => {
 
 /** 枕畝に使う幅。描画済み畝の左右幅に合わせる */
 window.cadGetMakuraWidthMeters_ = () => {
+    const makuraCm = typeof window.getCadMakuraTopWidthCm === 'function' ? window.getCadMakuraTopWidthCm() : null;
+    if (makuraCm) return makuraCm / 100;
     const ridgeRatio = typeof window.getCadRidgeRatio === 'function'
         ? window.getCadRidgeRatio()
         : (typeof window.cadRidgeGapRatio !== 'undefined' ? (1 - window.cadRidgeGapRatio) : 0.8);
@@ -6384,6 +6405,7 @@ window.cadSplitMakuraByNakamichi = (path) => {
             });
             gPoly.uneIndex = 'custom_makura_split_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000);
             gPoly.uneGroup = '枕';
+            if (Array.isArray(poly.makuraEdges)) gPoly.makuraEdges = poly.makuraEdges.slice();
             if (typeof window.bindShapeHistoryEvents === 'function') window.bindShapeHistoryEvents(gPoly);
             kept.push(gPoly);
         });
@@ -6410,7 +6432,7 @@ window.cadReapplyAllNakamichiSplits = () => {
                 if (poly && poly.uneGroup === '枕') {
                     const arr = poly.getPath().getArray();
                     const ring = arr.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
-                    window.cadBaseMakuraShapesData.push(ring);
+                    window.cadBaseMakuraShapesData.push({ ring: ring, edges: Array.isArray(poly.makuraEdges) ? poly.makuraEdges.slice() : null });
                 }
             });
         }
@@ -6425,12 +6447,14 @@ window.cadReapplyAllNakamichiSplits = () => {
 
     // 基底枕ポリゴンを復元して再配置
     const restoredMakura = [];
-    window.cadBaseMakuraShapesData.forEach((ring, idx) => {
+    window.cadBaseMakuraShapesData.forEach((item, idx) => {
+        const ring = Array.isArray(item) ? item : item.ring;
         const gPoly = window.cadCreateRidgePolygon([ring], {
             fillColor: window.cadGetGroupColor ? window.cadGetGroupColor('枕') : '#8BC34A'
         });
         gPoly.uneIndex = 'custom_makura_base_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000);
         gPoly.uneGroup = '枕';
+        if (item && Array.isArray(item.edges)) gPoly.makuraEdges = item.edges.slice();
         if (typeof window.bindShapeHistoryEvents === 'function') window.bindShapeHistoryEvents(gPoly);
         restoredMakura.push(gPoly);
     });
@@ -8204,7 +8228,7 @@ window.cadMergeParallelEdgesIntoEndRidges = (ring, tPoly, edgeIndexes, widthM) =
     return { merged, leftover };
 };
 
-window.cadPlaceMakuraFeatures = (features) => {
+window.cadPlaceMakuraFeatures = (features, edges) => {
     let added = 0;
     (features || []).forEach((feature, idx) => {
         if (!feature || !feature.geometry || feature.geometry.type !== 'Polygon') return;
@@ -8216,6 +8240,7 @@ window.cadPlaceMakuraFeatures = (features) => {
         gPoly.uneIndex = 'custom_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000);
         gPoly.uneGroup = '枕';
         gPoly.cadMakuraFollowEdge = true;
+        if (Array.isArray(edges) && edges.length) gPoly.makuraEdges = edges.slice();
         if (typeof window.bindShapeHistoryEvents === 'function') window.bindShapeHistoryEvents(gPoly);
         window.cadCustomShapes.push(gPoly);
         added++;
@@ -8535,6 +8560,43 @@ window.cadBuildRoundJoinedMakura_ = (ring, tPoly, edgeIndexes, widthM) => {
     return out;
 };
 
+/** 辺の一覧と幅(m)から枕畝の形を作り、当たる畝を短くする */
+window.cadBuildMakuraFeatures_ = (ring, tPoly, selected, widthM) => {
+    let features = [];
+    let shortened = 0;
+    // 枕の形を優先する。畝に合わせて枕を削らず、あとで畝側を短くする
+    if (window.cadSelectionHasBend_(ring, selected)) {
+        try { features = window.cadBuildRoundJoinedMakura_(ring, tPoly, selected, widthM) || []; } catch (e) { features = []; }
+    }
+    if (!features.length) {
+        try {
+            features = window.cadCreateMakuraFromEdges(ring, tPoly, selected, widthM, { keepFull: true });
+        } catch (e) {
+            console.warn('枕畝の生成に失敗:', e);
+            features = [];
+        }
+    }
+    if (!features.length) {
+        try {
+            features = window.cadBuildFollowingMakuraStrips_(ring, tPoly, selected, widthM);
+        } catch (e) {
+            console.warn('曲線に沿った枕畝の生成に失敗:', e);
+            features = [];
+        }
+    }
+    const endZone = window.cadMakuraEndClearZone_(ring, selected);
+    if (endZone && features.length) {
+        features = window.cadClipMakuraByEndZone_(features, endZone);
+    }
+    let removed = 0;
+    if (features.length) {
+        const res = window.cadShortenRidgesClearOfMakura_(features) || {};
+        shortened = res.shortened || 0;
+        removed = res.removed || 0;
+    }
+    return { features, shortened, removed };
+};
+
 window.cadGenerateMakuraFromSelectedEdges = () => {
     const picked = Array.from(new Set(window.cadMakuraSelectedEdges || []));
     if (!picked.length) {
@@ -8570,40 +8632,10 @@ window.cadGenerateMakuraFromSelectedEdges = () => {
     const widthM = (typeof window.cadGetMakuraWidthMeters_ === 'function')
         ? window.cadGetMakuraWidthMeters_()
         : 1.2;
-
-    let features = [];
-    let shortened = 0;
-    // 枕の形を優先する。畝に合わせて枕を削らず、あとで畝側を短くする
-    if (window.cadSelectionHasBend_(ring, selected)) {
-        try { features = window.cadBuildRoundJoinedMakura_(ring, tPoly, selected, widthM) || []; } catch (e) { features = []; }
-    }
-    if (!features.length) {
-        try {
-            features = window.cadCreateMakuraFromEdges(ring, tPoly, selected, widthM, { keepFull: true });
-        } catch (e) {
-            console.warn('枕畝の生成に失敗:', e);
-            features = [];
-        }
-    }
-    if (!features.length) {
-        try {
-            features = window.cadBuildFollowingMakuraStrips_(ring, tPoly, selected, widthM);
-        } catch (e) {
-            console.warn('曲線に沿った枕畝の生成に失敗:', e);
-            features = [];
-        }
-    }
-    const endZone = window.cadMakuraEndClearZone_(ring, selected);
-    if (endZone && features.length) {
-        features = window.cadClipMakuraByEndZone_(features, endZone);
-    }
-    let removed = 0;
-    if (features.length) {
-        const res = window.cadShortenRidgesClearOfMakura_(features) || {};
-        shortened = res.shortened || 0;
-        removed = res.removed || 0;
-    }
-    const added = window.cadPlaceMakuraFeatures(features);
+    const built = window.cadBuildMakuraFeatures_(ring, tPoly, selected, widthM);
+    const shortened = built.shortened;
+    const removed = built.removed;
+    const added = window.cadPlaceMakuraFeatures(built.features, selected);
 
     if (!added) {
         alert('選んだ辺には枕畝を置く空きがありません。');
@@ -8626,6 +8658,62 @@ window.cadGenerateMakuraFromSelectedEdges = () => {
         msg.innerText = parts.length
             ? `枕畝を ${added} 本つくり、${parts.join('・')}しました`
             : `枕畝を ${added} 本つくりました`;
+        msg.style.color = '#ea580c';
+    }
+};
+
+/** 辺の記録がある枕畝を、今の天面幅で作り直す */
+window.cadRegenerateMakura_ = () => {
+    const makura = (window.cadCustomShapes || []).filter((p) => p && String(p.uneGroup || '') === '枕');
+    const tagged = makura.filter((p) => Array.isArray(p.makuraEdges) && p.makuraEdges.length);
+    const result = { added: 0, shortened: 0, removed: 0, untagged: makura.length - tagged.length };
+    if (!tagged.length || typeof turf === 'undefined') return result;
+    const ring = window.cadGetFieldRingCoords();
+    let tPoly = null;
+    try { tPoly = ring ? turf.polygon([ring]) : null; } catch (e) { tPoly = null; }
+    if (!tPoly) return result;
+    const sets = {};
+    tagged.forEach((p) => {
+        const edges = Array.from(new Set(p.makuraEdges.map(Number))).sort((x, y) => x - y);
+        sets[edges.join(',')] = edges;
+    });
+    tagged.forEach((p) => { try { p.setMap(null); } catch (e) { } });
+    window.cadCustomShapes = (window.cadCustomShapes || []).filter((p) => tagged.indexOf(p) < 0);
+    const widthM = window.cadGetMakuraWidthMeters_();
+    Object.keys(sets).forEach((key) => {
+        const built = window.cadBuildMakuraFeatures_(ring, tPoly, sets[key], widthM);
+        result.shortened += built.shortened || 0;
+        result.removed += built.removed || 0;
+        result.added += window.cadPlaceMakuraFeatures(built.features, sets[key]);
+    });
+    // 中道で割った枕は、新しい幅の枕から割り直す
+    window.cadBaseMakuraShapesData = null;
+    if (typeof window.cadReapplyAllNakamichiSplits === 'function') window.cadReapplyAllNakamichiSplits();
+    if (typeof window.reassignLabels === 'function') window.reassignLabels();
+    window.cadSvgNeedsRebuild = true;
+    if (typeof window.updateCadSvgOverlay === 'function') window.updateCadSvgOverlay();
+    if (typeof window.saveCadStateToHistory === 'function') window.saveCadStateToHistory();
+    return result;
+};
+
+/** 枕畝の天面幅を変えたとき */
+window.cadOnMakuraTopWidthChange = () => {
+    const el = document.getElementById('cadMakuraTopWidth');
+    if (el && el.value !== '') {
+        const v = parseFloat(el.value);
+        el.value = (Number.isFinite(v) && v > 0) ? String(Math.round(Math.max(15, Math.min(350, v)))) : '';
+    }
+    const hasMakura = (window.cadCustomShapes || []).some((p) => p && String(p.uneGroup || '') === '枕');
+    if (!hasMakura) return;
+    const res = window.cadRegenerateMakura_();
+    const widthCm = Math.round(window.cadGetMakuraWidthMeters_() * 100);
+    const parts = [];
+    if (res.added) parts.push(`枕畝を天面幅 ${widthCm}cm で作り直しました`);
+    if (res.shortened || res.removed) parts.push('当たる畝を短くしました（狭めても畝は元の長さに戻りません）');
+    if (res.untagged) parts.push(`以前に作った枕畝 ${res.untagged} 本は幅を変えられません。一度消して作り直してください`);
+    const msg = document.getElementById('cadPinModeMsg');
+    if (msg && parts.length) {
+        msg.innerText = parts.join('。');
         msg.style.color = '#ea580c';
     }
 };
@@ -12518,7 +12606,7 @@ window.saveUneSim = async (opts) => {
     window.cadDrawingCrops = Array.isArray(meta.crops) ? meta.crops : [];
 
     let pins = window.cadPins.map(mk => ({ type: mk.cadPinType, lat: mk.getPosition().lat(), lng: mk.getPosition().lng() }));
-    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
+    let customShapesData = window.cadCustomShapes.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', makuraEdges: Array.isArray(poly.makuraEdges) ? poly.makuraEdges.slice() : undefined, customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
     let unePolygonsData = window.cadUnePolygons.map(poly => ({ coords: window.cadPolyToSavedCoords(poly), group: poly.uneGroup || '', customLabel: poly.customLabel || '', uneIndex: poly.uneIndex || '', plantingOverride: poly.plantingOverride ? JSON.parse(JSON.stringify(poly.plantingOverride)) : undefined }));
 
     const angleEl = document.getElementById('cadAngle'); const widthEl = document.getElementById('cadWidth'); const countEl = document.getElementById('cadUneCount');
@@ -12535,6 +12623,7 @@ window.saveUneSim = async (opts) => {
         angle: angleEl && angleEl.value ? angleEl.value : 0,
         width: widthEl && widthEl.value ? widthEl.value : 150,
         bedTopWidth: (typeof window.getCadBedTopWidthCm === 'function' && window.getCadBedTopWidthCm() != null) ? window.getCadBedTopWidthCm() : '',
+        makuraTopWidth: (typeof window.getCadMakuraTopWidthCm === 'function' && window.getCadMakuraTopWidthCm() != null) ? window.getCadMakuraTopWidthCm() : '',
         aisleWidth: (typeof window.getCadAisleWidthCm === 'function' && window.getCadAisleWidthCm() != null) ? window.getCadAisleWidthCm() : '',
         ridgeGapRatio: (typeof window.getCadRidgeRatio === 'function') ? Math.round((1 - window.getCadRidgeRatio()) * 10000) / 10000 : 0.2,
         uneCount: countEl && countEl.value ? countEl.value : 0,
