@@ -2336,10 +2336,14 @@
     var histEnabled = cfg.historyEnabled !== false;
     var histIntervalMin = Math.max(1, Math.min(60, Math.round(Number(cfg.historyIntervalMinutes) || 3)));
     var histMinDistM = Math.max(0, Math.min(500, Math.round(cfg.historyMinDistanceM != null ? Number(cfg.historyMinDistanceM) : 15)));
-    var histIntervalOpts = [1, 3, 5, 10, 15, 30, 60].map(function (v) {
+    // 現在の設定値が候補にないと先頭の項目が選ばれて見え、そのまま保存すると値が変わるため必ず候補に含める
+    var withCurrent = function (list, current) {
+      return (list.indexOf(current) >= 0 ? list : list.concat(current)).sort(function (a, b) { return a - b; });
+    };
+    var histIntervalOpts = withCurrent([1, 3, 5, 10, 15, 30, 60], histIntervalMin).map(function (v) {
       return '<option value="' + v + '"' + (histIntervalMin === v ? ' selected' : '') + '>' + v + '分おき</option>';
     }).join('');
-    var histDistOpts = [0, 10, 25, 50, 100, 200].map(function (v) {
+    var histDistOpts = withCurrent([0, 10, 15, 25, 50, 100, 200], histMinDistM).map(function (v) {
       var lbl = v === 0 ? '0m（静止中も毎回記録）' : (v + 'm 以上の移動時のみ');
       return '<option value="' + v + '"' + (histMinDistM === v ? ' selected' : '') + '>' + lbl + '</option>';
     }).join('');
@@ -2588,8 +2592,8 @@
         var hDistEl = document.getElementById('fhHistoryMinDistSelect');
         var payload = {
           historyEnabled: hEnEl ? !!hEnEl.checked : true,
-          historyIntervalMinutes: hIntEl ? Number(hIntEl.value) : 5,
-          historyMinDistanceM: hDistEl ? Number(hDistEl.value) : 25
+          historyIntervalMinutes: hIntEl ? Number(hIntEl.value) : 3,
+          historyMinDistanceM: hDistEl ? Number(hDistEl.value) : 15
         };
         saveHistBtn.disabled = true;
         try {

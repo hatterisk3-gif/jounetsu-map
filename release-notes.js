@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000685',
+    date: '2026-12-24',
+    tags: ['Find Hub'],
+    message: 'Findタグの移動履歴: カスタムカテゴリのタグも保存できるようにし、移動距離しきい値の表示を修正'
+  },
+  {
     id: '1788600000684',
     date: '2026-12-24',
     tags: ['JMGuide', 'Find Hub'],
