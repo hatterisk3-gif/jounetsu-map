@@ -323,9 +323,59 @@ html.mp-studio-open .schedule-map-weather-hud {
 }
 
 .sched-top-btn-notify {
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
   background: #e1f5fe;
   color: #0277bd;
   border: 1px solid #81d4fa;
+  font-size: 16px;
+}
+
+.sched-dev-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.sched-top-btn-dev {
+  background: #fff8e1;
+  color: #e65100;
+  border: 1px solid #ffcc80;
+}
+
+#scheduleDevMenuDropdown {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: auto;
+  top: calc(100% + 8px);
+  min-width: 180px;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  z-index: 6000;
+  padding: 8px;
+}
+
+.sched-dev-item-ops {
+  background: #f1f8e9;
+  color: #1b5e20;
+  border: 1px solid #81c784;
+}
+
+.sched-dev-item-att {
+  background: #e3f2fd;
+  color: #1565c0;
+  border: 1px solid #90caf9;
+}
+
+.sched-dev-item-assign {
+  background: #f3e5f5;
+  color: #6a1b9a;
+  border: 1px solid #ce93d8;
 }
 
 .sched-account-item-notes {
@@ -1245,6 +1295,23 @@ th {
     font-size: 15px;
   }
 
+  .sched-top-btn-notify {
+    width: 34px;
+    min-width: 34px;
+    font-size: 15px;
+  }
+
+  .sched-dev-wrap {
+    flex: 0 0 auto;
+    min-width: 0;
+    display: inline-flex;
+  }
+
+  #scheduleDevMenuDropdown {
+    position: fixed !important;
+    z-index: 200000 !important;
+  }
+
   .sched-account-wrap {
     flex: 0 0 auto;
     min-width: 0;
@@ -1616,6 +1683,32 @@ th {
 
 .mobile-bottom-bar button:active {
   background: #f0f0f0;
+}
+
+#btnScheduleBottomDev {
+  position: relative;
+  color: #e65100;
+}
+
+#btnScheduleBottomDev .sched-bottom-dev-badge {
+  position: absolute;
+  top: 4px;
+  margin-left: 0;
+  pointer-events: none;
+}
+
+#btnScheduleBottomDev .sched-bottom-dev-badge-inv {
+  right: 6px;
+}
+
+#btnScheduleBottomDev .sched-bottom-dev-badge-photo {
+  right: 26px;
+}
+
+#mobileDevMenu .action-sheet-content {
+  max-height: min(80vh, 640px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .mobile-action-sheet {

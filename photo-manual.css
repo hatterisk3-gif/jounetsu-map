@@ -35,7 +35,8 @@ html.pm-lock body {
   box-sizing: border-box;
 }
 
-.mobile-bottom-bar #btnPhotoManual {
+.mobile-bottom-bar #btnPhotoManual,
+#mobileDevMenu #btnPhotoManual {
   position: relative;
 }
 
@@ -43,6 +44,13 @@ html.pm-lock body {
   position: absolute;
   top: 4px;
   right: 6px;
+  pointer-events: none;
+}
+
+#mobileDevMenu #btnPhotoManual .pm-nav-badge {
+  position: static;
+  margin-left: 8px;
+  vertical-align: middle;
   pointer-events: none;
 }
 

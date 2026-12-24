@@ -8952,12 +8952,44 @@ window.assignTags = function () {
 // 圃場から栽培計画モード
 // =============================================
 window.isFieldCultivationMode = false;
+window.fieldCultivationTargetFieldId = null;
+window._fcCadReturnPending = false;
 let drawnRidgePolygons = [];
+
+function setFieldCultivationBannerActions_(opts) {
+  opts = opts || {};
+  const cadBtn = document.getElementById('fcOpenCadBtn');
+  const wholeBtn = document.getElementById('fcWholeFieldBtn');
+  if (cadBtn) cadBtn.style.display = opts.showCad ? 'block' : 'none';
+  if (wholeBtn) wholeBtn.style.display = opts.showWhole ? 'block' : 'none';
+}
+
+function isFieldCultivationCadUiOpen_() {
+  if (window._cadRegistryOpen) return true;
+  if (typeof window.cadIsCadOverlayOpen_ === 'function' && window.cadIsCadOverlayOpen_()) return true;
+  const overlay = document.getElementById('cadOverlay');
+  if (overlay) {
+    try {
+      if (window.getComputedStyle(overlay).display !== 'none') return true;
+    } catch (e) {
+      if (overlay.style.display && overlay.style.display !== 'none') return true;
+    }
+  }
+  const registry = document.getElementById('cadRegistryModal');
+  if (registry) {
+    const display = registry.style.display;
+    if (display === 'flex' || display === 'block') return true;
+  }
+  return false;
+}
 
 window.startFieldCultivationMode = function () {
   window.isFieldCultivationMode = true;
+  window.fieldCultivationTargetFieldId = null;
+  window._fcCadReturnPending = false;
   document.getElementById('fieldCultivationModeBanner').style.display = 'flex';
   document.getElementById('fieldCultivationModeMessage').innerText = '🗺️ 栽培計画を立てる圃場をタップしてください';
+  setFieldCultivationBannerActions_({ showCad: false, showWhole: false });
   if (infoWindow) infoWindow.close();
   if (window.PassionMapAlerts) {
     window.PassionMapAlerts.applyFieldAlertOverlaysOnMap();
@@ -8968,7 +9000,10 @@ window.startFieldCultivationMode = function () {
 
 window.cancelFieldCultivationMode = function () {
   window.isFieldCultivationMode = false;
+  window.fieldCultivationTargetFieldId = null;
+  window._fcCadReturnPending = false;
   document.getElementById('fieldCultivationModeBanner').style.display = 'none';
+  setFieldCultivationBannerActions_({ showCad: false, showWhole: false });
   const fcSum = document.getElementById('fcFieldAlertSummary');
   if (fcSum) { fcSum.style.display = 'none'; fcSum.innerHTML = ''; }
   clearDrawnRidges();
@@ -9019,20 +9054,17 @@ window.handleFieldCultivationClick = async function (p) {
     return;
   }
 
+  window.fieldCultivationTargetFieldId = String(p.id);
   await window.ensureFullCadUneSimData_(p);
   const ridges = getCadRidgeShapes(p);
   if (!ridges.length) {
-    // 畝CADなし → 圃場全体で栽培計画を開く
-    cancelFieldCultivationMode();
-    if (typeof openCultivationPlanFromField === 'function') {
-      openCultivationPlanFromField(p, {
-        fieldIds: [p.id],
-        areaA: parseFloat(p.area) || computeCoordsAreaAres(p.coords) || 0,
-        label: p.name
-      });
-    } else if (typeof openCultivationPlanModal === 'function') {
-      openCultivationPlanModal();
-    }
+    const bounds = new google.maps.LatLngBounds();
+    if (p.coords) p.coords.forEach(pt => bounds.extend(pt));
+    if (!bounds.isEmpty()) map.fitBounds(bounds);
+    clearDrawnRidges();
+    document.getElementById('fieldCultivationModeMessage').innerText =
+      'この圃場には畝CADがありません。畝CADを開いて登録してください';
+    setFieldCultivationBannerActions_({ showCad: true, showWhole: true });
     return;
   }
 
@@ -9045,6 +9077,7 @@ window.handleFieldCultivationClick = async function (p) {
   clearDrawnRidges();
 
   document.getElementById('fieldCultivationModeMessage').innerText = '🌱 栽培計画を登録する畝をタップしてください（キャンセルで終了）';
+  setFieldCultivationBannerActions_({ showCad: true, showWhole: false });
 
   // 畝ポリゴンを描画
   ridges.forEach((entry) => {
@@ -9116,18 +9149,85 @@ window.startCultivationPlanForField = async function (fieldId) {
   }
   if (infoWindow) infoWindow.close();
 
-  await window.ensureFullCadUneSimData_(p);
-  const ridges = getCadRidgeShapes(p);
-  if (ridges.length) {
-    startFieldCultivationMode();
-    handleFieldCultivationClick(p);
-  } else if (typeof openCultivationPlanFromField === 'function') {
+  startFieldCultivationMode();
+  await handleFieldCultivationClick(p);
+};
+
+window.openCadFromFieldCultivationMode = async function () {
+  const fid = window.fieldCultivationTargetFieldId;
+  if (!fid) {
+    if (typeof customAlert === 'function') customAlert('先に圃場を選択してください。');
+    return;
+  }
+  window._fcCadReturnPending = true;
+  try {
+    if (typeof window.openCadRegistry === 'function') {
+      await window.openCadRegistry(fid);
+    } else if (typeof window.openCADMode === 'function') {
+      await window.openCADMode(fid, { blank: true });
+    } else if (typeof customAlert === 'function') {
+      customAlert('畝CAD機能を読み込めませんでした。');
+    }
+  } catch (e) {
+    console.warn('畝CADを開けませんでした:', e);
+  }
+  setTimeout(function () {
+    if (!isFieldCultivationCadUiOpen_()) window._fcCadReturnPending = false;
+  }, 0);
+};
+
+window.openWholeFieldCultivationFromMode = function () {
+  const fid = window.fieldCultivationTargetFieldId;
+  const p = (fid && typeof loadedPolygons !== 'undefined') ? loadedPolygons[fid] : null;
+  if (!p || p.isMarker) {
+    if (typeof customAlert === 'function') customAlert('圃場を選択してください。');
+    return;
+  }
+  cancelFieldCultivationMode();
+  if (typeof openCultivationPlanFromField === 'function') {
     openCultivationPlanFromField(p, {
+      skipRidgeChoice: true,
       fieldIds: [p.id],
       areaA: parseFloat(p.area) || computeCoordsAreaAres(p.coords) || 0,
       label: p.name
     });
+  } else if (typeof openCultivationPlanModal === 'function') {
+    openCultivationPlanModal();
   }
+};
+
+async function reloadCultivationFieldCad_(p) {
+  if (!p) return;
+  try { await window.ensureFullCadUneSimData_(p); } catch (e) { }
+}
+
+async function resumeFieldCultivationAfterCad_(fieldId) {
+  if (!window._fcCadReturnPending) return;
+  if (isFieldCultivationCadUiOpen_()) return;
+  const fid = String(fieldId || window.fieldCultivationTargetFieldId || '');
+  window._fcCadReturnPending = false;
+  if (!fid) return;
+  const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[fid] : null;
+  if (!p || p.isMarker) return;
+  if (!window.isFieldCultivationMode) {
+    window.isFieldCultivationMode = true;
+    const banner = document.getElementById('fieldCultivationModeBanner');
+    if (banner) banner.style.display = 'flex';
+  }
+  await reloadCultivationFieldCad_(p);
+  await handleFieldCultivationClick(p);
+}
+
+window.onCadModeClosed = function (info) {
+  if (!window._fcCadReturnPending) return;
+  resumeFieldCultivationAfterCad_(info && info.fieldId);
+};
+
+window.onCadRegistryClosed = function (info) {
+  if (!window._fcCadReturnPending) return;
+  setTimeout(function () {
+    resumeFieldCultivationAfterCad_(info && info.fieldId);
+  }, 0);
 };
 
 // =============================================

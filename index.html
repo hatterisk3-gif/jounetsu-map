@@ -78,6 +78,7 @@
         .btn-admin { background-color: #d32f2f; }
         .btn-mgmt { background-color: #1e293b; border: 1px solid #d97706; color: #fde68a; }
         .btn-drone { background-color: #E65100; }
+        .btn-farm-board { background-color: #1565C0; }
         .btn-signup { background-color: #2e7d32; }
         .btn-muted { background-color: #555; }
         .portal-role-pill {
@@ -802,15 +803,9 @@
             <a href="worker.html" id="btnWorkerMap" class="btn btn-worker">🌿 作業員用 MAP を開く</a>
             <a href="admin.html" id="btnAdminMap" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
             <a href="schedule.html" id="btnScheduleMap" class="btn btn-schedule">📅 予定 MAP を開く</a>
-            <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード</a>
-            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンバトル</a>
-        </div>
-
-        <button type="button" class="btn btn-other-toggle" id="btnOtherLinksToggle" onclick="toggleOtherLinks()" aria-expanded="false" aria-controls="otherLinksPanel">
-            📂 それ以外のリンク<span class="toggle-arrow">▼</span>
-        </button>
-        <div id="otherLinksPanel" class="other-links" hidden>
-            <a href="farm-board.html" id="btnFarmBoard" class="btn" style="background-color:#1565C0;">📋 ダッシュボード</a>
+            <a href="farm-board.html" id="btnFarmBoard" class="btn btn-farm-board">📋 ダッシュボード（テスト中）</a>
+            <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード（テスト中）</a>
+            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンシミュレーター（テスト中）</a>
         </div>
         <div id="jmguideApkInstallBox" class="jmguide-card">
             <div class="jmguide-card-head">
@@ -2586,6 +2581,7 @@
         const btnWorker = document.getElementById('btnWorkerMap');
         const btnAdmin = document.getElementById('btnAdminMap');
         const btnSchedule = document.getElementById('btnScheduleMap');
+        const btnFarmBoard = document.getElementById('btnFarmBoard');
         const btnMgmt = document.getElementById('btnManagementPortal');
         const btnDroneMain = document.getElementById('btnDroneMain');
         const btnOtherToggle = document.getElementById('btnOtherLinksToggle');
@@ -2602,15 +2598,17 @@
         if (btnWorker) btnWorker.style.display = showGuest ? 'none' : 'block';
         if (btnAdmin) btnAdmin.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnSchedule) btnSchedule.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
+        if (btnFarmBoard) btnFarmBoard.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnMgmt) btnMgmt.style.display = showOwnerOrDev ? 'block' : 'none';
         if (btnDroneMain) btnDroneMain.style.display = showDeveloper ? 'block' : 'none';
 
-        const showOtherGroup = (showAdmin || showOwnerOrDev);
-        if (btnOtherToggle) btnOtherToggle.style.display = showOtherGroup ? 'block' : 'none';
-        if (!showOtherGroup && otherPanel && btnOtherToggle) {
+        if (btnOtherToggle) btnOtherToggle.style.display = 'none';
+        if (otherPanel) {
           otherPanel.classList.remove('is-open');
-          btnOtherToggle.classList.remove('is-open');
           otherPanel.hidden = true;
+        }
+        if (btnOtherToggle) {
+          btnOtherToggle.classList.remove('is-open');
           btnOtherToggle.setAttribute('aria-expanded', 'false');
         }
 

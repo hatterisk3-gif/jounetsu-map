@@ -941,7 +941,7 @@
     var cfg = state.bundle.config || {};
     var titleEl = document.getElementById('mgmtHeaderCompany');
     if (titleEl) {
-      titleEl.textContent = (cfg.companyName ? cfg.companyName + '｜' : '') + '経営ダッシュボード';
+      titleEl.textContent = (cfg.companyName ? cfg.companyName + '｜' : '') + '経営ダッシュボード（テスト中）';
     }
 
     var html = '';

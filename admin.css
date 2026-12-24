@@ -103,6 +103,66 @@ body {
   filter: brightness(1.1);
 }
 
+.admin-dev-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.admin-dev-btn {
+  position: relative;
+  background: #FFF8E1;
+  color: #E65100;
+  border: 1px solid #FFCC80;
+  font-weight: bold;
+  font-size: 11px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#adminDevMenuDropdown {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  min-width: 160px;
+  background: #fff;
+  border: 1px solid #cfd8dc;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+  z-index: 200000;
+  padding: 6px;
+}
+
+.admin-dev-item {
+  width: 100%;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-weight: bold;
+  font-size: 12px;
+  cursor: pointer;
+  margin-bottom: 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.admin-dev-item:last-child {
+  margin-bottom: 0;
+}
+
+.admin-dev-item-inv {
+  background: #E8F5E9;
+  color: #1B5E20;
+  border: 1px solid #43A047;
+}
+
+.admin-dev-item-sheet {
+  background: #E8EAF6;
+  color: #283593;
+  border: 1px solid #5C6BC0;
+}
+
 #map {
   position: absolute;
   top: 0;

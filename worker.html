@@ -37,14 +37,14 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000644">
+  <link rel="stylesheet" href="worker.css?v=1788600000692">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
-  <link rel="stylesheet" href="inventory.css?v=1788600000644">
+  <link rel="stylesheet" href="inventory.css?v=1788600000687">
   <link rel="stylesheet" href="notifications.css?v=1788600000668">
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000644">
-  <link rel="stylesheet" href="photo-manual.css?v=1788600000644">
+  <link rel="stylesheet" href="photo-manual.css?v=1788600000687">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <style>
     @keyframes workerBootSpin {
@@ -314,7 +314,7 @@
       📏
     </button>
     <button id="btnGpsWorkRecord" class="map-action-btn map-action-btn--plus"
-      onclick="document.getElementById('recordTypeSelectModal').style.display='flex'" title="記録を追加"
+      onclick="openRecordTypeSelectModal_()" title="記録を追加"
       style="color: #fff; background: #4285F4;">
       ＋
     </button>
@@ -524,7 +524,7 @@
       <div
         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #eee; flex-shrink: 0;">
         <div style="font-size: 16px; font-weight: bold; color: #2E7D32;">📝 記録方法を選んでください</div>
-        <button type="button" onclick="document.getElementById('recordTypeSelectModal').style.display='none'"
+        <button type="button" onclick="closeRecordTypeSelectModal_()"
           style="background: #f5f5f5; border: 1px solid #ccc; border-radius: 50%; width: 32px; height: 32px; font-size: 18px; font-weight: bold; color: #666; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; transition: background 0.2s;"
           title="閉じる">×</button>
       </div>
@@ -532,50 +532,52 @@
       <div
         style="overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; padding-right: 4px; display: flex; flex-direction: column; gap: 10px;">
         <button
-          onclick="document.getElementById('recordTypeSelectModal').style.display='none'; findCurrentFieldAndOpenForm('work')"
+          onclick="closeRecordTypeSelectModal_(); openWorkRecordFromMenu_()"
           style="background: #FF9800; color: #fff; padding: 15px; border-radius: 8px; border: none; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">🚜
-          現在地で作業記録</button>
+          作業記録</button>
         <button
-          onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openBulkWorkMemoModal_()"
+          onclick="closeRecordTypeSelectModal_(); openBulkWorkMemoModal_()"
           style="background: #FFF3E0; color: #E65100; padding: 15px; border-radius: 8px; border: 2px solid #FFB74D; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">📋
           メモから一括入力</button>
-        <button onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openRestBreakRecord()"
-          style="background: #FFF3E0; color: #E65100; padding: 15px; border-radius: 8px; border: 2px solid #FF9800; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">☕
-          休憩時間を登録</button>
-        <div style="background:#F3E5F5; border:1px solid #CE93D8; border-radius:8px; padding:10px; text-align:left;">
+        <button type="button" id="btnRecordTestingMenu" onclick="toggleRecordTestingMenu_()"
+          aria-expanded="false" aria-controls="recordTestingMenuPanel"
+          style="position:relative; background:#FFF8E1; color:#E65100; padding:15px; border-radius:8px; border:2px solid #FFCC80; font-weight:bold; font-size:16px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🧪
+          テスト中 ▾<span id="recordTestingMenuBadge"
+            style="display:none; position:absolute; top:8px; right:12px; background:#d32f2f; color:#fff; font-size:11px; min-width:18px; height:18px; line-height:18px; border-radius:9px; padding:0 5px;"></span></button>
+        <div id="recordTestingMenuPanel" style="display:none; background:#F3E5F5; border:1px solid #CE93D8; border-radius:8px; padding:10px; text-align:left;">
           <div style="font-size:12px; font-weight:bold; color:#6A1B9A; margin-bottom:8px;">🌱 専用記録（保存後に作業記録へ続けられます）
           </div>
           <div style="display:flex; flex-direction:column; gap:8px;">
             <button
-              onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openInspectionRecord()"
+              onclick="closeRecordTypeSelectModal_(); openInspectionRecord()"
               style="background:#00897B; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;">📋
               点検記録 <span id="inspPeriodicAlertBadge"
                 style="display:none; position:absolute; top:6px; right:10px; background:#FB8C00; color:#fff; font-size:11px; height:18px; line-height:18px; border-radius:9px; padding:0 7px;"></span></button>
-            <button onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openSowingRecord()"
+            <button onclick="closeRecordTypeSelectModal_(); openSowingRecord()"
               style="background:#7B1FA2; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🌱
               播種記録</button>
             <button
-              onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openPlantingRecord()"
+              onclick="closeRecordTypeSelectModal_(); openPlantingRecord()"
               style="background:#558B2F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🌿
               定植記録</button>
             <button
-              onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openRidgeMakeRecord()"
+              onclick="closeRecordTypeSelectModal_(); openRidgeMakeRecord()"
               style="background:#00838F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🛤️
               畝立て記録</button>
-            <button onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openGlobalHarvest()"
+            <button onclick="closeRecordTypeSelectModal_(); openGlobalHarvest()"
               style="background:#66BB6A; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;">🚜
               収穫記録 <span class="harvest-pending-badge"
                 style="display:none; position:absolute; top:6px; right:10px; background:#d32f2f; color:#fff; font-size:11px; min-width:18px; height:18px; line-height:18px; border-radius:9px; padding:0 5px;"></span></button>
             <button
-              onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openGlobalShipping()"
+              onclick="closeRecordTypeSelectModal_(); openGlobalShipping()"
               style="background:#FB8C00; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">📦
               出荷記録</button>
+            <button onclick="closeRecordTypeSelectModal_(); openLotList()"
+              style="background: #43A047; color: #fff; padding: 12px; border-radius: 8px; border: none; font-weight: bold; font-size: 15px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.15);">📋
+              ロット一覧</button>
           </div>
         </div>
-        <button onclick="document.getElementById('recordTypeSelectModal').style.display='none'; openLotList()"
-          style="background: #43A047; color: #fff; padding: 15px; border-radius: 8px; border: none; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">📋
-          ロット一覧</button>
-        <button onclick="document.getElementById('recordTypeSelectModal').style.display='none'"
+        <button onclick="closeRecordTypeSelectModal_()"
           style="background: #eee; color: #333; padding: 10px; border-radius: 8px; border: none; font-weight: bold; font-size: 14px; cursor: pointer; margin-top: 5px;">キャンセル</button>
       </div>
     </div>
@@ -992,7 +994,7 @@
   <script src="location-pin.js?v=1788600000675"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000675"></script>
+  <script src="worker.js?v=1788600000687"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000685"></script>
   <script src="inventory.js?v=1788600000659"></script>
@@ -1000,7 +1002,7 @@
   <script src="weather-gear-advisor.js?v=1788600000635"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000685"></script>
+  <script src="release-notes.js?v=1788600000687"></script>
   <script src="tracking.js?v=1788600000644"></script>
   <script>
     if ('serviceWorker' in navigator) {

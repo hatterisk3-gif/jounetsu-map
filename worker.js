@@ -48128,6 +48128,9 @@ window.refreshHarvestPendingBadge = () => {
       el.textContent = '';
     }
   });
+  if (typeof window.refreshRecordTestingMenuBadge_ === 'function') {
+    try { window.refreshRecordTestingMenuBadge_(); } catch (e) { }
+  }
   return count;
 };
 
@@ -51842,6 +51845,75 @@ window.toggleInventoryAccordion = async (matId, matName, unitStr, signId) => {
   }
 };
 // 🌟 現在地から最も近いポリゴンを判定して直接フォームを開く処理 🌟
+window.collapseRecordTestingMenu_ = () => {
+  const panel = document.getElementById('recordTestingMenuPanel');
+  const btn = document.getElementById('btnRecordTestingMenu');
+  if (panel) panel.style.display = 'none';
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+};
+
+window.toggleRecordTestingMenu_ = () => {
+  const panel = document.getElementById('recordTestingMenuPanel');
+  const btn = document.getElementById('btnRecordTestingMenu');
+  if (!panel) return;
+  const open = panel.style.display === 'none' || panel.style.display === '';
+  panel.style.display = open ? 'block' : 'none';
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+
+window.refreshRecordTestingMenuBadge_ = () => {
+  const badge = document.getElementById('recordTestingMenuBadge');
+  if (!badge) return;
+  const insp = document.getElementById('inspPeriodicAlertBadge');
+  const harvest = document.querySelector('#recordTestingMenuPanel .harvest-pending-badge');
+  let inspCount = 0;
+  let harvestCount = 0;
+  if (insp && insp.style.display !== 'none') {
+    const matched = String(insp.textContent || '').match(/(\d+)/);
+    inspCount = matched ? (parseInt(matched[1], 10) || 0) : 0;
+  }
+  if (harvest && harvest.style.display !== 'none') {
+    harvestCount = parseInt(harvest.textContent, 10) || 0;
+  }
+  const total = inspCount + harvestCount;
+  if (total > 0) {
+    badge.style.display = 'inline-block';
+    badge.textContent = total > 99 ? '99+' : String(total);
+  } else {
+    badge.style.display = 'none';
+    badge.textContent = '';
+  }
+};
+
+window.openRecordTypeSelectModal_ = () => {
+  const modal = document.getElementById('recordTypeSelectModal');
+  if (!modal) return;
+  window.collapseRecordTestingMenu_();
+  if (typeof window.refreshHarvestPendingBadge === 'function') {
+    try { window.refreshHarvestPendingBadge(); } catch (e) { }
+  }
+  if (typeof window.updateWorkerPeriodicInspectionAlertBadge_ === 'function') {
+    try { window.updateWorkerPeriodicInspectionAlertBadge_(); } catch (e) { }
+  } else if (typeof window.refreshRecordTestingMenuBadge_ === 'function') {
+    try { window.refreshRecordTestingMenuBadge_(); } catch (e) { }
+  }
+  modal.style.display = 'flex';
+};
+
+window.closeRecordTypeSelectModal_ = () => {
+  const modal = document.getElementById('recordTypeSelectModal');
+  if (modal) modal.style.display = 'none';
+  window.collapseRecordTestingMenu_();
+};
+
+window.openWorkRecordFromMenu_ = () => {
+  window._specialWorkSession = null;
+  window._pendingWorkRecordTimeMode = 'work';
+  if (typeof window.findCurrentFieldAndOpenForm === 'function') {
+    window.findCurrentFieldAndOpenForm('work');
+  }
+};
+
 window.findCurrentFieldAndOpenForm = (recordType = 'work') => {
   // すでに取得している現在地(latestUserPos)を利用する
   if (!latestUserPos) {
@@ -78563,6 +78635,9 @@ window.deleteQualification = async function (userName, index) {
       } else {
         tabBadge.style.display = 'none';
       }
+    }
+    if (typeof window.refreshRecordTestingMenuBadge_ === 'function') {
+      try { window.refreshRecordTestingMenuBadge_(); } catch (e) { }
     }
   };
 

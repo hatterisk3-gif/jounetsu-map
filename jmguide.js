@@ -1732,10 +1732,15 @@
       var cached = JSON.parse(localStorage.getItem('passionMapViewpointsCache') || '[]');
       if (Array.isArray(cached) && cached.length) return cached;
     } catch (e) {}
-    try {
-      var init = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
-      if (init && init.pdl && Array.isArray(init.pdl.viewpoints) && init.pdl.viewpoints.length) return init.pdl.viewpoints;
-    } catch (e2) {}
+    var cacheKeys = ['passionMapInitData', 'pMapAdminInitData'];
+    for (var i = 0; i < cacheKeys.length; i++) {
+      try {
+        var init = JSON.parse(localStorage.getItem(cacheKeys[i]) || '{}');
+        if (init && init.pdl && Array.isArray(init.pdl.viewpoints) && init.pdl.viewpoints.length) {
+          return init.pdl.viewpoints;
+        }
+      } catch (e2) {}
+    }
     return [];
   }
 
@@ -1792,16 +1797,18 @@
     }
   }
 
-  function openViewpointPicker(targetVps) {
+  function openViewpointPicker(targetMap, targetVps, opts) {
+    opts = opts || {};
     var vp = global.ViewpointPicker;
     if (vp && typeof vp.open === 'function') {
-      vp.open(state.map, targetVps, {
+      vp.open(targetMap, targetVps, {
         allowEmptyTap: true,
         emptyTapAction: 'zoom',
         emptyTapZoom: 17,
         onSelect: function (picked, idx, validList) {
           state.viewpointIndex = idx;
           showViewpointToast(picked && picked.name, idx + 1, (validList || targetVps).length, picked && picked.location);
+          if (typeof opts.onSelect === 'function') opts.onSelect(picked, idx, validList);
         }
       });
       return;
@@ -1819,13 +1826,15 @@
       toast('視野地点の座標が不正です', true);
       return;
     }
-    state.map.setCenter({ lat: lat, lng: lng });
-    state.map.setZoom(zoom);
+    targetMap.setCenter({ lat: lat, lng: lng });
+    targetMap.setZoom(zoom);
     showViewpointToast(target.name, state.viewpointIndex + 1, targetVps.length, target.location);
+    if (typeof opts.onSelect === 'function') opts.onSelect(target, state.viewpointIndex, targetVps);
   }
 
-  function cycleJmguideViewpoint() {
-    if (!state.map) {
+  function cycleJmguideViewpointForMap(targetMap, opts) {
+    opts = opts || {};
+    if (!targetMap) {
       toast('地図が準備できていません', true);
       return;
     }
@@ -1838,7 +1847,7 @@
     var allVps = collectViewpointsFromCache();
     if ((!allVps || !allVps.length) && !state.viewpointFetchTried) {
       state.viewpointFetchTried = true;
-      var btn = $('btnToggleViewpoint');
+      var btn = opts.buttonEl || $('btnToggleViewpoint');
       if (btn) btn.disabled = true;
       call('getViewpoints', {}).then(function (res) {
         if (btn) btn.disabled = false;
@@ -1849,23 +1858,28 @@
           global.pdlViewpoints = list;
           try { localStorage.setItem('passionMapViewpointsCache', JSON.stringify(list)); } catch (e) {}
         }
-        cycleJmguideViewpoint();
+        cycleJmguideViewpointForMap(targetMap, opts);
       }).catch(function () {
         if (btn) btn.disabled = false;
-        cycleJmguideViewpoint();
+        cycleJmguideViewpointForMap(targetMap, opts);
       });
       return;
     }
+    state.viewpointFetchTried = false;
     var target = filterViewpointsForUser(allVps || [], loc);
     if (vp && typeof vp.open === 'function') {
-      openViewpointPicker(target);
+      openViewpointPicker(targetMap, target, opts);
       return;
     }
     if (!target.length) {
       tellNoViewpoints(loc, !!(allVps && allVps.length));
       return;
     }
-    openViewpointPicker(target);
+    openViewpointPicker(targetMap, target, opts);
+  }
+
+  function cycleJmguideViewpoint() {
+    cycleJmguideViewpointForMap(state.map, { buttonEl: $('btnToggleViewpoint') });
   }
 
   function createFieldPolygon(map, f, onClick) {
@@ -2638,6 +2652,9 @@
   }
 
   function closeUne3dFieldPicker() {
+    if (global.ViewpointPicker && typeof global.ViewpointPicker.isOpen === 'function' && global.ViewpointPicker.isOpen()) {
+      try { global.ViewpointPicker.close({ restoreView: false }); } catch (e) {}
+    }
     if (une3dPickerEl_ && une3dPickerEl_.parentNode) {
       une3dPickerEl_.parentNode.removeChild(une3dPickerEl_);
     }
@@ -2697,7 +2714,7 @@
           '<div class="pg-une3d-picker-sugs" id="pgUne3dPickerSugs" hidden></div>' +
         '</div>' +
         '<div class="pg-une3d-picker-fabs">' +
-          '<button type="button" class="pg-une3d-fab" id="pgUne3dPickerVpBtn" aria-label="視野地点を切替" title="視野地点を切替" hidden>🔭</button>' +
+          '<button type="button" class="pg-une3d-fab" id="pgUne3dPickerVpBtn" aria-label="視野地点を切替" title="視野地点を切替">🔭</button>' +
           '<button type="button" class="pg-une3d-fab" id="pgUne3dPickerGpsBtn" aria-label="現在地へ移動" title="現在地へ移動">📍</button>' +
         '</div>' +
       '</div>' +
@@ -2750,17 +2767,12 @@
     var loadedRidges = [];
     var selectedRidge = null;
 
-    var pickerAllVps = collectViewpointsFromCache();
-    var pickerVps = filterViewpointsForUser(pickerAllVps, currentUserBaseLocation());
-    if (!pickerVps.length) pickerVps = pickerAllVps;
-    var pickerVpIdx = -1;
-    if (vpBtn && pickerVps.length) {
-      vpBtn.hidden = false;
-    }
-
     pMap.addListener('dragstart', function () {
       pickerUserInteracted = true;
       if (sugsEl) sugsEl.hidden = true;
+    });
+    pMap.addListener('click', function (ev) {
+      if (viewpointBlocksMapTap(ev)) return;
     });
 
     function updatePickerUserDot_(pos) {
@@ -2993,7 +3005,10 @@
 
     fieldEntries.forEach(function (entry) {
       var f = entry.field;
-      var item = createFieldPolygon(pMap, f, function (field) { onFieldTap_(field); });
+      var item = createFieldPolygon(pMap, f, function (field, ev) {
+        if (viewpointBlocksMapTap(ev)) return;
+        onFieldTap_(field);
+      });
       if (!item) return;
       fieldPolys[String(f.id)] = item;
       var mid = entry.center || polygonCenter(item.path);
@@ -3012,7 +3027,10 @@
           },
           icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }
         });
-        lb.addListener('click', function () { onFieldTap_(f); });
+        lb.addListener('click', function (ev) {
+          if (viewpointBlocksMapTap(ev)) return;
+          onFieldTap_(f);
+        });
         pickerLabelMarkers.push(lb);
       }
     });
@@ -3080,18 +3098,18 @@
 
     if (vpBtn) {
       vpBtn.onclick = function () {
-        if (!pickerVps.length) return;
         pickerUserInteracted = true;
-        pickerVpIdx = (pickerVpIdx + 1) % pickerVps.length;
-        var vp = pickerVps[pickerVpIdx];
-        var vLat = Number(vp.lat);
-        var vLng = Number(vp.lng);
-        if (!isFinite(vLat) || !isFinite(vLng)) return;
-        var vZoom = Math.max(16, Number(vp.zoom) || 17);
-        pMap.setCenter({ lat: vLat, lng: vLng });
-        pMap.setZoom(vZoom);
-        savePickerMapView_(vLat, vLng, vZoom);
-        toast('🔭 ' + (vp.name || '視野地点') + ' (' + (pickerVpIdx + 1) + '/' + pickerVps.length + ')');
+        if (sugsEl) sugsEl.hidden = true;
+        cycleJmguideViewpointForMap(pMap, {
+          buttonEl: vpBtn,
+          onSelect: function (picked) {
+            if (!picked) return;
+            var vLat = Number(picked.lat);
+            var vLng = Number(picked.lng);
+            var vZoom = Number(picked.zoom) || 16;
+            if (isFinite(vLat) && isFinite(vLng)) savePickerMapView_(vLat, vLng, vZoom);
+          }
+        });
       };
     }
 

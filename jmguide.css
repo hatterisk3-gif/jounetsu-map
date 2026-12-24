@@ -982,7 +982,7 @@ html.jg-no-session #pgLogin {
 .pg-une3d-picker-fabs {
   position: absolute;
   right: 12px;
-  bottom: 16px;
+  bottom: 128px;
   z-index: 4;
   display: flex;
   flex-direction: column;
@@ -1770,7 +1770,8 @@ button.pg-item:active {
 }
 .pg-map-fab.is-view { color: #6A1B9A; }
 .pg-map-fab.is-gps { color: #4285F4; }
-.pg-map-fab.viewpoint-picker-btn-active {
+.pg-map-fab.viewpoint-picker-btn-active,
+.pg-une3d-fab.viewpoint-picker-btn-active {
   box-shadow: 0 0 0 3px rgba(106, 27, 154, 0.45), 0 3px 8px rgba(0, 0, 0, 0.3);
 }
 #viewpointToast {
@@ -1778,7 +1779,7 @@ button.pg-item:active {
   position: fixed;
   right: 72px;
   bottom: calc(var(--bottom) + var(--safe-bottom) + 126px);
-  z-index: 30;
+  z-index: 2100;
   align-items: center;
   gap: 8px;
   max-width: min(280px, calc(100vw - 96px));

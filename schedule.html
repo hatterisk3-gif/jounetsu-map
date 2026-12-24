@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000640">
+  <link rel="stylesheet" href="schedule.css?v=1788600000687">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000503">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -25,9 +25,9 @@
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
   <link rel="stylesheet" href="shipping-accounting.css?v=1788600000593">
   <link rel="stylesheet" href="shipping-master.css?v=1788600000528">
-  <link rel="stylesheet" href="inventory.css?v=1788600000644">
+  <link rel="stylesheet" href="inventory.css?v=1788600000687">
   <link rel="stylesheet" href="investment-candidates.css?v=1788600000549">
-  <link rel="stylesheet" href="photo-manual.css?v=1788600000644">
+  <link rel="stylesheet" href="photo-manual.css?v=1788600000687">
   <link rel="stylesheet" href="cultivation-diagram.css?v=1788600000562">
   <link rel="stylesheet" href="cultivation-multi.css?v=1788600000671">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
@@ -99,19 +99,29 @@
         style="display:none;">🌀 台風</button>
       <button id="btnWeather" class="sched-top-btn sched-top-btn-weather" onclick="openWeatherModal()"
         title="天気">☁️</button>
-      <button type="button" id="btnScheduleWeatherOps" class="sched-top-btn"
-        onclick="window.openScheduleWeatherAdvisorModal && openScheduleWeatherAdvisorModal()"
-        title="サマータイム検討・野菜保存判断通知" style="position:relative; color:#1B5E20; background:#F1F8E9; border:1px solid #81C784;">🌡️ 運用通知<span id="schedWeatherOpsBadge" class="sched-top-badge" style="display:none;">0</span></button>
       <button type="button" id="btnRainRadar" class="sched-top-btn" onclick="toggleMainMapRainRadar()"
         title="雨雲レーダー" style="color:#0277bd; background:#e1f5fe; border:1px solid #81d4fa;">🌧️ 雨雲</button>
       <button type="button" id="btnFindHub" class="sched-top-btn sched-top-btn-find" onclick="toggleScheduleFindHubLayer()"
         title="Find Hub 位置表示">📡 Find<span id="findHubCountBadge" class="sched-top-badge" style="display:none;">0</span></button>
-      <button type="button" id="btnAttendanceTop" class="sched-top-btn sched-top-btn-att" onclick="openAttendanceCalendar()"
-        title="出勤暦">🗓️ 出勤暦</button>
-      <button type="button" id="btnWorkAssignTop" class="sched-top-btn sched-top-btn-assign" onclick="openWorkAssignPlanner()"
-        title="作業割振">🧑‍🌾 作業割振</button>
+      <div class="sched-dev-wrap">
+        <button type="button" id="btnScheduleDevMenu" class="sched-top-btn sched-top-btn-dev"
+          onclick="toggleScheduleDevMenu(event)" title="テスト中の機能" aria-haspopup="true" aria-expanded="false">
+          🛠️ テスト中 ▾<span id="schedDevMenuBadge" class="sched-top-badge" style="display:none;">0</span>
+        </button>
+        <div id="scheduleDevMenuDropdown" onclick="event.stopPropagation()">
+          <button type="button" id="btnScheduleWeatherOps" class="sched-account-item sched-dev-item-ops"
+            onclick="closeScheduleDevMenu(); window.openScheduleWeatherAdvisorModal && openScheduleWeatherAdvisorModal()"
+            title="サマータイム検討・野菜保存判断通知">🌡️ 運用通知<span id="schedWeatherOpsBadge" class="sched-account-badge" style="display:none;">0</span></button>
+          <button type="button" id="btnAttendanceTop" class="sched-account-item sched-dev-item-att"
+            onclick="closeScheduleDevMenu(); openAttendanceCalendar()"
+            title="出勤暦">🗓️ 出勤暦</button>
+          <button type="button" id="btnWorkAssignTop" class="sched-account-item sched-dev-item-assign"
+            onclick="closeScheduleDevMenu(); openWorkAssignPlanner()"
+            title="作業割振">🧑‍🌾 作業割振</button>
+        </div>
+      </div>
       <button type="button" id="btnNotifyTop" class="sched-top-btn sched-top-btn-notify" onclick="if (window.openNotificationSettingsModal) openNotificationSettingsModal('org_reminders');"
-        title="通知設定・一斉通知">🔔 通知</button>
+        title="通知設定・一斉通知" aria-label="通知設定・一斉通知">🔔</button>
       <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新" aria-label="更新">🔄</button>
       <select id="trackingUserSelect" class="desktop-only" aria-hidden="true">
         <option value="ALL">全員</option>
@@ -144,6 +154,10 @@
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(0,150,136,0.95); color:white; padding:15px; border-radius:12px; z-index:5000; align-items:center; gap:10px; width: 90%; max-width: 350px; box-shadow:0 4px 15px rgba(0,0,0,0.3); flex-direction: column; justify-content: center; font-weight:bold; font-size:14px; text-align:center;">
     <div id="fieldCultivationModeMessage">🗺️ 栽培計画を立てる圃場をタップしてください</div>
     <div id="fcFieldAlertSummary" style="display:none; width:100%; margin-top:4px;"></div>
+    <button type="button" id="fcOpenCadBtn" onclick="openCadFromFieldCultivationMode()"
+      style="display:none; width:100%; margin-top:6px; background:#FF9800; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor: pointer;">🚜 畝CADを開く</button>
+    <button type="button" id="fcWholeFieldBtn" onclick="openWholeFieldCultivationFromMode()"
+      style="display:none; width:100%; margin-top:6px; background:#4CAF50; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor: pointer;">圃場全体で計画</button>
     <button onclick="cancelFieldCultivationMode()"
       style="width:100%; margin-top:6px; background:#666; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor: pointer;">キャンセル</button>
   </div>
@@ -911,66 +925,12 @@
 
   <!-- 下部ナビゲーション（PC / モバイル共通） -->
   <div class="mobile-bottom-bar">
-    <button type="button" onclick="document.getElementById('mobileWorkListMenu').style.display='flex'">
-      <div style="font-size:20px;">📋</div>
-      <div style="font-weight:bold;">作業一覧</div>
-    </button>
-    <button type="button" onclick="window.openShippingAccountingModal && openShippingAccountingModal()" title="出荷会計記録">
-      <div style="font-size:20px;">🧾</div>
-      <div style="font-weight:bold;">出荷会計</div>
-    </button>
-    <button type="button" onclick="window.openShippingMasterModal && openShippingMasterModal()" title="出荷マスタ（配分・ラベル・値段記録表）">
-      <div style="font-size:20px;">🚚</div>
-      <div style="font-weight:bold;">出荷マスタ</div>
-    </button>
-    <button type="button" id="btnInventory" onclick="window.openInventoryManager && openInventoryManager()"
-      title="在庫管理（農薬・肥料・資材）">
-      <div style="font-size:20px;">📦</div>
-      <div style="font-weight:bold;">在庫管理</div>
-      <span class="invm-chip-badge invm-nav-badge" data-inventory-badge style="display:none;">0</span>
-    </button>
-    <button type="button" id="btnPhotoManual" onclick="window.openPhotoManualHub && openPhotoManualHub('inbox')"
-      title="写真仕分け・マニュアル作成・印刷">
-      <div style="font-size:20px;">📸</div>
-      <div style="font-weight:bold;">写真・マニュアル</div>
-      <span class="pm-nav-badge" data-photo-inbox-badge style="display:none;">0</span>
-    </button>
-    <button type="button" onclick="openSowingProgressModal()">
-      <div style="font-size:20px;">🌱</div>
-      <div style="font-weight:bold;">播種・育苗</div>
-    </button>
-    <button type="button" id="btnSheetImporter" onclick="window.openSheetImporterModal && openSheetImporterModal()"
-      title="スプレッドシート取込（栽培管理・育苗管理・定植記録）">
-      <div style="font-size:20px;">📊</div>
-      <div style="font-weight:bold;">シート取込</div>
-    </button>
-    <button type="button" onclick="openCropMarketModal()">
-      <div style="font-size:20px;">📈</div>
-      <div style="font-weight:bold;">市況情報</div>
-    </button>
-    <button type="button"
-      onclick="window.openCultivationHistoryModal && openCultivationHistoryModal()">
-      <div style="font-size:20px;">📒</div>
-      <div style="font-weight:bold;">栽培歴</div>
-    </button>
-    <button type="button"
-      onclick="window.openCultivationSettingModal && openCultivationSettingModal()">
-      <div style="font-size:20px;">⚙️</div>
-      <div style="font-weight:bold;">栽培設定</div>
-    </button>
-    <button type="button" id="btnCultivationDiagram" onclick="window.openCultivationDiagramModal && openCultivationDiagramModal()"
-      title="栽培指標図（整枝・摘心・仕立て図の作成・保存・印刷）">
-      <div style="font-size:20px;">🌿</div>
-      <div style="font-weight:bold;">指標図</div>
-    </button>
-    <button type="button" onclick="openCropCostCalcModal()">
-      <div style="font-size:20px;">💰</div>
-      <div style="font-weight:bold;">原価計算</div>
-    </button>
-    <button type="button" id="btnInvestment" onclick="window.openInvestmentCandidates && openInvestmentCandidates()"
-      title="投資候補（名前・額・カテゴリ・解決できる課題）">
-      <div style="font-size:20px;">💡</div>
-      <div style="font-weight:bold;">投資候補</div>
+    <button type="button" id="btnScheduleBottomDev" onclick="document.getElementById('mobileDevMenu').style.display='flex'"
+      title="テスト中の機能">
+      <div style="font-size:20px;">🛠️</div>
+      <div style="font-weight:bold;">テスト中</div>
+      <span class="invm-chip-badge invm-nav-badge sched-bottom-dev-badge sched-bottom-dev-badge-inv" data-inventory-badge style="display:none;">0</span>
+      <span class="pm-nav-badge sched-bottom-dev-badge sched-bottom-dev-badge-photo" data-photo-inbox-badge style="display:none;">0</span>
     </button>
     <button type="button" onclick="document.getElementById('mobileCultivationMenu').style.display='flex'">
       <div style="font-size:20px;">📅</div>
@@ -1436,6 +1396,53 @@
     </div>
   </div>
 
+  <!-- アクションシート: テスト中 -->
+  <div id="mobileDevMenu" class="mobile-action-sheet" style="display:none;" onclick="this.style.display='none'">
+    <div class="action-sheet-content" onclick="event.stopPropagation()">
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; document.getElementById('mobileWorkListMenu').style.display='flex'">📋
+        作業一覧</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openShippingAccountingModal && openShippingAccountingModal()"
+        title="出荷会計記録">🧾 出荷会計</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openShippingMasterModal && openShippingMasterModal()"
+        title="出荷マスタ（配分・ラベル・値段記録表）">🚚 出荷マスタ</button>
+      <button type="button" id="btnInventory"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openInventoryManager && openInventoryManager()"
+        title="在庫管理（農薬・肥料・資材）">📦 在庫管理<span class="invm-chip-badge invm-nav-badge" data-inventory-badge style="display:none;">0</span></button>
+      <button type="button" id="btnPhotoManual"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openPhotoManualHub && openPhotoManualHub('inbox')"
+        title="写真仕分け・マニュアル作成・印刷">📸 写真・マニュアル<span class="pm-nav-badge" data-photo-inbox-badge style="display:none;">0</span></button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openSowingProgressModal()">🌱
+        播種・育苗</button>
+      <button type="button" id="btnSheetImporter"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openSheetImporterModal && openSheetImporterModal()"
+        title="スプレッドシート取込（栽培管理・育苗管理・定植記録）">📊 シート取込</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openCropMarketModal()">📈
+        市況情報</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationHistoryModal && openCultivationHistoryModal()">📒
+        栽培歴</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationSettingModal && openCultivationSettingModal()">⚙️
+        栽培設定</button>
+      <button type="button" id="btnCultivationDiagram"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationDiagramModal && openCultivationDiagramModal()"
+        title="栽培指標図（整枝・摘心・仕立て図の作成・保存・印刷）">🌿 指標図</button>
+      <button type="button"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openCropCostCalcModal()">💰
+        原価計算</button>
+      <button type="button" id="btnInvestment"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openInvestmentCandidates && openInvestmentCandidates()"
+        title="投資候補（名前・額・カテゴリ・解決できる課題）">💡 投資候補</button>
+      <button type="button" class="cancel-btn"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'">キャンセル</button>
+    </div>
+  </div>
+
   <!-- アクションシート: 作業一覧 -->
   <div id="mobileWorkListMenu" class="mobile-action-sheet" style="display:none;" onclick="this.style.display='none'">
     <div class="action-sheet-content" onclick="event.stopPropagation()">
@@ -1462,9 +1469,6 @@
       <button
         onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'">🥗
         多品目栽培計画（圃場別）</button>
-      <button
-        onclick="window.openUnePlan3dFromSchedule_(); document.getElementById('mobileCultivationMenu').style.display='none'">🧊
-        1畝混植3Dシミュレーター</button>
       <button
         onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'">📍
         圃場から栽培計画</button>
@@ -1558,7 +1562,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000685';
+    const cacheBust = '1788600000687';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
@@ -2974,6 +2978,122 @@
       window.installAccountMenuOverflowFix_();
       setTimeout(window.installAccountMenuOverflowFix_, 800);
       setTimeout(window.installAccountMenuOverflowFix_, 2500);
+    })();
+  </script>
+  <script>
+    (function () {
+      function positionDevMenu_(menu, anchorEl) {
+        if (!menu) return;
+        const btn = anchorEl || document.getElementById('btnScheduleDevMenu');
+        menu.style.position = 'fixed';
+        menu.style.zIndex = '200000';
+        menu.style.right = 'auto';
+        menu.style.bottom = 'auto';
+        if (!btn || !btn.getBoundingClientRect) {
+          menu.style.top = '56px';
+          menu.style.left = '8px';
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        menu.style.top = Math.round(rect.bottom + 6) + 'px';
+        menu.style.left = '0px';
+        const mw = Math.max(menu.offsetWidth || 180, 180);
+        const preferLeft = rect.left < (window.innerWidth * 0.45);
+        let left = preferLeft ? Math.round(rect.left) : Math.round(rect.right - mw);
+        const maxLeft = Math.max(8, window.innerWidth - mw - 8);
+        if (left < 8) left = 8;
+        if (left > maxLeft) left = maxLeft;
+        menu.style.left = left + 'px';
+      }
+
+      function setDevMenuExpanded_(open) {
+        const btn = document.getElementById('btnScheduleDevMenu');
+        if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+
+      function closeScheduleDevMenu() {
+        const menu = document.getElementById('scheduleDevMenuDropdown');
+        if (!menu) return;
+        menu.style.display = 'none';
+        menu.style.position = '';
+        menu.style.top = '';
+        menu.style.left = '';
+        menu.style.right = '';
+        menu.style.bottom = '';
+        setDevMenuExpanded_(false);
+      }
+
+      function toggleScheduleDevMenu(ev) {
+        if (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        const menu = document.getElementById('scheduleDevMenuDropdown');
+        if (!menu) return;
+        const open = menu.style.display === 'none' || menu.style.display === '';
+        if (!open) {
+          closeScheduleDevMenu();
+          return;
+        }
+        if (typeof window.closeAccountMenu === 'function') window.closeAccountMenu();
+        menu.style.display = 'block';
+        if (menu.parentElement !== document.body) document.body.appendChild(menu);
+        positionDevMenu_(menu, ev && (ev.currentTarget || ev.target));
+        setDevMenuExpanded_(true);
+      }
+
+      function syncDevMenuBadge_() {
+        const src = document.getElementById('schedWeatherOpsBadge');
+        const dst = document.getElementById('schedDevMenuBadge');
+        if (!src || !dst) return;
+        const visible = src.style.display !== 'none' && String(src.textContent || '').trim() !== '';
+        dst.style.display = visible ? 'inline-block' : 'none';
+        dst.textContent = visible ? src.textContent : '';
+      }
+
+      function wrapAccountMenuToggle_() {
+        const orig = window.toggleAccountMenu;
+        if (typeof orig !== 'function' || orig.__closesDevMenu) return;
+        const wrapped = function (ev) {
+          closeScheduleDevMenu();
+          return orig(ev);
+        };
+        wrapped.__closesDevMenu = true;
+        window.toggleAccountMenu = wrapped;
+      }
+
+      window.toggleScheduleDevMenu = toggleScheduleDevMenu;
+      window.closeScheduleDevMenu = closeScheduleDevMenu;
+      wrapAccountMenuToggle_();
+      setTimeout(wrapAccountMenuToggle_, 800);
+      setTimeout(wrapAccountMenuToggle_, 2500);
+      setTimeout(wrapAccountMenuToggle_, 6000);
+
+      const accountBtn = document.getElementById('accountMenuBtn');
+      if (accountBtn) {
+        accountBtn.addEventListener('click', function () {
+          closeScheduleDevMenu();
+        }, true);
+      }
+
+      document.addEventListener('click', function () {
+        closeScheduleDevMenu();
+      });
+      window.addEventListener('resize', function () {
+        const menu = document.getElementById('scheduleDevMenuDropdown');
+        if (menu && menu.style.display === 'block') {
+          positionDevMenu_(menu, document.getElementById('btnScheduleDevMenu'));
+        }
+      });
+
+      const opsBadge = document.getElementById('schedWeatherOpsBadge');
+      if (opsBadge && typeof MutationObserver === 'function') {
+        const observer = new MutationObserver(syncDevMenuBadge_);
+        observer.observe(opsBadge, { attributes: true, childList: true, characterData: true, subtree: true });
+      }
+      syncDevMenuBadge_();
+      setTimeout(syncDevMenuBadge_, 800);
+      setTimeout(syncDevMenuBadge_, 2500);
     })();
   </script>
   <script>

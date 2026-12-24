@@ -791,6 +791,9 @@
     var clampedCm = clamp(rawSpacingCm, minCm, maxCm);
     var clamped = Math.abs(clampedCm - rawSpacingCm) > 1e-6;
     var stepped = Math.round(clampedCm / stepCm) * stepCm;
+    if (stepped < minCm) stepped = Math.ceil(minCm / stepCm) * stepCm;
+    if (stepped > maxCm) stepped = Math.floor(maxCm / stepCm) * stepCm;
+    if (stepped < minCm || stepped > maxCm) stepped = clamp(stepped, minCm, maxCm);
     var recommendedCm = Math.max(1, round1(stepped));
 
     var deltaCm = round1(recommendedCm - baseSpacingCm);
@@ -1006,7 +1009,7 @@
       baseRadiation: baseInfo.rad,
       targetRadiation: targetOutRad,
       transmittancePct: state.transmittancePct,
-      baseTransmittancePct: 100,
+      baseTransmittancePct: state.baseMode === 'location' ? state.transmittancePct : 100,
       sensitivity: state.sensitivity,
       minCm: state.minCm,
       maxCm: state.maxCm,
@@ -1198,9 +1201,11 @@
       return;
     }
 
+    var activeCrop = readUiVal('cpCrop');
     var baseGlobalSpacing = readUiVal('cpPlantSpacing', true) || state.baseSpacingCm || 30;
     var rowsHtml = '';
     var calRecommendations = [];
+    var usedBaseSpacings = {};
 
     for (var i = 0; i < plans.length; i++) {
       var plan = plans[i];
@@ -1209,7 +1214,11 @@
       var outRad = computePeriodSolarMean(normals, periodObj);
       var cond = plan.fieldCondition || readUiVal('cpFieldCondition') || '露地';
       var trans = state.transmittanceManual ? state.transmittancePct : getDefaultTransmittancePct(cond);
-      var cropBase = resolveDefaultBaseSpacing(plan.crop || readUiVal('cpCrop'));
+      var planCrop = String(plan.crop || activeCrop || '').trim();
+      var cropBase = (state.baseSpacingManual && (!planCrop || planCrop === activeCrop))
+        ? state.baseSpacingCm
+        : resolveDefaultBaseSpacing(planCrop);
+      usedBaseSpacings[String(cropBase)] = true;
       var baseRad = DEFAULT_BASE_RAD;
       var baseLabel = '標準';
       if (state.baseMode === 'location' && state.baseLocation) {
@@ -1229,7 +1238,7 @@
         baseRadiation: baseRad,
         targetRadiation: outRad,
         transmittancePct: trans,
-        baseTransmittancePct: 100,
+        baseTransmittancePct: state.baseMode === 'location' ? trans : 100,
         sensitivity: state.sensitivity,
         minCm: state.minCm,
         maxCm: state.maxCm,
@@ -1239,8 +1248,12 @@
       });
 
       calRecommendations.push({ planId: plan.id, recommendedCm: calc.recommendedCm });
-      var curP = num(plan.pSpace, baseGlobalSpacing);
-      var diffCls = calc.judgment === 'wide' ? 'is-wide' : (calc.judgment === 'narrow' ? 'is-narrow' : 'is-std');
+      var cropParamPSpace = (typeof global.getCpCropParam_ === 'function' && planCrop)
+        ? global.getCpCropParam_(planCrop, 'pSpace')
+        : 0;
+      var curP = num(plan.pSpace, cropParamPSpace > 0 ? cropParamPSpace : baseGlobalSpacing);
+      var curDeltaCm = round1(calc.recommendedCm - curP);
+      var diffCls = curDeltaCm >= 2 ? 'is-wide' : (curDeltaCm <= -2 ? 'is-narrow' : 'is-std');
       var customBadge = plan.pSpaceCustom ? '<span class="cp-solar-custom-tag">個別</span>' : '';
       var isSame = Math.abs(curP - calc.recommendedCm) < 0.1;
 
@@ -1250,7 +1263,7 @@
         '  <td>' + esc(periodObj.label) + '</td>' +
         '  <td><b>' + calc.effectiveRad.toFixed(1) + '</b> <small>MJ</small><div style="font-size:10px;color:#666;">外気' + outRad.toFixed(1) + ' / ' + esc(baseLabel) + '比 ' + formatSigned(calc.solarDiffPct, '%') + '</div></td>' +
         '  <td><b>' + curP + 'cm</b> ' + customBadge + '</td>' +
-        '  <td><span class="cp-solar-delta ' + diffCls + '"><b>' + calc.recommendedCm + 'cm</b> (' + formatSigned(calc.deltaCm, 'cm') + ')</span>' +
+        '  <td><span class="cp-solar-delta ' + diffCls + '" title="基準株間 ' + cropBase + 'cm に対して ' + formatSigned(calc.deltaCm, 'cm') + '"><b>' + calc.recommendedCm + 'cm</b> (' + formatSigned(curDeltaCm, 'cm') + ')</span>' +
         (calc.densityPer10a != null ? '<div style="font-size:10px;color:#666;">' + calc.densityPer10a.toLocaleString() + ' 株/10a</div>' : '') +
         '  </td>' +
         '  <td style="white-space:nowrap;">' +
@@ -1262,11 +1275,14 @@
         '</tr>';
     }
 
+    var baseSpacingKeys = Object.keys(usedBaseSpacings);
+    var headerBaseText = baseSpacingKeys.length === 1 ? (baseSpacingKeys[0] + 'cm') : '作物別基準';
+
     container.innerHTML =
       '<div class="cp-solar-cal-head">' +
       '  <div class="cp-solar-cal-meta">' +
       '    <span>📍 <b>' + esc(locName) + '</b> <span class="cp-solar-badge cp-solar-badge--' + esc(coord.source) + '">' + esc(coord.label) + '</span></span>' +
-      '    <span>基準株間: <b>' + state.baseSpacingCm + 'cm</b> / 感度 α=' + state.sensitivity + '</span>' +
+      '    <span>基準株間: <b>' + esc(headerBaseText) + '</b> / 感度 α=' + state.sensitivity + '</span>' +
       (state.lastCalFlash ? '<span class="cp-solar-toast">' + esc(state.lastCalFlash) + '</span>' : '') +
       '  </div>' +
       '  <div style="display:flex;gap:6px;flex-wrap:wrap;">' +
@@ -1425,6 +1441,27 @@
     return !!(p2 && p2.classList.contains('is-open'));
   }
 
+  function isStep2CardOpen() {
+    var card = global.document && global.document.getElementById('cpSolarSpacingCard');
+    return !!(card && card.style.display !== 'none');
+  }
+
+  function toggleStep2Panel(forceOpen) {
+    var card = global.document && global.document.getElementById('cpSolarSpacingCard');
+    var btn = global.document && global.document.getElementById('cpSolarSpacingToggleBtn');
+    if (!card) return false;
+    var nextOpen = (typeof forceOpen === 'boolean') ? forceOpen : (card.style.display === 'none');
+    card.style.display = nextOpen ? '' : 'none';
+    if (btn) {
+      btn.classList.toggle('is-open', nextOpen);
+      btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    }
+    if (nextOpen) {
+      renderStep2Panel();
+    }
+    return nextOpen;
+  }
+
   function isSolarTabOpen() {
     var p = global.document && global.document.getElementById('cpBottomPanelSolar');
     return !!(p && p.classList.contains('is-open'));
@@ -1439,12 +1476,12 @@
   }
 
   function onStep2Open() {
-    renderStep2Panel();
+    if (isStep2CardOpen()) renderStep2Panel();
   }
 
   function onContextChanged() {
     syncStateFromContext();
-    if (isStep2Open()) renderStep2Panel();
+    if (isStep2Open() && isStep2CardOpen()) renderStep2Panel();
     scheduleCalendarRefresh();
   }
 
@@ -1459,6 +1496,8 @@
     resolveDefaultBaseSpacing: resolveDefaultBaseSpacing,
     calculateRecommendedSpacing: calculateRecommendedSpacing,
     renderStep2Panel: renderStep2Panel,
+    toggleStep2Panel: toggleStep2Panel,
+    isStep2CardOpen: isStep2CardOpen,
     refreshCalendarPanel: refreshCalendarPanel,
     applyRecommendedToStep2: applySpacingToStep2,
     applyRecommendedSpacingToPlan: applyRecommendedSpacingToPlan,

@@ -53,7 +53,8 @@ html.invm-lock body {
   position: relative;
 }
 
-.mobile-bottom-bar #btnInventory {
+.mobile-bottom-bar #btnInventory,
+#mobileDevMenu #btnInventory {
   position: relative;
 }
 
@@ -62,6 +63,13 @@ html.invm-lock body {
   top: 4px;
   right: 6px;
   margin-left: 0;
+  pointer-events: none;
+}
+
+#mobileDevMenu #btnInventory .invm-nav-badge {
+  position: static;
+  margin-left: 8px;
+  vertical-align: middle;
   pointer-events: none;
 }
 

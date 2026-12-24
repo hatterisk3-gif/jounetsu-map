@@ -687,7 +687,6 @@
       '    <div class="cm-header-actions">',
       '      <button type="button" class="cm-btn" id="cmBtnList">📂 計画一覧</button>',
       '      <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 地図から圃場を選択</button>',
-      '      <button type="button" class="cm-btn" id="cmBtnUne3d" title="1畝混植3Dシミュレーターを開く">🧊 1畝混植3D</button>',
       '      <button type="button" class="cm-btn cm-btn--warn" id="cmBtnCheck">⚠️ 連作チェック</button>',
       '      <button type="button" class="cm-btn" id="cmBtnPrint">🖨️ 印刷</button>',
       '      <button type="button" class="cm-btn" id="cmBtnCsv">📥 CSV</button>',
@@ -2830,13 +2829,6 @@
     document.getElementById('cmBtnSave').onclick = saveCurrentPlan;
     document.getElementById('cmBtnList').onclick = openPlanListModal;
     document.getElementById('cmBtnCadImport').onclick = startMapFieldPickForMultiCrop;
-    var une3dBtn = document.getElementById('cmBtnUne3d');
-    if (une3dBtn) {
-      une3dBtn.onclick = function () {
-        var firstRidgeNo = (state.plan && state.plan.rows && state.plan.rows[0]) ? String(state.plan.rows[0].ridgeNo) : '1';
-        openRidgeInUne3d(firstRidgeNo);
-      };
-    }
     document.getElementById('cmBtnCheck').onclick = openCheckModal;
     document.getElementById('cmBtnPrint').onclick = function () {
       if (state.viewMode === 'workplan') printWorkPlan();

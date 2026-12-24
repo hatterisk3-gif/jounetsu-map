@@ -14,8 +14,8 @@
       <span style="cursor:pointer; font-size:26px; line-height:1; color:#9E9E9E; padding:0 4px;" onclick="closeCpModeSelectModal()">×</span>
     </div>
 
-    <!-- モーダルボディ: 4枚の選択カード -->
-    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:repeat(4, 1fr); gap:14px;">
+    <!-- モーダルボディ: 3枚の選択カード -->
+    <div class="cp-mode-choice-grid" style="padding:20px; display:grid; grid-template-columns:repeat(3, 1fr); gap:14px;">
       
       <!-- カード1: ⚡ シンプルモード（おすすめ） -->
       <div onclick="selectCultivationMode('simple')" class="cp-mode-choice-card cp-mode-choice-card--simple"
@@ -68,25 +68,6 @@
         </div>
         <button type="button" class="cp-btn-primary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; background:linear-gradient(135deg, #00897B 0%, #00695C 100%); border:none; font-size:14px; font-weight:bold; border-radius:8px; box-shadow:0 2px 6px rgba(0,137,123,0.3); pointer-events:none;">
           🥗 多品目モードで作成
-        </button>
-      </div>
-
-      <!-- カード4: 🧊 1畝混植 3Dシミュレーター -->
-      <div onclick="closeCpModeSelectModal(); if (window.openUnePlan3dFromSchedule_) window.openUnePlan3dFromSchedule_(); else window.open('une-plan-3d/index.html?from=schedule', '_blank', 'noopener');" class="cp-mode-choice-card cp-mode-choice-card--une3d"
-        style="border:2px solid #90CAF9; background:linear-gradient(180deg, #F0F9FF 0%, #FFFFFF 100%); border-radius:12px; padding:18px 16px; cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; transition:all 0.2s ease; box-shadow:0 4px 14px rgba(2,132,199,0.12); position:relative;">
-        <div style="position:absolute; top:-10px; right:12px; background:linear-gradient(135deg, #0284C7 0%, #0369A1 100%); color:#fff; font-size:10px; font-weight:bold; padding:2px 8px; border-radius:999px; letter-spacing:0.04em; box-shadow:0 2px 6px rgba(2,132,199,0.35);">
-          🧊 3Dシミュレーション
-        </div>
-        <div>
-          <div style="font-size:32px; margin-bottom:6px; line-height:1;">🧊</div>
-          <div style="font-size:16px; font-weight:bold; color:#0C4A6E; margin-bottom:4px;">1畝混植 3Dシミュレーター</div>
-          <div style="font-size:11px; font-weight:bold; color:#0284C7; margin-bottom:8px;">3Dで混植・経日成長・移植計画</div>
-          <div style="font-size:12px; color:#555; line-height:1.5;">
-            1つの畝で混植・<b>何日後の生育3D確認・区間植え付け＆移植計画</b>をシミュレーションできます。
-          </div>
-        </div>
-        <button type="button" class="cp-btn-primary" style="margin-top:14px; width:100%; min-height:42px; padding:10px; background:linear-gradient(135deg, #0284C7 0%, #0369A1 100%); border:none; font-size:14px; font-weight:bold; border-radius:8px; box-shadow:0 2px 6px rgba(2,132,199,0.3); pointer-events:none;">
-          🧊 3Dで開く
         </button>
       </div>
 
@@ -150,8 +131,6 @@
             <span id="cpDraftStatus" class="cp-header-save-status"></span>
           </div>
         </div>
-        <button type="button" onclick="var _n=(document.getElementById('cpPlanName')||{}).value||''; if(window.openUnePlan3dFromSchedule_) window.openUnePlan3dFromSchedule_({ ridgeName: _n }); else window.open('une-plan-3d/index.html?from=schedule'+(_n?'&ridgeName='+encodeURIComponent(_n):''), '_blank', 'noopener');" title="1畝混植3Dシミュレーターを別タブで開きます"
-          style="flex-shrink:0; padding:6px 10px; background:#E0F2FE; color:#0369A1; border:1px solid #7DD3FC; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; white-space:nowrap;">🧊 1畝混植3D</button>
         <button type="button" onclick="window.openAgriGrowthCareModal && window.openAgriGrowthCareModal({ fromCultivation: true })" title="天候に合わせた生育予測・肥料・農薬シミュレーションを開きます"
           style="flex-shrink:0; padding:6px 10px; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; white-space:nowrap;">🌦️ 生育・施肥防除予測</button>
         <button type="button" id="btnCpSavePlan" onclick="saveCultivationPlan()" title="栽培計画を保存します（保存ボタンを押すまで保存されません）"
@@ -847,6 +826,10 @@
                       <div class="cp-field-label-row">
                         <label class="cp-field-label" for="cpPlantSpacing">株間 (cm) <span
                             class="cp-req-badge">必須</span></label>
+                        <button type="button" id="cpSolarSpacingToggleBtn" class="cp-solar-toggle-btn"
+                          aria-expanded="false" aria-controls="cpSolarSpacingCard"
+                          onclick="if(window.PassionMapSolarSpacing) window.PassionMapSolarSpacing.toggleStep2Panel()"
+                          title="拠点の日射量から推奨株間を計算するパネルを開閉します">☀️ 日射量から推奨株間</button>
                       </div>
                       <div class="cp-field-input-area">
                         <div class="cp-field-row">
@@ -873,7 +856,7 @@
                       </div>
                     </div>
                   </div>
-                  <div id="cpSolarSpacingCard" class="cp-solar-card"></div>
+                  <div id="cpSolarSpacingCard" class="cp-solar-card" style="display:none;"></div>
                 </div>
 
                 <div class="cp-param-group">
@@ -1982,6 +1965,31 @@
       }
 
       /* ☀️ 日射量・推奨株間カード & パネル */
+      .cp-solar-toggle-btn {
+        flex-shrink: 0;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: bold;
+        border: 1px solid #FFD54F;
+        background: #FFF8E1;
+        color: #E65100;
+        border-radius: 5px;
+        cursor: pointer;
+        line-height: 1.3;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .cp-solar-toggle-btn:hover {
+        background: #FFECB3;
+        border-color: #FFB300;
+      }
+
+      .cp-solar-toggle-btn.is-open {
+        background: #FB8C00;
+        border-color: #EF6C00;
+        color: #fff;
+      }
+
       #cpSolarSpacingCard.cp-solar-card {
         margin-top: 12px;
         padding: 12px;
@@ -2471,10 +2479,6 @@
         border-color: #00897B !important;
         box-shadow: 0 6px 20px rgba(0,137,123,0.24) !important;
       }
-      .cp-mode-choice-card--une3d:hover {
-        border-color: #0284C7 !important;
-        box-shadow: 0 6px 20px rgba(2,132,199,0.24) !important;
-      }
 
       .cp-simple-layout {
         display: grid;
@@ -2909,6 +2913,11 @@
           title="拠点の平年気温と高温による栽培不可範囲を表示/非表示にします"
           style="font-size: 11px; padding: 2px 10px; border: 1px solid #E57373; background: #FFEBEE; color: #C62828; border-radius: 4px; cursor: pointer; font-weight: bold;">🌡️
           気温・限界</button>
+        <button type="button"
+          onclick="var _n=(document.getElementById('cpPlanName')||{}).value||''; if(window.openUnePlan3dFromSchedule_) window.openUnePlan3dFromSchedule_({ ridgeName: _n }); else window.open('une-plan-3d/index.html?from=schedule'+(_n?'&ridgeName='+encodeURIComponent(_n):''), '_blank', 'noopener');"
+          title="1畝混植3Dシミュレーターを別タブで開きます"
+          style="font-size: 11px; padding: 2px 10px; border: 1px solid #7DD3FC; background: #E0F2FE; color: #0369A1; border-radius: 4px; cursor: pointer; font-weight: bold;">🧊
+          混植3D</button>
       </div>
       <div id="cpTempGuideBar" style="display:none;"></div>
 
