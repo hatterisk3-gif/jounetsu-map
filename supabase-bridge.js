@@ -10582,6 +10582,11 @@
       return String(year) + '年_' + String(crop) + '_' + resolvePlanType_(planType != null ? planType : plan);
     }
 
+    /** 計画の代表作物（1計画に複数作物があっても、計画の識別には代表作物だけを使う） */
+    function cultivationPlanCropOf_(p) {
+      return String((p && (p._planCrop || p.planCrop || p.crop)) || '').trim();
+    }
+
     async function loadCultivationPlansLookup_(orgId, yearFilter) {
       var rows = await restSelectAll_('cultivation_plans', 'org_id=eq.' + encodeURIComponent(orgId) + '&order=recorded_at.asc');
       var yFilter = yearFilter ? String(yearFilter).trim() : '';
@@ -10596,6 +10601,7 @@
         pd.id = pid;
         if (!pd.year) pd.year = fy;
         if (!pd.crop) pd.crop = r.crop_name || '';
+        pd._planCrop = String(pd.planCrop || r.crop_name || pd.crop || '').trim();
         if (!pd.variety) pd.variety = r.variety_name || '';
         if (!pd.planType) pd.planType = r.plan_type || '本作';
         if (!pd.planName) pd.planName = r.plan_name || resolvePlanName_(pd.year, pd.crop, pd, pd.planType, '');
@@ -10926,21 +10932,33 @@
     registerAction('saveCultivationPlans', async function (params) {
       params = params || {};
       var year = String(params.year || '').trim();
-      var crop = String(params.crop || '').trim();
+      var planCrop = String(params.crop || '').trim();
       var planDataArray = Array.isArray(params.planDataArray) ? params.planDataArray : [];
       var planType = resolvePlanType_(params.planType);
-      var planName = resolvePlanName_(year, crop, null, planType, params.planName);
+      var planName = resolvePlanName_(year, planCrop, null, planType, params.planName);
       var orgId = await resolveCurrentOrgId_();
-      var lookup = await loadCultivationPlansLookup_(orgId, year);
+      var allPlans = (await loadCultivationPlansLookup_(orgId, '')).list;
+      var lookup = { list: allPlans.filter(function (p) { return !year || !p.year || String(p.year).trim() === year; }) };
       var replaceIds = {};
       lookup.list.forEach(function (p) {
-        if (String(p.crop) === crop && String(p.planName || '') === planName) replaceIds[String(p._uuid)] = true;
+        if (cultivationPlanCropOf_(p) === planCrop && String(p.planName || '').trim() === planName) {
+          replaceIds[String(p._uuid)] = true;
+        }
       });
-      if (params.oldPlanName && params.oldPlanName !== planName) {
+      var prevName = String(params.oldPlanName || params.previousPlanName || '').trim();
+      var prevCrop = String(params.previousCrop || '').trim() || planCrop;
+      if (prevName && (prevName !== planName || prevCrop !== planCrop)) {
         lookup.list.forEach(function (p) {
-          if (String(p.crop) === crop && String(p.planName || '') === String(params.oldPlanName).trim()) replaceIds[String(p._uuid)] = true;
+          if (cultivationPlanCropOf_(p) === prevCrop && String(p.planName || '').trim() === prevName) {
+            replaceIds[String(p._uuid)] = true;
+          }
         });
       }
+      // 別の計画に残る作付けとIDが重なるとき（年度を変えて保存など）は、新しいIDで登録する
+      var keptPlanIds = {};
+      allPlans.forEach(function (p) {
+        if (!replaceIds[String(p._uuid)]) keptPlanIds[String(p.id)] = true;
+      });
       var delUuids = Object.keys(replaceIds);
       for (var di = 0; di < delUuids.length; di++) {
         await restFetch('rest/v1/cultivation_plans?id=eq.' + encodeURIComponent(delUuids[di]), { method: 'DELETE' });
@@ -10949,9 +10967,20 @@
       var tsSlash = jstDateTimeSlash_();
       var toInsert = planDataArray.map(function (p) {
         var pid = String((p && p.id) || genUuid_()).trim();
-        var pd = Object.assign({}, p, { id: pid, year: year, crop: crop, planType: planType, planName: planName, timestamp: tsSlash });
+        if (keptPlanIds[pid]) pid = genUuid_();
+        var rowCrop = String((p && p.crop) || planCrop).trim();
+        var pd = Object.assign({}, p, {
+          id: pid,
+          year: year,
+          crop: rowCrop,
+          planCrop: planCrop,
+          planType: planType,
+          planName: planName,
+          timestamp: tsSlash
+        });
+        delete pd._planCrop;
         return {
-          org_id: orgId, legacy_id: pid, fiscal_year: year, crop_name: crop,
+          org_id: orgId, legacy_id: pid, fiscal_year: year, crop_name: planCrop,
           variety_name: String((p && p.variety) || '').trim(), plan_type: planType,
           plan_name: planName, plan_data: pd, recorded_at: nowIso
         };
@@ -10975,7 +11004,7 @@
       var orgId = await resolveCurrentOrgId_();
       var lookup = await loadCultivationPlansLookup_(orgId, year);
       return lookup.list.filter(function (p) {
-        if (crop && String(p.crop || '').trim() !== crop) return false;
+        if (crop && cultivationPlanCropOf_(p) !== crop) return false;
         if (wantName) return String(p.planName || '').trim() === wantName;
         if (wantType) return resolvePlanType_(p) === wantType;
         return true;
@@ -10993,7 +11022,7 @@
       var lookup = await loadCultivationPlansLookup_(orgId, year);
       var delUuids = [];
       lookup.list.forEach(function (p) {
-        if (String(p.crop || '').trim() !== crop) return;
+        if (cultivationPlanCropOf_(p) !== crop) return;
         if (wantName && String(p.planName || '').trim() !== wantName) return;
         if (!wantName && wantType && resolvePlanType_(p) !== wantType) return;
         delUuids.push(p._uuid);
@@ -11013,17 +11042,21 @@
       var map = {};
       lookup.list.forEach(function (pd) {
         var year = String(pd.year || '');
-        var crop = String(pd.crop || '');
-        if (!year || !crop) return;
-        var pName = pd.planName || resolvePlanName_(year, crop, pd, null, '');
+        var planCrop = cultivationPlanCropOf_(pd);
+        var rowCrop = String(pd.crop || planCrop).trim();
+        if (!year || !planCrop) return;
+        var pName = pd.planName || resolvePlanName_(year, planCrop, pd, null, '');
         var pType = resolvePlanType_(pd);
-        var key = year + '_' + crop + '_' + pName;
+        var key = year + '_' + planCrop + '_' + pName;
         if (!map[key]) {
           map[key] = {
-            year: year, crop: crop, planType: pType, planName: pName,
+            year: year, crop: planCrop, crops: [], planType: pType, planName: pName,
             location: '', locations: [], count: 0, plannedCount: 0, executedCount: 0,
             lastUpdated: pd.timestamp || pd._recordedAt || '', plans: [], seedTotal: 0, seedPlannedTotal: 0
           };
+        }
+        if (rowCrop && map[key].crops.indexOf(rowCrop) < 0) {
+          map[key].crops.push(rowCrop);
         }
         var trays = Number(pd.trays) || 0;
         var holes = Number(pd.holes) || 0;
@@ -11040,7 +11073,7 @@
         var sowR = computeCpTaskRange_(pd, 'sowing');
         var plantR = computeCpTaskRange_(pd, 'planting');
         map[key].plans.push({
-          id: pd.id, variety: pd.variety || '(品種未設定)', maker: '', grainCount: '',
+          id: pd.id, crop: rowCrop, variety: pd.variety || '(品種未設定)', maker: '', grainCount: '',
           trays: trays, holes: holes, areaA: Number(pd.areaA) || 0, seedCount: seedCount,
           status: st, planType: pType, planName: pName, location: loc,
           tag: pd.tag || '', sowFrom: sowR.min, sowTo: sowR.max, plantFrom: plantR.min, plantTo: plantR.max
@@ -11061,7 +11094,7 @@
       if (!year || !crop) throw new Error('年度と作物が必要です');
       var orgId = await resolveCurrentOrgId_();
       var plans = (await loadCultivationPlansLookup_(orgId, year)).list.filter(function (p) {
-        if (String(p.crop) !== String(crop)) return false;
+        if (cultivationPlanCropOf_(p) !== String(crop).trim()) return false;
         if (params.planName && String(p.planName) !== String(params.planName)) return false;
         if (!params.planName && params.planType && resolvePlanType_(p) !== resolvePlanType_(params.planType)) return false;
         return true;
@@ -11098,7 +11131,7 @@
       if (!year || !crop) throw new Error('年度と作物が必要です');
       var orgId = await resolveCurrentOrgId_();
       var plans = (await loadCultivationPlansLookup_(orgId, year)).list.filter(function (p) {
-        if (String(p.crop) !== String(crop)) return false;
+        if (cultivationPlanCropOf_(p) !== String(crop).trim()) return false;
         if (params.planName && String(p.planName) !== String(params.planName)) return false;
         if (!params.planName && params.planType && resolvePlanType_(p) !== resolvePlanType_(params.planType)) return false;
         return true;
@@ -11183,7 +11216,7 @@
         var tp = targets[ti];
         var uuid = tp._uuid;
         var cleanPd = Object.assign({}, tp);
-        delete cleanPd._uuid; delete cleanPd._recordedAt;
+        delete cleanPd._uuid; delete cleanPd._recordedAt; delete cleanPd._planCrop;
         await restFetch('rest/v1/cultivation_plans?id=eq.' + encodeURIComponent(uuid), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -11469,8 +11502,9 @@
       var groupLocs = {};
       var rows = lookup.list.map(function (plan) {
         var crop = String(plan.crop || '').trim();
-        var pn = resolvePlanName_(targetYear, crop, plan, null, '');
-        var gk = targetYear + '\t' + crop + '\t' + pn;
+        var groupCrop = cultivationPlanCropOf_(plan) || crop;
+        var pn = resolvePlanName_(targetYear, groupCrop, plan, null, '');
+        var gk = targetYear + '\t' + groupCrop + '\t' + pn;
         var loc = String(plan.location || '').trim();
         if (!groupLocs[gk]) groupLocs[gk] = {};
         if (loc) groupLocs[gk][loc] = true;
@@ -11974,7 +12008,7 @@
       var fetched = await Promise.all([
         restSelectAll_('cultivation_presets', 'org_id=eq.' + encodeURIComponent(orgId) + '&crop_name=eq.' + encodeURIComponent(crop)),
         restSelectAll_('croptype_db', 'org_id=eq.' + encodeURIComponent(orgId) + '&crop_name=eq.' + encodeURIComponent(crop) + '&variety_name=eq.' + encodeURIComponent(oldN)),
-        restSelectAll_('cultivation_plans', 'org_id=eq.' + encodeURIComponent(orgId) + '&crop_name=eq.' + encodeURIComponent(crop))
+        restSelectAll_('cultivation_plans', 'org_id=eq.' + encodeURIComponent(orgId))
       ]);
       var um = 0, uct = 0, upr = 0, upl = 0;
       for (var i = 0; i < fetched[0].length; i++) {
@@ -12000,6 +12034,8 @@
       for (var k = 0; k < fetched[2].length; k++) {
         var pl = fetched[2][k];
         var pd = (pl.plan_data && typeof pl.plan_data === 'object') ? Object.assign({}, pl.plan_data) : {};
+        // crop_name は計画の代表作物なので、行ごとの作物で判定する
+        if (String(pd.crop || pl.crop_name || '').trim() !== crop) continue;
         if (String(pl.variety_name || '').trim() === oldN || String(pd.variety || '').trim() === oldN) {
           pd.variety = newN;
           await restFetch('rest/v1/cultivation_plans?id=eq.' + encodeURIComponent(pl.id), {
@@ -21209,7 +21245,7 @@
           restFetch('rest/v1/fields?org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,coords&order=name.asc&limit=500').catch(function () { return []; }),
           restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20').catch(function () { return []; }),
           restFetch('rest/v1/croptype_db?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
-          restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+          restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name,row_crop:plan_data->>crop&limit=300').catch(function () { return []; }),
           restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.market_display_settings&limit=1').catch(function () { return []; })
         ]);
         var org = (Array.isArray(fetched[0]) && fetched[0][0]) ? fetched[0][0] : { id: orgId, name: '', slug: '' };
@@ -21226,6 +21262,9 @@
         rawCtCrops.concat(rawCpCrops).forEach(function (row) {
           var cn = String((row && row.crop_name) || '').trim();
           if (cn) farmCropMap[cn] = true;
+          // 1計画に複数作物があるときの2つ目以降の作物
+          var rc = String((row && row.row_crop) || '').trim();
+          if (rc) farmCropMap[rc] = true;
         });
         var farmCrops = Object.keys(farmCropMap).sort(function (a, b) { return a.localeCompare(b, 'ja'); }).slice(0, 60);
 
@@ -21570,7 +21609,7 @@
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(SHIPPING_DEADLINES_KEY_) + '&select=value,updated_at,updated_by&limit=1').catch(function () { return []; }),
         restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=in.(crop,delivery_destination)&is_active=eq.true&select=master_type,name,data&order=sort_order.asc').catch(function () { return []; }),
         restFetch('rest/v1/croptype_db?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
-        restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
+        restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name,row_crop:plan_data->>crop&limit=300').catch(function () { return []; }),
         restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.config') + '&select=value&limit=1').catch(function () { return []; }),
         restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.partner.*') + '&select=setting_key,value').catch(function () { return []; })
       ]);
@@ -21595,7 +21634,7 @@
         else if (m.master_type === 'delivery_destination') addDest((m.data && m.data.name) || m.name);
       });
       (fetched[2] || []).forEach(function (r) { if (r) addCrop(r.crop_name); });
-      (fetched[3] || []).forEach(function (r) { if (r) addCrop(r.crop_name); });
+      (fetched[3] || []).forEach(function (r) { if (r) { addCrop(r.crop_name); addCrop(r.row_crop); } });
 
       var shipMstCfg = (Array.isArray(fetched[4]) && fetched[4][0] && fetched[4][0].value) ? fetched[4][0].value : null;
       if (shipMstCfg && typeof shipMstCfg === 'object') {

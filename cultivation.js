@@ -28,11 +28,389 @@ function clearCpPendingVarieties_() {
     getCpPendingVarietySet_().clear();
 }
 
-function isCpVarietyAlreadyInPlans_(variety) {
+/** 同じ作物・品種の作付けが計画に入っているか（crop省略時は編集中の作物） */
+function isCpVarietyAlreadyInPlans_(variety, crop) {
     const v = String(variety || '').trim();
     if (!v) return false;
-    return Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim() === v);
+    const c = String(crop != null ? crop : (getCpVal('cpCrop') || '')).trim();
+    return Array.isArray(cpPlans) && cpPlans.some(p => {
+        if (!p || String(p.variety || '').trim() !== v) return false;
+        const pc = String(p.crop || '').trim();
+        return !c || !pc || pc === c;
+    });
 }
+
+// ===== 通常モードの多品目対応（1計画に複数作物） =====
+/** 計画に含める作物。先頭が代表作物（計画名・保存キーに使用） */
+let cpNormalCrops = [];
+/** 作物ごとの選択中品種とパラメーター { [crop]: { pending, params, preset } } */
+let cpNormalCropStates = {};
+/** 作物切替の途中。フォームの値を作付けへ同期しない */
+let cpNormalCropSwitching = false;
+
+const CP_CROP_PARAM_IDS = {
+    holes: 'cpTrayHoles',
+    rows: 'cpRows',
+    pSpace: 'cpPlantSpacing',
+    rSpace: 'cpRidgeSpacing',
+    yieldPerPlant: 'cpYieldPerPlant',
+    itemsPerPack: 'cpItemsPerPack',
+    yieldRate: 'cpYieldRate',
+    seedlingSuccess: 'cpSeedlingSuccess'
+};
+
+function normCpCrop_(crop) {
+    return String(crop == null ? '' : crop).trim();
+}
+
+/** 代表作物（最初に選んだ作物） */
+function getCpPlanPrimaryCrop_() {
+    return cpNormalCrops[0] || normCpCrop_(getCpVal('cpCrop'));
+}
+
+function getCpPlanCropList_() {
+    if (cpNormalCrops.length) return cpNormalCrops.slice();
+    const c = normCpCrop_(getCpVal('cpCrop'));
+    return c ? [c] : [];
+}
+
+function getCpPlansOfCrop_(crop) {
+    const c = normCpCrop_(crop);
+    return (Array.isArray(cpPlans) ? cpPlans : []).filter(p => p && normCpCrop_(p.crop) === c);
+}
+
+function captureCpCropParams_() {
+    const params = {};
+    Object.keys(CP_CROP_PARAM_IDS).forEach(k => {
+        const v = getCpVal(CP_CROP_PARAM_IDS[k]);
+        params[k] = v == null ? '' : v;
+    });
+    return params;
+}
+
+/** 作付けの値から作物のパラメーターを復元（保存済み計画の読込時） */
+function deriveCpCropParamsFromPlans_(crop) {
+    const rows = getCpPlansOfCrop_(crop).filter(p => normCpCrop_(p.variety));
+    if (!rows.length) return null;
+    const base = rows.find(p => !p.pSpaceCustom) || rows[0];
+    const params = {};
+    Object.keys(CP_CROP_PARAM_IDS).forEach(k => {
+        params[k] = (base[k] == null || base[k] === 0) ? '' : base[k];
+    });
+    return params;
+}
+
+function applyCpCropState_(state) {
+    if (!state || !state.params) return;
+    Object.keys(CP_CROP_PARAM_IDS).forEach(k => {
+        if (state.params[k] !== undefined) setCpVal(CP_CROP_PARAM_IDS[k], state.params[k]);
+    });
+    const presetSel = document.getElementById('cpPreset');
+    if (presetSel) {
+        const want = String(state.preset || '');
+        presetSel.value = Array.from(presetSel.options).some(o => o.value === want) ? want : '';
+        ['btnDeletePreset', 'btnRenamePreset'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) btn.style.display = presetSel.value ? 'inline-block' : 'none';
+        });
+        refreshChoiceButtons('cpPreset');
+    }
+}
+
+function stashCpNormalCropState_(crop) {
+    const c = normCpCrop_(crop);
+    if (!c || cpNormalCrops.indexOf(c) < 0) return;
+    cpNormalCropStates[c] = {
+        pending: Array.from(getCpPendingVarietySet_()),
+        params: captureCpCropParams_(),
+        preset: getSelectedPresetKey()
+    };
+}
+
+/** 編集中の作物も含めた、作物ごとの状態の控え（元に戻す用） */
+function snapshotCpNormalCropStates_() {
+    const active = normCpCrop_(window._cpPendingVarietyCrop);
+    if (active) stashCpNormalCropState_(active);
+    const out = {};
+    cpNormalCrops.forEach(c => { if (cpNormalCropStates[c]) out[c] = cpNormalCropStates[c]; });
+    return JSON.parse(JSON.stringify(out));
+}
+
+/** 指定作物の栽培パラメーター（編集中の作物はフォーム、それ以外は控え） */
+function getCpCropParam_(crop, key) {
+    const c = normCpCrop_(crop);
+    let v = '';
+    if (!c || c === normCpCrop_(getCpVal('cpCrop'))) {
+        v = getCpVal(CP_CROP_PARAM_IDS[key]);
+    } else if (cpNormalCropStates[c] && cpNormalCropStates[c].params) {
+        v = cpNormalCropStates[c].params[key];
+    } else {
+        const derived = deriveCpCropParamsFromPlans_(c);
+        v = derived ? derived[key] : '';
+    }
+    const n = parseFloat(v);
+    return isNaN(n) ? 0 : n;
+}
+window.getCpCropParam_ = getCpCropParam_;
+
+/** 作物一覧を作り直す（新規作成・保存済み計画の読込・一括反映） */
+function resetCpNormalCrops_(crops, activeCrop) {
+    const list = [];
+    (crops || []).forEach(raw => {
+        const c = normCpCrop_(raw);
+        if (c && c !== 'custom' && list.indexOf(c) < 0) list.push(c);
+    });
+    cpNormalCrops = list;
+    cpNormalCropStates = {};
+    window._cpCostProfiles = {};
+    clearCpPendingVarieties_();
+    window._cpPendingVarietyCrop = undefined;
+    const vSel = document.getElementById('cpVariety');
+    if (vSel) vSel.value = '';
+    list.forEach(c => {
+        const params = deriveCpCropParamsFromPlans_(c);
+        if (params) cpNormalCropStates[c] = { pending: [], params: params, preset: '' };
+    });
+    const active = normCpCrop_(activeCrop);
+    if (active && cpNormalCropStates[active]) {
+        applyCpCropState_(cpNormalCropStates[active]);
+        window._cpPendingVarietyCrop = active;
+    }
+    renderCpNormalCropUi_();
+}
+
+/** 作物欄の選択を作物一覧へ反映する（何度呼んでもよい） */
+function syncCpNormalCropFromSelect_() {
+    const crop = normCpCrop_(getCpVal('cpCrop'));
+    if (!crop || crop === 'custom') return false;
+    if (cpNormalCrops.indexOf(crop) >= 0) return false;
+    const active = normCpCrop_(window._cpPendingVarietyCrop);
+    const idx = active ? cpNormalCrops.indexOf(active) : -1;
+    const activeInUse = idx >= 0 && (getCpPendingVarietySet_().size > 0
+        || getCpPlansOfCrop_(active).some(p => normCpCrop_(p.variety)));
+    if (idx >= 0 && !activeInUse) {
+        // まだ何も入れていない作物は、選び直しとして置き換える
+        cpNormalCrops[idx] = crop;
+        delete cpNormalCropStates[active];
+    } else {
+        cpNormalCrops.push(crop);
+    }
+    renderCpNormalCropUi_();
+    return true;
+}
+
+/** 編集する作物を切り替える */
+function switchCpNormalCrop(crop) {
+    const c = normCpCrop_(crop);
+    if (!c || cpNormalCrops.indexOf(c) < 0) return false;
+    if (normCpCrop_(getCpVal('cpCrop')) !== c || getCpVal('cpCrop') !== c) {
+        setChoiceValue('cpCrop', c, true);
+    }
+    renderCpNormalCropUi_();
+    return true;
+}
+
+/** 計画に作物を追加して、その作物の編集へ移る */
+function addCpNormalCrop(crop) {
+    let c = normCpCrop_(crop);
+    if (c === '__custom__') c = normCpCrop_(prompt('追加する作物名を入力してください', ''));
+    if (!c || c === 'custom') return false;
+    syncCpNormalCropFromSelect_();
+    const isNew = cpNormalCrops.indexOf(c) < 0;
+    if (isNew) {
+        rememberCustomCrop(c);
+        cpNormalCrops.push(c);
+    }
+    switchCpNormalCrop(c);
+    updateCpDefaultPlanName();
+    if (isNew && typeof pushCpEditHistory === 'function') pushCpEditHistory();
+    return true;
+}
+
+/** 計画から作物を外す。作付けが残る場合は確認し、了承時だけ一緒に削除する */
+function removeCpNormalCrop(crop) {
+    const c = normCpCrop_(crop);
+    const idx = cpNormalCrops.indexOf(c);
+    if (idx < 0 || cpNormalCrops.length <= 1) return false;
+    const rows = getCpPlansOfCrop_(c);
+    const filled = rows.filter(p => normCpCrop_(p.variety));
+    if (filled.length) {
+        const executed = filled.filter(p => p.status === 'executed').length;
+        const ok = confirm(`「${c}」には作付けが${filled.length}件あります。\n` +
+            `作物を外すと、この${filled.length}件の作付けも計画から削除されます。` +
+            (executed ? `\n（うち${executed}件は実行済みです。登録済みの作業予定は残ります）` : '') +
+            '\n\nよろしいですか？');
+        if (!ok) return false;
+    }
+    rows.forEach(p => removeCpPlanRow(p.id, { silentHistory: true }));
+    const wasActive = normCpCrop_(getCpVal('cpCrop')) === c;
+    cpNormalCrops.splice(idx, 1);
+    delete cpNormalCropStates[c];
+    if (wasActive) {
+        clearCpPendingVarieties_();
+        switchCpNormalCrop(cpNormalCrops[0]);
+    }
+    updateCpDefaultPlanName();
+    if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
+    if (typeof refreshCpStepNextButtons === 'function') refreshCpStepNextButtons();
+    if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
+    return true;
+}
+
+/** 作物名の変更を、開いている計画へ反映 */
+function renameCpNormalCrop_(oldName, newName) {
+    const from = normCpCrop_(oldName);
+    const to = normCpCrop_(newName);
+    if (!from || !to || from === to) return;
+    getCpPlansOfCrop_(from).forEach(p => {
+        p.crop = to;
+        const card = document.getElementById('cpLeftCard_' + p.id);
+        const badge = card && card.querySelector('span[style*="background:#1976D2"]');
+        if (badge) badge.textContent = to;
+    });
+    const idx = cpNormalCrops.indexOf(from);
+    if (idx >= 0) {
+        if (cpNormalCrops.indexOf(to) >= 0) cpNormalCrops.splice(idx, 1);
+        else cpNormalCrops[idx] = to;
+    }
+    if (cpNormalCropStates[from]) {
+        if (!cpNormalCropStates[to]) cpNormalCropStates[to] = cpNormalCropStates[from];
+        delete cpNormalCropStates[from];
+    }
+    if (normCpCrop_(window._cpPendingVarietyCrop) === from) window._cpPendingVarietyCrop = to;
+    renderCpNormalCropUi_();
+}
+
+/** 作物ごとの追加待ち品種（編集中の作物も含む） */
+function getCpPendingVarietiesOfCrop_(crop) {
+    const c = normCpCrop_(crop);
+    if (c === normCpCrop_(getCpVal('cpCrop'))) return getCpStep3PendingVarieties_();
+    const st = cpNormalCropStates[c];
+    return ((st && st.pending) || []).filter(v => v && v !== 'custom' && !isCpVarietyAlreadyInPlans_(v, c));
+}
+
+/** 全作物の追加待ち品種 [{ crop, variety }] */
+function getCpAllPendingVarieties_() {
+    const jobs = [];
+    getCpPlanCropList_().forEach(c => {
+        getCpPendingVarietiesOfCrop_(c).forEach(v => jobs.push({ crop: c, variety: v }));
+    });
+    return jobs;
+}
+
+/** 作物チップ・追加セレクト・ステップ2/3の作物タブを描画 */
+function renderCpNormalCropUi_() {
+    const active = normCpCrop_(getCpVal('cpCrop'));
+    const crops = cpNormalCrops.slice();
+    const multi = crops.length > 1;
+    const countText = (c) => {
+        const rows = getCpPlansOfCrop_(c).filter(p => normCpCrop_(p.variety)).length;
+        const pending = getCpPendingVarietiesOfCrop_(c).length;
+        const bits = [];
+        if (rows) bits.push('作付け' + rows);
+        if (pending) bits.push('選択中' + pending);
+        return bits.join('・') || '品種未選択';
+    };
+
+    const area = document.getElementById('cpNormalSelectedCropsArea');
+    if (area) {
+        area.innerHTML = '';
+        if (!crops.length) {
+            const empty = document.createElement('span');
+            empty.style.cssText = 'font-size:11.5px; color:#78909C;';
+            empty.textContent = '上で作物を選ぶと、ここに表示されます。';
+            area.appendChild(empty);
+        }
+        crops.forEach((c, i) => {
+            const on = c === active;
+            const chip = document.createElement('span');
+            chip.className = 'cp-crop-chip' + (on ? ' is-active' : '');
+            chip.style.cssText = 'display:inline-flex; align-items:stretch; max-width:100%; border-radius:16px; overflow:hidden; border:1.5px solid ' +
+                (on ? '#2E7D32' : '#A5D6A7') + '; background:' + (on ? '#43A047' : '#fff') + ';';
+            const main = document.createElement('button');
+            main.type = 'button';
+            main.dataset.crop = c;
+            main.setAttribute('aria-pressed', on ? 'true' : 'false');
+            main.title = on ? '編集中の作物' : 'タップで編集する作物を切り替え';
+            main.style.cssText = 'display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:4px 10px; border:none; background:transparent; color:' +
+                (on ? '#fff' : '#2E7D32') + '; font-size:12.5px; font-weight:bold; cursor:pointer; min-width:0;';
+            if (i === 0) {
+                const badge = document.createElement('span');
+                badge.textContent = '代表';
+                badge.title = '計画名に使われる作物';
+                badge.style.cssText = 'font-size:9.5px; padding:1px 5px; border-radius:8px; background:#FFF59D; color:#5D4037; flex-shrink:0;';
+                main.appendChild(badge);
+            }
+            const name = document.createElement('span');
+            name.textContent = c;
+            name.style.cssText = 'overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+            const cnt = document.createElement('small');
+            cnt.textContent = countText(c);
+            cnt.style.cssText = 'font-size:10px; font-weight:normal; opacity:0.9; white-space:nowrap;';
+            main.appendChild(name);
+            main.appendChild(cnt);
+            main.onclick = () => switchCpNormalCrop(c);
+            chip.appendChild(main);
+            if (multi) {
+                const del = document.createElement('button');
+                del.type = 'button';
+                del.textContent = '×';
+                del.setAttribute('aria-label', c + 'を計画から外す');
+                del.style.cssText = 'min-width:30px; border:none; border-left:1px solid ' + (on ? 'rgba(255,255,255,0.4)' : '#C8E6C9') +
+                    '; background:transparent; color:' + (on ? '#fff' : '#C62828') + '; font-size:15px; font-weight:bold; cursor:pointer;';
+                del.onclick = () => removeCpNormalCrop(c);
+                chip.appendChild(del);
+            }
+            area.appendChild(chip);
+        });
+    }
+
+    const addSel = document.getElementById('cpNormalAddCropSelect');
+    if (addSel && document.activeElement !== addSel) {
+        addSel.innerHTML = '';
+        const addOpt = (value, text) => {
+            const o = document.createElement('option');
+            o.value = value;
+            o.textContent = text;
+            addSel.appendChild(o);
+        };
+        addOpt('', '＋ 品目を追加...');
+        getAllKnownCrops().filter(c => crops.indexOf(c) < 0).forEach(c => addOpt(c, c));
+        addOpt('__custom__', 'その他（手入力）...');
+    }
+
+    [['cpStep2CropTabs', 'cpStep2CropTabButtons'], ['cpStep3CropTabs', 'cpStep3CropTabButtons']].forEach(ids => {
+        const box = document.getElementById(ids[0]);
+        const btns = document.getElementById(ids[1]);
+        if (!box || !btns) return;
+        box.style.display = multi ? '' : 'none';
+        btns.innerHTML = '';
+        if (!multi) return;
+        crops.forEach(c => {
+            const on = c === active;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.dataset.crop = c;
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            b.style.cssText = 'min-height:34px; padding:5px 12px; border-radius:8px; font-size:12.5px; font-weight:bold; cursor:pointer; border:1.5px solid ' +
+                (on ? '#2E7D32; background:#43A047; color:#fff;' : '#A5D6A7; background:#fff; color:#2E7D32;');
+            b.textContent = c;
+            const sm = document.createElement('small');
+            sm.textContent = '　' + countText(c);
+            sm.style.cssText = 'font-size:10px; font-weight:normal;';
+            b.appendChild(sm);
+            b.onclick = () => switchCpNormalCrop(c);
+            btns.appendChild(b);
+        });
+    });
+}
+
+window.addCpNormalCrop = addCpNormalCrop;
+window.removeCpNormalCrop = removeCpNormalCrop;
+window.switchCpNormalCrop = switchCpNormalCrop;
+window.syncCpNormalCropFromSelect_ = syncCpNormalCropFromSelect_;
+window.getCpPlanPrimaryCrop_ = getCpPlanPrimaryCrop_;
+window.getCpPlanCropList_ = getCpPlanCropList_;
 
 function toggleCpPendingVariety_(variety) {
     const v = String(variety || '').trim();
@@ -881,7 +1259,25 @@ function removeCropFromChoices(cropName) {
     }
 
     const wasSelected = getCpVal('cpCrop') === crop;
+    const inUse = getCpPlansOfCrop_(crop).some(p => String(p.variety || '').trim());
+    if (inUse) {
+        // 作付けがある作物は、選択肢から消しても開いている計画には残す
+        refreshCropSelectOptions(getCpVal('cpCrop'));
+        return true;
+    }
+    const cropIdx = cpNormalCrops.indexOf(crop);
+    if (cropIdx >= 0) {
+        cpNormalCrops.splice(cropIdx, 1);
+        delete cpNormalCropStates[crop];
+        if (wasSelected) clearCpPendingVarieties_();
+    }
     refreshCropSelectOptions(wasSelected ? '' : getCpVal('cpCrop'));
+    if (wasSelected && cpNormalCrops.length) {
+        switchCpNormalCrop(cpNormalCrops[0]);
+        updateCpDefaultPlanName();
+        return true;
+    }
+    renderCpNormalCropUi_();
     if (wasSelected) {
         setChoiceValue('cpCrop', '', false);
         updateVarietyList();
@@ -2272,7 +2668,7 @@ function refreshCropSelectOptions(preferCrop) {
     const allCrops = getAllKnownCrops().filter(c => !DEFAULT_CP_CROPS.includes(c));
     const cropToSelect = preferCrop || getCpVal('cpCrop');
     populateSelect('cpCrop', allCrops, visibleDefaults);
-    if (cropToSelect && getAllKnownCrops().includes(cropToSelect)) {
+    if (cropToSelect && (getAllKnownCrops().includes(cropToSelect) || cpNormalCrops.indexOf(cropToSelect) >= 0)) {
         setChoiceValue('cpCrop', cropToSelect, false);
         const customInput = document.getElementById('cpCrop_custom');
         if (customInput) {
@@ -2310,14 +2706,16 @@ function rememberCustomCrop(crop) {
         customCrops.push(crop);
         localStorage.setItem('customCrops', JSON.stringify(customCrops));
     }
+    // 選択肢だけ更新し、編集中の作物は切り替えない
+    const editingCrop = getCpVal('cpCrop') || crop;
     if (!alreadyKnown || customCrops.includes(crop)) {
-        refreshCropSelectOptions(crop);
+        refreshCropSelectOptions(editingCrop);
         return true;
     }
     // 既知でもセレクトに無ければ反映
     const sel = document.getElementById('cpCrop');
     if (sel && !Array.from(sel.options).some(o => o.value === crop)) {
-        refreshCropSelectOptions(crop);
+        refreshCropSelectOptions(editingCrop);
     }
     return false;
 }
@@ -2328,7 +2726,9 @@ function applyCultivationMasterData() {
         const customCrops = getCustomCropsList();
         const allCrops = Array.from(new Set([...Object.keys(cpMasterData.crops), ...customCrops]))
             .filter(c => c && !isCropHidden(c) && !DEFAULT_CP_CROPS.includes(c));
+        const editingCrop = getCpVal('cpCrop');
         populateSelect('cpCrop', allCrops, getVisibleDefaultCrops());
+        if (editingCrop && !getCpVal('cpCrop')) setChoiceValue('cpCrop', editingCrop, false);
         populateSelect('cpTrayHoles', cpMasterData.holes, [72, 128, 200, 288]);
         populateSelect('cpRows', cpMasterData.rows, [1, 2, 3, 4]);
         populateSelect('cpPlantSpacing', cpMasterData.pSpace, [20, 25, 30, 35, 40, 45, 50]);
@@ -2506,7 +2906,17 @@ function onCpLocationChange() {
 
     updateVarietyList();
     checkCroptypeDB();
-    updatePresetList(getCpVal('cpCrop'));
+    // 拠点が実際に変わったときだけ、その拠点のプリセットを当て直す
+    if (String(window._cpPresetLocation || '') !== String(location || '')) {
+        window._cpPresetLocation = location;
+        cpNormalCrops.forEach(c => {
+            const st = cpNormalCropStates[c];
+            if (st && String(st.preset || '').indexOf('loc::') === 0 && !getCpPlansOfCrop_(c).length) {
+                delete st.params;
+            }
+        });
+        updatePresetList(getCpVal('cpCrop'));
+    }
     fillCpTagAbbreviationInputs();
     if (typeof updateCpDefaultPlanName === 'function') updateCpDefaultPlanName();
     if (typeof refreshCpHeaderContextBar === 'function') refreshCpHeaderContextBar();
@@ -3227,7 +3637,9 @@ async function editCpBasicMasterItem(oldName) {
                 if (custom.indexOf(trimmed) < 0) custom.push(trimmed);
                 localStorage.setItem('customCrops', JSON.stringify(custom));
             } catch (e) { }
-            if (getCpVal('cpCrop') === name0) setChoiceValue('cpCrop', trimmed, false);
+            const renamingActive = getCpVal('cpCrop') === name0;
+            renameCpNormalCrop_(name0, trimmed);
+            if (renamingActive) setChoiceValue('cpCrop', trimmed, false);
             await refreshCpMasterAfterBasicEdit_();
         } else if (kind === 'climate') {
             const list = await callGAS('editClimateMaster', { oldClimateName: name0, newClimateName: trimmed });
@@ -4023,12 +4435,41 @@ function refreshCpSeedProcureDisplay(planId) {
 window.refreshCpSeedProcureDisplay = refreshCpSeedProcureDisplay;
 
 function updateVarietyList() {
+    syncCpNormalCropFromSelect_();
     const crop = getCpVal('cpCrop');
     let opts = getVarietyOptionsForCrop(crop);
 
+    // 作物が変わったら、前の作物の選択とパラメーターを控え、次の作物の控えを戻す
     const prevCrop = window._cpPendingVarietyCrop;
-    if (prevCrop !== undefined && String(prevCrop || '') !== String(crop || '')) {
-        clearCpPendingVarieties_();
+    const cropKey = normCpCrop_(crop);
+    const cropChanged = prevCrop === undefined || normCpCrop_(prevCrop) !== cropKey;
+    let keepState = null;
+    if (cropChanged) {
+        if (prevCrop) stashCpNormalCropState_(prevCrop);
+        if (prevCrop !== undefined) {
+            clearCpPendingVarieties_();
+            const vSel = document.getElementById('cpVariety');
+            if (vSel) vSel.value = '';
+        }
+        const saved = cpNormalCropStates[cropKey];
+        if (saved && Array.isArray(saved.pending)) {
+            saved.pending.forEach(v => getCpPendingVarietySet_().add(v));
+        }
+        if (saved && saved.params) {
+            keepState = saved;
+        } else {
+            const derived = deriveCpCropParamsFromPlans_(cropKey);
+            if (derived) {
+                keepState = { params: derived, preset: '' };
+            } else if (prevCrop && cpNormalCrops.indexOf(normCpCrop_(prevCrop)) >= 0) {
+                // 追加したばかりの作物へ、前の作物の株間などを持ち込まない
+                CP_PARAM_SYNC_SELECT_IDS.forEach(id => setCpVal(id, ''));
+            }
+        }
+    } else {
+        const cur = captureCpCropParams_();
+        const filled = CP_PARAM_SYNC_SELECT_IDS.some(id => String(getCpVal(id) || '').trim() !== '');
+        if (filled) keepState = { params: cur, preset: getSelectedPresetKey() };
     }
     window._cpPendingVarietyCrop = crop;
 
@@ -4045,8 +4486,17 @@ function updateVarietyList() {
     } else {
         syncCpVarietySelectFromPending_();
     }
-    updatePresetList(crop);
+    refreshChoiceButtons('cpVariety');
+    cpNormalCropSwitching = true;
+    try {
+        updatePresetList(crop);
+        applyCpCropState_(keepState);
+    } finally {
+        cpNormalCropSwitching = false;
+    }
+    calcCp();
     checkCroptypeDB();
+    renderCpNormalCropUi_();
     if (typeof syncCpVarietyMetaFields === 'function') syncCpVarietyMetaFields();
     if (typeof syncCropToBlankStarterCards === 'function') syncCropToBlankStarterCards();
     if (typeof fillCpTagAbbreviationInputs === 'function') fillCpTagAbbreviationInputs();
@@ -4429,6 +4879,12 @@ function syncCpParamsToExistingPlans(options) {
         return false;
     }
     if (!Array.isArray(cpPlans) || cpPlans.length === 0) return false;
+    // フォームの値がどの作物のものか確定しているときだけ、その作物の作付けへ反映する
+    const activeCrop = normCpCrop_(getCpVal('cpCrop'));
+    if (cpNormalCropSwitching || window._cpPendingVarietyCrop === undefined
+        || normCpCrop_(window._cpPendingVarietyCrop) !== activeCrop) {
+        return false;
+    }
 
     const holes = readCpParamNumber('cpTrayHoles', null);
     const rows = readCpParamNumber('cpRows', null);
@@ -4440,6 +4896,8 @@ function syncCpParamsToExistingPlans(options) {
     let changed = false;
     cpPlans.forEach(plan => {
         if (!plan) return;
+        const planCrop = normCpCrop_(plan.crop);
+        if (planCrop && planCrop !== activeCrop) return;
         const before = [
             plan.holes, plan.rows, plan.pSpace, plan.rSpace,
             plan.yieldPerPlant, plan.itemsPerPack,
@@ -5252,15 +5710,11 @@ window.setAllCroptypePickChecks = setAllCroptypePickChecks;
 window.addSelectedCroptypesToPlan = addSelectedCroptypesToPlan;
 window.loadAndAddCroptype = loadAndAddCroptype;
 
-function checkCroptypeDB() {
-    const crop = getCpVal('cpCrop');
-    const variety = getCpVal('cpVariety');
+/** 作物・品種に合う登録済み作型を、産地の条件つきで1件探す */
+function findCpCroptypeFor_(crop, variety) {
     const climate = document.getElementById('cpClimate') ? document.getElementById('cpClimate').value : '';
     const locationClimates = getLocationClimates(getCpVal('cpLocation'));
-
-    pendingCroptypeData = null;
-
-    if (!crop || !variety) return;
+    if (!crop || !variety) return null;
 
     if (cpMasterData && cpMasterData.croptypesDB) {
         const candidates = cpMasterData.croptypesDB.filter(db =>
@@ -5282,11 +5736,20 @@ function checkCroptypeDB() {
         } else {
             found = candidates[0] || null;
         }
-
-        if (found) {
-            pendingCroptypeData = found;
-        }
+        return found;
     }
+    return null;
+}
+
+function checkCroptypeDB() {
+    const crop = getCpVal('cpCrop');
+    const variety = getCpVal('cpVariety');
+
+    pendingCroptypeData = null;
+
+    if (!crop || !variety) return;
+
+    pendingCroptypeData = findCpCroptypeFor_(crop, variety);
 
     // 作型ファイルリンクなどがあれば更新
     const linkArea = document.getElementById('varietyFileLinkArea');
@@ -5303,7 +5766,9 @@ function addCpPlanRow(options) {
     const opts = options || {};
     const croptypeData = (opts.croptypeData !== undefined) ? opts.croptypeData : pendingCroptypeData;
     const location = getCpVal('cpLocation');
-    const crop = getCpVal('cpCrop');
+    const activeCrop = normCpCrop_(getCpVal('cpCrop'));
+    const crop = normCpCrop_(opts.crop) || activeCrop;
+    const isActiveCrop = crop === activeCrop;
     const variety = opts.variety || getCpVal('cpVariety');
     const fieldCondition = getCpVal('cpFieldCondition') || '露地';
     if (!crop || !variety) {
@@ -5318,13 +5783,13 @@ function addCpPlanRow(options) {
         sowing: [], planting: [], harvesting: [], fileUrl: ''
     });
 
-    // Read new global parameters
-    const holes = getCpVal('cpTrayHoles', true) || 128;
-    const rows = getCpVal('cpRows', true) || 1;
-    const pSpace = getCpVal('cpPlantSpacing', true) || 30;
-    const rSpace = getCpVal('cpRidgeSpacing', true) || 150;
-    const yieldPerPlant = getCpVal('cpYieldPerPlant', true) || 1;
-    const itemsPerPack = getCpVal('cpItemsPerPack', true) || 1;
+    // 作物ごとの栽培パラメーター
+    const holes = getCpCropParam_(crop, 'holes') || 128;
+    const rows = getCpCropParam_(crop, 'rows') || 1;
+    const pSpace = getCpCropParam_(crop, 'pSpace') || 30;
+    const rSpace = getCpCropParam_(crop, 'rSpace') || 150;
+    const yieldPerPlant = getCpCropParam_(crop, 'yieldPerPlant') || 1;
+    const itemsPerPack = getCpCropParam_(crop, 'itemsPerPack') || 1;
 
     // スプレッドシートの品種マスタ（栽培計画マスタ）へも追記
     syncVarietyToMasterDB(crop, variety, {
@@ -5350,8 +5815,8 @@ function addCpPlanRow(options) {
         itemsPerPack: itemsPerPack,
         // Default row parameters
         areaA: 0,
-        yieldRate: getCpVal('cpYieldRate', true) || 0.9,
-        seedlingSuccess: getCpVal('cpSeedlingSuccess', true) || 0.9,
+        yieldRate: getCpCropParam_(crop, 'yieldRate') || 0.9,
+        seedlingSuccess: getCpCropParam_(crop, 'seedlingSuccess') || 0.9,
         harvestRatios: [],
         trays: 0,
         yield: 0,
@@ -5394,10 +5859,17 @@ function addCpPlanRow(options) {
     renderCpPlanRow(plan);
     updateRowCalculations(plan.id);
     // 追加済みは複数選択セットから外す
-    try { getCpPendingVarietySet_().delete(String(variety)); } catch (e) { }
-    // ステップ3の品種候補を即更新（選択中の品種は維持）
-    updateVarietyList();
-    setChoiceValue('cpVariety', variety, true);
+    if (isActiveCrop) {
+        try { getCpPendingVarietySet_().delete(String(variety)); } catch (e) { }
+        // ステップ3の品種候補を即更新（選択中の品種は維持）
+        updateVarietyList();
+        setChoiceValue('cpVariety', variety, true);
+    } else {
+        const st = cpNormalCropStates[crop];
+        if (st && Array.isArray(st.pending)) st.pending = st.pending.filter(v => String(v) !== String(variety));
+        if (cpNormalCrops.indexOf(crop) < 0) cpNormalCrops.push(crop);
+        renderCpNormalCropUi_();
+    }
 
     // UI改善: 作型を追加後、ペイント領域を広くするために初期設定を格納
     // 複数追加の途中は keepSettingsOpen で開いたままにする
@@ -5918,7 +6390,8 @@ function toggleCpCardDetails(planId) {
     setTimeout(() => { syncAllRowHeights(); }, 30);
 }
 
-function removeCpPlanRow(planId) {
+function removeCpPlanRow(planId, options) {
+    const rmOpts = options || {};
     cpPlans = cpPlans.filter(p => p.id !== planId);
     delete cpSemiAutoSteps[planId];
     delete cpSemiAutoLastPaint[planId];
@@ -5942,7 +6415,7 @@ function removeCpPlanRow(planId) {
     if (typeof refreshCpHarvestChart === 'function') refreshCpHarvestChart();
     if (typeof refreshCpPlanLeftSummary === 'function') refreshCpPlanLeftSummary();
     if (window.PassionMapTempGuide) window.PassionMapTempGuide.refreshWarnings();
-    if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
+    if (!rmOpts.silentHistory && typeof pushCpEditHistory === 'function') pushCpEditHistory();
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
     if (typeof refreshCpVarietyOrdinals === 'function') refreshCpVarietyOrdinals();
 }
@@ -8390,7 +8863,10 @@ function refreshCpHarvestChart() {
     const plans = (typeof collectCurrentCpPlansFromDom === 'function')
         ? collectCurrentCpPlansFromDom()
         : (cpPlans || []);
-    const crop = (typeof getCpVal === 'function' ? getCpVal('cpCrop') : '') || (plans[0] && plans[0].crop) || '';
+    const cropList = getCpPlanCropList_();
+    const crop = cropList.join('・') || (plans[0] && plans[0].crop) || '';
+    // 複数作物のときは、同名品種が混ざらないよう作物名も付けて集計する
+    const seriesLabel = p => (cropList.length > 1 ? (String(p.crop || '作物未設定') + ' ') : '') + String(p.variety || '未設定');
     const metric = window._cpGraphMetric || 'harvest';
     updateCpGraphMetricChrome_(metric, crop);
 
@@ -8404,8 +8880,8 @@ function refreshCpHarvestChart() {
     }
 
     const series = metric === 'harvest'
-        ? aggregateCpHarvestWithArea_(plans, p => String(p.variety || '未設定'))
-        : aggregateCpMetricChart(plans, metric, p => String(p.variety || '未設定'));
+        ? aggregateCpHarvestWithArea_(plans, seriesLabel)
+        : aggregateCpMetricChart(plans, metric, seriesLabel);
     const emptyMessages = {
         harvest: '収穫を塗るとここに表示されます',
         harvestArea: '収穫を塗るとここに表示されます（面積が未入力のカードは含まれません）',
@@ -8667,6 +9143,8 @@ async function flushPendingCultivationPlanSaves_() {
                     planType: job.planType,
                     planName: job.planName,
                     planDataArray: job.payloadPlans,
+                    previousPlanName: job.previousPlanName || '',
+                    previousCrop: job.previousCrop || '',
                     skipMaster: !!job.skipMaster,
                     skipScheduleSync: !!job.unexecutedOnly,
                     unexecutedOnly: !!job.unexecutedOnly
@@ -8817,7 +9295,7 @@ function chooseCpSaveConflictMode(existingName, newName) {
         if (!modal) {
             modal = document.createElement('div');
             modal.id = 'cpSaveConflictModal';
-            modal.style.cssText = 'display:none; position:fixed; inset:0; z-index:12100; background:rgba(0,0,0,.55); align-items:center; justify-content:center; padding:14px; box-sizing:border-box;';
+            modal.style.cssText = 'display:none; position:fixed; inset:0; z-index:12600; background:rgba(0,0,0,.55); align-items:center; justify-content:center; padding:14px; box-sizing:border-box;';
             document.body.appendChild(modal);
         }
         const esc = (s) => String(s == null ? '' : s)
@@ -8881,7 +9359,7 @@ function syncCpPlanTypeButtonStyles_() {
 
 function getCpDefaultPlanName(yearOverride, cropOverride, planTypeOverride, seriesNum, locationOverride) {
     const year = String(yearOverride || getCpVal('cpYear', true) || new Date().getFullYear()).trim();
-    const crop = String(cropOverride || getCpVal('cpCrop') || '').trim();
+    const crop = String(cropOverride || getCpPlanPrimaryCrop_() || '').trim();
     const baseName = buildCpPlanBaseName_(year, crop, locationOverride);
     return buildCpPlanNameWithType(baseName, planTypeOverride || getCpPlanType(), seriesNum || 1);
 }
@@ -9058,7 +9536,8 @@ async function saveCultivationPlan(options) {
         acquiredSaveLock = true;
 
         const year = getCpVal('cpYear', true) || new Date().getFullYear();
-        const crop = getCpVal('cpCrop');
+        syncCpNormalCropFromSelect_();
+        const crop = getCpPlanPrimaryCrop_();
 
         if (!crop) {
             if (opts.auto) return false;
@@ -9079,12 +9558,7 @@ async function saveCultivationPlan(options) {
 
         // 同じ計画名が既にある場合は上書き / 新規（本作2…）を選択
         let wasOverwrite = cpLoadedPlanKey === buildCpPlanSaveKey(year, crop, planName);
-        const previousPlanName = (function () {
-            if (!cpLoadedPlanKey) return '';
-            const parts = String(cpLoadedPlanKey).split('\t');
-            return parts.length >= 3 ? String(parts[2] || '').trim() : '';
-        })();
-        if (!opts.silent && !opts.skipConflictCheck && !wasOverwrite) {
+        if (!opts.auto && !opts.skipConflictCheck && !wasOverwrite) {
             let existingNames = [];
             const cachedList = getCachedSavedPlanList_();
             if (cachedList && cachedList.length) {
@@ -9106,7 +9580,8 @@ async function saveCultivationPlan(options) {
             }
             if (existingNames.indexOf(planName) !== -1) {
                 const nextName = getNextCpPlanSeriesName(year, crop, planType, existingNames, getCpVal('cpLocation'));
-                const mode = await chooseCpSaveConflictMode(planName, nextName);
+                // 圃場選択などの確認を出さない保存では、同名の別計画を上書きせず別名にする
+                const mode = opts.silent ? 'create' : await chooseCpSaveConflictMode(planName, nextName);
                 if (!mode) return false;
                 if (mode === 'create') {
                     planName = nextName;
@@ -9143,7 +9618,8 @@ async function saveCultivationPlan(options) {
                     planType: planType,
                     location: plan.location || getCpVal('cpLocation') || '',
                     fieldCondition: plan.fieldCondition || getCpVal('cpFieldCondition') || '露地',
-                    crop: plan.crop,
+                    crop: plan.crop || crop,
+                    planCrops: getCpPlanCropList_(),
                     variety: plan.variety,
                     areaA: plan.areaA,
                     holes: plan.holes,
@@ -9248,6 +9724,7 @@ async function saveCultivationPlan(options) {
             cpProductionSyncState = { status: 'saving', at: '', error: '' };
             if (typeof updateCpDraftStatusUI === 'function') updateCpDraftStatusUI();
         }
+        const replacedPlan = getCpReplacedPlan_(year, crop, planName);
         const saveParams = {
             year: year,
             crop: crop,
@@ -9258,7 +9735,8 @@ async function saveCultivationPlan(options) {
             skipScheduleSync: !!opts.unexecutedOnly,
             unexecutedOnly: !!opts.unexecutedOnly,
             createOnly: !!(opts.auto && !cpLoadedPlanKey),
-            previousPlanName: (previousPlanName && previousPlanName !== planName) ? previousPlanName : ''
+            previousPlanName: replacedPlan ? replacedPlan.planName : '',
+            previousCrop: replacedPlan ? replacedPlan.crop : ''
         };
         let saveResult = await callGAS('saveCultivationPlans', saveParams);
         if (opts.auto && saveResult && saveResult.status === 'skipped' && saveResult.reason === 'exists') {
@@ -9276,6 +9754,7 @@ async function saveCultivationPlan(options) {
             saveParams.planDataArray = payloadPlans;
             saveParams.createOnly = true;
             saveParams.previousPlanName = '';
+            saveParams.previousCrop = '';
             saveResult = await callGAS('saveCultivationPlans', saveParams);
             saveKey = buildCpPlanSaveKey(year, crop, planName);
         }
@@ -9298,6 +9777,7 @@ async function saveCultivationPlan(options) {
         upsertCachedSavedPlanSummary_({
             year: year,
             crop: crop,
+            crops: [crop].concat(payloadPlans.map(p => p.crop)).filter((c, i, arr) => c && arr.indexOf(c) === i),
             planType: planType,
             planName: planName,
             location: saveLocations.length === 1 ? saveLocations[0] : (saveLocations.join('・') || ''),
@@ -9306,7 +9786,9 @@ async function saveCultivationPlan(options) {
             plannedCount: payloadPlans.filter(p => p.status !== 'executed').length,
             executedCount: payloadPlans.filter(p => p.status === 'executed').length,
             plans: payloadPlans.map(p => ({
+                crop: p.crop,
                 variety: p.variety,
+                areaA: Number(p.areaA) || 0,
                 trays: p.trays,
                 holes: p.holes,
                 status: p.status,
@@ -9319,8 +9801,8 @@ async function saveCultivationPlan(options) {
             })),
             lastUpdated: new Date().toISOString()
         });
-        if (previousPlanName && previousPlanName !== planName) {
-            removeCachedSavedPlanSummary_(year, crop, previousPlanName);
+        if (replacedPlan) {
+            removeCachedSavedPlanSummary_(year, replacedPlan.crop, replacedPlan.planName);
         }
 
         // 作型DB・マスタ・一覧の最新同期は裏で実施（保存完了を待たせない）
@@ -9358,8 +9840,8 @@ async function saveCultivationPlan(options) {
 
         // 以前の未同期キューに同じ計画があれば除去
         removePendingPlanSave_(saveKey);
-        if (previousPlanName && previousPlanName !== planName) {
-            removePendingPlanSave_(buildCpPlanSaveKey(year, crop, previousPlanName));
+        if (replacedPlan) {
+            removePendingPlanSave_(buildCpPlanSaveKey(year, replacedPlan.crop, replacedPlan.planName));
         }
 
         cpLoadedPlanKey = saveKey;
@@ -9439,14 +9921,19 @@ async function saveCultivationPlan(options) {
             cpProductionSyncState = { status: 'offline', at: '', error: String(e && e.message ? e.message : e) };
             try {
                 const year = getCpVal('cpYear', true) || new Date().getFullYear();
-                const crop = getCpVal('cpCrop');
+                const crop = getCpPlanPrimaryCrop_();
                 const planNameInput = document.getElementById('cpPlanName');
                 const planType = getCpPlanType() || '本作';
                 const planName = String(planNameInput ? planNameInput.value : '').trim() || getCpDefaultPlanName(year, crop);
                 const payloadPlans = collectCurrentCpPlansFromDom()
                     .filter(plan => String(plan.variety || '').trim());
                 if (crop && payloadPlans.length) {
+                    const cropList = getCpPlanCropList_();
+                    payloadPlans.forEach(p => { p.planCrops = cropList; });
+                    const replaced = getCpReplacedPlan_(year, crop, planName);
                     queuePendingPlanSave_({
+                        previousPlanName: replaced ? replaced.planName : '',
+                        previousCrop: replaced ? replaced.crop : '',
                         saveKey: buildCpPlanSaveKey(year, crop, planName),
                         year: year,
                         crop: crop,
@@ -9529,7 +10016,7 @@ function enrichSavedPlanListMeta_(list) {
             if (!p) return p;
             if (p.maker && p.grainCount) return p;
             const meta = (typeof lookupVarietyMeta === 'function')
-                ? lookupVarietyMeta(crop, p.variety)
+                ? lookupVarietyMeta(p.crop || crop, p.variety)
                 : { maker: '', grainCount: '' };
             return Object.assign({}, p, {
                 maker: p.maker || meta.maker || '',
@@ -9592,6 +10079,12 @@ function renderSavedPlanListHtml_(list, isLoadMode) {
         const locationLabel = locList.length ? locList.join('・') : '拠点未設定';
 
         const plans = Array.isArray(item.plans) ? item.plans : [];
+        const itemCrops = [];
+        [item.crop].concat(Array.isArray(item.crops) ? item.crops : [], plans.map(p => p && p.crop)).forEach(raw => {
+            const name = String(raw || '').trim();
+            if (name && itemCrops.indexOf(name) < 0) itemCrops.push(name);
+        });
+        const isMultiCropPlan = itemCrops.length > 1;
         let qtyHtml = '';
         if (plans.length) {
             let traySum = 0, plantSum = 0, areaSum = 0;
@@ -9611,9 +10104,10 @@ function renderSavedPlanListHtml_(list, isLoadMode) {
         if (plans.length) {
             const agg = {};
             plans.forEach(p => {
-                const key = [p.variety || '', p.maker || '', p.grainCount || '', p.status || '', p.location || ''].join('\t');
+                const key = [p.crop || item.crop || '', p.variety || '', p.maker || '', p.grainCount || '', p.status || '', p.location || ''].join('\t');
                 if (!agg[key]) {
                     agg[key] = {
+                        crop: p.crop || item.crop || '',
                         variety: p.variety || '(品種未設定)',
                         maker: p.maker || '',
                         grainCount: p.grainCount || '',
@@ -9648,6 +10142,7 @@ function renderSavedPlanListHtml_(list, isLoadMode) {
                     const meta = '<span style="color:#666; font-size:11px;"> ／ ' + bits.join(' ／ ') + '</span>';
                     return '<div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start; padding:5px 0; border-bottom:1px solid #ffe0b2; font-size:12px;">' +
                         '<div style="flex:1; min-width:0; line-height:1.35;">' +
+                        (isMultiCropPlan ? '<span style="background:#E3F2FD;color:#1565C0;font-size:10px;padding:1px 5px;border-radius:3px;margin-right:4px;">' + esc(p.crop) + '</span>' : '') +
                         '<b style="color:#333;">' + esc(p.variety) + '</b>' + statusLabel + meta +
                         (p.planCount > 1 ? '<div style="font-size:10px; color:#999; margin-top:1px;">計画 ' + p.planCount + '件合算</div>' : '') +
                         '</div>' +
@@ -9669,7 +10164,7 @@ function renderSavedPlanListHtml_(list, isLoadMode) {
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                   <div style="flex:1; min-width:140px;">
                     <div style="font-size: 16px; font-weight: bold; color: #333; margin-bottom: 2px;">${esc(item.planName || (item.year + '年 ' + item.crop + ' ' + (item.planType || '本作')))}</div>
-                    <div style="font-size: 11px; color: #666; margin-bottom: 4px;">${item.year}年度 ／ ${esc(item.crop)} ／ <b style="color:${/試作/.test(String(item.planType || item.planName || '')) ? '#ef6c00' : '#2e7d32'};">${esc(item.planType || pt || '本作')}</b></div>
+                    <div style="font-size: 11px; color: #666; margin-bottom: 4px;">${item.year}年度 ／ ${esc(itemCrops.join('・') || item.crop)} ／ <b style="color:${/試作/.test(String(item.planType || item.planName || '')) ? '#ef6c00' : '#2e7d32'};">${esc(item.planType || pt || '本作')}</b></div>
                     <div style="font-size: 12px; color:#1565C0; font-weight:bold; margin-bottom: 3px;">📍 拠点: ${esc(locationLabel)}</div>
                     ${qtyHtml}
                     <div style="font-size: 12px; color: #777;">作型: ${item.count}件（未実行 ${planned} / 実行済 ${executed}）</div>
@@ -9825,10 +10320,22 @@ function formatOverallPlanAreaLabel_(areaA) {
     return { a: a, text: a.toLocaleString('ja-JP') + 'a', ha: haTxt };
 }
 
+/** 保存時に置き換える、読込元の計画（同じ年度で名前か代表作物が変わったときだけ） */
+function getCpReplacedPlan_(year, crop, planName) {
+    if (!cpLoadedPlanKey) return null;
+    const parts = String(cpLoadedPlanKey).split('\t');
+    if (parts.length < 3) return null;
+    const prevCrop = String(parts[1] || '').trim();
+    const prevName = String(parts[2] || '').trim();
+    if (String(parts[0]) !== String(year) || !prevName) return null;
+    if (prevCrop === String(crop) && prevName === String(planName)) return null;
+    return { crop: prevCrop, planName: prevName };
+}
+
 function buildLiveEditorPlanListItem_() {
     if (typeof isCpPlanModalOpen_ === 'function' && !isCpPlanModalOpen_()) return null;
     const form = (typeof collectCpFormState === 'function') ? collectCpFormState() : {};
-    const crop = String(form.crop || '').trim();
+    const crop = String(form.primaryCrop || form.crop || '').trim();
     if (!crop) return null;
     const src = (typeof collectCurrentCpPlansFromDom === 'function')
         ? collectCurrentCpPlansFromDom()
@@ -9839,6 +10346,7 @@ function buildLiveEditorPlanListItem_() {
         const sowR = cpNurseryTaskRangeFromTasks_(p.tasks, 'sowing');
         const plantR = cpNurseryTaskRangeFromTasks_(p.tasks, 'planting');
         return {
+            crop: String(p.crop || '').trim() || crop,
             variety: p.variety,
             trays: trays,
             holes: holes,
@@ -9904,21 +10412,23 @@ function summarizeOverallCultivationPlans_(list, opts) {
                 || String(item.location || '').indexOf(location) >= 0;
             if (!hit) return;
         }
-        const crop = String(item.crop || '').trim() || '(作物未設定)';
-        if (!byCrop[crop]) {
-            byCrop[crop] = {
-                crop: crop,
-                traySum: 0,
-                plantSum: 0,
-                areaSum: 0,
-                seedSum: 0,
-                lineCount: 0,
-                live: false,
-                varieties: {}
-            };
-        }
-        const row = byCrop[crop];
-        if (item._live) row.live = true;
+        const itemCrop = String(item.crop || '').trim() || '(作物未設定)';
+        const rowOfCrop = (crop) => {
+            if (!byCrop[crop]) {
+                byCrop[crop] = {
+                    crop: crop,
+                    traySum: 0,
+                    plantSum: 0,
+                    areaSum: 0,
+                    seedSum: 0,
+                    lineCount: 0,
+                    live: false,
+                    varieties: {}
+                };
+            }
+            if (item._live) byCrop[crop].live = true;
+            return byCrop[crop];
+        };
         let used = false;
         (item.plans || []).forEach(p => {
             if (!p) return;
@@ -9929,6 +10439,7 @@ function summarizeOverallCultivationPlans_(list, opts) {
                 if (ploc && ploc !== location) return;
             }
             used = true;
+            const row = rowOfCrop(String(p.crop || '').trim() || itemCrop);
             const trays = Number(p.trays) || 0;
             const holes = Number(p.holes) || 0;
             const areaA = Number(p.areaA) || 0;
@@ -10129,9 +10640,10 @@ function buildNurseryTimeline_(list, opts) {
                 || String(item.location || '').indexOf(location) >= 0;
             if (!hit) return;
         }
-        const crop = String(item.crop || '').trim() || '(作物未設定)';
+        const itemCrop = String(item.crop || '').trim() || '(作物未設定)';
         (item.plans || []).forEach(p => {
             if (!p) return;
+            const crop = String(p.crop || '').trim() || itemCrop;
             if (status === 'planned' && p.status === 'executed') return;
             if (status === 'executed' && p.status !== 'executed') return;
             if (location) {
@@ -10276,7 +10788,7 @@ function collectLiveChartPlans_(opts) {
     if (includeEl && !includeEl.checked) return [];
     if (typeof isCpPlanModalOpen_ !== 'function' || !isCpPlanModalOpen_()) return [];
     const form = (typeof collectCpFormState === 'function') ? collectCpFormState() : {};
-    const crop = String(form.crop || '').trim();
+    const crop = String(form.primaryCrop || form.crop || '').trim();
     if (!crop) return [];
     if (opts.year && String(form.year || '') !== String(opts.year)) return [];
     const planType = form.planType || '本作';
@@ -10300,7 +10812,7 @@ function collectLiveChartPlans_(opts) {
         }
         return true;
     }).map(p => Object.assign({}, p, {
-        crop: crop,
+        crop: String(p.crop || '').trim() || crop,
         status: p.status || 'planned',
         location: p.location || formLoc
     }));
@@ -10945,13 +11457,15 @@ function showCpTagConfirmModal(year, crop, plans, planIds, planType, planName) {
     const esc = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const typeLabel = String(planType || '').trim() || '';
+    const planCropNames = (plans || []).map(p => String((p && p.crop) || '').trim())
+        .filter((c, i, arr) => c && arr.indexOf(c) === i);
     const rows = (plans || []).map(plan => {
         const qty = Number(plan.trays) || 0;
         const unit = Number(plan.holes) === 1 ? '株' : '枚';
         return `
           <div style="display:grid; grid-template-columns:minmax(110px,auto) 1fr auto; gap:8px; align-items:center; padding:9px 8px; border-bottom:1px solid #e0e0e0;">
             <b style="color:#c2185b; font-size:14px;">${esc(plan.tag)}</b>
-            <span style="min-width:0; word-break:break-word; font-size:13px;">${esc(plan.variety)}<small style="display:block; color:#777; margin-top:2px;">${esc(plan.location || '拠点未設定')}</small></span>
+            <span style="min-width:0; word-break:break-word; font-size:13px;">${planCropNames.length > 1 ? esc(plan.crop) + ' ／ ' : ''}${esc(plan.variety)}<small style="display:block; color:#777; margin-top:2px;">${esc(plan.location || '拠点未設定')}</small></span>
             <span style="color:#777; font-size:11px; white-space:nowrap;">${qty.toLocaleString('ja-JP')}${unit}</span>
           </div>`;
     }).join('');
@@ -11313,6 +11827,9 @@ function collectCpFormState() {
         planType: getCpPlanType() || '本作',
         location: getCpVal('cpLocation'),
         crop: getCpVal('cpCrop'),
+        primaryCrop: getCpPlanPrimaryCrop_(),
+        crops: getCpPlanCropList_(),
+        cropStates: snapshotCpNormalCropStates_(),
         climate: document.getElementById('cpClimate') ? document.getElementById('cpClimate').value : '',
         fieldCondition: getCpVal('cpFieldCondition') || '露地',
         holes: getCpVal('cpTrayHoles'),
@@ -11436,13 +11953,21 @@ function applyCpFormState(form) {
         || (/\s+試作$/.test(String(form.planName || '')) ? '試作' : '本作');
     setCpPlanType(restoredPlanType, false);
     if (form.year != null && form.year !== '') setChoiceValue('cpYear', String(form.year), false);
+    if (form.crop) {
+        // 作物一覧と作物ごとの控えを先に戻し、以降の更新で上書きされないようにする
+        cpNormalCrops = (Array.isArray(form.crops) && form.crops.length) ? form.crops.slice() : [String(form.crop)];
+        cpNormalCropStates = JSON.parse(JSON.stringify(form.cropStates || {}));
+        clearCpPendingVarieties_();
+        window._cpPendingVarietyCrop = undefined;
+        rememberCustomCrop(form.crop);
+        setChoiceValue('cpCrop', form.crop, false);
+    }
     if (form.location) {
+        window._cpPresetLocation = form.location;
         setCpVal('cpLocation', form.location);
         onCpLocationChange();
     }
     if (form.crop) {
-        rememberCustomCrop(form.crop);
-        setCpVal('cpCrop', form.crop);
         updateVarietyList();
         if (typeof onCpCropChangedForCost === 'function') onCpCropChangedForCost();
     }
@@ -11463,7 +11988,7 @@ function applyCpFormState(form) {
     setCpPlanName(form.planName || '', {
         loaded: !!form.planName,
         year: form.year,
-        crop: form.crop
+        crop: form.primaryCrop || form.crop
     });
     applyCpPlanTypeToName();
     calcCp();
@@ -11497,7 +12022,7 @@ function setCpHeaderChip_(el, text, prefix) {
 function refreshCpHeaderContextBar() {
     const location = typeof getCpVal === 'function' ? getCpVal('cpLocation') : '';
     const fieldCond = typeof getCpVal === 'function' ? getCpVal('cpFieldCondition') : '';
-    const crop = typeof getCpVal === 'function' ? getCpVal('cpCrop') : '';
+    const crop = getCpPlanCropList_().join('・');
     const year = typeof getCpVal === 'function' ? getCpVal('cpYear', true) : '';
 
     const fieldNames = [];
@@ -11606,7 +12131,7 @@ function showCpLeaveWarningModal_(options) {
     if (existing) existing.remove();
 
     const hasVarieties = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
-    const canSave = hasVarieties && !!(String(getCpVal('cpLocation') || '').trim() && String(getCpVal('cpCrop') || '').trim());
+    const canSave = hasVarieties && !!(String(getCpVal('cpLocation') || '').trim() && getCpPlanPrimaryCrop_());
 
     const overlay = document.createElement('div');
     overlay.id = 'cpLeaveWarningModal';
@@ -11729,6 +12254,11 @@ function openCultivationPlanModal(options) {
     const leftBody = document.getElementById('cpLeftBody');
     if (leftBody) leftBody.innerHTML = '';
     cpPlans = [];
+    // 前の計画の作物・パラメーターを引き継がない
+    resetCpNormalCrops_([]);
+    CP_PARAM_SYNC_SELECT_IDS.forEach(id => setCpVal(id, ''));
+    window._cpPresetLocation = getCpVal('cpLocation');
+    syncCpNormalCropFromSelect_();
     if (typeof ensureCpAddVarietyBtn === 'function') ensureCpAddVarietyBtn();
     if (typeof setCpInitialSettingsOpen === 'function') {
         if (opts.mode === 'simple') {
@@ -12350,7 +12880,7 @@ function getCpStep3PendingVariety_() {
 function getCpStep3Missing_() {
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
     if (hasPlan) return [];
-    if (getCpStep3PendingVarieties_().length) return [];
+    if (getCpAllPendingVarieties_().length) return [];
     return ['品種を選択'];
 }
 
@@ -12401,8 +12931,8 @@ function refreshCpStepNextButtons() {
     );
 
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
-    const pendingVarieties = getCpStep3PendingVarieties_();
-    const pendingCount = pendingVarieties.length;
+    const pendingCount = getCpAllPendingVarieties_().length;
+    renderCpNormalCropUi_();
     const step3Ready = hasPlan || pendingCount > 0;
     setCpStepTabStatus_(3, step3Ready);
 
@@ -12455,7 +12985,8 @@ window.nextCpStep = nextCpStep;
 
 /** 品種登録完了後: 必要なら作型を追加し、初期設定を閉じて作型カレンダーへ */
 function finishCpInitialSettings() {
-    const pendingVarieties = getCpStep3PendingVarieties_();
+    // 全作物の選択品種を、それぞれの作物・パラメーター・作型で追加する
+    const pendingVarieties = getCpAllPendingVarieties_();
     const hasPlan = Array.isArray(cpPlans) && cpPlans.some(p => p && String(p.variety || '').trim());
 
     // 未登録の選択品種があればまとめて追加（最後の1件でカレンダーへ閉じる）
@@ -12464,15 +12995,16 @@ function finishCpInitialSettings() {
         let lastOkId = null;
         let added = 0;
         for (let i = 0; i < pendingVarieties.length; i++) {
-            const v = pendingVarieties[i];
+            const job = pendingVarieties[i];
             const isLast = i === pendingVarieties.length - 1;
             const ok = addCpPlanRow({
-                variety: v,
+                crop: job.crop,
+                variety: job.variety,
                 forceNewRow: i > 0,
                 keepSettingsOpen: !isLast,
                 silentHistory: true,
                 skipScroll: !isLast,
-                croptypeData: (typeof pendingCroptypeData !== 'undefined' ? pendingCroptypeData : null)
+                croptypeData: findCpCroptypeFor_(job.crop, job.variety)
             });
             if (!ok) {
                 if (added === 0) {
@@ -12488,6 +13020,7 @@ function finishCpInitialSettings() {
             }
         }
         clearCpPendingVarieties_();
+        Object.keys(cpNormalCropStates).forEach(c => { cpNormalCropStates[c].pending = []; });
         if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
         if (typeof setCpInitialSettingsOpen === 'function') setCpInitialSettingsOpen(false);
         if (typeof refreshCpStepNextButtons === 'function') refreshCpStepNextButtons();
@@ -12673,6 +13206,33 @@ function closeCroptypeRegistrationModal() {
 }
 
 /** 作型の播種/定植/収穫配列をセルindex配列に正規化 */
+/** 作型の旬番号（1年=72）を、播種→定植→収穫の順に並ぶカレンダーのマスへ直す（年またぎは翌年側へ） */
+function buildCpTasksFromCroptype_(item) {
+    const tasks = {};
+    let floor = 0;
+    ['sowing', 'planting', 'harvesting'].forEach(key => {
+        let list = Array.from(new Set(normalizeCroptypeCellIndices(item && item[key]))).sort((a, b) => a - b);
+        if (list.length && list[list.length - 1] < 72) {
+            // 12月→1月にまたがる期間は、いちばん広い空きの次を先頭にする
+            let start = 0;
+            let widest = list[0] + 72 - list[list.length - 1];
+            for (let i = 1; i < list.length; i++) {
+                if (list[i] - list[i - 1] > widest) { widest = list[i] - list[i - 1]; start = i; }
+            }
+            list = list.slice(start).concat(list.slice(0, start).map(v => v + 72));
+        }
+        const shift = list.length && list[0] < floor ? 72 : 0;
+        list = list.map(v => v + shift);
+        if (list.length) floor = list[0];
+        tasks[key] = list.filter(v => v >= 0 && v < 108).map(v => ({
+            month: (Math.floor(v / 6) % 12) + 1,
+            periodIndex: v % 6,
+            monthIndex: Math.floor(v / 6)
+        }));
+    });
+    return tasks;
+}
+
 function normalizeCroptypeCellIndices(arr) {
     if (!Array.isArray(arr)) return [];
     const out = [];
@@ -14727,6 +15287,10 @@ async function loadHistoryPlans(yearOverride, cropOverride, planTypeOverride, pl
                 }
             });
             cpPlans = plans;
+            // 代表作物と作物一覧・作物ごとのパラメーターを復元
+            const withCropList = plans.find(p => p && Array.isArray(p.planCrops) && p.planCrops.length);
+            cpPlans.forEach(p => { if (p && !String(p.crop || '').trim()) p.crop = crop; });
+            resetCpNormalCrops_([crop].concat(withCropList ? withCropList.planCrops : [], plans.map(p => p && p.crop)), crop);
             const yieldEvery = plans.length > 40 ? 30 : (plans.length > 15 ? 20 : 12);
             setCpLoadProgress(50, `計画を画面へ展開しています（0/${plans.length}件）`);
             for (let i = 0; i < plans.length; i++) {
@@ -14756,7 +15320,6 @@ async function loadHistoryPlans(yearOverride, cropOverride, planTypeOverride, pl
             if (typeof syncCpSemiAutoStepsFromPlans === 'function') {
                 syncCpSemiAutoStepsFromPlans();
             }
-            if (typeof resetCpEditHistory === 'function') resetCpEditHistory();
             const loadedPlanName = plans.find(plan => plan && String(plan.planName || '').trim());
             const loadedPlanType = plans.find(plan => plan && String(plan.planType || '').trim());
             const resolvedName = planName
@@ -14775,9 +15338,12 @@ async function loadHistoryPlans(yearOverride, cropOverride, planTypeOverride, pl
             const restoredLoc = resolvePrimaryLocationFromPlans_(plans);
             if (restoredLoc) {
                 setChoiceValue('cpLocation', restoredLoc, false);
+                window._cpPresetLocation = restoredLoc;
                 cpPlans.forEach(p => { if (p) p.location = restoredLoc; });
             }
             cpLoadedPlanKey = buildCpPlanSaveKey(year, crop, resolvedName);
+            // 計画名・拠点まで戻した状態を「元に戻す」の起点にする
+            if (typeof resetCpEditHistory === 'function') resetCpEditHistory();
             updateCpSaveButtonLabel();
             try {
                 cpLastProductionSig = JSON.stringify({
@@ -14834,6 +15400,7 @@ async function loadHistoryPlans(yearOverride, cropOverride, planTypeOverride, pl
                 } catch (e) { }
             });
         } else {
+            resetCpNormalCrops_([crop]);
             finishCpLoadProgress(false, '保存済みの計画が見つかりませんでした');
             alert(planName
                 ? `「${planName}」の保存済み計画は見つかりませんでした。`
@@ -15389,14 +15956,9 @@ function applyImportedCpPlans_(importedPlans, crop) {
     if (typeof rememberCustomCrop === 'function') rememberCustomCrop(crop);
     setChoiceValue('cpCrop', crop, true);
 
-    const tbody = document.getElementById('cpTableBody');
-    if (tbody) tbody.innerHTML = '';
-    const leftBody = document.getElementById('cpLeftBody');
-    if (leftBody) leftBody.innerHTML = '';
-    cpPlans = [];
-    cpSemiAutoSteps = {};
-    cpSemiAutoLastPaint = {};
-    cpSemiAutoActivePlanId = null;
+    // 取り込む作物の作付けだけを入れ替える（ほかの作物は残す）
+    cpPlans.filter(p => p && (!String(p.variety || '').trim() || String(p.crop || '').trim() === crop))
+        .forEach(p => removeCpPlanRow(p.id, { silentHistory: true }));
 
     const location = getCpVal('cpLocation');
     const fieldCondition = getCpVal('cpFieldCondition') || '露地';
@@ -15440,6 +16002,7 @@ function applyImportedCpPlans_(importedPlans, crop) {
     });
 
     if (typeof applyCpColumnHighlights === 'function') applyCpColumnHighlights();
+    renderCpNormalCropUi_();
     cpPlans.forEach(plan => {
         if (typeof updateRowCalculations === 'function') updateRowCalculations(plan.id);
         if (typeof updateVarietyCardFieldsDisplay === 'function') updateVarietyCardFieldsDisplay(plan.id);
@@ -15495,9 +16058,9 @@ async function exportCpToExternalSheet() {
     const plans = (typeof collectCurrentCpPlansFromDom === 'function'
         ? collectCurrentCpPlansFromDom()
         : (cpPlans || []))
-        .filter(p => p && String(p.variety || '').trim());
+        .filter(p => p && String(p.variety || '').trim() && (String(p.crop || '').trim() || crop) === crop);
     if (!plans.length) {
-        alert('エクスポートする品種がありません。品種名を入力してください。');
+        alert('「' + crop + '」のエクスポートする品種がありません。品種名を入力してください。');
         return;
     }
     const url = getCpExternalSheetUrl_();
@@ -15786,7 +16349,7 @@ function initCpSimpleMode() {
     // 基本設定の作物が既に選ばれていれば反映
     const currentCrop = (typeof getCpVal === 'function') ? getCpVal('cpCrop') : '';
     if (currentCrop) {
-        _cpSimpleSelectedCrops = [currentCrop];
+        _cpSimpleSelectedCrops = getCpPlanCropList_();
     } else {
         if (!_cpSimpleSelectedCrops || !_cpSimpleSelectedCrops.length) {
             _cpSimpleSelectedCrops = ['キャベツ'];
@@ -17862,14 +18425,18 @@ function applyCpSimpleResultToPlan(options) {
     const leftBody = document.getElementById('cpLeftBody');
     if (leftBody) leftBody.innerHTML = '';
     cpPlans = [];
+    // 開いていた保存済み計画とは別の新しい計画として扱う（元の計画を置き換えない）
+    cpLoadedPlanKey = null;
 
-    // 作物名・地域の同期
+    // 作物名・地域の同期（複数作物の結果では res.crop が「A・B」の表示名になるため、作型の作物を使う）
+    const planCrops = Array.from(new Set(res.plannedCroptypes.map(t => normCpCrop_(t && t.crop)).filter(Boolean)));
+    const primaryCrop = planCrops.indexOf(normCpCrop_(res.crop)) >= 0 ? normCpCrop_(res.crop) : (planCrops[0] || res.crop);
     if (typeof setChoiceValue === 'function') {
-        setChoiceValue('cpCrop', res.crop, true);
+        setChoiceValue('cpCrop', primaryCrop, true);
         if (res.climate) setChoiceValue('cpClimate', res.climate, true);
     }
     const cropInput = document.getElementById('cpCrop');
-    if (cropInput) cropInput.value = res.crop;
+    if (cropInput) cropInput.value = primaryCrop;
     const climateInput = document.getElementById('cpClimate');
     if (climateInput && res.climate) climateInput.value = res.climate;
 
@@ -17885,7 +18452,7 @@ function applyCpSimpleResultToPlan(options) {
 
     // 各作型の追加
     res.plannedCroptypes.forEach((type, idx) => {
-        const itemCrop = type.crop || res.crop;
+        const itemCrop = type.crop || primaryCrop;
         const bm = CROP_DEFAULT_BENCHMARKS[itemCrop] || {
             holes: 128, rows: 2, pSpace: 35, rSpace: 65, yieldPerPlant: 1, itemsPerPack: 1
         };
@@ -17912,13 +18479,25 @@ function applyCpSimpleResultToPlan(options) {
             sowing: Array.isArray(type.sowing) ? type.sowing.slice() : [],
             planting: Array.isArray(type.planting) ? type.planting.slice() : [],
             harvesting: Array.isArray(type.harvesting) ? type.harvesting.slice() : [],
+            tasks: buildCpTasksFromCroptype_(type),
             fileUrl: ''
         };
 
         cpPlans.push(plan);
-        if (typeof renderPlanLeftCard === 'function') renderPlanLeftCard(plan);
-        if (typeof renderPlanRow === 'function') renderPlanRow(plan);
+        renderCpPlanRow(plan, { deferPostRender: true });
     });
+    // 作物一覧と作物ごとのパラメーターを、反映した作付けから作り直す
+    resetCpNormalCrops_([primaryCrop].concat(cpPlans.map(p => p.crop)), primaryCrop);
+    updateVarietyList();
+    if (typeof applyCpColumnHighlights === 'function') applyCpColumnHighlights();
+    cpPlans.forEach(p => {
+        if (typeof window.updateRowCalculations === 'function') window.updateRowCalculations(p.id);
+        if (typeof updateVarietyCardFieldsDisplay === 'function') updateVarietyCardFieldsDisplay(p.id);
+    });
+    if (typeof syncCpSemiAutoStepsFromPlans === 'function') syncCpSemiAutoStepsFromPlans();
+    if (typeof updateCpSemiAutoHint === 'function') updateCpSemiAutoHint();
+    if (typeof scheduleSyncAllRowHeights === 'function') scheduleSyncAllRowHeights(50);
+    if (typeof pushCpEditHistory === 'function') pushCpEditHistory();
 
     if (!opts.skipCalendarOpen) {
         // カレンダー画面へ切り替え
@@ -18080,8 +18659,7 @@ async function executeCpSimpleDirectSave() {
         // 3. 正式保存を実行
         const saveOk = await saveCultivationPlan({
             silent: false,
-            keepOpen: true,
-            skipConflictCheck: true
+            keepOpen: true
         });
 
         if (saveOk !== false) {

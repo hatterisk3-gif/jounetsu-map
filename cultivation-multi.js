@@ -2006,6 +2006,12 @@
   }
 
   function startMapFieldPickForMultiCrop() {
+    if (typeof global.jmguidePickFieldForMultiCrop_ === 'function') {
+      global.jmguidePickFieldForMultiCrop_(function (p) {
+        handleMultiCropMapFieldClick(p);
+      });
+      return;
+    }
     ensureModalDom();
     var modal = document.getElementById('cmPlanModal');
     if (modal) modal.style.display = 'none';

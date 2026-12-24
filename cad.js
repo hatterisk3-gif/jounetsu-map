@@ -3101,6 +3101,14 @@ window.closeCADMode = (opts) => {
         window._onCadClosedForMultiCrop = null;
         try { cb({ fieldId: closingFieldId, saved: !!(opts && opts.saved) }); } catch (eCb) { }
     }
+    if (typeof window.onCadModeClosed === 'function') {
+        try {
+            window.onCadModeClosed({
+                fieldId: String(closingFieldId || ''),
+                saved: !!(opts && opts.saved)
+            });
+        } catch (eCadClosedCb) { }
+    }
     if (window.parent && window.parent !== window) {
         try {
             window.parent.postMessage({
@@ -12680,6 +12688,7 @@ window.cadIsCadOverlayOpen_ = () => {
 };
 
 window.cadCloseRegistryModal_ = () => {
+    const closingRegFieldId = window._cadRegistryFieldId || '';
     window._cadRegistrySeq = (window._cadRegistrySeq || 0) + 1;
     window._cadRegistryOpen = false;
     window._cadRegistryFieldId = null;
@@ -12690,6 +12699,11 @@ window.cadCloseRegistryModal_ = () => {
     }
     const listEl = document.getElementById('cadRegistryList');
     if (listEl) listEl.innerHTML = '';
+    if (typeof window.onCadRegistryClosed === 'function') {
+        try {
+            window.onCadRegistryClosed({ fieldId: String(closingRegFieldId || '') });
+        } catch (eRegCb) { }
+    }
 };
 
 window.cadCanApplyRegistryResult_ = (seq, id) => {

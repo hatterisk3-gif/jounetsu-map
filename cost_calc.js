@@ -1211,6 +1211,42 @@
     return !!(panel && panel.classList.contains('is-open') && !panel.hidden);
   }
 
+  // 1計画に複数作物があるとき用の、作物ごとの原価プロファイル
+  window._cpCostProfiles = window._cpCostProfiles || {};
+  const cpCostProfileFetching_ = {};
+
+  function costProfileOfPlan_(plan) {
+    const crop = String((plan && plan.crop) || '').trim();
+    const active = window._cpCostProfile;
+    if (active && active.cropName === crop) return active;
+    return (window._cpCostProfiles || {})[crop] || null;
+  }
+
+  /** 編集中以外の作物の原価プロファイルも読み込む（原価タブ表示中のみ） */
+  async function loadOtherCpCostProfiles_() {
+    if (!isCpCostTabOpen_() || typeof callGAS !== 'function') return;
+    const crops = [];
+    (typeof cpPlans !== 'undefined' ? cpPlans : []).forEach(p => {
+      const c = String((p && p.crop) || '').trim();
+      if (c && crops.indexOf(c) < 0 && !costProfileOfPlan_(p) && !cpCostProfileFetching_[c]) crops.push(c);
+    });
+    for (let i = 0; i < crops.length; i++) {
+      const crop = crops[i];
+      const store = window._cpCostProfiles;
+      cpCostProfileFetching_[crop] = true;
+      try {
+        const res = await callGAS('getCropCostPlan', { cropName: crop });
+        const plan = (res && res.plan) || { entries: [], sellPricePerPack: '' };
+        store[crop] = { cropName: crop, entries: plan.entries || [], sellPricePerPack: plan.sellPricePerPack };
+      } catch (e) {
+        store[crop] = { cropName: crop, entries: [], sellPricePerPack: '', _error: true };
+      } finally {
+        delete cpCostProfileFetching_[crop];
+      }
+    }
+    if (crops.length) window.refreshAllCpPlanEconomics_();
+  }
+
   window.loadCpCostProfileForCrop = async function (cropName) {
     const crop = String(cropName || '').trim();
     const hint = document.getElementById('cpCostProfileHint');
@@ -1223,6 +1259,7 @@
     if (window._cpCostProfile && window._cpCostProfile.cropName === crop && !window._cpCostProfile._forceReload) {
       window.updateCpCostProfileHint_();
       window.refreshAllCpPlanEconomics_();
+      loadOtherCpCostProfiles_();
       return window._cpCostProfile;
     }
     // 読み込み表示は原価タブが開いているときだけ出す
@@ -1249,6 +1286,7 @@
         entries: plan.entries || [],
         sellPricePerPack: plan.sellPricePerPack
       };
+      window._cpCostProfiles[crop] = window._cpCostProfile;
       const sellInput = document.getElementById('cpCostSellPriceOverride');
       if (sellInput && document.activeElement !== sellInput) {
         sellInput.value = (plan.sellPricePerPack === '' || plan.sellPricePerPack == null) ? '' : plan.sellPricePerPack;
@@ -1256,6 +1294,7 @@
       if (loading) loading.done();
       window.updateCpCostProfileHint_();
       window.refreshAllCpPlanEconomics_();
+      loadOtherCpCostProfiles_();
       return window._cpCostProfile;
     } catch (e) {
       if (window._cpCostProfileLoading !== token) {
@@ -1312,9 +1351,10 @@
       el.textContent = '';
       return;
     }
-    const profile = window._cpCostProfile;
-    if (!profile || profile.cropName !== plan.crop) {
+    const profile = costProfileOfPlan_(plan);
+    if (!profile) {
       el.innerHTML = '<span style="color:#999;">原価—</span>';
+      loadOtherCpCostProfiles_();
       window.refreshCpCostSummaryBar_();
       return;
     }
@@ -1348,9 +1388,8 @@
     const empty = document.getElementById('cpCostSummaryEmpty');
     if (!bar) return;
     const profile = window._cpCostProfile;
-    const plans = (typeof cpPlans !== 'undefined' ? cpPlans : []).filter(p =>
-      p && profile && p.crop === profile.cropName
-    );
+    const plans = (typeof cpPlans !== 'undefined' ? cpPlans : []).filter(p => p && costProfileOfPlan_(p));
+    const cropNames = plans.map(p => p.crop).filter((c, i, arr) => arr.indexOf(c) === i);
     if (!profile || !profile.cropName) {
       bar.style.display = 'none';
       if (empty) empty.style.display = 'block';
@@ -1360,7 +1399,7 @@
     if (empty) empty.style.display = 'none';
     let cost = 0, rev = 0, hasRev = false, area = 0, yieldSum = 0;
     plans.forEach(p => {
-      const eco = window.computeCropEconomicsLocal_(profile, window.getCpPlanCostInputs_(p));
+      const eco = window.computeCropEconomicsLocal_(costProfileOfPlan_(p), window.getCpPlanCostInputs_(p));
       cost += eco.totalCost || 0;
       if (eco.totalRevenue != null) {
         rev += eco.totalRevenue;
@@ -1382,7 +1421,8 @@
     }
     if (metaEl) {
       metaEl.textContent = '面積合計 ' + (Math.round(area * 10) / 10) + 'a ／ 出荷予測 ' +
-        yieldSum.toLocaleString('ja-JP') + ' ／ 計画 ' + plans.length + '件';
+        yieldSum.toLocaleString('ja-JP') + ' ／ 計画 ' + plans.length + '件' +
+        (cropNames.length > 1 ? '（' + cropNames.join('・') + ' の合計）' : '');
     }
   };
 })();

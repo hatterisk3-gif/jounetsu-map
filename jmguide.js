@@ -936,6 +936,7 @@
     if (global.JMGuideWorkLog && typeof JMGuideWorkLog.loadRecords === 'function') {
       try { await JMGuideWorkLog.loadRecords(true); } catch (eLog) {}
     }
+    if (typeof syncNativeCadGlobals_ === 'function') syncNativeCadGlobals_();
     updateBell();
     refreshMapHud();
   }
@@ -1164,6 +1165,14 @@
       html += '<small>' + esc(dStr) + (t.fieldName ? (' ／ ' + esc(t.fieldName)) : '') + (t.person ? (' ／ 担当: ' + esc(t.person)) : '') + '</small></div>';
       html += '<span class="pg-item-chev">›</span></button>';
     });
+    html += '</div></section>';
+
+    html += '<section class="pg-cp-card"><div class="pg-cp-card-head">';
+    html += '<span class="pg-une3d-ico" aria-hidden="true">🌱</span>';
+    html += '<span><b>栽培計画</b><small>シンプル・通常・多品目（圃場別）で作成</small></span></div>';
+    html += '<div class="pg-cp-card-actions">';
+    html += '<button type="button" class="pg-btn" data-home="cp-plan">計画を立てる</button>';
+    html += '<button type="button" class="pg-btn ghost" data-home="cp-list">計画一覧</button>';
     html += '</div></section>';
 
     html += '<button type="button" class="pg-une3d-card" data-home="une3d">';
@@ -2029,9 +2038,12 @@
     });
   }
 
-  function setMapWrapCard(on) {
+  function setMapWrapCard(on, hasCadBtn) {
     var wrap = document.querySelector('.pg-map-wrap');
-    if (wrap) wrap.classList.toggle('has-card', !!on);
+    if (wrap) {
+      wrap.classList.toggle('has-card', !!on);
+      wrap.classList.toggle('has-cad-btn', !!(on && hasCadBtn));
+    }
   }
 
   function selectMapField(fieldId) {
@@ -2088,6 +2100,9 @@
       html += '<button type="button" class="pg-map-act is-log" id="pgMapAddLogBtn" data-fid="' + esc(f.id) + '">🚜 作業記録</button>';
       html += '<button type="button" class="pg-map-act is-hist" id="pgMapOpenLogBtn" data-fid="' + esc(f.id) + '">📋 履歴を見る</button>';
       html += '<button type="button" class="pg-map-act is-add" id="pgMapAddLogBtn2" data-fid="' + esc(f.id) + '">＋ 記録を追加</button>';
+      if (isAdmin()) {
+        html += '<button type="button" class="pg-map-act is-cad" id="pgMapOpenCadBtn" data-fid="' + esc(f.id) + '">🚜 畝CADを開く</button>';
+      }
       html += '</div>';
     } else if (s.type === 'sign' && s.sign) {
       var sg = s.sign;
@@ -2111,7 +2126,7 @@
     }
     html += '</div>';
     host.innerHTML = html;
-    setMapWrapCard(true);
+    setMapWrapCard(true, !!(s.type === 'field' && s.field && isAdmin()));
   }
 
   function updateMapLegend() {
@@ -2262,15 +2277,6 @@
 
   var une3dPicked_ = { fieldId: '', fieldName: '', ridgeNo: '1', label: '', lengthM: 0, widthM: 0 };
   var une3dPickerEl_ = null;
-  var adminCadModalEl_ = null;
-  var adminCadIframe_ = null;
-  var adminCadLoadedOrg_ = '';
-  var adminCadIframeReady_ = false;
-  var adminCadActiveFieldId_ = '';
-  var adminCadUpdated_ = false;
-  var adminCadCallbacks_ = null;
-  var adminCadMsgBound_ = false;
-
   function distMeters_(a, b) {
     if (!a || !b) return Infinity;
     var R = 6371000;
@@ -2417,153 +2423,158 @@
     return { center: firstCoord(), zoom: 17, fitBounds: null };
   }
 
-  function isRegularAdminCadOpen() {
-    return !!(adminCadModalEl_ && !adminCadModalEl_.hidden);
+  var nativeCadActiveFieldId_ = '';
+  var nativeCadUpdated_ = false;
+  var nativeCadCallbacks_ = null;
+  var nativeCadHooksBound_ = false;
+
+  function isCadElVisible_(id) {
+    var el = document.getElementById(id);
+    if (!el) return false;
+    if (id === 'cadCloseConfirmModal') return true;
+    return !!(el.style.display && el.style.display !== 'none');
   }
 
-  function bindAdminCadMessageListener_() {
-    if (adminCadMsgBound_) return;
-    adminCadMsgBound_ = true;
-    window.addEventListener('message', function (ev) {
-      if (!ev || !ev.data) return;
-      if (ev.origin && window.location.origin && ev.origin !== window.location.origin) return;
-      var data = ev.data;
-      if (data.type === 'cadDrawingUpdated') {
-        var fid = String(data.fieldId || '');
-        if (fid) {
-          var list = fields();
-          for (var i = 0; i < list.length; i++) {
-            if (String(list[i].id) === fid) {
-              list[i].uneSimData = data.uneSimData || '';
-              break;
-            }
+  function syncNativeCadGlobals_() {
+    var map = {};
+    var list = fields();
+    for (var i = 0; i < list.length; i++) {
+      var f = list[i];
+      if (!f || f.id == null) continue;
+      var fid = String(f.id);
+      map[fid] = Object.assign({}, f, { id: fid, coords: polygonPath(f) });
+    }
+    global.loadedPolygons = map;
+    global.currentUser = state.userName || state.userId || '';
+    if (state.init && state.init.pdl && Array.isArray(state.init.pdl.crops)) {
+      global.pdlCrops = state.init.pdl.crops;
+    }
+    global.isAdminAuthenticatedForCad_ = function () { return isAdmin(); };
+    global.requireAdminLoginForCad_ = function () {
+      if (isAdmin()) return true;
+      toast('管理者権限が必要です', true);
+      return false;
+    };
+  }
+
+  function bindNativeCadHooks_() {
+    if (nativeCadHooksBound_) return;
+    nativeCadHooksBound_ = true;
+    global.onCadDataSaved = function (fieldId, uneSimData) {
+      var fid = String(fieldId || '');
+      if (fid) {
+        var list = fields();
+        for (var i = 0; i < list.length; i++) {
+          if (String(list[i].id) === fid) {
+            list[i].uneSimData = uneSimData || '';
+            break;
           }
         }
-        if (fid && fid === String(adminCadActiveFieldId_)) {
-          adminCadUpdated_ = true;
-        }
-        if (adminCadCallbacks_ && typeof adminCadCallbacks_.onUpdated === 'function') {
-          try { adminCadCallbacks_.onUpdated(data); } catch (eUpd) {}
-        }
-        return;
-      }
-      if (data.type === 'cadModeClosed') {
-        if (data.saved && isRegularAdminCadOpen() && (!data.fieldId || String(data.fieldId) === String(adminCadActiveFieldId_))) {
-          closeRegularAdminCadModal({ saved: true, fieldId: String(data.fieldId || '') });
-          toast('畝CADを反映しました。畝を選んでください');
+        if (global.loadedPolygons && global.loadedPolygons[fid]) {
+          global.loadedPolygons[fid].uneSimData = uneSimData || '';
         }
       }
-    });
+      if (fid && fid === String(nativeCadActiveFieldId_)) {
+        nativeCadUpdated_ = true;
+      }
+      if (nativeCadCallbacks_ && typeof nativeCadCallbacks_.onUpdated === 'function') {
+        try { nativeCadCallbacks_.onUpdated({ fieldId: fid, uneSimData: uneSimData || '' }); } catch (eUpd) {}
+      }
+    };
+    global.onCadModeClosed = function (info) {
+      var cb = nativeCadCallbacks_;
+      var fid = String((info && info.fieldId) || nativeCadActiveFieldId_ || '');
+      var saved = !!(info && info.saved);
+      var updated = nativeCadUpdated_ || saved;
+      nativeCadCallbacks_ = null;
+      nativeCadActiveFieldId_ = '';
+      nativeCadUpdated_ = false;
+      if (saved) {
+        toast(isUne3dPickerOpen() ? '畝CADを反映しました。畝を選んでください' : '畝CADを保存しました');
+      }
+      if (cb && typeof cb.onClosed === 'function') {
+        try { cb.onClosed({ fieldId: fid, saved: saved, updated: updated }); } catch (eCl) {}
+      }
+    };
+    global.onCadRegistryClosed = function (info) {
+      setTimeout(function () {
+        if (!isCadElVisible_('cadOverlay') && nativeCadCallbacks_) {
+          var cb = nativeCadCallbacks_;
+          var fid = String((info && info.fieldId) || nativeCadActiveFieldId_ || '');
+          var updated = nativeCadUpdated_;
+          nativeCadCallbacks_ = null;
+          nativeCadActiveFieldId_ = '';
+          nativeCadUpdated_ = false;
+          if (typeof cb.onClosed === 'function') {
+            try { cb.onClosed({ fieldId: fid, saved: false, updated: updated }); } catch (eReg) {}
+          }
+        }
+      }, 0);
+    };
   }
 
-  function openRegularAdminCadModal(field, callbacks) {
+  function closeTopNativeCadLayer_() {
+    var confirmEl = document.getElementById('cadCloseConfirmModal');
+    if (confirmEl) {
+      confirmEl.remove();
+      return true;
+    }
+    if (isCadElVisible_('cadPlantingModal')) {
+      if (typeof global.closeCadPlantingModal === 'function') global.closeCadPlantingModal();
+      else document.getElementById('cadPlantingModal').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cadFertilizerModal')) {
+      if (typeof global.closeCadFertilizerModal === 'function') global.closeCadFertilizerModal();
+      else document.getElementById('cadFertilizerModal').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cad3dOverlay')) {
+      if (typeof global.closeCad3DPreview === 'function') global.closeCad3DPreview();
+      else document.getElementById('cad3dOverlay').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cadEditPolyModal')) {
+      if (typeof global.cadCancelEditPoly === 'function') global.cadCancelEditPoly();
+      else document.getElementById('cadEditPolyModal').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cadHistoryModal')) {
+      document.getElementById('cadHistoryModal').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cadOverlay')) {
+      if (typeof global.closeCADMode === 'function') global.closeCADMode();
+      else document.getElementById('cadOverlay').style.display = 'none';
+      return true;
+    }
+    if (isCadElVisible_('cadRegistryModal')) {
+      if (typeof global.cadCloseRegistryModal_ === 'function') global.cadCloseRegistryModal_();
+      else document.getElementById('cadRegistryModal').style.display = 'none';
+      return true;
+    }
+    return false;
+  }
+
+  function openNativeCadModal(field, callbacks) {
     if (!field || !field.id) return;
-    bindAdminCadMessageListener_();
-
-    if (!adminCadModalEl_) {
-      var modal = document.createElement('div');
-      modal.id = 'pgAdminCadModal';
-      modal.className = 'pg-cad-modal';
-      modal.setAttribute('role', 'dialog');
-      modal.setAttribute('aria-modal', 'true');
-      modal.setAttribute('aria-label', '畝CAD');
-      modal.hidden = true;
-      modal.innerHTML =
-        '<div class="pg-cad-modal-head">' +
-          '<div class="pg-cad-modal-title" id="pgAdminCadTitle">🚜 畝CAD</div>' +
-          '<button type="button" class="pg-cad-modal-close" id="pgAdminCadCloseBtn">閉じる</button>' +
-        '</div>' +
-        '<iframe id="pgAdminCadIframe" class="pg-cad-modal-iframe" title="畝CAD"></iframe>';
-      document.body.appendChild(modal);
-      adminCadModalEl_ = modal;
-      adminCadIframe_ = modal.querySelector('#pgAdminCadIframe');
-      var headClose = modal.querySelector('#pgAdminCadCloseBtn');
-      if (headClose) {
-        headClose.onclick = function () { closeRegularAdminCadModal({ manual: true }); };
-      }
+    if (!isAdmin()) {
+      toast('管理者権限が必要です', true);
+      return;
     }
-
-    var titleEl = adminCadModalEl_.querySelector('#pgAdminCadTitle');
-    if (titleEl) {
-      titleEl.textContent = '🚜 畝CAD' + (field.name ? ('（' + field.name + '）') : '');
+    if (typeof global.openCadRegistry !== 'function' && typeof global.openCADMode !== 'function') {
+      toast('畝CADを読み込み中です。少し待ってから再度お試しください', true);
+      return;
     }
-
-    adminCadActiveFieldId_ = String(field.id);
-    adminCadUpdated_ = false;
-    adminCadCallbacks_ = callbacks || null;
-
-    if (isAdmin()) {
-      try {
-        if (!localStorage.getItem('passionMapUserRole')) {
-          localStorage.setItem('passionMapUserRole', '管理者');
-        }
-      } catch (eRole) {}
-    }
-
-    var mid = polygonCenter(polygonPath(field));
-    var params = new URLSearchParams({ openCad: '1', fieldId: String(field.id) });
-    if (mid && isFinite(mid.lat) && isFinite(mid.lng)) {
-      params.set('lat', String(mid.lat));
-      params.set('lng', String(mid.lng));
-      params.set('zoom', '18');
-    }
-    var targetUrl = 'admin.html?' + params.toString();
-    var curOrg = '';
-    try { curOrg = localStorage.getItem('passionMapOrgId') || 'default'; } catch (eOrg) { curOrg = 'default'; }
-
-    adminCadModalEl_.hidden = false;
-
-    if (adminCadIframeReady_ && adminCadLoadedOrg_ === curOrg && adminCadIframe_.src && adminCadIframe_.src.indexOf('admin.html') >= 0) {
-      try {
-        var cw = adminCadIframe_.contentWindow;
-        if (cw) {
-          if (typeof cw.cadIsCadOverlayOpen_ === 'function' && cw.cadIsCadOverlayOpen_() && typeof cw.closeCADMode === 'function') {
-            cw.closeCADMode({ force: true });
-          }
-          cw.postMessage({ type: 'openCadField', fieldId: String(field.id), fromBulkMemo: false }, window.location.origin || '*');
-        } else {
-          adminCadIframe_.src = targetUrl;
-        }
-      } catch (eReuse) {
-        adminCadIframe_.src = targetUrl;
-      }
+    syncNativeCadGlobals_();
+    bindNativeCadHooks_();
+    nativeCadActiveFieldId_ = String(field.id);
+    nativeCadUpdated_ = false;
+    nativeCadCallbacks_ = callbacks || null;
+    if (typeof global.openCadRegistry === 'function') {
+      global.openCadRegistry(String(field.id));
     } else {
-      adminCadIframe_.src = targetUrl;
-      adminCadIframeReady_ = true;
-      adminCadLoadedOrg_ = curOrg;
-    }
-  }
-
-  function closeRegularAdminCadModal(opts) {
-    if (!isRegularAdminCadOpen()) return;
-    opts = opts || {};
-    if (opts.manual && adminCadIframe_ && adminCadIframe_.contentWindow) {
-      try {
-        var cwChk = adminCadIframe_.contentWindow;
-        if (typeof cwChk.cadIsCadOverlayOpen_ === 'function' && cwChk.cadIsCadOverlayOpen_() &&
-            typeof cwChk.cadHasUnsavedChanges_ === 'function' && cwChk.cadHasUnsavedChanges_()) {
-          if (!window.confirm('未保存の変更があります。畝CADを閉じますか？')) return;
-        }
-      } catch (eChk) {}
-    }
-    if (adminCadIframe_ && adminCadIframe_.contentWindow) {
-      try {
-        var cw = adminCadIframe_.contentWindow;
-        if (typeof cw.cadIsCadOverlayOpen_ === 'function' && cw.cadIsCadOverlayOpen_() && typeof cw.closeCADMode === 'function') {
-          cw.closeCADMode({ force: true });
-        }
-        if (typeof cw.cadCloseRegistryModal_ === 'function') {
-          cw.cadCloseRegistryModal_();
-        }
-      } catch (eCl) {}
-    }
-    adminCadModalEl_.hidden = true;
-    var cb = adminCadCallbacks_;
-    var updated = adminCadUpdated_;
-    var fid = adminCadActiveFieldId_;
-    adminCadCallbacks_ = null;
-    if (cb && typeof cb.onClosed === 'function') {
-      try { cb.onClosed({ fieldId: fid, saved: !!opts.saved, updated: updated }); } catch (eCb) {}
+      global.openCADMode(String(field.id));
     }
   }
 
@@ -2814,7 +2825,7 @@
 
     function openCadForSelectedField_() {
       if (!selectedField) return;
-      openRegularAdminCadModal(selectedField, {
+      openNativeCadModal(selectedField, {
         onUpdated: function (data) {
           if (selectedField && String(selectedField.id) === String(data.fieldId)) {
             reloadSelectedFieldRidges_(true);
@@ -3080,6 +3091,42 @@
       if (typeof onDone === 'function') onDone(result);
     };
   }
+
+  function openCultivation(kind) {
+    if (!global.JMGuideCultivation) {
+      toast('栽培計画を読み込めませんでした。画面を開き直してください', true);
+      return;
+    }
+    global.JMGuideCultivation.open(kind);
+  }
+
+  // 栽培計画（jmguide-cultivation.js）へ渡す、JMGuide 側のデータと地図の部品
+  global.__jgCultivationHost = {
+    toast: toast,
+    isAdmin: isAdmin,
+    fields: fields,
+    polygonPath: polygonPath,
+    polygonCenter: polygonCenter,
+    createFieldPolygon: createFieldPolygon,
+    fieldBaseColor: fieldBaseColor,
+    fieldLabelText: fieldLabelText,
+    initialView: resolvePickerInitialView_,
+    saveView: savePickerMapView_,
+    openCad: openNativeCadModal,
+    une3dReturnKey: UNE3D_RETURN_KEY,
+    initData: function () { return state.init; },
+    userName: function () { return state.userName || state.userId || ''; },
+    prepareNative: function () {
+      syncNativeCadGlobals_();
+      bindNativeCadHooks_();
+    },
+    refreshSchedule: async function () {
+      try {
+        state.schedule = await call('getScheduleData', {});
+        if (state.tab === 'home') renderHome();
+      } catch (e) {}
+    }
+  };
 
   function openUne3dSetup() {
     var html = '<p class="pg-muted">地図から圃場と畝を選んで、1畝の混植計画を3Dで作成します。</p>';
@@ -4483,7 +4530,7 @@
     $('pgSheet').onclick = function (ev) { if (ev.target === $('pgSheet')) requestCloseSheet(); };
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
-      if (isRegularAdminCadOpen()) { closeRegularAdminCadModal({ manual: true }); return; }
+      if (closeTopNativeCadLayer_()) return;
       if (isUne3dPickerOpen()) { closeUne3dFieldPicker(); return; }
       if (isSheetOpen()) requestCloseSheet();
     });
@@ -4609,6 +4656,12 @@
       }
       var mapAdd = el.closest('#pgMapAddLogBtn') || el.closest('#pgMapAddLogBtn2');
       if (mapAdd) { openLogForm({ fieldId: mapAdd.getAttribute('data-fid') }); return; }
+      var mapCad = el.closest('#pgMapOpenCadBtn');
+      if (mapCad) {
+        var cf = fieldById(mapCad.getAttribute('data-fid'));
+        if (cf) openNativeCadModal(cf);
+        return;
+      }
       var mapLog = el.closest('#pgMapOpenLogBtn');
       if (mapLog) {
         state.logFilterField = mapLog.getAttribute('data-fid');
@@ -4657,6 +4710,8 @@
         if (h === 'calendar') openCalendar(false);
         if (h === 'log') setTab('log');
         if (h === 'une3d') openUne3dSetup();
+        if (h === 'cp-plan') openCultivation('plan');
+        if (h === 'cp-list') openCultivation('list');
         return;
       }
 
@@ -5211,10 +5266,8 @@
   }
 
   global.__jgHandleAndroidBack = function () {
-    if (isRegularAdminCadOpen()) {
-      closeRegularAdminCadModal({ manual: true });
-      return true;
-    }
+    if (closeTopNativeCadLayer_()) return true;
+    if (global.JMGuideCultivation && global.JMGuideCultivation.handleBack()) return true;
     if (isUne3dPickerOpen()) {
       closeUne3dFieldPicker();
       return true;

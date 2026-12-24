@@ -633,19 +633,30 @@
                   <!-- 3段目: 作物 -->
                   <div class="cp-field cp-field-card">
                     <div class="cp-field-label-row">
-                      <label class="cp-field-label" for="cpCrop">🥬 作物 <span class="cp-req-badge">必須</span></label>
+                      <label class="cp-field-label" for="cpCrop">🥬 作物（複数品目対応） <span class="cp-req-badge">必須</span></label>
                       <button type="button" class="cp-btn-manage" onclick="openCpBasicMasterManager('crop')"
                         title="作物の追加・編集・削除">⚙ 作物管理</button>
                     </div>
                     <div class="cp-field-input-area">
                       <div class="cp-field-row">
                         <select id="cpCrop" class="cp-control"
-                          onchange="checkCustomInput(this, 'cpCrop_custom'); updateVarietyList(); calcCp(); checkCroptypeDB(); onCpCropChangedForCost(); scheduleRefreshCpWorkSchedulePanel(); updateCpDefaultPlanName(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar(); if (typeof refreshCpStepNextButtons==='function') refreshCpStepNextButtons(); if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged()"></select>
+                          onchange="checkCustomInput(this, 'cpCrop_custom'); if (typeof syncCpNormalCropFromSelect_==='function') syncCpNormalCropFromSelect_(); updateVarietyList(); calcCp(); checkCroptypeDB(); onCpCropChangedForCost(); scheduleRefreshCpWorkSchedulePanel(); updateCpDefaultPlanName(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar(); if (typeof refreshCpStepNextButtons==='function') refreshCpStepNextButtons(); if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged()"></select>
                         <input type="text" id="cpCrop_custom" class="cp-control" placeholder="作物名を手入力"
-                          onchange="updateVarietyList(); onCpCropChangedForCost(); scheduleRefreshCpWorkSchedulePanel(); updateCpDefaultPlanName(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar(); if (typeof refreshCpStepNextButtons==='function') refreshCpStepNextButtons(); if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged()"
+                          onchange="if (typeof syncCpNormalCropFromSelect_==='function') syncCpNormalCropFromSelect_(); updateVarietyList(); onCpCropChangedForCost(); scheduleRefreshCpWorkSchedulePanel(); updateCpDefaultPlanName(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar(); if (typeof refreshCpStepNextButtons==='function') refreshCpStepNextButtons(); if (window.PassionMapTempGuide) window.PassionMapTempGuide.onContextChanged()"
                           oninput="calcCp(); checkCroptypeDB(); updateCpDefaultPlanName(); if (typeof refreshCpStepNextButtons==='function') refreshCpStepNextButtons()"
                           onblur="onCpCropChangedForCost(); scheduleRefreshCpWorkSchedulePanel(); if (typeof refreshCpHeaderContextBar==='function') refreshCpHeaderContextBar()"
                           style="display:none;">
+                      </div>
+                      <div id="cpNormalMultiCropBox" style="margin-top:8px; padding:8px 10px; background:#F1F8E9; border:1px solid #C5E1A5; border-radius:8px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                          <span style="font-size:11px; font-weight:bold; color:#33691E;">🌱 この計画に含める作物（複数可・タップで編集対象を切替）</span>
+                          <div style="display:flex; align-items:center; gap:4px;">
+                            <select id="cpNormalAddCropSelect" class="cp-control" onchange="if(this.value){ addCpNormalCrop(this.value); this.value=''; }" style="font-size:12px; padding:4px 8px; min-height:30px; width:auto; max-width:170px;">
+                              <option value="">＋ 品目を追加...</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div id="cpNormalSelectedCropsArea" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"></div>
                       </div>
                     </div>
                   </div>
@@ -769,6 +780,11 @@
                     <span class="cp-section-header-title">📐 栽培パラメーター・収量基準の設定</span>
                     <span class="cp-section-header-desc">トレイ穴数や栽植密度・収量基準を設定します。プリセットとして保存・呼び出しも可能です。</span>
                   </div>
+                </div>
+
+                <div id="cpStep2CropTabs" style="display:none; margin-bottom:10px; padding:8px 10px; background:#E8F5E9; border:1px solid #A5D6A7; border-radius:8px;">
+                  <div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:6px;">🌱 設定する作物を切り替え（パラメーターは作物ごとに保持します）</div>
+                  <div id="cpStep2CropTabButtons" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
                 </div>
 
                 <div class="cp-param-preset cp-field-card">
@@ -919,6 +935,10 @@
                 </div>
 
                 <div class="cp-settings-list">
+                  <div id="cpStep3CropTabs" style="display:none; margin-bottom:10px; padding:8px 10px; background:#E8F5E9; border:1px solid #A5D6A7; border-radius:8px;">
+                    <div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:6px;">🌱 品種を選ぶ作物を切り替え（複数品目の品種をまとめて登録できます）</div>
+                    <div id="cpStep3CropTabButtons" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+                  </div>
                   <div class="cp-field cp-field-card cp-variety-main">
                     <div class="cp-field-label-row">
                       <label class="cp-field-label" for="cpVariety">🏷️ 品種を選択・新規追加 <span
@@ -2850,7 +2870,7 @@
 
     <div id="cpCalendarStage" class="cp-calendar-stage is-hidden">
       <!-- クイックシミュレーション反映後の保存案内バナー -->
-      <div id="cpSimpleFromSimBanner" style="display:none; margin-bottom:8px; padding:10px 14px; background:linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border:1px solid #86efac; border-radius:8px; font-size:12px; color:#166534; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; box-shadow:0 1px 4px rgba(22,163,74,0.1);">
+      <div id="cpSimpleFromSimBanner" style="display:none; margin-bottom:8px; padding:10px 14px; background:linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border:1px solid #86efac; border-radius:8px; font-size:12px; color:#166534; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; box-shadow:0 1px 4px rgba(22,163,74,0.1);">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="font-size:16px;">✨</span>
           <span id="cpSimpleFromSimBannerText" style="font-weight:bold;">クイックシミュレーションから作型を反映しました。半旬カレンダーの微調整が終わったら保存してください。</span>

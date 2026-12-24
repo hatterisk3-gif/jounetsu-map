@@ -1323,7 +1323,9 @@
     var plans = getPlansList();
     var plan = plans.find(function (p) { return p && String(p.id) === String(planId); });
     if (!plan) return false;
-    var globalPSpace = readUiVal('cpPlantSpacing', true) || resolveDefaultBaseSpacing(plan.crop || readUiVal('cpCrop')) || 30;
+    var cropPSpace = typeof global.getCpCropParam_ === 'function'
+      ? global.getCpCropParam_(plan.crop, 'pSpace') : readUiVal('cpPlantSpacing', true);
+    var globalPSpace = cropPSpace || resolveDefaultBaseSpacing(plan.crop || readUiVal('cpCrop')) || 30;
     applySpacingUpdateToPlan(plan, globalPSpace, false);
     finalizeCalendarSpacingMutation('✓ 「' + (plan.variety || '') + '」を共通株間 (' + globalPSpace + 'cm) に戻しました');
     return true;
