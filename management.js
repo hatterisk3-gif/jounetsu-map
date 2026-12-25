@@ -1166,6 +1166,29 @@
       showGate('mgmtLoginGate');
       return;
     }
+    var isDev = false;
+    try {
+      if (typeof global.isDeveloperUser_ === 'function') {
+        isDev = !!global.isDeveloperUser_();
+      } else {
+        var rawRole = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase();
+        var uiRole = String(localStorage.getItem('passionMapUserRole') || '').trim();
+        isDev = (rawRole === 'developer' || rawRole === '開発者' || uiRole === '開発者');
+      }
+    } catch (eDev) {}
+    if (!isDev) {
+      var devReasonEl = document.getElementById('mgmtDeniedReason');
+      var devUserEl = document.getElementById('mgmtDeniedUser');
+      if (devReasonEl) devReasonEl.textContent = 'この画面（テスト中）は開発者アカウントのみ閲覧できます。';
+      if (devUserEl) {
+        var uid = String(localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '');
+        var uname = String(localStorage.getItem('passionMapUserName') || '');
+        var urole = String(localStorage.getItem('passionMapUserRawRole') || localStorage.getItem('passionMapUserRole') || '');
+        devUserEl.textContent = (uname || uid) ? ('現在のログイン: ' + (uname || uid) + ' (' + uid + ' / ' + urole + ')') : '';
+      }
+      showGate('mgmtDeniedGate');
+      return;
+    }
     if (!state.bundle) {
       showStatusGate('loading');
     }

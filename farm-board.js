@@ -175,6 +175,17 @@ function loadBoardFromCache_() {
   }
 }
 
+function isFarmBoardDeveloper_() {
+  try {
+    if (typeof window.isDeveloperUser_ === "function") return !!window.isDeveloperUser_();
+    const raw = String(localStorage.getItem("passionMapUserRawRole") || "").trim().toLowerCase();
+    if (raw === "developer" || raw === "開発者") return true;
+    const role = String(localStorage.getItem("passionMapUserRole") || "").trim();
+    if (role === "開発者") return true;
+  } catch (e) {}
+  return false;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   layout = loadLayout();
   const id = localStorage.getItem("passionMapUserId") || "";
@@ -183,12 +194,19 @@ document.addEventListener("DOMContentLoaded", () => {
   if (document.getElementById("loginId") && id) document.getElementById("loginId").value = id;
   if (document.getElementById("loginPw") && pw) document.getElementById("loginPw").value = pw;
   if (id && sid) {
+    if (!isFarmBoardDeveloper_()) {
+      const err = document.getElementById("loginError");
+      if (err) err.textContent = "この画面（テスト中）は開発者アカウントのみ利用できます。";
+      showLogin();
+      setStatus("開発者専用");
+      return;
+    }
     hideLogin();
     const hasCache = loadBoardFromCache_();
     loadBoard({ background: hasCache });
   } else if (id && pw) {
     const hasCache = loadBoardFromCache_();
-    executeLogin(true, { fromCache: hasCache });
+    executeLogin(true, { fromCache: hasCache && isFarmBoardDeveloper_() });
   } else {
     showLogin();
     setStatus("ログインしてください");
@@ -223,9 +241,16 @@ async function executeLogin(isAuto, options) {
     localStorage.setItem("passionMapUserPw", pw);
     localStorage.setItem("passionMapUserName", result.name || "");
     localStorage.setItem("passionMapUserRole", result.role || "作業員");
+    if (result.rawRole) localStorage.setItem("passionMapUserRawRole", result.rawRole);
     localStorage.setItem("spreadsheetId", result.spreadsheetId);
     if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === "function") {
       window.PassionMapOrg.setCurrentOrg(result.orgSlug || curOrg || "default", result.orgId || "", result.orgName || "", result.role === "管理者");
+    }
+    if (!isFarmBoardDeveloper_()) {
+      if (err) err.textContent = "この画面（テスト中）は開発者アカウントのみ利用できます。";
+      showLogin();
+      setStatus("開発者専用");
+      return;
     }
     hideLogin();
     loadBoard({ background: fromCache || !!localStorage.getItem(FARM_BOARD_CACHE_KEY) });

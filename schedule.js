@@ -135,6 +135,7 @@ async function executeLogin(options) {
       window.currentUser = result.name || resolvedUserId;
       localStorage.setItem('passionMapUserRole', result.role || '管理者');
       if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
+      if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
       if (result.dept != null) localStorage.setItem('passionMapUserDept', result.dept || '');
       if (result.location != null) localStorage.setItem('passionMapUserLocation', result.location || '');
       localStorage.setItem('spreadsheetId', result.spreadsheetId);
@@ -3367,7 +3368,9 @@ window.sharePigManureRequestFromSchedule = function (fieldId) {
   const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[fieldId] : null;
   if (p && (p.directDumpAllowed === false || p.directDumpAllowed === '不可')) {
     const name = p.name || 'この圃場';
-    if (!confirm('「' + name + '」は直ダンプ不可です。\n豚糞散布の依頼を続けますか？')) return;
+    const conds = Array.isArray(p.directDumpConditions) ? p.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
+    const condLine = conds.length ? '\n条件：' + conds.join('、') : '';
+    if (!confirm('「' + name + '」は直ダンプ不可です。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
   }
   return executePigManureShareFallback_(fieldId);
 };

@@ -5749,3 +5749,7 @@ select.snr-input {
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(124, 77, 255, 0.5);
 }
+
+[data-dev-only="1"][hidden] {
+  display: none !important;
+}

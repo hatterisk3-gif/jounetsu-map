@@ -719,6 +719,32 @@
   <script src="i18n.js?v=1788600000608" defer></script>
 </head>
 <body>
+  <script>
+    (function () {
+      var isDev = false;
+      try {
+        var rawSess = localStorage.getItem('passionMapSupabaseSession');
+        if (rawSess) {
+          var sess = JSON.parse(rawSess);
+          if (sess && sess.rawRole != null && String(sess.rawRole).trim() !== '') {
+            var sr = String(sess.rawRole).trim().toLowerCase();
+            isDev = (sr === 'developer' || sr === '開発者');
+          }
+        }
+        if (!isDev && (!rawSess || !JSON.parse(rawSess || '{}').rawRole)) {
+          var rr = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase();
+          var ur = String(localStorage.getItem('passionMapUserRole') || '').trim();
+          isDev = (rr === 'developer' || rr === '開発者' || ur === '開発者');
+        }
+      } catch (e) {}
+      if (!isDev) {
+        var guard = document.createElement('div');
+        guard.style.cssText = 'position:fixed;inset:0;z-index:999999;background:#0b1220;color:#f1f5f9;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:"Zen Kaku Gothic New",sans-serif;';
+        guard.innerHTML = '<div style="max-width:360px;width:100%;text-align:center;background:rgba(15,23,42,0.95);border:1px solid #334155;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,0.45);"><div style="font-size:36px;margin-bottom:10px;">🛸</div><h2 style="margin:0 0 10px;font-size:17px;">開発者専用（テスト中）</h2><p style="margin:0 0 18px;font-size:13px;color:#cbd5e1;line-height:1.6;">ドローンシミュレーター（テスト中）は<br>開発者アカウントのみ利用できます。</p><a href="index.html" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#2563eb;color:#fff;font-weight:bold;text-decoration:none;font-size:14px;">🏠 総合案内所へ戻る</a></div>';
+        document.body.appendChild(guard);
+      }
+    })();
+  </script>
   <canvas id="gameCanvas"></canvas>
 
   <div id="lobbyScreen" class="screen active">

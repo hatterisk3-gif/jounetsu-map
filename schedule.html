@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000694">
+  <link rel="stylesheet" href="schedule.css?v=1788600000697">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -106,7 +106,7 @@
         title="雨雲レーダー" style="color:#0277bd; background:#e1f5fe; border:1px solid #81d4fa;">🌧️ 雨雲</button>
       <button type="button" id="btnFindHub" class="sched-top-btn sched-top-btn-find" onclick="toggleScheduleFindHubLayer()"
         title="Find Hub 位置表示" hidden style="display:none;">📡 Find<span id="findHubCountBadge" class="sched-top-badge" style="display:none;">0</span></button>
-      <div class="sched-dev-wrap">
+      <div class="sched-dev-wrap" data-dev-only="1" hidden>
         <button type="button" id="btnScheduleDevMenu" class="sched-top-btn sched-top-btn-dev"
           onclick="toggleScheduleDevMenu(event)" title="テスト中の機能" aria-haspopup="true" aria-expanded="false">
           🛠️ テスト中 ▾<span id="schedDevMenuBadge" class="sched-top-badge" style="display:none;">0</span>
@@ -207,7 +207,7 @@
       <div class="modal-header schedule-modal-header">
         <span class="schedule-modal-title">📋 <span id="tableDeptName">すべて</span>の作業一覧</span>
         <div class="schedule-modal-actions">
-          <button type="button" onclick="window.openCultivationHistoryModal && openCultivationHistoryModal()"
+          <button type="button" data-dev-only="1" hidden onclick="window.openCultivationHistoryModal && openCultivationHistoryModal()"
             title="栽培歴（定植の登録と次の作業）" class="schedule-header-btn schedule-header-btn-ghost">📒 栽培歴</button>
           <button type="button" onclick="openWorkDeptSettingsModal()" title="作業ごとの担当部署を設定"
             class="schedule-header-btn schedule-header-btn-ghost">🏢 部署</button>
@@ -928,7 +928,7 @@
 
   <!-- 下部ナビゲーション（PC / モバイル共通） -->
   <div class="mobile-bottom-bar">
-    <button type="button" id="btnScheduleBottomDev" onclick="document.getElementById('mobileDevMenu').style.display='flex'"
+    <button type="button" id="btnScheduleBottomDev" data-dev-only="1" hidden onclick="if(typeof window.isDeveloperUser_==='function' && !window.isDeveloperUser_()) return; document.getElementById('mobileDevMenu').style.display='flex'"
       title="テスト中の機能">
       <div style="font-size:20px;">🛠️</div>
       <div style="font-weight:bold;">テスト中</div>
@@ -959,7 +959,7 @@
         style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 12px; background:linear-gradient(135deg,#1565c0,#42a5f5); color:#fff;">
         <span style="font-weight:bold; font-size:16px;">⏰ 自分の予定</span>
         <div style="display:flex; align-items:center; gap:8px;">
-          <button type="button"
+          <button type="button" data-dev-only="1" hidden
             onclick="closeDayPlanner(); if(typeof openAttendanceCalendar==='function') openAttendanceCalendar();"
             style="background:rgba(255,255,255,.18); color:#fff; border:1px solid rgba(255,255,255,.45); border-radius:6px; padding:6px 10px; font-weight:bold; font-size:12px; cursor:pointer;">🗓️
             出勤カレンダー</button>
@@ -1566,7 +1566,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000696';
+    const cacheBust = '1788600000697';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
@@ -2792,7 +2792,9 @@
         const dumpField = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[fieldId] : null;
         if (dumpField && (dumpField.directDumpAllowed === false || dumpField.directDumpAllowed === '不可')) {
           const dumpName = dumpField.name || 'この圃場';
-          if (!confirm('「' + dumpName + '」は直ダンプ不可です。\n豚糞散布の依頼を続けますか？')) return;
+          const dumpConds = Array.isArray(dumpField.directDumpConditions) ? dumpField.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
+          const dumpCondLine = dumpConds.length ? '\n条件：' + dumpConds.join('、') : '';
+          if (!confirm('「' + dumpName + '」は直ダンプ不可です。' + dumpCondLine + '\n豚糞散布の依頼を続けますか？')) return;
         }
         const built = buildPigShareText_(fieldId);
         if (!built) {
@@ -3033,6 +3035,10 @@
         if (ev) {
           ev.preventDefault();
           ev.stopPropagation();
+        }
+        if (typeof window.isDeveloperUser_ === 'function' && !window.isDeveloperUser_()) {
+          closeScheduleDevMenu();
+          return;
         }
         const menu = document.getElementById('scheduleDevMenuDropdown');
         if (!menu) return;

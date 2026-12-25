@@ -768,6 +768,7 @@ async function executeLogin(isAuto = false, options = {}) {
       localStorage.setItem('passionMapUserName', result.name);
       localStorage.setItem('passionMapUserRole', result.role || '作業員');
       if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
+      if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
       if (result.dept != null) localStorage.setItem('passionMapUserDept', result.dept || '');
       if (result.location != null) localStorage.setItem('passionMapUserLocation', result.location || '');
       localStorage.setItem('spreadsheetId', result.spreadsheetId);
@@ -1073,6 +1074,7 @@ function applyWorkerOAuthSuccess_(res, fallbackLoc, fallbackPw) {
   localStorage.setItem('passionMapUserName', res.name || res.userId || '');
   localStorage.setItem('passionMapUserRole', res.role || '作業員');
   if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
+  if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
   if (res.dept != null) localStorage.setItem('passionMapUserDept', res.dept || '');
   if (res.spreadsheetId) localStorage.setItem('spreadsheetId', res.spreadsheetId);
   currentUser = res.name || res.userId || '';
@@ -15996,9 +15998,11 @@ window.syncWorkerMoreMenuBadge_ = () => {
   const badge = document.getElementById('workerMoreMenuBadge');
   if (!badge) return 0;
   const gear = document.getElementById('weatherGearBadge');
-  const inv = document.querySelector('#btnInventory [data-inventory-badge]');
+  const invBtn = document.getElementById('btnInventory');
+  const invVisible = !!(invBtn && !invBtn.hidden && invBtn.style.display !== 'none');
+  const inv = invVisible ? document.querySelector('#btnInventory [data-inventory-badge]') : null;
   const gearCount = window.parseWorkerBadgeCount_(gear);
-  const invCount = window.parseWorkerBadgeCount_(inv);
+  const invCount = inv ? window.parseWorkerBadgeCount_(inv) : 0;
   const total = gearCount + invCount;
   const stocktakeOnly = total > 0 && gearCount === 0 && inv && inv.classList.contains('is-stocktake');
   badge.classList.toggle('is-stocktake', !!stocktakeOnly);
@@ -51896,6 +51900,10 @@ window.collapseRecordTestingMenu_ = () => {
 };
 
 window.toggleRecordTestingMenu_ = () => {
+  if (typeof window.isDeveloperUser_ === 'function' && !window.isDeveloperUser_()) {
+    window.collapseRecordTestingMenu_();
+    return;
+  }
   const panel = document.getElementById('recordTestingMenuPanel');
   const btn = document.getElementById('btnRecordTestingMenu');
   if (!panel) return;
@@ -51931,6 +51939,9 @@ window.refreshRecordTestingMenuBadge_ = () => {
 window.openRecordTypeSelectModal_ = () => {
   const modal = document.getElementById('recordTypeSelectModal');
   if (!modal) return;
+  if (typeof window.syncDeveloperOnlyUi_ === 'function') {
+    try { window.syncDeveloperOnlyUi_(); } catch (e) { }
+  }
   window.collapseRecordTestingMenu_();
   if (typeof window.refreshHarvestPendingBadge === 'function') {
     try { window.refreshHarvestPendingBadge(); } catch (e) { }

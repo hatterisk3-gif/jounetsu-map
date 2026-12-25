@@ -37,7 +37,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000692">
+  <link rel="stylesheet" href="worker.css?v=1788600000697">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -539,7 +539,7 @@
           onclick="closeRecordTypeSelectModal_(); openBulkWorkMemoModal_()"
           style="background: #FFF3E0; color: #E65100; padding: 15px; border-radius: 8px; border: 2px solid #FFB74D; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">📋
           メモから一括入力</button>
-        <button type="button" id="btnRecordTestingMenu" onclick="toggleRecordTestingMenu_()"
+        <button type="button" id="btnRecordTestingMenu" data-dev-only="1" hidden onclick="toggleRecordTestingMenu_()"
           aria-expanded="false" aria-controls="recordTestingMenuPanel"
           style="position:relative; background:#FFF8E1; color:#E65100; padding:15px; border-radius:8px; border:2px solid #FFCC80; font-weight:bold; font-size:16px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🧪
           テスト中 ▾<span id="recordTestingMenuBadge"
@@ -854,6 +854,7 @@
             <span>🧥 服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
           </button>
           <button type="button" id="btnInventory" class="worker-more-menu-item" role="menuitem"
+            data-dev-only="1" hidden
             data-inventory-settings="false"
             onclick="closeWorkerMoreMenu_(); window.openInventoryManager && openInventoryManager()"
             title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:1px solid #43A047;">
@@ -993,14 +994,14 @@
   <script src="weather-agri.js?v=1788600000625"></script>
   <script src="api-client.js?v=1788600000694"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000694"></script>
+  <script src="supabase-bridge.js?v=1788600000697"></script>
   <script src="org-invite.js?v=1788600000694"></script>
-  <script src="tutorial.js?v=1788600000694"></script>
+  <script src="tutorial.js?v=1788600000697"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000696"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000694"></script>
+  <script src="worker.js?v=1788600000697"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000694"></script>
   <script src="inventory.js?v=1788600000659"></script>
@@ -1008,7 +1009,7 @@
   <script src="weather-gear-advisor.js?v=1788600000691"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000696"></script>
+  <script src="release-notes.js?v=1788600000697"></script>
   <script src="tracking.js?v=1788600000644"></script>
   <script>
     if ('serviceWorker' in navigator) {

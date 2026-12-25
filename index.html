@@ -816,9 +816,9 @@
             <a href="worker.html" id="btnWorkerMap" class="btn btn-worker">🌿 作業員用 MAP を開く</a>
             <a href="admin.html" id="btnAdminMap" class="btn btn-admin">⚙️ 管理者用 MAP を開く</a>
             <a href="schedule.html" id="btnScheduleMap" class="btn btn-schedule">📅 予定 MAP を開く</a>
-            <a href="farm-board.html" id="btnFarmBoard" class="btn btn-farm-board">📋 ダッシュボード（テスト中）</a>
-            <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt">🏛️ 経営ダッシュボード（テスト中）</a>
-            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone">🛸 ドローンシミュレーター（テスト中）</a>
+            <a href="farm-board.html" id="btnFarmBoard" class="btn btn-farm-board" style="display:none;">📋 ダッシュボード（テスト中）</a>
+            <a href="management.html" id="btnManagementPortal" class="btn btn-mgmt" style="display:none;">🏛️ 経営ダッシュボード（テスト中）</a>
+            <a href="drone-battle.html" id="btnDroneMain" class="btn btn-drone" style="display:none;">🛸 ドローンシミュレーター（テスト中）</a>
         </div>
         <div id="jmguideApkInstallBox" class="jmguide-card">
             <div class="jmguide-card-head">
@@ -1223,7 +1223,7 @@
 
     <script src="api-client.js?v=1788600000694"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000694"></script>
+    <script src="supabase-bridge.js?v=1788600000697"></script>
     <script src="org-invite.js?v=1788600000694"></script>
     <script src="jmguide-apk.js?v=1788600000676"></script>
   <script>
@@ -2709,8 +2709,8 @@
         if (btnWorker) btnWorker.style.display = showGuest ? 'none' : 'block';
         if (btnAdmin) btnAdmin.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
         if (btnSchedule) btnSchedule.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
-        if (btnFarmBoard) btnFarmBoard.style.display = (showAdmin || showOwnerOrDev) ? 'block' : 'none';
-        if (btnMgmt) btnMgmt.style.display = showOwnerOrDev ? 'block' : 'none';
+        if (btnFarmBoard) btnFarmBoard.style.display = showDeveloper ? 'block' : 'none';
+        if (btnMgmt) btnMgmt.style.display = showDeveloper ? 'block' : 'none';
         if (btnDroneMain) btnDroneMain.style.display = showDeveloper ? 'block' : 'none';
 
         if (btnOtherToggle) btnOtherToggle.style.display = 'none';

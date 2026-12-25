@@ -1207,7 +1207,9 @@ window.sharePigManureRequest = function(pData) {
     }
     if (field.directDumpAllowed === false || field.directDumpAllowed === '不可') {
         const name = field.name || 'この圃場';
-        if (!confirm('「' + name + '」は直ダンプ不可です。\n豚糞散布の依頼を続けますか？')) return;
+        const conds = Array.isArray(field.directDumpConditions) ? field.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
+        const condLine = conds.length ? '\n条件：' + conds.join('、') : '';
+        if (!confirm('「' + name + '」は直ダンプ不可です。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
     }
     const name = field.name || '圃場';
     const areaA = resolveFieldAreaA(field);

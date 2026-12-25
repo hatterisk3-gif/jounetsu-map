@@ -88,6 +88,7 @@
         global.dispatchEvent(new global.CustomEvent('passionmap:session-changed', { detail: memorySession_ }));
       }
     } catch (e2) {}
+    try { syncDeveloperOnlyUi_(); } catch (e3) {}
     return memorySession_;
   }
 
@@ -2673,6 +2674,7 @@
       soilType: row.soil_type || '',
       googleMapsUrl: meta.googleMapsUrl || '',
       directDumpAllowed: !(meta.directDumpAllowed === false || meta.directDumpAllowed === '不可'),
+      directDumpConditions: normalizeDirectDumpConditions_(meta.directDumpConditions),
       fieldMemo: meta.fieldMemo || null,
       manure_status: md.manure_status || 'none',
       manure_deadline: md.manure_deadline || '',
@@ -2683,6 +2685,27 @@
       transplant_jun: md.transplant_jun || '',
       catStatuses: md.catStatuses || {}
     };
+  }
+
+  function normalizeDirectDumpConditions_(raw) {
+    var list = [];
+    if (Array.isArray(raw)) {
+      list = raw;
+    } else if (typeof raw === 'string') {
+      var trimmed = raw.trim();
+      if (!trimmed) return [];
+      var parsed = parseJsonMaybe_(trimmed, null);
+      if (Array.isArray(parsed)) list = parsed;
+      else list = trimmed.split(/[,、]/);
+    } else {
+      return [];
+    }
+    var out = [];
+    list.forEach(function (item) {
+      var s = String(item == null ? '' : item).trim();
+      if (s && out.indexOf(s) < 0) out.push(s);
+    });
+    return out;
   }
 
   async function findFieldByAnyId_(orgId, anyId) {
@@ -3481,6 +3504,7 @@
           fieldMemo: null,
           googleMapsUrl: String(params.googleMapsUrl || '').trim(),
           directDumpAllowed: !(params.directDumpAllowed === false || params.directDumpAllowed === '不可' || params.directDumpAllowed === 'false'),
+          directDumpConditions: normalizeDirectDumpConditions_(params.directDumpConditions),
           uneSimDataRaw: uneRaw || undefined
         },
         created_by: String(params.userName || '')
@@ -3528,6 +3552,7 @@
             manureData: {},
             googleMapsUrl: String(p.googleMapsUrl || '').trim(),
             directDumpAllowed: !(p.directDumpAllowed === false || p.directDumpAllowed === '不可' || p.directDumpAllowed === 'false'),
+            directDumpConditions: normalizeDirectDumpConditions_(p.directDumpConditions),
             uneSimDataRaw: uneRaw || undefined
           },
           created_by: String(p.userName || '')
@@ -3581,6 +3606,9 @@
         if (params.directDumpAllowed !== undefined) {
           var dumpRaw = params.directDumpAllowed;
           meta.directDumpAllowed = !(dumpRaw === false || dumpRaw === '不可' || dumpRaw === 'false' || dumpRaw === 0 || dumpRaw === '0');
+        }
+        if (params.directDumpConditions !== undefined) {
+          meta.directDumpConditions = normalizeDirectDumpConditions_(params.directDumpConditions);
         }
         if (params.manureData !== undefined) meta.manureData = parseJsonMaybe_(params.manureData, {});
         if (params.ridgeDir !== undefined) patch.ridge_direction = String(params.ridgeDir || '');
@@ -4452,13 +4480,21 @@
           itemsPerPack: d.itemsPerPack != null && d.itemsPerPack !== '' ? Number(d.itemsPerPack) || 0 : ''
         };
       });
+      var DEFAULT_FIELD_CONDITIONS_ = ['露地', 'ハウス'];
+      var DEFAULT_FIELD_STATUSES_ = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+      var DEFAULT_FIELD_SOIL_TYPES_ = ['粘土質', '砂質', '壌質'];
       var conditions = [];
       var statuses = [];
+      var soilTypes = [];
       (byType.field_setting || []).forEach(function (m) {
         var d = m.data || {};
         if (d.condition && conditions.indexOf(d.condition) < 0) conditions.push(d.condition);
         if (d.status && statuses.indexOf(d.status) < 0) statuses.push(d.status);
+        if (d.soilType && soilTypes.indexOf(d.soilType) < 0) soilTypes.push(d.soilType);
       });
+      if (!conditions.length) conditions = DEFAULT_FIELD_CONDITIONS_.slice();
+      if (!statuses.length) statuses = DEFAULT_FIELD_STATUSES_.slice();
+      if (!soilTypes.length) soilTypes = DEFAULT_FIELD_SOIL_TYPES_.slice();
       var stages = (byType.growth_record_master || []).map(function (m) { return (m.data && m.data.stage) || ''; }).filter(Boolean);
       var workStatuses = (byType.work_record_master || []).map(function (m) { return (m.data && m.data.progress) || ''; }).filter(Boolean);
       if (!workStatuses.length) workStatuses = ['未着手', '途中', '完了'];
@@ -4742,6 +4778,7 @@
           workCategories: (byType.work_category || []).map(function (m) { return m.name; }),
           conditions: conditions,
           statuses: statuses,
+          soilTypes: soilTypes,
           stages: stages,
           signFunctionsMaster: [],
           machineGroups: machineGroups,
@@ -16165,12 +16202,12 @@
       var rows = await readFieldSettingsP5_(orgId);
       if (matchOldVal != null) {
         for (var i = 0; i < rows.length; i++) {
-          var d = Object.assign({ climate: '', condition: '', status: '', startCondition: '', endCondition: '' }, rows[i].data || {});
+          var d = Object.assign({ climate: '', condition: '', status: '', soilType: '', startCondition: '', endCondition: '' }, rows[i].data || {});
           if (String(d[fieldKey] || '').trim() === matchOldVal) {
             d[fieldKey] = val;
             await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(rows[i].id), {
               method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-              body: JSON.stringify({ name: d.condition || d.status || d.climate || rows[i].name, data: d })
+              body: JSON.stringify({ name: d.condition || d.status || d.soilType || d.climate || rows[i].name, data: d })
             });
             return true;
           }
@@ -16182,15 +16219,15 @@
         return !String(d[fieldKey] || '').trim();
       });
       if (emptySlot) {
-        var d2 = Object.assign({ climate: '', condition: '', status: '', startCondition: '', endCondition: '' }, emptySlot.data || {});
+        var d2 = Object.assign({ climate: '', condition: '', status: '', soilType: '', startCondition: '', endCondition: '' }, emptySlot.data || {});
         d2[fieldKey] = val;
         await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(emptySlot.id), {
           method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-          body: JSON.stringify({ name: d2.condition || d2.status || d2.climate || val, data: d2 })
+          body: JSON.stringify({ name: d2.condition || d2.status || d2.soilType || d2.climate || val, data: d2 })
         });
       } else {
         var nextIdx = rows.length + 1;
-        var newD = { climate: '', condition: '', status: '', startCondition: '', endCondition: '' };
+        var newD = { climate: '', condition: '', status: '', soilType: '', startCondition: '', endCondition: '' };
         newD[fieldKey] = val;
         await restFetch('rest/v1/org_masters', {
           method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -16203,12 +16240,25 @@
       return true;
     }
 
+    async function ensureStatusColListP5_(orgId) {
+      var defaults = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+      var rows = await readFieldSettingsP5_(orgId);
+      var list = readColListFromSettings_(rows, 'status');
+      if (!list.length) {
+        for (var i = 0; i < defaults.length; i++) {
+          await setFieldSettingColValueP5_(orgId, 'status', defaults[i], null);
+        }
+        return defaults.slice();
+      }
+      return list;
+    }
+
     registerAction('addFieldStatus', async function (params) {
       var name = String((params && params.statusName) || '').trim();
       if (!name) return name;
       var orgId = await resolveCurrentOrgId_();
-      var rows = await readFieldSettingsP5_(orgId);
-      if (!rows.some(function (r) { return String((r.data && r.data.status) || '').trim() === name; })) {
+      var existing = await ensureStatusColListP5_(orgId);
+      if (existing.indexOf(name) < 0) {
         await setFieldSettingColValueP5_(orgId, 'status', name, null);
       }
       return name;
@@ -16219,6 +16269,7 @@
       var newName = String((params && params.newStatusName) || '').trim();
       if (!oldName || !newName) return newName;
       var orgId = await resolveCurrentOrgId_();
+      await ensureStatusColListP5_(orgId);
       var renamed = await setFieldSettingColValueP5_(orgId, 'status', newName, oldName);
       if (!renamed) await setFieldSettingColValueP5_(orgId, 'status', newName, null);
       await restFetch(
@@ -16232,6 +16283,7 @@
       var name = String((params && params.statusName) || '').trim();
       if (!name) return true;
       var orgId = await resolveCurrentOrgId_();
+      await ensureStatusColListP5_(orgId);
       await setFieldSettingColValueP5_(orgId, 'status', '', name);
       return true;
     });
@@ -16245,12 +16297,24 @@
       return out;
     }
 
+    async function ensureConditionColListP5_(orgId) {
+      var defaults = ['露地', 'ハウス'];
+      var rows = await readFieldSettingsP5_(orgId);
+      var list = readColListFromSettings_(rows, 'condition');
+      if (!list.length) {
+        for (var i = 0; i < defaults.length; i++) {
+          await setFieldSettingColValueP5_(orgId, 'condition', defaults[i], null);
+        }
+        return defaults.slice();
+      }
+      return list;
+    }
+
     registerAction('addFieldCondition', async function (params) {
       var name = String((params && params.conditionName) || '').trim();
       if (!name) throw new Error('圃場条件名を入力してください');
       var orgId = await resolveCurrentOrgId_();
-      var rows = await readFieldSettingsP5_(orgId);
-      var existing = readColListFromSettings_(rows, 'condition');
+      var existing = await ensureConditionColListP5_(orgId);
       if (existing.indexOf(name) >= 0) throw new Error('圃場条件「' + name + '」は既に登録されています');
       await setFieldSettingColValueP5_(orgId, 'condition', name, null);
       var after = readColListFromSettings_(await readFieldSettingsP5_(orgId), 'condition');
@@ -16262,8 +16326,7 @@
       var newName = String((params && params.newConditionName) || '').trim();
       if (!oldName || !newName) throw new Error('圃場条件名を入力してください');
       var orgId = await resolveCurrentOrgId_();
-      var rows = await readFieldSettingsP5_(orgId);
-      var existing = readColListFromSettings_(rows, 'condition');
+      var existing = await ensureConditionColListP5_(orgId);
       if (oldName !== newName && existing.indexOf(newName) >= 0) {
         throw new Error('圃場条件「' + newName + '」は既に登録されています');
       }
@@ -16282,9 +16345,61 @@
       var name = String((params && params.conditionName) || '').trim();
       if (!name) throw new Error('圃場条件名を指定してください');
       var orgId = await resolveCurrentOrgId_();
+      await ensureConditionColListP5_(orgId);
       await setFieldSettingColValueP5_(orgId, 'condition', '', name);
       var after = readColListFromSettings_(await readFieldSettingsP5_(orgId), 'condition');
       return after.length ? after : ['露地', 'ハウス'];
+    });
+
+    async function ensureSoilTypeColListP5_(orgId) {
+      var defaults = ['粘土質', '砂質', '壌質'];
+      var rows = await readFieldSettingsP5_(orgId);
+      var list = readColListFromSettings_(rows, 'soilType');
+      if (!list.length) {
+        for (var i = 0; i < defaults.length; i++) {
+          await setFieldSettingColValueP5_(orgId, 'soilType', defaults[i], null);
+        }
+        return defaults.slice();
+      }
+      return list;
+    }
+
+    registerAction('addFieldSoilType', async function (params) {
+      var name = String((params && params.soilTypeName) || '').trim();
+      if (!name) throw new Error('土質名を入力してください');
+      var orgId = await resolveCurrentOrgId_();
+      var existing = await ensureSoilTypeColListP5_(orgId);
+      if (existing.indexOf(name) >= 0) throw new Error('土質「' + name + '」は既に登録されています');
+      await setFieldSettingColValueP5_(orgId, 'soilType', name, null);
+      return readColListFromSettings_(await readFieldSettingsP5_(orgId), 'soilType');
+    });
+
+    registerAction('editFieldSoilType', async function (params) {
+      var oldName = String((params && params.oldSoilTypeName) || '').trim();
+      var newName = String((params && params.newSoilTypeName) || '').trim();
+      if (!oldName || !newName) throw new Error('土質名を入力してください');
+      var orgId = await resolveCurrentOrgId_();
+      var existing = await ensureSoilTypeColListP5_(orgId);
+      if (oldName !== newName && existing.indexOf(newName) >= 0) {
+        throw new Error('土質「' + newName + '」は既に登録されています');
+      }
+      if (!(await setFieldSettingColValueP5_(orgId, 'soilType', newName, oldName))) {
+        await setFieldSettingColValueP5_(orgId, 'soilType', newName, null);
+      }
+      await restFetch(
+        'rest/v1/fields?org_id=eq.' + encodeURIComponent(orgId) + '&soil_type=eq.' + encodeURIComponent(oldName),
+        { method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ soil_type: newName }) }
+      );
+      return readColListFromSettings_(await readFieldSettingsP5_(orgId), 'soilType');
+    });
+
+    registerAction('deleteFieldSoilType', async function (params) {
+      var name = String((params && params.soilTypeName) || '').trim();
+      if (!name) throw new Error('土質名を指定してください');
+      var orgId = await resolveCurrentOrgId_();
+      await ensureSoilTypeColListP5_(orgId);
+      await setFieldSettingColValueP5_(orgId, 'soilType', '', name);
+      return readColListFromSettings_(await readFieldSettingsP5_(orgId), 'soilType');
     });
 
     async function getClimateColListP5_(orgId) {
@@ -18155,6 +18270,12 @@
               data: { prefecture: String(ndL.prefecture || '').trim(), city: String(ndL.city || '').trim(), climate: clStr2, tagAbbreviation: newAbbr, tagAbbr: newAbbr }
             })
           });
+          if (newL !== origL) {
+            await restFetch(
+              'rest/v1/fields?org_id=eq.' + encodeURIComponent(orgId) + '&location_name=eq.' + encodeURIComponent(origL),
+              { method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ location_name: newL }) }
+            );
+          }
           await writeLogP5_(orgId, userName, 'マスタ編集', newL, '対象: 拠点マスタ (元: ' + origL + ')');
         } else if (manageAction === 'delete') {
           var delL = String((value && (value.id || value.name)) || value || '').trim();
@@ -18580,6 +18701,7 @@
       'getDeliveryDestinations', 'saveDeliveryDestination', 'deleteDeliveryDestination',
       'addFieldStatus', 'editFieldStatus', 'deleteFieldStatus',
       'addFieldCondition', 'editFieldCondition', 'deleteFieldCondition',
+      'addFieldSoilType', 'editFieldSoilType', 'deleteFieldSoilType',
       'addClimateMaster', 'editClimateMaster', 'deleteClimateMaster',
       'addCrop', 'deleteCrop', 'mergeFields', 'splitField', 'updateSignLink', 'saveReport',
       'getProblemReports', 'updateProblemReportAlert', 'getReportVarietyOptions',
@@ -28959,16 +29081,64 @@
 
   function isDeveloperUiEligible_() {
     try {
-      var rawRole = '';
-      if (typeof localStorage !== 'undefined') {
-        rawRole = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase();
-      }
-      if (rawRole === 'developer') return true;
       var sess = getSession();
-      if (sess && String(sess.rawRole || '').trim().toLowerCase() === 'developer') return true;
+      if (sess && sess.rawRole != null && String(sess.rawRole).trim() !== '') {
+        var sr = String(sess.rawRole).trim().toLowerCase();
+        return sr === 'developer' || sr === '開発者';
+      }
+      if (typeof localStorage !== 'undefined') {
+        var rawRole = String(localStorage.getItem('passionMapUserRawRole') || '').trim().toLowerCase();
+        if (rawRole === 'developer' || rawRole === '開発者') return true;
+        var uiRole = String(localStorage.getItem('passionMapUserRole') || '').trim();
+        if (uiRole === '開発者') return true;
+      }
     } catch (e) {}
     return false;
   }
+
+  function syncDeveloperOnlyUi_() {
+    if (typeof document === 'undefined') return false;
+    var isDev = isDeveloperUiEligible_();
+    try {
+      if (!document.getElementById('pmDevOnlyStyle') && document.head) {
+        var st = document.createElement('style');
+        st.id = 'pmDevOnlyStyle';
+        st.textContent = '[data-dev-only="1"][hidden]{display:none !important;}';
+        document.head.appendChild(st);
+      }
+    } catch (eSt) {}
+    try {
+      var nodes = document.querySelectorAll('[data-dev-only="1"]');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el) continue;
+        if (isDev) {
+          el.hidden = false;
+          try { el.style.removeProperty('display'); } catch (e1) {}
+        } else {
+          el.hidden = true;
+          try { el.style.setProperty('display', 'none', 'important'); } catch (e2) {}
+        }
+      }
+    } catch (eNodes) {}
+    if (!isDev) {
+      ['adminDevMenuDropdown', 'scheduleDevMenuDropdown', 'mobileDevMenu', 'recordTestingMenuPanel'].forEach(function (id) {
+        try {
+          var m = document.getElementById(id);
+          if (m) m.style.display = 'none';
+        } catch (eM) {}
+      });
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.syncWorkerMoreMenuBadge_ === 'function') {
+        window.syncWorkerMoreMenuBadge_();
+      }
+    } catch (eBadge) {}
+    return isDev;
+  }
+
+  global.isDeveloperUser_ = isDeveloperUiEligible_;
+  global.syncDeveloperOnlyUi_ = syncDeveloperOnlyUi_;
 
   function initDeveloperOrgSwitcherUi_() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -29614,8 +29784,23 @@
 
   global.logPassionMapActivity = logPassionMapActivity_;
 
+  if (typeof window !== 'undefined') {
+    try { syncDeveloperOnlyUi_(); } catch (eInit) {}
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () {
+        try { syncDeveloperOnlyUi_(); } catch (eDom) {}
+      });
+    }
+    window.addEventListener('storage', function (ev) {
+      if (!ev || !ev.key || ev.key === 'passionMapUserRawRole' || ev.key === 'passionMapUserRole' || ev.key === SESSION_STORAGE_KEY) {
+        try { syncDeveloperOnlyUi_(); } catch (eStor) {}
+      }
+    });
+  }
+
   if (typeof window !== 'undefined' && typeof setTimeout === 'function') {
     setTimeout(function () {
+      try { syncDeveloperOnlyUi_(); } catch (eSync) {}
       try { initDeveloperOrgSwitcherUi_(); } catch (eSw) {}
       try {
         var actor = resolveCurrentActorName_();

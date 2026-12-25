@@ -1436,12 +1436,42 @@ function initMap() {
 
 function fetchAddressHint(latLng) {
     const hintDiv = document.getElementById('addressHint');
+    if (!hintDiv) return;
+    let rawLang = '';
+    try {
+        if (window.PassionMapI18n && typeof window.PassionMapI18n.getLang === 'function') {
+            rawLang = window.PassionMapI18n.getLang();
+        }
+    } catch (e) { }
+    if (!rawLang) {
+        try { rawLang = localStorage.getItem('passionMapLang') || ''; } catch (e) { }
+    }
+    if (!rawLang) {
+        try { rawLang = (document.documentElement && document.documentElement.lang) || ''; } catch (e) { }
+    }
+    let lang = String(rawLang || '').trim().toLowerCase().replace(/_/g, '-').split('-')[0];
+    if (lang === 'fil') lang = 'tl';
+    if (lang === 'in') lang = 'id';
+    if (!lang) lang = 'ja';
+    const geocodeLang = lang === 'zh' ? 'zh-CN' : (lang === 'tl' ? 'fil' : lang);
+    const reqSeq = (window._addressHintReqSeq = (window._addressHintReqSeq || 0) + 1);
     hintDiv.innerHTML = "📍 住所を取得中..."; hintDiv.style.display = "block";
-    new google.maps.Geocoder().geocode({ location: latLng }, (results, status) => {
+    new google.maps.Geocoder().geocode({ location: latLng, language: geocodeLang }, (results, status) => {
+        if (reqSeq !== window._addressHintReqSeq) return;
         if (status === 'OK' && results.length > 0) {
             let targetResult = results.find(r => !r.types.includes("plus_code")) || results[0];
-            let addr = targetResult.formatted_address.replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '');
-            hintDiv.innerHTML = `<span style="font-size:10px;">📍 推定住所</span><br><b style="color:#4CAF50; font-size:13px;">${addr}</b>`;
+            let addr = String(targetResult.formatted_address || '').trim();
+            if (lang === 'ja' || lang === 'zh') {
+                addr = addr.replace(/^日本[、,\s]*/, '');
+            }
+            addr = addr
+                .replace(/,\s*(Japan|日本|Nhật Bản|Jepang|जापान|ဂျပန်)\s*$/i, '')
+                .replace(/〒\d{3}-\d{4}\s*/g, '')
+                .replace(/\s*邮政编码[:：\s]*\d{3}-\d{4}\s*$/, '')
+                .replace(/^[A-Z0-9]{2,}\+[A-Z0-9]{2,}[,、\s]*/i, '')
+                .trim();
+            const safeAddr = addr.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            hintDiv.innerHTML = `<span style="font-size:10px;">📍 推定住所</span><br><b data-no-i18n="1" style="color:#4CAF50; font-size:13px;">${safeAddr}</b>`;
         } else { hintDiv.innerHTML = "📍 住所取得失敗"; }
     });
 }

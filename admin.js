@@ -1,5 +1,5 @@
 
-let currentUser = "", loadedPolygons = {}, editingId = null, originalCoordsForEdit = [], pdlLocations = [], pdlLocationDetails = [], pdlConditions = [], pdlStatuses = [], toukiList = [], map, drawingManager, infoWindow, currentPolygon = null, currentMarker = null, isMergeMode = false, mergeBaseId = null, userLocationMarker = null, isBatchDeleteMode = false, selectedForDelete = [];
+let currentUser = "", loadedPolygons = {}, editingId = null, originalCoordsForEdit = [], pdlLocations = [], pdlLocationDetails = [], pdlConditions = ['露地', 'ハウス'], pdlStatuses = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'], pdlSoilTypes = ['粘土質', '砂質', '壌質'], toukiList = [], map, drawingManager, infoWindow, currentPolygon = null, currentMarker = null, isMergeMode = false, mergeBaseId = null, userLocationMarker = null, isBatchDeleteMode = false, selectedForDelete = [];
 window.loadedPolygons = loadedPolygons;
 
 const JP_PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県', '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県', '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県'];
@@ -1179,6 +1179,9 @@ function serializeAdminPolygon_(obj) {
         ridgeDir: obj.ridgeDir || '',
         ridgeWidth: obj.ridgeWidth || '',
         uneSimData: obj.uneSimData || '',
+        googleMapsUrl: obj.googleMapsUrl || '',
+        directDumpAllowed: obj.directDumpAllowed !== false,
+        directDumpConditions: Array.isArray(obj.directDumpConditions) ? obj.directDumpConditions.slice() : [],
         author: obj.author || ''
     };
 }
@@ -1210,6 +1213,7 @@ function persistAdminInitCache_() {
                 userLocations: window.pdlUserLocations || (cached.pdl && cached.pdl.userLocations) || [],
                 conditions: pdlConditions,
                 statuses: pdlStatuses,
+                soilTypes: pdlSoilTypes,
                 crops: pdlCrops,
                 containers: pdlContainers,
                 containerNames: pdlContainerNames,
@@ -1394,6 +1398,7 @@ function syncUpdatePolygon_(p, extra) {
         if (payload.ridgeWidth == null) payload.ridgeWidth = p.ridgeWidth || '';
         if (payload.googleMapsUrl == null) payload.googleMapsUrl = p.googleMapsUrl || '';
         if (payload.directDumpAllowed == null) payload.directDumpAllowed = p.directDumpAllowed !== false;
+        if (payload.directDumpConditions == null) payload.directDumpConditions = Array.isArray(p.directDumpConditions) ? p.directDumpConditions.slice() : [];
         if (payload.area == null && p.area != null) payload.area = p.area;
         if (payload.coords == null && p.coords) payload.coords = JSON.stringify(p.coords);
         if (payload.color == null && p.color != null) payload.color = p.color;
@@ -1739,8 +1744,7 @@ function applyMasterServerList_(type, updatedList) {
     else if (type === 'location') {
         pdlLocationDetails = updatedList;
         pdlLocations = (updatedList || []).map(l => l.name || l);
-        const locEl = document.getElementById('fieldLocation');
-        if (locEl) locEl.innerHTML = '<option value="">拠点</option>' + pdlLocations.map(l => `<option value="${l}">${l}</option>`).join('');
+        if (typeof window.refreshFieldOptionSelects_ === 'function') window.refreshFieldOptionSelects_('location');
     } else if (type === 'tool') pdlTools = updatedList;
     else if (type === 'material') pdlMaterials = updatedList;
     else if (type === 'pesticide') pdlPesticides = updatedList || [];
@@ -1791,8 +1795,7 @@ function applyOptimisticMasterChange_(type, act, value) {
     else if (type === 'location') wrap(() => pdlLocationDetails, v => {
         pdlLocationDetails = v;
         pdlLocations = (v || []).map(l => l.name || l);
-        const locEl = document.getElementById('fieldLocation');
-        if (locEl) locEl.innerHTML = '<option value="">拠点</option>' + pdlLocations.map(l => `<option value="${l}">${l}</option>`).join('');
+        if (typeof window.refreshFieldOptionSelects_ === 'function') window.refreshFieldOptionSelects_('location');
     }, nameOf);
     else if (type === 'tool') wrap(() => pdlTools, v => { pdlTools = v; }, nameOf);
     else if (type === 'material') wrap(() => pdlMaterials, v => { pdlMaterials = v; }, nameOf);
@@ -2040,6 +2043,7 @@ async function restoreAdminSupabaseSession_(options = {}) {
                             localStorage.setItem('passionMapUserRole', profile.role);
                         }
                         if (profile.rawRole) localStorage.setItem('passionMapUserRawRole', profile.rawRole);
+                        if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
                         if (profile.userId) {
                             userId = profile.userId;
                             localStorage.setItem('passionMapUserId', profile.userId);
@@ -2207,6 +2211,7 @@ async function executeLogin(isAuto = false, options = {}) {
             localStorage.setItem('passionMapUserName', res.name);
             localStorage.setItem('passionMapUserRole', res.role || '管理者');
             if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
+            if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
             if (res.dept != null) localStorage.setItem('passionMapUserDept', res.dept || '');
             if (res.location != null) {
                 localStorage.setItem('passionMapUserLocation', res.location || '');
@@ -2834,8 +2839,9 @@ function renderInitData(data, opts) {
                 }
             } catch (e) { }
         }
-        pdlConditions = data.pdl.conditions || [];
-        pdlStatuses = data.pdl.statuses || [];
+        pdlConditions = (Array.isArray(data.pdl.conditions) && data.pdl.conditions.length) ? data.pdl.conditions.slice() : ['露地', 'ハウス'];
+        pdlStatuses = (Array.isArray(data.pdl.statuses) && data.pdl.statuses.length) ? data.pdl.statuses.slice() : ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+        pdlSoilTypes = (Array.isArray(data.pdl.soilTypes) && data.pdl.soilTypes.length) ? data.pdl.soilTypes.slice() : ['粘土質', '砂質', '壌質'];
         toukiList = data.toukiList || [];
         pdlCrops = data.pdl.crops || [];
         pdlContainers = data.pdl.containers || [];
@@ -2868,15 +2874,8 @@ function renderInitData(data, opts) {
     }
     openMasterFromQuery_();
 
-    const html = (list) => list.map(l => `<option value="${l}">${l}</option>`).join('');
-    const locEl = document.getElementById('fieldLocation');
-    const condEl = document.getElementById('fieldCondition');
-    const statEl = document.getElementById('fieldStatus');
-    if (locEl) locEl.innerHTML = '<option value="">未選択</option>' + html(pdlLocations);
-    if (condEl) condEl.innerHTML = '<option value="">未選択</option>' + html(pdlConditions);
-    if (statEl) {
-        statEl.innerHTML = '<option value="">未選択</option>' + html(pdlStatuses) + '<option value="ADD_NEW" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option><option value="MANAGE_STATUS" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option>';
-        statEl.setAttribute('onchange', 'handleStatusSelect(this)');
+    if (typeof window.refreshFieldOptionSelects_ === 'function') {
+        window.refreshFieldOptionSelects_(null);
     }
 
     // 🌟防御：空（0件）のデータで、表示済み／キャッシュの圃場・看板を消さない
@@ -10118,7 +10117,14 @@ function openAttr(id) {
             }, 0);
         }
     } else {
-        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br><label class="form-label">名前</label><input type="text" id="edN" value="${p.name}" class="form-input"><label class="form-label">拠点</label><select id="edL" class="form-input"><option value="">未設定</option>${pdlLocations.map(l => `<option value="${l}" ${l === p.location ? 'selected' : ''}>${l}</option>`).join('')}</select><label class="form-label">条件</label><select id="edC" class="form-input"><option value="">未設定</option>${pdlConditions.map(c => `<option value="${c}" ${c === p.condition ? 'selected' : ''}>${c}</option>`).join('')}</select><label class="form-label">土質</label><select id="edSoil" class="form-input"><option value="">未設定</option>${(['粘土質', '砂質', '壌質']).map(s => `<option value="${s}" ${s === (p.soilType || '') ? 'selected' : ''}>${s}</option>`).join('')}</select><div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;"><label class="form-label" style="margin:0;">稼働状況</label><button type="button" onclick="openFieldStatusManager()" style="background:none;border:none;color:#1976d2;font-size:11px;cursor:pointer;padding:0;font-weight:bold;">⚙️ 管理</button></div><select id="edS" class="form-input" onchange="handleStatusSelect(this)"><option value="">未設定</option>${pdlStatuses.map(s => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}<option value="ADD_NEW" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option><option value="MANAGE_STATUS" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option></select><label class="form-label">直ダンプ</label><select id="edDirectDump" class="form-input"><option value="可" ${p.directDumpAllowed === false ? '' : 'selected'}>可</option><option value="不可" ${p.directDumpAllowed === false ? 'selected' : ''}>不可</option></select><label class="form-label">共有GoogleマップURL</label><button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
+        const optSpecial = '<option value="__ADD_NEW__" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option><option value="__MANAGE__" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option>';
+        const mkOpts = (list, cur) => (list || []).map(v => `<option value="${escapeAdminLogHtml_(v)}" ${String(v) === String(cur || '') ? 'selected' : ''}>${escapeAdminLogHtml_(v)}</option>`).join('');
+        const helpBtn = (key, label) => `<button type="button" onclick="openFieldFormHelp_('${key}')" aria-label="${label}の説明" title="${label}の説明" style="width:16px;height:16px;border-radius:50%;border:1.5px solid #1976d2;background:#E3F2FD;color:#1565C0;font-size:10px;font-weight:bold;line-height:1;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">?</button>`;
+        const simpleLblRow = (label, key) => `<div style="display:flex;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(key, label)}</div>`;
+        const lblRow = (label, kind, selectId) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><span style="display:inline-flex;align-items:center;gap:4px;min-width:0;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(kind, label)}</span><button type="button" onclick="openFieldOptionManager_('${kind}', false, '${selectId}')" style="background:none;border:none;color:#1976d2;font-size:11px;cursor:pointer;padding:0;font-weight:bold;white-space:nowrap;">＋追加・編集</button></div>`;
+        const curDumpConds = Array.isArray(p.directDumpConditions) ? p.directDumpConditions : [];
+        const dumpCondsHtml = `<div id="edDirectDumpConditions" style="display:flex;flex-direction:column;gap:3px;margin:-4px 0 8px;padding:6px 8px;background:#F8FAFC;border:1px solid #CFD8DC;border-radius:6px;font-size:11px;">${DIRECT_DUMP_CONDITION_OPTIONS_.map(opt => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;color:#333;"><input type="checkbox" value="${escapeAdminLogHtml_(opt)}" ${curDumpConds.includes(opt) ? 'checked' : ''} style="margin:0;"><span>${escapeAdminLogHtml_(opt)}</span></label>`).join('')}</div>`;
+        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location')"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('直ダンプ', 'directDump')}<select id="edDirectDump" class="form-input"><option value="可" ${p.directDumpAllowed === false ? '' : 'selected'}>可</option><option value="不可" ${p.directDumpAllowed === false ? 'selected' : ''}>不可</option></select>${dumpCondsHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
     }
 }
 
@@ -10223,6 +10229,7 @@ function execAttr(id) {
         if (!n) return; p.name = n; p.location = l; p.condition = c; p.soilType = soil; p.status = s; p.toukiId = t;
         if (mapUrlEl) p.googleMapsUrl = String(mapUrlEl.value || '').trim();
         if (dumpEl) p.directDumpAllowed = dumpEl.value !== '不可';
+        if (document.getElementById('edDirectDumpConditions')) p.directDumpConditions = readDirectDumpConditions_('edDirectDumpConditions');
         const isU = (s === '未使用（返却）' || s === '未使用'), col = getAdminColor(s);
         p.polygon.setOptions({ fillColor: col, strokeColor: col, fillOpacity: isU ? 0.5 : 0.3 }); p.marker.setMap(null); p.marker = createLabelMarker(n, p.polygon.getPath().getArray(), col, p.area);
         updateAdminLegend();
@@ -11544,38 +11551,89 @@ function refreshAdminMapSize() {
     try { google.maps.event.trigger(map, 'resize'); } catch (e) { }
 }
 
-/** 推定住所から県・市と町名を除いた字・番地（例: 塩崎１２５） */
-function townAndBelowFromGeocode_(result, formatted) {
+/** 推定住所から県・市を除いた字・番地（includeTown=true なら町名から）を抽出 */
+function extractFieldAddressPart_(result, formatted, lang, includeTown) {
+    const resolvedLang = lang || (typeof vpResolveDisplayLang_ === 'function' ? vpResolveDisplayLang_() : 'ja');
+    const isCjk = resolvedLang === 'ja' || resolvedLang === 'zh';
     const comps = (result && result.address_components) || [];
     const keep = {
         sublocality_level_2: 1, sublocality_level_3: 1, sublocality_level_4: 1,
         sublocality_level_5: 1, premise: 1, subpremise: 1, street_number: 1
     };
+    if (includeTown) keep.sublocality_level_1 = 1;
     const parts = [];
     const seen = {};
     comps.slice().reverse().forEach((c) => {
         const types = c.types || [];
-        if (types.indexOf('sublocality_level_1') >= 0) return;
+        if (!includeTown && types.indexOf('sublocality_level_1') >= 0) return;
         if (!types.some((t) => keep[t])) return;
         const name = String(c.long_name || '').trim();
         if (!name || seen[name]) return;
         seen[name] = 1;
         parts.push(name);
     });
-    let text = parts.join('');
-    const addr = String(formatted || '').replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').trim();
+    let text = parts.join(isCjk ? '' : ' ');
+    let addr = typeof vpCleanGeocodedAddress_ === 'function'
+        ? vpCleanGeocodedAddress_(formatted, resolvedLang)
+        : String(formatted || '').replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '').trim();
+    addr = String(addr || '').replace(/\s*邮政编码[:：\s]*\d{3}-\d{4}\s*$/, '').trim();
     if (!text) {
-        const m = addr.match(/^(?:.+?[都道府県])(?:.+?郡)?(?:.+?[市区町村])(.+)$/);
-        text = m ? String(m[1] || '').trim() : '';
+        if (isCjk) {
+            const m = addr.match(/^(?:.+?[都道府県省])(?:.+?郡)?(?:.+?[市区町村县])(.+)$/);
+            text = m ? String(m[1] || '').trim() : '';
+        } else {
+            text = addr.split(',')[0].replace(/\s+\d{3}-\d{4}\s*$/, '').trim();
+        }
     }
-    const belowTown = text.match(/^(.+?町)(.+)$/);
-    if (belowTown && belowTown[2].trim() && !/丁目$/.test(belowTown[1])) {
-        text = belowTown[2].trim();
+    if (!includeTown) {
+        if (isCjk) {
+            const belowTown = text.match(/^(.+?[町镇])(.+)$/);
+            if (belowTown && belowTown[2].trim() && !/丁目$/.test(belowTown[1])) {
+                text = belowTown[2].trim();
+            }
+        } else {
+            const belowTownNonCjk = text.match(/^(.+?(?:ch[ōo]|machi))\s+([^\d].+)$/i);
+            if (belowTownNonCjk && belowTownNonCjk[2].trim()) {
+                text = belowTownNonCjk[2].trim();
+            }
+        }
     }
-    const tail = addr.match(/([0-9０-９]+(?:[-－−][0-9０-９]+)*)\s*$/);
-    if (tail && text && text.indexOf(tail[1]) < 0) text += tail[1];
+    if (isCjk) {
+        const normNum = (s) => String(s || '')
+            .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+            .replace(/[－−ー]/g, '-');
+        const tail = addr.match(/([0-9０-９]+(?:[-－−][0-9０-９]+)*)\s*$/);
+        if (tail && text && normNum(text).indexOf(normNum(tail[1])) < 0) text += tail[1];
+    }
     return text;
 }
+
+/** 推定住所から県・市と町名を除いた字・番地（例: 塩崎１２５） */
+function townAndBelowFromGeocode_(result, formatted, lang) {
+    return extractFieldAddressPart_(result, formatted, lang, false);
+}
+
+function buildFieldNameAddressCandidates_(result, addr, lang) {
+    const out = [];
+    const seen = {};
+    const push = (badge, val) => {
+        const v = String(val || '').trim();
+        if (!v || seen[v]) return;
+        seen[v] = 1;
+        out.push({ badge: badge, value: v });
+    };
+    push('字・番地', townAndBelowFromGeocode_(result, addr, lang));
+    push('町名から', extractFieldAddressPart_(result, addr, lang, true));
+    if (!out.length) {
+        push('住所', addr);
+    }
+    return out;
+}
+
+window._fieldNameInputMode = window._fieldNameInputMode || 'manual';
+window._fieldNameManualDraft = window._fieldNameManualDraft || '';
+window._fieldNameFromAddress = window._fieldNameFromAddress || '';
+window._fieldAddressSuggestion = window._fieldAddressSuggestion || null;
 
 function applyTownAddressToFieldName_(text) {
     const input = document.getElementById('fieldName');
@@ -11587,16 +11645,169 @@ function applyTownAddressToFieldName_(text) {
     window._fieldNameFromAddress = text;
 }
 
+function resetFieldNameInputState_(opts) {
+    const keepSuggestion = !!(opts && opts.keepSuggestion);
+    window._fieldNameInputMode = 'manual';
+    window._fieldNameManualDraft = '';
+    window._fieldNameFromAddress = '';
+    if (!keepSuggestion) window._fieldAddressSuggestion = null;
+    const input = document.getElementById('fieldName');
+    if (input) {
+        input.value = '';
+        input.placeholder = '圃場の名前を入力...';
+    }
+    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
+}
+
+window.renderFieldNameModeUi_ = () => {
+    const mode = window._fieldNameInputMode === 'address' ? 'address' : 'manual';
+    const btnManual = document.getElementById('btnFieldNameManual');
+    const btnAddr = document.getElementById('btnFieldNameFromAddress');
+    const picker = document.getElementById('fieldNameAddressPicker');
+    const activeStyle = { border: '1.5px solid #2E7D32', background: '#E8F5E9', color: '#1B5E20' };
+    const idleStyle = { border: '1.5px solid #CFD8DC', background: '#fff', color: '#455A64' };
+    if (btnManual) {
+        const st = mode === 'manual' ? activeStyle : idleStyle;
+        btnManual.style.border = st.border;
+        btnManual.style.background = st.background;
+        btnManual.style.color = st.color;
+        btnManual.setAttribute('aria-pressed', mode === 'manual' ? 'true' : 'false');
+    }
+    if (btnAddr) {
+        const st = mode === 'address' ? activeStyle : idleStyle;
+        btnAddr.style.border = st.border;
+        btnAddr.style.background = st.background;
+        btnAddr.style.color = st.color;
+        btnAddr.setAttribute('aria-pressed', mode === 'address' ? 'true' : 'false');
+    }
+    if (!picker) return;
+    if (mode !== 'address') {
+        picker.style.display = 'none';
+        picker.innerHTML = '';
+        return;
+    }
+    picker.style.display = 'block';
+    const sug = window._fieldAddressSuggestion;
+    if (!sug || sug.status === 'loading') {
+        picker.innerHTML = '<div style="font-size:12px; color:#546E7A; padding:8px 10px; background:#F5F7F8; border:1px solid #CFD8DC; border-radius:8px;">📍 住所候補を取得中...</div>';
+        return;
+    }
+    const list = Array.isArray(sug.candidates) ? sug.candidates : [];
+    if (sug.status === 'error' || !list.length) {
+        picker.innerHTML = '<div style="font-size:12px; color:#BF360C; padding:8px 10px; background:#FBE9E7; border:1px solid #FFCCBC; border-radius:8px;">住所から候補を取得できませんでした。手動で入力してください。</div>';
+        return;
+    }
+    const input = document.getElementById('fieldName');
+    const curVal = String((input ? input.value : '') || '').trim();
+    const btns = list.map((c, idx) => {
+        const val = String((c && c.value) || '').trim();
+        const isSel = !!(curVal && curVal === val);
+        const border = isSel ? '1.5px solid #2E7D32' : '1px solid #CFD8DC';
+        const bg = isSel ? '#E8F5E9' : '#FAFAFA';
+        const color = isSel ? '#1B5E20' : '#333';
+        const badgeBg = isSel ? '#C8E6C9' : '#ECEFF1';
+        const badgeColor = isSel ? '#1B5E20' : '#546E7A';
+        const check = isSel ? '<span style="margin-left:auto; font-weight:bold; color:#2E7D32;">✓</span>' : '';
+        return `<button type="button" onclick="selectFieldNameAddressCandidate_(${idx})" style="display:flex; align-items:center; gap:6px; width:100%; text-align:left; padding:7px 10px; border:${border}; background:${bg}; color:${color}; border-radius:8px; cursor:pointer; font-size:13px; box-sizing:border-box;"><span style="flex-shrink:0; font-size:11px; font-weight:bold; padding:1px 6px; border-radius:4px; background:${badgeBg}; color:${badgeColor};">${escapeAdminLogHtml_(c.badge || '')}</span><span data-no-i18n="1" style="flex:1; min-width:0; white-space:normal; word-break:break-word; line-height:1.35;">${escapeAdminLogHtml_(val)}</span>${check}</button>`;
+    }).join('');
+    picker.innerHTML = `<div style="display:flex; flex-direction:column; gap:5px;">${btns}</div>`;
+};
+
+window.setFieldNameInputMode_ = (mode) => {
+    const next = mode === 'address' ? 'address' : 'manual';
+    const prev = window._fieldNameInputMode === 'address' ? 'address' : 'manual';
+    const input = document.getElementById('fieldName');
+    const sug = window._fieldAddressSuggestion;
+    const list = (sug && sug.status === 'ok' && Array.isArray(sug.candidates)) ? sug.candidates : [];
+
+    if (prev === next) {
+        if (next === 'manual') {
+            if (input) { try { input.focus(); } catch (e) { } }
+        } else if (input && !String(input.value || '').trim() && list.length > 0) {
+            input.value = list[0].value;
+            window._fieldNameFromAddress = list[0].value;
+        }
+        window.renderFieldNameModeUi_();
+        return;
+    }
+
+    if (prev === 'manual' && next === 'address') {
+        if (input) window._fieldNameManualDraft = input.value;
+        window._fieldNameInputMode = 'address';
+        if (input && list.length > 0) {
+            input.value = list[0].value;
+            window._fieldNameFromAddress = list[0].value;
+        }
+        window.renderFieldNameModeUi_();
+        return;
+    }
+
+    // address -> manual
+    window._fieldNameInputMode = 'manual';
+    if (input) {
+        if (input.value === (window._fieldNameFromAddress || '')) {
+            input.value = window._fieldNameManualDraft || '';
+        }
+        window._fieldNameFromAddress = '';
+        try { input.focus(); } catch (e) { }
+    } else {
+        window._fieldNameFromAddress = '';
+    }
+    window.renderFieldNameModeUi_();
+};
+
+window.selectFieldNameAddressCandidate_ = (idx) => {
+    const sug = window._fieldAddressSuggestion;
+    if (!sug || !Array.isArray(sug.candidates)) return;
+    const item = sug.candidates[idx];
+    if (!item || !item.value) return;
+    const input = document.getElementById('fieldName');
+    if (input) {
+        input.value = item.value;
+        window._fieldNameFromAddress = item.value;
+    }
+    window.renderFieldNameModeUi_();
+};
+
+window.onFieldNameInputChange_ = () => {
+    const input = document.getElementById('fieldName');
+    if (!input) return;
+    if (window._fieldNameInputMode === 'address') {
+        window.renderFieldNameModeUi_();
+    } else {
+        window._fieldNameManualDraft = input.value;
+    }
+};
+
 function fetchAddressHint(latLng) {
     const hintDiv = document.getElementById('addressHint');
+    if (!hintDiv) return;
+    const lang = typeof vpResolveDisplayLang_ === 'function' ? vpResolveDisplayLang_() : 'ja';
+    const geocodeLang = typeof vpMapGeocodeLang_ === 'function' ? vpMapGeocodeLang_(lang) : 'ja';
+    const reqSeq = (window._addressHintReqSeq = (window._addressHintReqSeq || 0) + 1);
+    window._fieldAddressSuggestion = { status: 'loading', addr: '', candidates: [] };
     hintDiv.innerHTML = "📍 住所を取得中..."; hintDiv.style.display = "block";
-    new google.maps.Geocoder().geocode({ location: latLng }, (results, status) => {
+    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
+    new google.maps.Geocoder().geocode({ location: latLng, language: geocodeLang }, (results, status) => {
+        if (reqSeq !== window._addressHintReqSeq) return;
         if (status === 'OK' && results.length > 0) {
             let targetResult = results.find(r => !r.types.includes("plus_code")) || results[0];
-            let addr = targetResult.formatted_address.replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '');
-            hintDiv.innerHTML = `<div style="font-size:11px;font-weight:bold;color:#2E7D32;">推定住所</div><div style="font-size:14px;font-weight:bold;color:#1B5E20;margin-top:2px;">${addr}</div><div style="font-size:11px;color:#558B2F;margin-top:2px;">字と番地を圃場名に入れています。違えば書き換えてください。</div>`;
-            applyTownAddressToFieldName_(townAndBelowFromGeocode_(targetResult, addr));
-        } else { hintDiv.innerHTML = "📍 住所取得失敗"; }
+            let addr = typeof vpCleanGeocodedAddress_ === 'function'
+                ? vpCleanGeocodedAddress_(targetResult.formatted_address, lang)
+                : String(targetResult.formatted_address || '').replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '').trim();
+            addr = String(addr || '').replace(/\s*邮政编码[:：\s]*\d{3}-\d{4}\s*$/, '').trim();
+            const safeAddr = escapeAdminLogHtml_(addr);
+            hintDiv.innerHTML = `<div style="font-size:11px;font-weight:bold;color:#2E7D32;">推定住所</div><div data-no-i18n="1" style="font-size:14px;font-weight:bold;color:#1B5E20;margin-top:2px;">${safeAddr}</div>`;
+            const candidates = buildFieldNameAddressCandidates_(targetResult, addr, lang);
+            window._fieldAddressSuggestion = { status: 'ok', addr: addr, candidates: candidates };
+            if (window._fieldNameInputMode === 'address' && candidates.length > 0) {
+                applyTownAddressToFieldName_(candidates[0].value);
+            }
+        } else {
+            hintDiv.innerHTML = "📍 住所取得失敗";
+            window._fieldAddressSuggestion = { status: 'error', addr: '', candidates: [] };
+        }
+        if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
     });
 }
 
@@ -12275,15 +12486,13 @@ function clearCustomDrawing() {
     if (document.getElementById('drawStep1')) document.getElementById('drawStep1').style.display = 'block';
     if (document.getElementById('drawStep2')) document.getElementById('drawStep2').style.display = 'none';
 
-    if (document.getElementById('fieldName')) {
-        document.getElementById('fieldName').value = '';
-        document.getElementById('fieldName').placeholder = '圃場の名前を入力...';
-        window._fieldNameFromAddress = '';
-    }
+    resetFieldNameInputState_();
     if (document.getElementById('fieldLocation')) document.getElementById('fieldLocation').value = '';
     if (document.getElementById('fieldCondition')) document.getElementById('fieldCondition').value = '';
     if (document.getElementById('fieldSoilType')) document.getElementById('fieldSoilType').value = '';
     if (document.getElementById('fieldStatus')) document.getElementById('fieldStatus').value = '';
+    if (document.getElementById('fieldDirectDump')) document.getElementById('fieldDirectDump').value = '不可';
+    resetDirectDumpConditions_('fieldDirectDumpConditions');
     if (document.getElementById('fieldGoogleMapsUrl')) document.getElementById('fieldGoogleMapsUrl').value = '';
     window._adminMultiRegQueue = null;
     window._adminMultiRegIndex = 0;
@@ -12320,6 +12529,16 @@ document.getElementById('btnViewMode').onclick = () => {
     if (typeof updateMarkerLabels === 'function') updateMarkerLabels();
     if (typeof window.closeAdminRegPlusMenu_ === 'function') window.closeAdminRegPlusMenu_();
     if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('view');
+};
+
+window.exitAdminDrawMode_ = () => {
+    const modal = document.getElementById('modal');
+    if (modal) modal.style.display = 'none';
+    const viewBtn = document.getElementById('btnViewMode');
+    if (viewBtn) viewBtn.click();
+    if (typeof showAdminSyncToast === 'function') {
+        showAdminSyncToast('圃場登録モードを終了しました', 'info');
+    }
 };
 
 // 衛星タイルのCSS引き延ばし（ネイティブズーム超え）を有効化
@@ -13984,6 +14203,8 @@ if (undoBtn) {
                 document.getElementById('step1SaveBtn').disabled = true;
                 undoBtn.disabled = true;
                 document.getElementById('addressHint').style.display = 'none';
+                window._fieldAddressSuggestion = null;
+                if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
                 let splitPanel = document.getElementById('splitPolygonPanel');
                 if (splitPanel) {
                     splitPanel.style.display = 'none';
@@ -13996,7 +14217,11 @@ if (undoBtn) {
             let m = customDrawingMarkers.pop();
             if (m) m.setMap(null);
             updateCustomDrawingVisuals();
-            if (customDrawingPath.length < 3) document.getElementById('addressHint').style.display = 'none';
+            if (customDrawingPath.length < 3) {
+                document.getElementById('addressHint').style.display = 'none';
+                window._fieldAddressSuggestion = null;
+                if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
+            }
         }
         if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
     };
@@ -14104,11 +14329,7 @@ window.openAdminMultiRegCurrent_ = () => {
     if (title) title.textContent = 'この形の情報を入力（' + (index + 1) + ' / ' + queue.length + '件目）';
     const startWrap = document.getElementById('fieldStartNumberWrap');
     if (startWrap) startWrap.style.display = 'none';
-    const nameEl = document.getElementById('fieldName');
-    if (nameEl && index > 0) {
-        nameEl.value = '';
-        window._fieldNameFromAddress = '';
-    }
+    resetFieldNameInputState_();
     const mapUrlEl = document.getElementById('fieldGoogleMapsUrl');
     if (mapUrlEl) mapUrlEl.value = '';
     if (typeof setFudeVisibility === 'function') setFudeVisibility(false);
@@ -14160,6 +14381,7 @@ document.getElementById('step1SaveBtn').onclick = () => {
     document.getElementById('drawStep1').style.display = 'none';
     document.getElementById('drawStep2').style.display = 'block';
     if (document.getElementById('addressHint').innerHTML) document.getElementById('addressHint').style.display = 'block';
+    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
     const startWrap = document.getElementById('fieldStartNumberWrap');
     if (startWrap) startWrap.style.display = 'none';
     setFudeVisibility(false);
@@ -15185,7 +15407,8 @@ window.pasteDrawingFieldGoogleMapsUrl_ = async () => {
 // 🌟変更：合体した外郭を「1つの圃場」として保存する
 document.getElementById('finalSaveBtn').onclick = async () => {
     const n = document.getElementById('fieldName').value, l = document.getElementById('fieldLocation').value, c = document.getElementById('fieldCondition').value, soil = (document.getElementById('fieldSoilType') || {}).value || '', s = document.getElementById('fieldStatus').value, t = "";
-    const directDumpAllowed = ((document.getElementById('fieldDirectDump') || {}).value || '可') !== '不可';
+    const directDumpAllowed = ((document.getElementById('fieldDirectDump') || {}).value || '不可') === '可';
+    const directDumpConditions = readDirectDumpConditions_('fieldDirectDumpConditions');
     const rawMapUrl = (document.getElementById('fieldGoogleMapsUrl') || {}).value || '';
     const mapUrl = (typeof extractHttpUrlFromText_ === 'function') ? extractHttpUrlFromText_(rawMapUrl) : String(rawMapUrl || '').trim();
     if (mapUrl && !/^https?:\/\//i.test(mapUrl)) {
@@ -15204,9 +15427,9 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             const pathData = customDrawingPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
             const area = Math.round(google.maps.geometry.spherical.computeArea(customDrawingPath) / 100);
             const tempId = newAdminTempId_('tmp');
-            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, isMarker: false });
+            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, isMarker: false });
             persistAdminInitCache_();
-            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed };
+            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions };
             syncAdminCall_('savePolygon', payload, { key: 'savePolygon:' + tempId, op: 'savePolygon', tempId, payload }).then(newId => {
                 remapLoadedPolygonId_(tempId, newId);
                 persistAdminInitCache_();
@@ -15240,7 +15463,7 @@ document.getElementById('finalSaveBtn').onclick = async () => {
                     coords: JSON.stringify(pathData),
                     color: '#d32f2f',
                     userName: currentUser,
-                    location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed
+                    location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions
                 });
                 createPolygonObject({ ...paramsList[i], id: tempId, coords: pathData, isMarker: false });
             }
@@ -15262,12 +15485,12 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             let pathData = currentPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
             let area = Math.round(google.maps.geometry.spherical.computeArea(currentPath) / 100);
             const tempId = newAdminTempId_('tmp');
-            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, isMarker: false });
+            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, isMarker: false });
             document.getElementById('modal').style.display = 'none';
             document.getElementById('btnViewMode').click();
             persistAdminInitCache_();
             showAdminSyncToast('✅ 反映しました（同期中…）', 'ok');
-            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed };
+            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions };
             syncAdminCall_('savePolygon', payload, { key: 'savePolygon:' + tempId, op: 'savePolygon', tempId, payload }).then(newId => {
                 remapLoadedPolygonId_(tempId, newId);
                 persistAdminInitCache_();
@@ -17134,6 +17357,7 @@ window.executeSplitPolygon = () => {
     const startWrap = document.getElementById('fieldStartNumberWrap');
     if (startWrap) startWrap.style.display = 'block';
     if (document.getElementById('fieldName')) document.getElementById('fieldName').placeholder = "共通の名前（うしろに番号が付きます）";
+    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
 };
 
 if ('serviceWorker' in navigator) {
@@ -17779,6 +18003,7 @@ window.changeUserRoleFromAdmin = async function (targetUserId, selectedRole) {
         if (String(targetUserId) === String(adminUserId)) {
             if (res.role) localStorage.setItem('passionMapUserRole', res.role);
             if (res.rawRole) localStorage.setItem('passionMapUserRawRole', res.rawRole);
+            if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
         }
         loadUserRoleManageList();
     } catch (e) {
@@ -17889,167 +18114,542 @@ window.execBatchDelete = async () => {
     }
 };
 
-window.refreshAllStatusSelects = (selectedVal) => {
-    const listHtml = pdlStatuses.map(s => `<option value="${s}">${s}</option>`).join('');
-    const optionsWithSpecial = (emptyLabel) =>
-        `<option value="">${emptyLabel}</option>` + listHtml +
-        `<option value="ADD_NEW" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option>` +
-        `<option value="MANAGE_STATUS" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option>`;
-
-    const statEl = document.getElementById('fieldStatus');
-    if (statEl) {
-        const curVal = selectedVal !== undefined ? selectedVal : statEl.value;
-        statEl.innerHTML = optionsWithSpecial('稼働状況');
-        if (curVal && pdlStatuses.includes(curVal)) statEl.value = curVal;
-    }
-
-    const edS = document.getElementById('edS');
-    if (edS) {
-        const curVal = selectedVal !== undefined ? selectedVal : edS.value;
-        edS.innerHTML = optionsWithSpecial('未設定');
-        if (curVal && pdlStatuses.includes(curVal)) edS.value = curVal;
-    }
+const FIELD_OPTION_MANAGER_META_ = {
+    location: { label: '拠点', icon: '🏢', placeholder: '例: 本社, 第2農場...', drawSelectId: 'fieldLocation', editSelectId: 'edL', polyProp: 'location', editable: true },
+    condition: { label: '条件', icon: '🌤️', placeholder: '例: 露地, ハウス...', drawSelectId: 'fieldCondition', editSelectId: 'edC', polyProp: 'condition', editable: false },
+    soilType: { label: '土質', icon: '🪨', placeholder: '例: 粘土質, 砂質, 壌質...', drawSelectId: 'fieldSoilType', editSelectId: 'edSoil', polyProp: 'soilType', editable: false },
+    status: { label: '稼働状況', icon: '🚜', placeholder: '例: 休耕中, 作付中...', drawSelectId: 'fieldStatus', editSelectId: 'edS', polyProp: 'status', editable: true }
 };
 
-window.openFieldStatusManager = (autoFocusAdd = false) => {
-    renderStatusManagerModalUI(autoFocusAdd);
+function getFieldOptionList_(kind) {
+    if (kind === 'location') return Array.isArray(pdlLocations) ? pdlLocations : [];
+    if (kind === 'condition') return Array.isArray(pdlConditions) ? pdlConditions : [];
+    if (kind === 'soilType') return Array.isArray(pdlSoilTypes) ? pdlSoilTypes : [];
+    if (kind === 'status') return Array.isArray(pdlStatuses) ? pdlStatuses : [];
+    return [];
+}
+
+function setFieldOptionList_(kind, list) {
+    const next = Array.isArray(list) ? list.slice() : [];
+    if (kind === 'location') pdlLocations = next;
+    else if (kind === 'condition') pdlConditions = next;
+    else if (kind === 'soilType') pdlSoilTypes = next;
+    else if (kind === 'status') pdlStatuses = next;
+}
+
+window.refreshFieldOptionSelects_ = (kindOrNull, selectedVal, preferredSelectId) => {
+    const kinds = kindOrNull ? [kindOrNull] : Object.keys(FIELD_OPTION_MANAGER_META_);
+    const specialOpts = '<option value="__ADD_NEW__" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option>' +
+        '<option value="__MANAGE__" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option>';
+
+    kinds.forEach((kind) => {
+        const meta = FIELD_OPTION_MANAGER_META_[kind];
+        if (!meta) return;
+        const list = getFieldOptionList_(kind);
+        const listHtml = list.map(v => `<option value="${escapeAdminLogHtml_(v)}">${escapeAdminLogHtml_(v)}</option>`).join('');
+
+        [
+            { id: meta.drawSelectId, emptyLabel: '未選択' },
+            { id: meta.editSelectId, emptyLabel: '未設定' }
+        ].forEach((cfg) => {
+            const el = document.getElementById(cfg.id);
+            if (!el) return;
+            const applySelected = selectedVal !== undefined && (!preferredSelectId || cfg.id === preferredSelectId);
+            const curVal = applySelected ? selectedVal : el.value;
+            if (meta.editable) {
+                el.innerHTML = `<option value="">${cfg.emptyLabel}</option>${listHtml}${specialOpts}`;
+                el.setAttribute('onchange', `handleFieldOptionSelect_(this, '${kind}')`);
+            } else {
+                el.innerHTML = `<option value="">${cfg.emptyLabel}</option>${listHtml}`;
+                el.removeAttribute('onchange');
+            }
+            if (curVal && list.includes(curVal)) el.value = curVal;
+            else el.value = '';
+            el.dataset.prevValue = el.value;
+        });
+    });
 };
 
-function renderStatusManagerModalUI(autoFocusAdd = false) {
+window.handleFieldOptionSelect_ = (sel, kind) => {
+    if (!sel) return;
+    const v = sel.value;
+    if (v === '__ADD_NEW__' || v === 'ADD_NEW') {
+        sel.value = sel.dataset.prevValue || '';
+        window.openFieldOptionManager_(kind, true, sel.id);
+        return;
+    }
+    if (v === '__MANAGE__' || v === 'MANAGE_STATUS') {
+        sel.value = sel.dataset.prevValue || '';
+        window.openFieldOptionManager_(kind, false, sel.id);
+        return;
+    }
+    sel.dataset.prevValue = v;
+};
+
+window.openFieldOptionManager_ = (kind, autoFocusAdd = false, targetSelectId = '') => {
+    const meta = FIELD_OPTION_MANAGER_META_[kind];
+    if (!meta || !meta.editable) return;
+    window._fieldOptMgrState = {
+        kind: kind,
+        targetSelectId: targetSelectId || meta.drawSelectId,
+        editingIdx: -1
+    };
+    renderFieldOptionManagerModalUI_(autoFocusAdd);
+};
+
+window.closeFieldOptionManager_ = () => {
+    const modal = document.getElementById('modal');
+    if (modal) modal.style.display = 'none';
+    if (window._fieldOptMgrState) window._fieldOptMgrState.editingIdx = -1;
+};
+
+function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
     const modal = document.getElementById('modal');
     const modalBody = document.getElementById('modalBody');
-    if (!modal || !modalBody) return;
+    const st = window._fieldOptMgrState || {};
+    const meta = FIELD_OPTION_MANAGER_META_[st.kind];
+    if (!modal || !modalBody || !meta) return;
 
+    const list = getFieldOptionList_(st.kind);
     let itemsHtml = '';
-    if (pdlStatuses.length === 0) {
-        itemsHtml = '<div style="color:#888; text-align:center; padding:15px; font-size:13px;">登録されている稼働状況はありません</div>';
+    if (list.length === 0) {
+        itemsHtml = `<div style="color:#888; text-align:center; padding:15px; font-size:13px;">登録されている${escapeAdminLogHtml_(meta.label)}はありません</div>`;
     } else {
-        itemsHtml = pdlStatuses.map((st, idx) => `
+        itemsHtml = list.map((item, idx) => {
+            const safeItem = escapeAdminLogHtml_(item);
+            if (st.editingIdx === idx) {
+                return `
+            <div style="display:flex; align-items:center; gap:6px; padding:6px 8px; border-bottom:1px solid #eee; background:#E3F2FD; border-radius:4px; margin-bottom:4px;">
+                <input type="text" id="editFieldOptionInput" value="${safeItem}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminSaveEditFieldOptionItem_(${idx});}else if(event.key==='Escape'){event.preventDefault();adminCancelEditFieldOptionItem_();}" style="flex:1; min-width:0; padding:6px 8px; border:1px solid #1976d2; border-radius:4px; font-size:13px;">
+                <button type="button" onclick="adminSaveEditFieldOptionItem_(${idx})" style="background:#1976d2; color:#fff; border:none; border-radius:4px; padding:6px 10px; font-size:12px; cursor:pointer; font-weight:bold; flex-shrink:0;">保存</button>
+                <button type="button" onclick="adminCancelEditFieldOptionItem_()" style="background:#eceff1; color:#455A64; border:1px solid #cfd8dc; border-radius:4px; padding:6px 8px; font-size:12px; cursor:pointer; font-weight:bold; flex-shrink:0;">取消</button>
+            </div>`;
+            }
+            return `
             <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-bottom:1px solid #eee; background:${idx % 2 === 0 ? '#fff' : '#f9f9f9'}; border-radius:4px; margin-bottom:4px;">
-                <span style="font-weight:bold; font-size:14px; color:#333; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px;">${st}</span>
+                <span data-no-i18n="1" style="font-weight:bold; font-size:14px; color:#333; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px;">${safeItem}</span>
                 <div style="display:flex; gap:6px; flex-shrink:0;">
-                    <button type="button" onclick="adminEditFieldStatusItem('${st}')" style="background:#e3f2fd; color:#1976d2; border:1px solid #90caf9; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ 編集</button>
-                    <button type="button" onclick="adminDeleteFieldStatusItem('${st}')" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer; font-weight:bold;">🗑️ 削除</button>
+                    <button type="button" onclick="adminStartEditFieldOptionItem_(${idx})" style="background:#e3f2fd; color:#1976d2; border:1px solid #90caf9; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ 編集</button>
+                    <button type="button" onclick="adminDeleteFieldOptionItem_(${idx})" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer; font-weight:bold;">🗑️ 削除</button>
                 </div>
-            </div>
-        `).join('');
+            </div>`;
+        }).join('');
     }
+
+    const locNote = st.kind === 'location'
+        ? '<div style="font-size:11px; color:#546E7A; margin-top:4px;">※ 都道府県・産地などの詳細設定は「マスタ管理 ＞ 拠点マスタ」からも編集できます。</div>'
+        : '';
 
     modalBody.innerHTML = `
         <div style="width:340px; max-width:100%; box-sizing:border-box; text-align:left; font-family:sans-serif;">
             <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #4CAF50; padding-bottom:8px; margin-bottom:12px;">
-                <h3 style="margin:0; font-size:16px; color:#2E7D32;">🚜 稼働状況マスタの管理</h3>
-                <span onclick="document.getElementById('modal').style.display='none'" style="cursor:pointer; font-size:20px; color:#888; font-weight:bold;">&times;</span>
+                <h3 style="margin:0; font-size:16px; color:#2E7D32;">${meta.icon} ${escapeAdminLogHtml_(meta.label)}の管理</h3>
+                <span onclick="closeFieldOptionManager_()" style="cursor:pointer; font-size:20px; color:#888; font-weight:bold;">&times;</span>
             </div>
-            
+
             <div style="margin-bottom:15px; background:#f0f4c3; padding:10px; border-radius:6px;">
-                <label style="font-size:12px; font-weight:bold; color:#33691E; display:block; margin-bottom:4px;">➕ 新規稼働状況の追加</label>
+                <label style="font-size:12px; font-weight:bold; color:#33691E; display:block; margin-bottom:4px;">➕ 新規${escapeAdminLogHtml_(meta.label)}の追加</label>
                 <div style="display:flex; gap:6px;">
-                    <input type="text" id="newStatusInput" placeholder="例: 休耕中, 作付中..." style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
-                    <button type="button" onclick="adminAddNewFieldStatusItem()" style="background:#4CAF50; color:white; border:none; padding:6px 12px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:13px;">追加</button>
+                    <input type="text" id="newFieldOptionInput" placeholder="${escapeAdminLogHtml_(meta.placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminAddNewFieldOptionItem_();}" style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
+                    <button type="button" onclick="adminAddNewFieldOptionItem_()" style="background:#4CAF50; color:white; border:none; padding:6px 12px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:13px;">追加</button>
                 </div>
+                ${locNote}
             </div>
 
             <div style="margin-bottom:15px;">
-                <div style="font-size:12px; font-weight:bold; color:#555; margin-bottom:6px;">📋 登録中の項目一覧 (${pdlStatuses.length}件)</div>
+                <div style="font-size:12px; font-weight:bold; color:#555; margin-bottom:6px;">📋 登録中の項目一覧 (${list.length}件)</div>
                 <div style="max-height:220px; overflow-y:auto; border:1px solid #e0e0e0; border-radius:6px; padding:4px; background:#fafafa;">
                     ${itemsHtml}
                 </div>
             </div>
 
             <div style="text-align:right;">
-                <button type="button" onclick="document.getElementById('modal').style.display='none'" style="background:#757575; color:white; border:none; padding:8px 16px; border-radius:4px; font-weight:bold; cursor:pointer;">閉じる</button>
+                <button type="button" onclick="closeFieldOptionManager_()" style="background:#757575; color:white; border:none; padding:8px 16px; border-radius:4px; font-weight:bold; cursor:pointer;">閉じる</button>
             </div>
         </div>
     `;
     modal.style.display = 'flex';
-    if (autoFocusAdd) {
+    if (st.editingIdx >= 0) {
         setTimeout(() => {
-            const input = document.getElementById('newStatusInput');
+            const editInput = document.getElementById('editFieldOptionInput');
+            if (editInput) {
+                editInput.focus();
+                try { editInput.select(); } catch (e) { }
+            }
+        }, 60);
+    } else if (autoFocusAdd) {
+        setTimeout(() => {
+            const input = document.getElementById('newFieldOptionInput');
             if (input) input.focus();
         }, 100);
     }
 }
 
-window.adminAddNewFieldStatusItem = async () => {
-    const input = document.getElementById('newStatusInput');
-    if (!input) return;
-    let newVal = String(input.value || '').trim();
-    if (!newVal) {
-        customAlert("稼働状況名を入力してください");
-        return;
-    }
-    if (pdlStatuses.includes(newVal)) {
-        customAlert("すでに同じ名前の稼働状況が存在します");
-        return;
-    }
+window.adminStartEditFieldOptionItem_ = (idx) => {
+    if (!window._fieldOptMgrState) return;
+    window._fieldOptMgrState.editingIdx = idx;
+    renderFieldOptionManagerModalUI_(false);
+};
 
-    pdlStatuses.push(newVal);
-    refreshAllStatusSelects(newVal);
-    renderStatusManagerModalUI();
+window.adminCancelEditFieldOptionItem_ = () => {
+    if (!window._fieldOptMgrState) return;
+    window._fieldOptMgrState.editingIdx = -1;
+    renderFieldOptionManagerModalUI_(false);
+};
+
+window.adminAddNewFieldOptionItem_ = async () => {
+    const st = window._fieldOptMgrState;
+    if (!st) return;
+    const meta = FIELD_OPTION_MANAGER_META_[st.kind];
+    if (!meta) return;
+    const input = document.getElementById('newFieldOptionInput');
+    if (!input) return;
+    const newVal = String(input.value || '').trim();
+    if (!newVal) {
+        customAlert(`${meta.label}名を入力してください`);
+        return;
+    }
+    const prevList = getFieldOptionList_(st.kind).slice();
+    if (prevList.includes(newVal)) {
+        customAlert(`すでに同じ名前の${meta.label}が存在します`);
+        return;
+    }
+    const prevLocDetails = st.kind === 'location' ? (pdlLocationDetails || []).slice() : null;
+
+    const nextList = prevList.concat([newVal]);
+    setFieldOptionList_(st.kind, nextList);
+    if (st.kind === 'location') {
+        pdlLocationDetails = prevLocDetails.concat([{ name: newVal, prefecture: '', city: '', climate: '', tagAbbreviation: '' }]);
+    }
+    window.refreshFieldOptionSelects_(st.kind, newVal, st.targetSelectId);
+    st.editingIdx = -1;
+    renderFieldOptionManagerModalUI_(false);
 
     try {
-        await callGAS('addFieldStatus', { statusName: newVal });
+        let res = null;
+        if (st.kind === 'location') {
+            res = await callGAS('manageMaster', {
+                masterType: 'location',
+                manageAction: 'add',
+                value: { name: newVal, prefecture: '', city: '', climate: '', tagAbbreviation: '' },
+                userName: currentUser
+            });
+            if (Array.isArray(res)) {
+                applyMasterServerList_('location', res);
+                window.refreshFieldOptionSelects_('location', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'condition') {
+            res = await callGAS('addFieldCondition', { conditionName: newVal });
+            if (Array.isArray(res) && res.length) {
+                setFieldOptionList_('condition', res);
+                window.refreshFieldOptionSelects_('condition', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'soilType') {
+            res = await callGAS('addFieldSoilType', { soilTypeName: newVal });
+            if (Array.isArray(res) && res.length) {
+                setFieldOptionList_('soilType', res);
+                window.refreshFieldOptionSelects_('soilType', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'status') {
+            await callGAS('addFieldStatus', { statusName: newVal });
+        }
         persistAdminInitCache_();
-        showAdminSyncToast('☁️ 稼働状況を保存しました', 'ok');
+        showAdminSyncToast(`☁️ ${meta.label}を保存しました`, 'ok');
     } catch (e) {
-        customAlert("稼働状況の保存に失敗しました");
+        setFieldOptionList_(st.kind, prevList);
+        if (st.kind === 'location' && prevLocDetails) pdlLocationDetails = prevLocDetails;
+        window.refreshFieldOptionSelects_(st.kind);
+        renderFieldOptionManagerModalUI_(false);
+        customAlert(`${meta.label}の保存に失敗しました` + (e && e.message ? `\n${e.message}` : ''));
     }
 };
 
-window.adminEditFieldStatusItem = async (oldVal) => {
-    let newVal = prompt(`「${oldVal}」の新しい名称を入力してください:`, oldVal);
-    if (!newVal || newVal.trim() === '' || newVal.trim() === oldVal) return;
-    newVal = newVal.trim();
-
-    if (pdlStatuses.includes(newVal)) {
-        customAlert("すでに同名の稼働状況が存在します");
+window.adminSaveEditFieldOptionItem_ = async (idx) => {
+    const st = window._fieldOptMgrState;
+    if (!st) return;
+    const meta = FIELD_OPTION_MANAGER_META_[st.kind];
+    if (!meta) return;
+    const prevList = getFieldOptionList_(st.kind).slice();
+    const oldVal = prevList[idx];
+    if (oldVal === undefined) return;
+    const input = document.getElementById('editFieldOptionInput');
+    if (!input) return;
+    const newVal = String(input.value || '').trim();
+    if (!newVal) {
+        customAlert(`${meta.label}名を入力してください`);
+        return;
+    }
+    if (newVal === oldVal) {
+        st.editingIdx = -1;
+        renderFieldOptionManagerModalUI_(false);
+        return;
+    }
+    if (prevList.includes(newVal)) {
+        customAlert(`すでに同名の${meta.label}が存在します`);
         return;
     }
 
-    const idx = pdlStatuses.indexOf(oldVal);
-    if (idx !== -1) pdlStatuses[idx] = newVal;
+    const prevLocDetails = st.kind === 'location' ? (pdlLocationDetails || []).map(d => Object.assign({}, d)) : null;
+    const updatedPolyIds = [];
+    const nextList = prevList.slice();
+    nextList[idx] = newVal;
+    setFieldOptionList_(st.kind, nextList);
 
-    if (typeof loadedPolygons === 'object') {
+    let updatedDetail = null;
+    if (st.kind === 'location') {
+        pdlLocationDetails = (pdlLocationDetails || []).map(d => {
+            const dName = String((d && d.name) || d);
+            if (dName === oldVal) {
+                const nextD = Object.assign({}, (d && typeof d === 'object') ? d : { name: dName }, { name: newVal });
+                updatedDetail = nextD;
+                return nextD;
+            }
+            return d;
+        });
+        if (!updatedDetail) updatedDetail = { name: newVal, prefecture: '', city: '', climate: '', tagAbbreviation: '' };
+    }
+
+    if (typeof loadedPolygons === 'object' && loadedPolygons) {
         Object.keys(loadedPolygons).forEach(id => {
-            if (loadedPolygons[id].status === oldVal) {
-                loadedPolygons[id].status = newVal;
+            if (loadedPolygons[id] && loadedPolygons[id][meta.polyProp] === oldVal) {
+                loadedPolygons[id][meta.polyProp] = newVal;
+                updatedPolyIds.push(id);
             }
         });
     }
 
-    refreshAllStatusSelects(newVal);
-    renderStatusManagerModalUI();
+    st.editingIdx = -1;
+    window.refreshFieldOptionSelects_(st.kind, newVal, st.targetSelectId);
+    renderFieldOptionManagerModalUI_(false);
 
     try {
-        await callGAS('editFieldStatus', { oldStatusName: oldVal, newStatusName: newVal });
+        let res = null;
+        if (st.kind === 'location') {
+            res = await callGAS('manageMaster', {
+                masterType: 'location',
+                manageAction: 'edit',
+                value: { originalName: oldVal, newData: updatedDetail },
+                userName: currentUser
+            });
+            if (Array.isArray(res)) {
+                applyMasterServerList_('location', res);
+                window.refreshFieldOptionSelects_('location', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'condition') {
+            res = await callGAS('editFieldCondition', { oldConditionName: oldVal, newConditionName: newVal });
+            if (Array.isArray(res) && res.length) {
+                setFieldOptionList_('condition', res);
+                window.refreshFieldOptionSelects_('condition', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'soilType') {
+            res = await callGAS('editFieldSoilType', { oldSoilTypeName: oldVal, newSoilTypeName: newVal });
+            if (Array.isArray(res) && res.length) {
+                setFieldOptionList_('soilType', res);
+                window.refreshFieldOptionSelects_('soilType', newVal, st.targetSelectId);
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'status') {
+            await callGAS('editFieldStatus', { oldStatusName: oldVal, newStatusName: newVal });
+        }
+        persistAdminInitCache_();
+        showAdminSyncToast(`☁️ ${meta.label}を更新しました`, 'ok');
     } catch (e) {
-        customAlert("稼働状況の編集保存に失敗しました");
+        setFieldOptionList_(st.kind, prevList);
+        if (st.kind === 'location' && prevLocDetails) pdlLocationDetails = prevLocDetails;
+        updatedPolyIds.forEach(id => {
+            if (loadedPolygons[id]) loadedPolygons[id][meta.polyProp] = oldVal;
+        });
+        window.refreshFieldOptionSelects_(st.kind, oldVal, st.targetSelectId);
+        renderFieldOptionManagerModalUI_(false);
+        customAlert(`${meta.label}の編集保存に失敗しました` + (e && e.message ? `\n${e.message}` : ''));
     }
 };
 
-window.adminDeleteFieldStatusItem = async (targetVal) => {
-    if (!confirm(`「${targetVal}」を稼働状況マスタから削除しますか？\n（※既存の圃場の記録はそのまま保持されます）`)) return;
+window.adminDeleteFieldOptionItem_ = async (idx) => {
+    const st = window._fieldOptMgrState;
+    if (!st) return;
+    const meta = FIELD_OPTION_MANAGER_META_[st.kind];
+    if (!meta) return;
+    const prevList = getFieldOptionList_(st.kind).slice();
+    const targetVal = prevList[idx];
+    if (targetVal === undefined) return;
+    if (!confirm(`「${targetVal}」を${meta.label}から削除しますか？\n（※既存の圃場の記録はそのまま保持されます）`)) return;
 
-    pdlStatuses = pdlStatuses.filter(s => s !== targetVal);
-    refreshAllStatusSelects();
-    renderStatusManagerModalUI();
+    const prevLocDetails = st.kind === 'location' ? (pdlLocationDetails || []).slice() : null;
+    const nextList = prevList.filter((_, i) => i !== idx);
+    setFieldOptionList_(st.kind, nextList);
+    if (st.kind === 'location') {
+        pdlLocationDetails = prevLocDetails.filter(d => String((d && d.name) || d) !== targetVal);
+    }
+    st.editingIdx = -1;
+    window.refreshFieldOptionSelects_(st.kind);
+    renderFieldOptionManagerModalUI_(false);
 
     try {
-        await callGAS('deleteFieldStatus', { statusName: targetVal });
+        let res = null;
+        if (st.kind === 'location') {
+            res = await callGAS('manageMaster', {
+                masterType: 'location',
+                manageAction: 'delete',
+                value: { name: targetVal },
+                userName: currentUser
+            });
+            if (Array.isArray(res)) {
+                applyMasterServerList_('location', res);
+                window.refreshFieldOptionSelects_('location');
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'condition') {
+            res = await callGAS('deleteFieldCondition', { conditionName: targetVal });
+            if (Array.isArray(res)) {
+                setFieldOptionList_('condition', res);
+                window.refreshFieldOptionSelects_('condition');
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'soilType') {
+            res = await callGAS('deleteFieldSoilType', { soilTypeName: targetVal });
+            if (Array.isArray(res)) {
+                setFieldOptionList_('soilType', res);
+                window.refreshFieldOptionSelects_('soilType');
+                renderFieldOptionManagerModalUI_(false);
+            }
+        } else if (st.kind === 'status') {
+            await callGAS('deleteFieldStatus', { statusName: targetVal });
+        }
+        persistAdminInitCache_();
+        showAdminSyncToast(`☁️ ${meta.label}を削除しました`, 'ok');
     } catch (e) {
-        customAlert("稼働状況の削除に失敗しました");
+        setFieldOptionList_(st.kind, prevList);
+        if (st.kind === 'location' && prevLocDetails) pdlLocationDetails = prevLocDetails;
+        window.refreshFieldOptionSelects_(st.kind);
+        renderFieldOptionManagerModalUI_(false);
+        customAlert(`${meta.label}の削除に失敗しました` + (e && e.message ? `\n${e.message}` : ''));
     }
 };
 
-window.handleStatusSelect = async (sel) => {
-    if (sel.value === 'ADD_NEW') {
-        sel.value = '';
-        openFieldStatusManager(true);
-    } else if (sel.value === 'MANAGE_STATUS') {
-        sel.value = '';
-        openFieldStatusManager(false);
+window.refreshAllStatusSelects = (selectedVal) => {
+    window.refreshFieldOptionSelects_('status', selectedVal);
+};
+
+window.openFieldStatusManager = (autoFocusAdd = false) => {
+    window.openFieldOptionManager_('status', autoFocusAdd);
+};
+
+window.handleStatusSelect = (sel) => {
+    window.handleFieldOptionSelect_(sel, 'status');
+};
+
+const DIRECT_DUMP_CONDITION_OPTIONS_ = ['４トン車まで可能', '軽のダンプなら可能', '圃場の中に入ってなら可能'];
+
+function readDirectDumpConditions_(containerId) {
+    const box = document.getElementById(containerId);
+    if (!box) return [];
+    const out = [];
+    box.querySelectorAll('input[type="checkbox"]:checked').forEach((el) => {
+        const v = String(el.value || '').trim();
+        if (v && !out.includes(v)) out.push(v);
+    });
+    return out;
+}
+
+function resetDirectDumpConditions_(containerId) {
+    const box = document.getElementById(containerId);
+    if (!box) return;
+    box.querySelectorAll('input[type="checkbox"]').forEach((el) => { el.checked = false; });
+}
+
+const FIELD_FORM_HELP_CONTENT_ = {
+    name: {
+        icon: '🏷️',
+        title: '圃場名について',
+        paragraphs: [
+            '地図上や作業記録・スケジュールなどに表示される畑の名前です。',
+            '「✏️ 手動で入力」で自由に付けるか、「📍 住所から入れる」を選ぶと推定住所の字・番地や町名から選んで入力できます。'
+        ]
+    },
+    location: {
+        icon: '🏢',
+        title: '拠点について',
+        paragraphs: [
+            'この圃場を管轄・管理する拠点（農場・エリアなど）です。',
+            '地図の絞り込みや拠点ごとの作業・機械・スケジュール管理に使われます。項目の追加や名称変更は「＋追加・編集」から行えます。'
+        ]
+    },
+    condition: {
+        icon: '🌤️',
+        title: '条件について',
+        paragraphs: [
+            '圃場の栽培環境（<b>露地</b>／<b>ハウス</b>）を選択します。',
+            '栽培計画や作業管理などの区分けに使用します。'
+        ]
+    },
+    soilType: {
+        icon: '🪨',
+        title: '土質について',
+        paragraphs: [
+            '圃場の土壌タイプ（<b>粘土質</b>・<b>砂質</b>・<b>壌質</b>）を記録します。',
+            '排水性や耕起・施肥・水管理などの判断材料として活用できます。'
+        ]
+    },
+    status: {
+        icon: '🚜',
+        title: '稼働状況について',
+        paragraphs: [
+            '圃場の区分や稼働状態（田・畑・田畑両用・果樹園・苗床・施設・未使用（返却）など）を設定します。',
+            '地図上の色分けや凡例に反映されます。項目の追加・編集は「＋追加・編集」から行えます。'
+        ]
+    },
+    directDump: {
+        icon: '🚛',
+        title: '直ダンプの設定について',
+        paragraphs: [
+            '畑の前の道に2車線分ほどの間隔（幅）があり、堆肥などを直接落としやすい畑は <b>「可」</b> にするのがおすすめです。',
+            '道幅が狭いなど直接落としにくい畑は <b>「不可」</b> にしておくと、豚糞散布依頼などの際に確認しやすくなります。',
+            '下のチェックボックスで「４トン車まで可能」「軽のダンプなら可能」「圃場の中に入ってなら可能」などの条件を複数選択できます。'
+        ]
+    },
+    googleMapsUrl: {
+        icon: '🗺️',
+        title: '共有GoogleマップURLについて',
+        paragraphs: [
+            'Googleマップの共有リンクを登録しておくと、外部業者への案内や豚糞散布依頼などで正確な場所を共有できます。',
+            '空欄のままでも圃場の登録は可能です。「🗺️ Googleマップ」ボタンで位置を開いてリンクをコピーし、「📋 貼付」ボタンで貼り付けられます。'
+        ]
     }
+};
+
+window.openFieldFormHelp_ = (key) => {
+    const info = FIELD_FORM_HELP_CONTENT_[key];
+    const modal = document.getElementById('modal');
+    const modalBody = document.getElementById('modalBody');
+    if (!info || !modal || !modalBody) return;
+    const bodyHtml = info.paragraphs.map((p, idx) =>
+        `<p style="margin:${idx === info.paragraphs.length - 1 ? '0' : '0 0 8px'};${idx > 0 ? ' color:#455A64;' : ''}">${p}</p>`
+    ).join('');
+    modalBody.innerHTML = `
+        <div style="width:320px; max-width:100%; box-sizing:border-box; text-align:left; font-family:sans-serif;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1976d2; padding-bottom:8px; margin-bottom:12px;">
+                <h3 style="margin:0; font-size:16px; color:#1565C0;">${info.icon} ${escapeAdminLogHtml_(info.title)}</h3>
+                <span onclick="document.getElementById('modal').style.display='none'" style="cursor:pointer; font-size:20px; color:#888; font-weight:bold;">&times;</span>
+            </div>
+            <div style="font-size:13px; color:#333; line-height:1.65; background:#F5F9FF; border:1px solid #BBDEFB; border-radius:8px; padding:12px; margin-bottom:14px;">
+                ${bodyHtml}
+            </div>
+            <div style="text-align:right;">
+                <button type="button" onclick="document.getElementById('modal').style.display='none'" style="background:#1976d2; color:#fff; border:none; padding:8px 18px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">閉じる</button>
+            </div>
+        </div>
+    `;
+    modal.style.display = 'flex';
+};
+
+window.openDirectDumpHelp_ = () => {
+    window.openFieldFormHelp_('directDump');
 };
 
 
