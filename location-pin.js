@@ -1464,3 +1464,457 @@
 
   global.ViewpointPicker = ViewpointPicker;
 })(window);
+
+/**
+ * 視野地点の地点名候補ヘルパー（schedule.js / admin.js 共通）
+ * - ① 畑ポリゴン内なら圃場名、外周から nearMaxMeters(既定800m) 以内なら圃場名＋付近
+ * - ② 住所の町名を抜き出した「○○町エリア」
+ * - ③ 住所から番地を抜いた「○○エリア」
+ * - ④ 従来の住所＋周辺
+ */
+(function (global) {
+  'use strict';
+
+  function resolveDisplayLang() {
+    var raw = '';
+    try {
+      if (global.PassionMapI18n && typeof global.PassionMapI18n.getLang === 'function') {
+        raw = global.PassionMapI18n.getLang();
+      }
+    } catch (e) {}
+    if (!raw) {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage) {
+          raw = localStorage.getItem('passionMapLang') || '';
+        }
+      } catch (e) {}
+    }
+    if (!raw) {
+      try {
+        if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
+          raw = document.documentElement.lang;
+        }
+      } catch (e) {}
+    }
+    var base = String(raw || '').trim().toLowerCase().replace(/_/g, '-').split('-')[0];
+    if (base === 'fil') return 'tl';
+    if (base === 'in') return 'id';
+    return base || 'ja';
+  }
+
+  function mapGeocodeLang(lang) {
+    var code = String(lang || '').trim().toLowerCase();
+    if (code === 'zh') return 'zh-CN';
+    if (code === 'tl') return 'fil';
+    return code || 'ja';
+  }
+
+  function formatNearby(name, lang) {
+    var trimmed = String(name || '').trim();
+    if (!trimmed) return '';
+    switch (lang) {
+      case 'ja':
+        return trimmed.endsWith('付近') ? trimmed : (trimmed + '付近');
+      case 'zh':
+        return /(附近|付近)$/.test(trimmed) ? trimmed : (trimmed + '附近');
+      case 'en':
+        return /^Near\s/i.test(trimmed) ? trimmed : ('Near ' + trimmed);
+      case 'vi':
+        return /^Gần\s/i.test(trimmed) ? trimmed : ('Gần ' + trimmed);
+      case 'id':
+        return /^Dekat\s/i.test(trimmed) ? trimmed : ('Dekat ' + trimmed);
+      case 'ne':
+        return trimmed.endsWith('नजिक') ? trimmed : (trimmed + ' नजिक');
+      case 'my':
+        return trimmed.endsWith('အနီး') ? trimmed : (trimmed + ' အနီး');
+      case 'tl':
+        return /^Malapit sa\s/i.test(trimmed) ? trimmed : ('Malapit sa ' + trimmed);
+      default:
+        return trimmed;
+    }
+  }
+
+  function formatArea(name, lang) {
+    var trimmed = String(name || '').trim();
+    if (!trimmed) return '';
+    switch (lang) {
+      case 'ja':
+        return trimmed.endsWith('エリア') ? trimmed : (trimmed + 'エリア');
+      case 'zh':
+        return /(区域|エリア)$/.test(trimmed) ? trimmed : (trimmed + '区域');
+      case 'en':
+        return /\barea$/i.test(trimmed) ? trimmed : (trimmed + ' Area');
+      case 'vi':
+        return /^Khu vực\s/i.test(trimmed) ? trimmed : ('Khu vực ' + trimmed);
+      case 'id':
+        return /^Area\s/i.test(trimmed) ? trimmed : ('Area ' + trimmed);
+      case 'ne':
+        return trimmed.endsWith('क्षेत्र') ? trimmed : (trimmed + ' क्षेत्र');
+      case 'my':
+        return trimmed.endsWith('ဧရိယာ') ? trimmed : (trimmed + ' ဧရိယာ');
+      case 'tl':
+        return /^Lugar ng\s/i.test(trimmed) ? trimmed : ('Lugar ng ' + trimmed);
+      default:
+        return trimmed;
+    }
+  }
+
+  function formatAround(name, lang) {
+    var trimmed = String(name || '').trim();
+    if (!trimmed) return '';
+    switch (lang) {
+      case 'ja':
+        return trimmed.endsWith('周辺') ? trimmed : (trimmed + '周辺');
+      case 'zh':
+        return /(周边|周辺)$/.test(trimmed) ? trimmed : (trimmed + '周边');
+      case 'en':
+        return /\barea$/i.test(trimmed) ? trimmed : (trimmed + ' area');
+      case 'vi':
+        return /^Khu vực\s/i.test(trimmed) ? trimmed : ('Khu vực ' + trimmed);
+      case 'id':
+        return /^Sekitar\s/i.test(trimmed) ? trimmed : ('Sekitar ' + trimmed);
+      case 'ne':
+        return trimmed.endsWith('वरपर') ? trimmed : (trimmed + ' वरपर');
+      case 'my':
+        return trimmed.endsWith('အနီးတစ်ဝိုက်') ? trimmed : (trimmed + ' အနီးတစ်ဝိုက်');
+      case 'tl':
+        return /^Paligid ng\s/i.test(trimmed) ? trimmed : ('Paligid ng ' + trimmed);
+      default:
+        return trimmed;
+    }
+  }
+
+  function cleanGeocodedAddress(formattedAddress, lang) {
+    var addr = String(formattedAddress || '').trim();
+    if (lang === 'ja' || lang === 'zh') {
+      addr = addr.replace(/^日本[、,\s]*/, '');
+    }
+    addr = addr
+      .replace(/,\s*(Japan|日本|Nhật Bản|Jepang|जापान|ဂျပန်)\s*$/i, '')
+      .replace(/〒\d{3}-\d{4}\s*/g, '')
+      .replace(/^[A-Z0-9]{2,}\+[A-Z0-9]{2,}[,、\s]*/i, '')
+      .trim();
+    return addr;
+  }
+
+  function extractCoordRing_(rawCoords) {
+    var ring = [];
+    if (!Array.isArray(rawCoords)) return ring;
+    for (var i = 0; i < rawCoords.length; i++) {
+      var pt = rawCoords[i];
+      if (!pt) continue;
+      var la = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat);
+      var ln = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng);
+      if (isFinite(la) && isFinite(ln)) ring.push({ lat: la, lng: ln });
+    }
+    return ring;
+  }
+
+  function pointInRing_(lat, lng, ring) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var yi = ring[i].lat, xi = ring[i].lng;
+      var yj = ring[j].lat, xj = ring[j].lng;
+      var intersect = ((yi > lat) !== (yj > lat)) &&
+        (lng < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-12) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function ringAreaMetersSq_(ring, cosLat) {
+    var sum = 0;
+    var scaleY = 111320;
+    var scaleX = 111320 * cosLat;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var x1 = ring[j].lng * scaleX, y1 = ring[j].lat * scaleY;
+      var x2 = ring[i].lng * scaleX, y2 = ring[i].lat * scaleY;
+      sum += (x1 * y2 - x2 * y1);
+    }
+    return Math.abs(sum) * 0.5;
+  }
+
+  function distMetersToSegment_(lat, lng, a, b, cosLat) {
+    var scaleY = 111320;
+    var scaleX = 111320 * cosLat;
+    var px = lng * scaleX, py = lat * scaleY;
+    var ax = a.lng * scaleX, ay = a.lat * scaleY;
+    var bx = b.lng * scaleX, by = b.lat * scaleY;
+    var dx = bx - ax, dy = by - ay;
+    var lenSq = dx * dx + dy * dy;
+    var t = 0;
+    if (lenSq > 0) {
+      t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+    }
+    var cx = ax + t * dx - px;
+    var cy = ay + t * dy - py;
+    return Math.sqrt(cx * cx + cy * cy);
+  }
+
+  function findFieldMatch(lat, lng, polygons, opts) {
+    opts = opts || {};
+    var nLat = Number(lat);
+    var nLng = Number(lng);
+    if (!isFinite(nLat) || !isFinite(nLng) || !polygons) return null;
+
+    var lang = opts.lang || resolveDisplayLang();
+    var nearMaxMeters = (opts.nearMaxMeters != null && isFinite(Number(opts.nearMaxMeters)))
+      ? Number(opts.nearMaxMeters)
+      : 800;
+    var list = Array.isArray(polygons) ? polygons : Object.keys(polygons).map(function (k) { return polygons[k]; });
+    var cosLat = Math.cos((nLat * Math.PI) / 180) || 1;
+    var gLatLng = null;
+    try {
+      if (global.google && global.google.maps && global.google.maps.LatLng &&
+          global.google.maps.geometry && global.google.maps.geometry.poly &&
+          typeof global.google.maps.geometry.poly.containsLocation === 'function') {
+        gLatLng = new global.google.maps.LatLng(nLat, nLng);
+      }
+    } catch (e) {}
+
+    var bestInside = null;
+    var bestInsideArea = Infinity;
+    var bestNear = null;
+    var bestNearDist = Infinity;
+
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (!p || p.isMarker) continue;
+      var name = String(p.name || '').trim();
+      if (!name) continue;
+      var ring = extractCoordRing_(p.coords);
+      if (ring.length < 3) continue;
+
+      var isInside = false;
+      if (gLatLng && p.polygon) {
+        try {
+          isInside = !!global.google.maps.geometry.poly.containsLocation(gLatLng, p.polygon);
+        } catch (e) {
+          isInside = pointInRing_(nLat, nLng, ring);
+        }
+      } else {
+        isInside = pointInRing_(nLat, nLng, ring);
+      }
+
+      if (isInside) {
+        var area = ringAreaMetersSq_(ring, cosLat);
+        if (area < bestInsideArea) {
+          bestInsideArea = area;
+          bestInside = name;
+        }
+        continue;
+      }
+
+      if (bestInside) continue;
+      var minDist = Infinity;
+      for (var j = 0; j < ring.length; j++) {
+        var d = distMetersToSegment_(nLat, nLng, ring[j], ring[(j + 1) % ring.length], cosLat);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist < bestNearDist) {
+        bestNearDist = minDist;
+        bestNear = name;
+      }
+    }
+
+    if (bestInside) {
+      return {
+        key: 'field',
+        badge: '🌾 圃場名',
+        value: bestInside,
+        isInside: true,
+        distMeters: 0,
+        fieldName: bestInside
+      };
+    }
+
+    if (bestNear && bestNearDist <= nearMaxMeters) {
+      return {
+        key: 'field',
+        badge: '🌾 圃場付近',
+        value: formatNearby(bestNear, lang),
+        isInside: false,
+        distMeters: Math.round(bestNearDist),
+        fieldName: bestNear
+      };
+    }
+
+    return null;
+  }
+
+  function isNumericOrChome_(text) {
+    var t = String(text || '').trim();
+    if (!t) return true;
+    if (/^[0-9０-９\-−ー－\s]+$/.test(t)) return true;
+    if (/^[0-9０-９一二三四五六七八九十]+丁目$/.test(t)) return true;
+    return false;
+  }
+
+  function stripJaBanchi_(addr) {
+    var s = String(addr || '').trim();
+    var re = /(?:\s*[イロハ甲乙丙丁])?\s*[0-9０-９]+(?:[-−ー－の・番地号]+[0-9０-９]+)*(?:番地|番|号)?$/;
+    for (var k = 0; k < 4; k++) {
+      var next = s.replace(re, '').replace(/[-−ー－、,\s]+$/, '').trim();
+      if (next === s) break;
+      s = next;
+    }
+    return s;
+  }
+
+  function extractTownFromComponents_(components, lang) {
+    if (!Array.isArray(components) || !components.length) return '';
+    var priorityTypes = ['sublocality_level_2', 'sublocality_level_1', 'sublocality', 'locality'];
+    var valid = [];
+    for (var t = 0; t < priorityTypes.length; t++) {
+      var tp = priorityTypes[t];
+      for (var i = 0; i < components.length; i++) {
+        var c = components[i];
+        if (!c || !Array.isArray(c.types) || c.types.indexOf(tp) < 0) continue;
+        var label = String(c.long_name || c.short_name || '').trim();
+        if (isNumericOrChome_(label)) continue;
+        if (valid.indexOf(label) < 0) valid.push(label);
+      }
+    }
+    if (!valid.length) return '';
+    if (lang === 'ja' || lang === 'zh') {
+      var suffixRe = lang === 'zh' ? /[镇町]$/ : /町$/;
+      for (var j = 0; j < valid.length; j++) {
+        if (suffixRe.test(valid[j])) return valid[j];
+      }
+    }
+    return valid[0];
+  }
+
+  function extractTownFallbackFromText_(cleanFull, lang) {
+    var s = String(cleanFull || '').trim();
+    if (!s) return '';
+    if (lang === 'ja' || lang === 'zh') {
+      var m = s.match(/([^都道府県市区郡\s0-9０-９]+町)/);
+      if (m && m[1]) return m[1];
+      var noBanchi = stripJaBanchi_(s);
+      var mAfter = noBanchi.match(/[都道府県市区郡]([^都道府県市区郡0-9０-９\s]+?)(?:[0-9０-９一二三四五六七八九十]+丁目)?$/);
+      if (mAfter && mAfter[1]) return mAfter[1].trim();
+      return '';
+    }
+    var parts = s.split(',').map(function (p) { return p.trim(); }).filter(Boolean);
+    for (var i = 0; i < parts.length; i++) {
+      var cleaned = parts[i].replace(/^[0-9][0-9A-Za-z\-]*\s+/, '').trim();
+      if (cleaned && !isNumericOrChome_(cleaned)) return cleaned;
+    }
+    return '';
+  }
+
+  function extractNoBanchiAddress_(components, cleanFull, lang) {
+    if (lang === 'ja' || lang === 'zh') {
+      return stripJaBanchi_(cleanFull);
+    }
+    if (Array.isArray(components) && components.length) {
+      var skipTypes = {
+        country: true,
+        postal_code: true,
+        plus_code: true,
+        street_number: true,
+        premise: true,
+        subpremise: true
+      };
+      var kept = [];
+      for (var i = 0; i < components.length; i++) {
+        var c = components[i];
+        if (!c || !Array.isArray(c.types)) continue;
+        var shouldSkip = false;
+        for (var j = 0; j < c.types.length; j++) {
+          var tp = c.types[j];
+          if (skipTypes[tp]) {
+            shouldSkip = true;
+            break;
+          }
+          if ((tp === 'sublocality_level_3' || tp === 'sublocality_level_4' || tp === 'sublocality_level_5') &&
+              /^[0-9\-]+$/.test(String(c.long_name || '').trim())) {
+            shouldSkip = true;
+            break;
+          }
+        }
+        if (shouldSkip) continue;
+        var label = String(c.long_name || c.short_name || '').trim();
+        if (label && kept.indexOf(label) < 0) kept.push(label);
+      }
+      if (kept.length) return kept.join(', ');
+    }
+    return String(cleanFull || '')
+      .replace(/^\s*[0-9][0-9A-Za-z\-]*\s+/, '')
+      .replace(/\s+\d{3}-\d{4}\s*$/, '')
+      .replace(/\s+\d{5,}\s*$/, '')
+      .trim();
+  }
+
+  function parseAddressCandidates(results, lang) {
+    lang = lang || resolveDisplayLang();
+    if (!Array.isArray(results) || !results.length) return [];
+    var r = null;
+    for (var i = 0; i < results.length; i++) {
+      var item = results[i];
+      if (item && (!Array.isArray(item.types) || item.types.indexOf('plus_code') < 0)) {
+        r = item;
+        break;
+      }
+    }
+    if (!r) r = results[0];
+    if (!r) return [];
+
+    var components = Array.isArray(r.address_components) ? r.address_components : [];
+    var cleanFull = cleanGeocodedAddress(r.formatted_address, lang);
+    var out = [];
+
+    var town = extractTownFromComponents_(components, lang) || extractTownFallbackFromText_(cleanFull, lang);
+    if (town) {
+      var townArea = formatArea(town, lang);
+      if (townArea) out.push({ key: 'town', badge: '🏘️ 町エリア', value: townArea });
+    }
+
+    var noBanchi = extractNoBanchiAddress_(components, cleanFull, lang);
+    if (noBanchi) {
+      var noBanchiArea = formatArea(noBanchi, lang);
+      if (noBanchiArea) out.push({ key: 'no_banchi', badge: '🗺️ 番地なし', value: noBanchiArea });
+    }
+
+    if (cleanFull) {
+      var fullAround = formatAround(cleanFull, lang);
+      if (fullAround) out.push({ key: 'full_address', badge: '📍 住所', value: fullAround });
+    }
+
+    return out;
+  }
+
+  function mergeCandidates(fieldCand, addressCands) {
+    var list = [];
+    if (fieldCand && fieldCand.value) list.push(fieldCand);
+    if (Array.isArray(addressCands)) {
+      for (var i = 0; i < addressCands.length; i++) {
+        if (addressCands[i] && addressCands[i].value) list.push(addressCands[i]);
+      }
+    }
+    var seen = {};
+    var out = [];
+    for (var j = 0; j < list.length; j++) {
+      var val = String(list[j].value || '').trim();
+      if (!val || seen[val]) continue;
+      seen[val] = true;
+      out.push(list[j]);
+    }
+    return out;
+  }
+
+  global.ViewpointNameHelper = {
+    resolveDisplayLang: resolveDisplayLang,
+    mapGeocodeLang: mapGeocodeLang,
+    formatNearby: formatNearby,
+    formatArea: formatArea,
+    formatAround: formatAround,
+    cleanGeocodedAddress: cleanGeocodedAddress,
+    findFieldMatch: findFieldMatch,
+    parseAddressCandidates: parseAddressCandidates,
+    mergeCandidates: mergeCandidates
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -944,6 +944,10 @@
       <div style="font-size:20px;">🔧</div>
       <div style="font-weight:bold;">機械履歴</div>
     </button>
+    <button type="button" onclick="openCropMarketModal()" title="市況情報">
+      <div style="font-size:20px;">📈</div>
+      <div style="font-weight:bold;">市況情報</div>
+    </button>
   </div>
 
   <!-- 明日の予定（Googleカレンダー風） -->
@@ -1424,9 +1428,6 @@
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openSheetImporterModal && openSheetImporterModal()"
         title="スプレッドシート取込（栽培管理・育苗管理・定植記録）">📊 シート取込</button>
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; openCropMarketModal()">📈
-        市況情報</button>
-      <button type="button"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationHistoryModal && openCultivationHistoryModal()">📒
         栽培歴</button>
       <button type="button"
@@ -1565,7 +1566,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000694';
+    const cacheBust = '1788600000695';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};

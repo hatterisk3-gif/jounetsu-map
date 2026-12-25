@@ -1216,8 +1216,10 @@ window.customAlert = (msg, options) => {
   const okBtn = document.getElementById('customAlertOk');
   const shareBtn = document.getElementById('customAlertShareBtn');
   const statusEl = document.getElementById('customAlertShareStatus');
+  const onClose = (options && typeof options.onClose === 'function') ? options.onClose : null;
   if (!messageEl || !modalEl) {
     alert(msg);
+    if (onClose) onClose();
     return;
   }
   const resetShareUi = () => {
@@ -1307,6 +1309,7 @@ window.customAlert = (msg, options) => {
     okBtn.onclick = () => {
       modalEl.style.display = 'none';
       resetShareUi();
+      if (onClose) onClose();
     };
   }
 };
@@ -1385,8 +1388,10 @@ window.customAlert = (msg, options) => {
   const okBtn = document.getElementById('customAlertOk');
   const shareBtn = document.getElementById('customAlertShareBtn');
   const statusEl = document.getElementById('customAlertShareStatus');
+  const onClose = (options && typeof options.onClose === 'function') ? options.onClose : null;
   if (!messageEl || !modalEl) {
     alert(msg);
+    if (onClose) onClose();
     return;
   }
   const resetShareUi = () => {
@@ -1476,6 +1481,7 @@ window.customAlert = (msg, options) => {
     okBtn.onclick = () => {
       modalEl.style.display = 'none';
       resetShareUi();
+      if (onClose) onClose();
     };
   }
 };
@@ -11638,76 +11644,167 @@ function schedCollectViewpointLocations_() {
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
 }
 
-function schedFindNearestFieldName_(lat, lng) {
-  try {
-    if (typeof loadedPolygons !== 'object' || !loadedPolygons) return '';
-    let best = '';
-    let bestDist = Infinity;
-    const cosLat = Math.cos((Number(lat) || 0) * Math.PI / 180);
-    Object.keys(loadedPolygons).forEach((id) => {
-      const p = loadedPolygons[id];
-      if (!p || p.isMarker || !p.name) return;
-      let cLat = null;
-      let cLng = null;
-      if (Array.isArray(p.coords) && p.coords.length) {
-        let sumLat = 0;
-        let sumLng = 0;
-        let n = 0;
-        p.coords.forEach((pt) => {
-          const la = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat);
-          const ln = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng);
-          if (!isFinite(la) || !isFinite(ln)) return;
-          sumLat += la;
-          sumLng += ln;
-          n += 1;
-        });
-        if (n > 0) {
-          cLat = sumLat / n;
-          cLng = sumLng / n;
-        }
-      } else if (p.lat != null && p.lng != null) {
-        cLat = Number(p.lat);
-        cLng = Number(p.lng);
-      }
-      if (!isFinite(cLat) || !isFinite(cLng)) return;
-      const d = (cLat - lat) * (cLat - lat) + ((cLng - lng) * cosLat) * ((cLng - lng) * cosLat);
-      if (d < bestDist) {
-        bestDist = d;
-        best = String(p.name);
-      }
-    });
-    if (!best || bestDist > 0.0004) return '';
-    return best.endsWith('周辺') ? best : (best + '周辺');
-  } catch (e) {
-    return '';
+function schedResolveDisplayLang_() {
+  if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.resolveDisplayLang === 'function') {
+    return window.ViewpointNameHelper.resolveDisplayLang();
   }
+  let raw = '';
+  try {
+    if (window.PassionMapI18n && typeof window.PassionMapI18n.getLang === 'function') {
+      raw = window.PassionMapI18n.getLang();
+    }
+  } catch (e) { }
+  if (!raw) {
+    try { raw = localStorage.getItem('passionMapLang') || ''; } catch (e) { }
+  }
+  if (!raw) {
+    try { raw = (document.documentElement && document.documentElement.lang) || ''; } catch (e) { }
+  }
+  const base = String(raw || '').trim().toLowerCase().replace(/_/g, '-').split('-')[0];
+  if (base === 'fil') return 'tl';
+  if (base === 'in') return 'id';
+  return base || 'ja';
+}
+
+function schedMapGeocodeLang_(lang) {
+  if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.mapGeocodeLang === 'function') {
+    return window.ViewpointNameHelper.mapGeocodeLang(lang);
+  }
+  const code = String(lang || '').trim().toLowerCase();
+  if (code === 'zh') return 'zh-CN';
+  if (code === 'tl') return 'fil';
+  return code || 'ja';
+}
+
+function schedFormatViewpointAroundName_(name, lang) {
+  if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.formatAround === 'function') {
+    return window.ViewpointNameHelper.formatAround(name, lang);
+  }
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '';
+  return lang === 'ja' ? (trimmed.endsWith('周辺') ? trimmed : (trimmed + '周辺')) : trimmed;
+}
+
+function schedCleanGeocodedAddress_(formattedAddress, lang) {
+  if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.cleanGeocodedAddress === 'function') {
+    return window.ViewpointNameHelper.cleanGeocodedAddress(formattedAddress, lang);
+  }
+  let addr = String(formattedAddress || '').trim();
+  if (lang === 'ja' || lang === 'zh') {
+    addr = addr.replace(/^日本[、,\s]*/, '');
+  }
+  addr = addr
+    .replace(/,\s*(Japan|日本|Nhật Bản|Jepang|जापान|ဂျပန်)\s*$/i, '')
+    .replace(/〒\d{3}-\d{4}\s*/g, '')
+    .replace(/^[A-Z0-9]{2,}\+[A-Z0-9]{2,}[,、\s]*/i, '')
+    .trim();
+  return addr;
+}
+
+function schedBuildFieldCandidate_(lat, lng) {
+  const polys = (typeof loadedPolygons === 'object' && loadedPolygons) ? loadedPolygons : null;
+  if (!polys) return null;
+  if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.findFieldMatch === 'function') {
+    return window.ViewpointNameHelper.findFieldMatch(lat, lng, polys, { lang: schedResolveDisplayLang_() });
+  }
+  return null;
+}
+
+function schedRenderViewpointNameCandidates_() {
+  const box = document.getElementById('schedVpNameCandidates');
+  const d = window._schedVpDraft;
+  if (!box || !d) return;
+  const list = Array.isArray(d.candidates) ? d.candidates : [];
+  const loading = !!d.candidatesLoading;
+  if (!list.length && !loading) {
+    box.innerHTML = '';
+    return;
+  }
+  const inp = document.getElementById('schedVpInputName');
+  const curVal = String((inp ? inp.value : d.name) || '').trim();
+  const titleText = loading ? '候補から選択（住所候補を取得中...）' : '候補から選択（タップで入力）';
+  const chipsHtml = list.map((c, idx) => {
+    const isSel = curVal && curVal === String(c.value || '').trim();
+    const border = isSel ? '1.5px solid #7B1FA2' : '1px solid #ddd';
+    const bg = isSel ? '#F3E5F5' : '#fafafa';
+    const color = isSel ? '#4A148C' : '#333';
+    const check = isSel ? '<span style="margin-left:auto; font-weight:bold; color:#7B1FA2;">✓</span>' : '';
+    return `<button type="button" onclick="window.selectScheduleViewpointNameCandidate_(${idx})"
+      style="display:flex; align-items:flex-start; gap:6px; width:100%; text-align:left; padding:7px 10px; border:${border}; background:${bg}; color:${color}; border-radius:8px; cursor:pointer; font-size:13px; box-sizing:border-box;">
+      <span style="flex-shrink:0; font-size:11px; font-weight:bold; padding:1px 6px; border-radius:4px; background:${isSel ? '#E1BEE7' : '#eee'}; color:${isSel ? '#4A148C' : '#555'};">${schedEscVpHtml_(c.badge || '')}</span>
+      <span data-no-i18n="1" style="flex:1; min-width:0; white-space:normal; word-break:break-word; line-height:1.35;">${schedEscVpHtml_(c.value || '')}</span>
+      ${check}
+    </button>`;
+  }).join('');
+  box.innerHTML = `
+    <div style="font-size:11px; color:#666; margin-bottom:6px; font-weight:bold;">${titleText}</div>
+    <div style="display:flex; flex-direction:column; gap:5px;">${chipsHtml}</div>`;
+}
+
+window.selectScheduleViewpointNameCandidate_ = function (idx) {
+  const d = window._schedVpDraft;
+  if (!d || !Array.isArray(d.candidates)) return;
+  const picked = d.candidates[idx];
+  if (!picked || !picked.value) return;
+  const el = document.getElementById('schedVpInputName');
+  d.name = String(picked.value);
+  d.nameAuto = false;
+  if (el) {
+    el.value = d.name;
+    el.dataset.auto = '0';
+  }
+  schedRenderViewpointNameCandidates_();
+};
+
+function schedFindNearestFieldName_(lat, lng) {
+  const cand = schedBuildFieldCandidate_(lat, lng);
+  return cand ? cand.value : '';
 }
 
 function schedFillViewpointAddressName_(lat, lng) {
   const draft = window._schedVpDraft;
   if (!draft) return;
   const nameEl = document.getElementById('schedVpInputName');
-  if (nameEl) nameEl.placeholder = '📍 周辺の地点名を取得中...';
+  if (nameEl && !nameEl.value) nameEl.placeholder = '📍 周辺の地点名を取得中...';
+  const lang = schedResolveDisplayLang_();
+  const geocodeLang = schedMapGeocodeLang_(lang);
   try {
-    new google.maps.Geocoder().geocode({ location: { lat: lat, lng: lng } }, (results, status) => {
+    new google.maps.Geocoder().geocode({ location: { lat: lat, lng: lng }, language: geocodeLang }, (results, status) => {
       const cur = window._schedVpDraft;
       if (!cur || cur.lat !== lat || cur.lng !== lng) return;
       const el = document.getElementById('schedVpInputName');
+      let addrCands = [];
       if (status === 'OK' && results && results.length) {
-        const r = results.find(x => !(x.types || []).includes('plus_code')) || results[0];
-        let addr = String(r.formatted_address || '')
-          .replace(/^日本、/, '').replace(/〒\d{3}-\d{4}\s?/, '').replace(/^[A-Z0-9\+]+\s/, '').trim();
-        if (addr && !addr.endsWith('周辺')) addr += '周辺';
-        if (el && (!el.value || el.dataset.auto === '1')) {
-          el.value = addr;
-          el.dataset.auto = '1';
-          cur.name = addr;
-          cur.nameAuto = true;
+        if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.parseAddressCandidates === 'function') {
+          addrCands = window.ViewpointNameHelper.parseAddressCandidates(results, lang);
+        } else {
+          const r = results.find(x => !(x.types || []).includes('plus_code')) || results[0];
+          let addr = schedCleanGeocodedAddress_(r.formatted_address, lang);
+          if (addr) addr = schedFormatViewpointAroundName_(addr, lang);
+          if (addr) addrCands = [{ key: 'full_address', badge: '📍 住所', value: addr }];
         }
       }
+      if (window.ViewpointNameHelper && typeof window.ViewpointNameHelper.mergeCandidates === 'function') {
+        cur.candidates = window.ViewpointNameHelper.mergeCandidates(cur.fieldCandidate, addrCands);
+      } else {
+        cur.candidates = (cur.fieldCandidate ? [cur.fieldCandidate] : []).concat(addrCands);
+      }
+      cur.candidatesLoading = false;
+      if (cur.nameAuto && el && (!el.value || el.dataset.auto === '1') && !cur.fieldCandidate && cur.candidates.length > 0) {
+        el.value = cur.candidates[0].value;
+        el.dataset.auto = '1';
+        cur.name = cur.candidates[0].value;
+        cur.nameAuto = true;
+      }
       if (el) el.placeholder = '地点名を入力';
+      schedRenderViewpointNameCandidates_();
     });
   } catch (e) {
+    const cur = window._schedVpDraft;
+    if (cur && cur.lat === lat && cur.lng === lng) {
+      cur.candidatesLoading = false;
+      schedRenderViewpointNameCandidates_();
+    }
     if (nameEl) nameEl.placeholder = '地点名を入力';
   }
 }
@@ -11751,10 +11848,11 @@ window.openScheduleViewpointRegisterModal_ = function () {
         <option value="">(拠点なし / 全社共通)</option>
         ${locs.map((l) => `<option value="${schedEscVpHtml_(l)}" ${l === d.location ? 'selected' : ''}>${schedEscVpHtml_(l)}</option>`).join('')}
       </select>
-      <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">地点名 <span style="color:red;">*</span></label>
+      <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">地点名 <span style="color:red;">*</span> <span style="font-weight:normal; color:#888;">（候補から選択・手入力可）</span></label>
       <input type="text" id="schedVpInputName" value="${schedEscVpHtml_(d.name || '')}" data-auto="${d.nameAuto ? '1' : '0'}"
-        placeholder="地点名を入力" oninput="this.dataset.auto='0'"
+        placeholder="地点名を入力" oninput="this.dataset.auto='0'; if (window._schedVpDraft) window._schedVpDraft.name=this.value; schedRenderViewpointNameCandidates_();"
         style="width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:15px; box-sizing:border-box; margin-bottom:14px;">
+      <div id="schedVpNameCandidates" style="margin:-6px 0 14px 0;"></div>
       <div style="font-size:12px; color:#666; margin-bottom:16px;">ズーム初期値: <b>${Number(d.zoom) || 16}</b>（登録後、ピンから拡大できます）</div>
       <div style="display:flex; gap:8px;">
         <button type="button" onclick="window.closeScheduleViewpointRegisterModal_()"
@@ -11764,6 +11862,7 @@ window.openScheduleViewpointRegisterModal_ = function () {
       </div>
     </div>`;
   modal.style.display = 'flex';
+  schedRenderViewpointNameCandidates_();
 };
 
 window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom, opts) {
@@ -11779,15 +11878,18 @@ window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom, opts) {
   }
   const lat7 = Number(nLat.toFixed(7));
   const lng7 = Number(nLng.toFixed(7));
-  const nearName = schedFindNearestFieldName_(lat7, lng7);
+  const fieldCand = schedBuildFieldCandidate_(lat7, lng7);
   const defaultZoom = isFinite(Number(zoom)) ? Number(zoom) : 16;
   window._schedVpDraft = {
     location: String(localStorage.getItem('passionMapUserLocation') || '').trim(),
-    name: nearName || '',
+    name: fieldCand ? fieldCand.value : '',
     lat: lat7,
     lng: lng7,
     zoom: defaultZoom || 16,
-    nameAuto: true
+    nameAuto: true,
+    fieldCandidate: fieldCand,
+    candidates: fieldCand ? [fieldCand] : [],
+    candidatesLoading: true
   };
   if (!opts.keepMapView && typeof map !== 'undefined' && map && typeof map.setCenter === 'function') {
     try {
@@ -11796,7 +11898,7 @@ window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom, opts) {
     } catch (e) { }
   }
   window.openScheduleViewpointRegisterModal_();
-  if (window._schedVpDraft.nameAuto && !nearName) schedFillViewpointAddressName_(lat7, lng7);
+  schedFillViewpointAddressName_(lat7, lng7);
 };
 
 window._schedVpRegMode = null;
@@ -11971,9 +12073,24 @@ window.saveScheduleViewpointForm_ = async function () {
         localStorage.setItem('passionMapInitData', JSON.stringify(cache));
       } catch (e) { }
       window.closeScheduleViewpointRegisterModal_();
-      if (typeof customAlert === 'function') customAlert('視野地点「' + saved.name + '」を保存しました');
-      if (typeof window.showViewpointToast === 'function') {
-        window.showViewpointToast(saved.name, window.pdlViewpoints.length, window.pdlViewpoints.length, saved.location);
+      const reopenViewpointOverview_ = () => {
+        if (typeof window.cancelScheduleViewpointRegisterFlow_ === 'function') {
+          window.cancelScheduleViewpointRegisterFlow_();
+        }
+        if (window.ViewpointPicker && typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) {
+          try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+        }
+        if (typeof window.cycleNextViewpoint === 'function') {
+          window.cycleNextViewpoint();
+        }
+        if (typeof window.showViewpointToast === 'function') {
+          window.showViewpointToast(saved.name, window.pdlViewpoints.length, window.pdlViewpoints.length, saved.location);
+        }
+      };
+      if (typeof customAlert === 'function') {
+        customAlert('視野地点「' + saved.name + '」を保存しました', { onClose: reopenViewpointOverview_ });
+      } else {
+        reopenViewpointOverview_();
       }
     } else {
       if (typeof customAlert === 'function') customAlert('保存に失敗しました: ' + ((res && res.message) || '応答エラー'));
