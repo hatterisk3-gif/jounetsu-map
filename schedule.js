@@ -2849,7 +2849,8 @@ function showPopup(p, latLng) {
   }).join('');
 
   let funcHtml = '';
-  if (p.isMarker && typeof window.isLocationPinSign_ === 'function' && window.isLocationPinSign_(p.signFunction)) {
+  const isLocPin = !!(p.isMarker && typeof window.isLocationPinSign_ === 'function' && window.isLocationPinSign_(p.signFunction));
+  if (isLocPin) {
     funcHtml = `<div style="font-size:11px; color:#F57F17; margin-bottom:5px; font-weight:bold;">拠点</div>`;
   } else if (p.isMarker && typeof window.isPlacePinSign_ === 'function' && window.isPlacePinSign_(p.signFunction)) {
     const meta = (typeof window.placePinKindMeta_ === 'function') ? window.placePinKindMeta_(p.placeKind || p.color) : { label: '地点', emoji: '📍' };
@@ -2883,7 +2884,12 @@ function showPopup(p, latLng) {
   }
 
   const safePrintId = String(p.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-  const printGuideBtn = `<div style="margin-top:6px;">
+  const printGuideBtn = isLocPin
+    ? `<div style="margin-top:6px;">
+            <button type="button" class="schedule-field-popup-btn" onclick="window.openLocationInGoogleMaps_('${safePrintId}')"
+              style="background:#1A73E8;">🗺️ Googleマップを開く</button>
+          </div>`
+    : `<div style="margin-top:6px;">
             <button type="button" class="schedule-field-popup-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })"
               style="background:#1565C0;">🖨️ 道案内マップを拡大・印刷</button>
           </div>`;
@@ -2942,6 +2948,35 @@ function showPopup(p, latLng) {
   infoWindow.setPosition(latLng);
   infoWindow.open(map);
 }
+
+window.openLocationInGoogleMaps_ = function (id) {
+  const p = (typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[id] : null;
+  if (!p) return;
+  const customUrl = String(p.googleMapsUrl || '').trim();
+  if (/^https?:\/\//i.test(customUrl)) {
+    window.open(customUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  let lat = NaN, lng = NaN;
+  if (p.marker && typeof p.marker.getPosition === 'function' && p.marker.getPosition()) {
+    const pos = p.marker.getPosition();
+    lat = typeof pos.lat === 'function' ? Number(pos.lat()) : Number(pos.lat);
+    lng = typeof pos.lng === 'function' ? Number(pos.lng()) : Number(pos.lng);
+  } else if (Array.isArray(p.coords) && p.coords.length > 0) {
+    const c0 = p.coords[0];
+    lat = (typeof c0.lat === 'function') ? Number(c0.lat()) : Number(c0.lat);
+    lng = (typeof c0.lng === 'function') ? Number(c0.lng()) : Number(c0.lng);
+  } else if (p.polygon && typeof p.polygon.getPath === 'function') {
+    const b = new google.maps.LatLngBounds();
+    p.polygon.getPath().forEach(pt => b.extend(pt));
+    const c = b.getCenter();
+    lat = Number(c.lat());
+    lng = Number(c.lng());
+  }
+  if (!isFinite(lat) || !isFinite(lng)) return;
+  const query = encodeURIComponent(`${lat.toFixed(6)},${lng.toFixed(6)}`);
+  window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
+};
 
 /** CAD保存・適用時にschedule.html側のloadedPolygonsおよびローカルキャッシュを即時同期 */
 window.onCadDataSaved = function (fieldId, uneSimData) {

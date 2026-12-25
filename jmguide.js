@@ -4398,6 +4398,7 @@
     var canHome = !!ctx.isCrossOrg && !!(state.devHomeOrgId || ctx.homeOrgId);
     var html = '<div class="pg-chiprow">';
     html += '<button type="button" class="pg-chip" id="pgBackToMeBtn">← マイページ</button>';
+    html += '<button type="button" class="pg-chip" id="pgOrgCreateOpenBtn">➕ 新規作成</button>';
     if (canHome) html += '<button type="button" class="pg-chip is-warn is-on" id="pgOrgReturnHomeBtn">🏠 ホームへ戻る</button>';
     html += '<button type="button" class="pg-chip" id="pgOrgReloadBtn">再読込</button>';
     html += '</div>';
@@ -4470,6 +4471,89 @@
       toast((err && err.message) || 'カンパニー切替に失敗しました', true);
       if (listEl) listEl.innerHTML = renderOrgSwitcherListHtml();
       state.devOrgSwitching = false;
+    }
+  }
+
+  function openOrgCreateSheet() {
+    if (!global.PassionMapSupabaseBridge || typeof PassionMapSupabaseBridge.developerCreateOrganization !== 'function') {
+      toast('カンパニー作成機能を利用できません', true);
+      return;
+    }
+    var html = '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip" id="pgBackToOrgSwitcherBtn">← カンパニー一覧</button>';
+    html += '</div>';
+    html += '<label class="pg-label" for="pgNewOrgName">カンパニー名（必須・2〜60文字）</label>';
+    html += '<input class="pg-input" id="pgNewOrgName" type="text" maxlength="60" placeholder="例: ○○農園">';
+    html += '<label class="pg-label" for="pgNewOrgSlug">カンパニーコード（任意・空欄で自動生成）</label>';
+    html += '<input class="pg-input" id="pgNewOrgSlug" type="text" maxlength="32" placeholder="例: sample-farm">';
+    html += '<label class="pg-label" for="pgNewOrgLoc">初期拠点名（任意・既定: メイン農場）</label>';
+    html += '<input class="pg-input" id="pgNewOrgLoc" type="text" maxlength="60" placeholder="例: 本社農場">';
+    html += '<label style="display:flex;align-items:center;gap:8px;margin:12px 0 8px;font-size:13px;cursor:pointer;">';
+    html += '<input type="checkbox" id="pgNewOrgSwitch" checked> 作成後にこのカンパニーへ切り替える</label>';
+    html += '<div id="pgNewOrgMsg" class="pg-error" style="display:none;"></div>';
+    html += '<button type="button" class="pg-btn is-purple" id="pgOrgCreateSubmitBtn">作成する</button>';
+    openSheet('新規カンパニー作成', html, 'org-create');
+    setTimeout(function () {
+      var inp = $('pgNewOrgName');
+      if (inp) { try { inp.focus(); } catch (e) {} }
+    }, 30);
+  }
+
+  async function executeOrgCreate() {
+    if (state.devOrgCreating || state.devOrgSwitching) return;
+    if (!global.PassionMapSupabaseBridge || typeof PassionMapSupabaseBridge.developerCreateOrganization !== 'function') {
+      toast('カンパニー作成機能を利用できません', true);
+      return;
+    }
+    var nameInp = $('pgNewOrgName');
+    var slugInp = $('pgNewOrgSlug');
+    var locInp = $('pgNewOrgLoc');
+    var swChk = $('pgNewOrgSwitch');
+    var msgEl = $('pgNewOrgMsg');
+    var btn = $('pgOrgCreateSubmitBtn');
+    var setMsg = function (txt) {
+      if (!msgEl) return;
+      msgEl.textContent = txt || '';
+      msgEl.style.display = txt ? 'block' : 'none';
+    };
+    var orgName = String(nameInp ? nameInp.value : '').trim();
+    var orgSlug = String(slugInp ? slugInp.value : '').trim().toLowerCase();
+    var location = String(locInp ? locInp.value : '').trim();
+    var switchAfter = !!(swChk && swChk.checked);
+    if (!orgName || orgName.length < 2) {
+      setMsg('カンパニー名（2〜60文字）を入力してください');
+      return;
+    }
+    if (orgSlug && !/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(orgSlug)) {
+      setMsg('コードは4〜32文字の半角英小文字・数字・ハイフンで入力してください');
+      return;
+    }
+    state.devOrgCreating = true;
+    if (btn) { btn.disabled = true; btn.textContent = '作成中...'; }
+    setMsg('');
+    try {
+      var res = await PassionMapSupabaseBridge.developerCreateOrganization({
+        orgName: orgName,
+        orgSlug: orgSlug,
+        location: location
+      });
+      if (!res || res.success === false) {
+        setMsg((res && res.message) || 'カンパニー作成に失敗しました');
+        return;
+      }
+      state.devOrgs = [];
+      nativeHaptic('confirm');
+      if (switchAfter && res.orgId) {
+        await executeOrgSwitch(res.orgId);
+        return;
+      }
+      toast('「' + (res.orgName || orgName) + '」を作成しました');
+      openOrgSwitcher(true);
+    } catch (err) {
+      setMsg((err && err.message) || 'カンパニー作成に失敗しました');
+    } finally {
+      state.devOrgCreating = false;
+      if (btn) { btn.disabled = false; btn.textContent = '作成する'; }
     }
   }
 
@@ -4910,6 +4994,9 @@
       }
       if (el.closest('#pgMeLogBtn')) { closeSheet(); setTab('log'); return; }
       if (el.closest('#pgOpenOrgSwitcherBtn')) { openOrgSwitcher(false); return; }
+      if (el.closest('#pgOrgCreateOpenBtn')) { openOrgCreateSheet(); return; }
+      if (el.closest('#pgBackToOrgSwitcherBtn')) { openOrgSwitcher(false); return; }
+      if (el.closest('#pgOrgCreateSubmitBtn')) { executeOrgCreate(); return; }
       if (el.closest('#pgBackToMeBtn')) { openMe(); return; }
       if (el.closest('#pgOrgReloadBtn')) { openOrgSwitcher(true); return; }
       if (el.closest('#pgMeReturnHomeOrgBtn') || el.closest('#pgOrgReturnHomeBtn')) {

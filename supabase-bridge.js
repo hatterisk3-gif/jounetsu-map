@@ -1085,6 +1085,7 @@
       'updateUserRole',
       'listAccessibleOrganizations',
       'switchOrganization',
+      'developerCreateOrganization',
       'createAppHandoff',
       'exchangeAppHandoff'
     ];
@@ -28934,6 +28935,25 @@
     return res;
   }
 
+  async function developerCreateOrganization_(opts) {
+    opts = opts || {};
+    var orgName = String(opts.orgName || '').trim();
+    var orgSlug = String(opts.orgSlug || '').trim().toLowerCase();
+    var location = String(opts.location || '').trim();
+    var plan = String(opts.plan || 'free').trim().toLowerCase();
+    if (!orgName) {
+      return { success: false, message: 'カンパニー名を入力してください' };
+    }
+    await ensureAutoLoginSession_(false);
+    var res = await callAuthGateway('developerCreateOrganization', {
+      orgName: orgName,
+      orgSlug: orgSlug,
+      location: location,
+      plan: plan
+    });
+    return res || { success: false, message: 'カンパニー作成に失敗しました' };
+  }
+
   function isDeveloperUiEligible_() {
     try {
       var rawRole = '';
@@ -28979,6 +28999,14 @@
         '.pm-dev-org-tools{padding:8px 10px;display:flex;gap:6px;border-bottom:1px solid rgba(255,255,255,0.08);}' +
         '.pm-dev-org-search{flex:1;min-width:0;padding:6px 8px;border-radius:6px;border:1px solid #6a1b9a;background:#120d1a;color:#fff;font-size:12px;}' +
         '.pm-dev-org-home-btn{padding:6px 8px;border-radius:6px;border:1px solid #ffb300;background:rgba(255,179,0,0.16);color:#ffe082;font-size:11px;font-weight:bold;cursor:pointer;white-space:nowrap;}' +
+        '.pm-dev-org-add-btn{padding:6px 8px;border-radius:6px;border:1px solid #66bb6a;background:rgba(46,125,50,0.28);color:#c8e6c9;font-size:11px;font-weight:bold;cursor:pointer;white-space:nowrap;}' +
+        '.pm-dev-org-add-btn:hover{background:rgba(46,125,50,0.45);}' +
+        '.pm-dev-org-create-box{padding:9px 10px;background:#221833;border-bottom:1px solid rgba(179,136,255,0.28);display:flex;flex-direction:column;gap:6px;}' +
+        '.pm-dev-org-create-input{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid #6a1b9a;background:#120d1a;color:#fff;font-size:12px;}' +
+        '.pm-dev-org-create-check{display:flex;align-items:center;gap:6px;font-size:11px;color:#e1bee7;cursor:pointer;}' +
+        '.pm-dev-org-create-actions{display:flex;gap:6px;justify-content:flex-end;}' +
+        '.pm-dev-org-create-msg{font-size:11px;line-height:1.35;color:#ef9a9a;min-height:0;}' +
+        '.pm-dev-org-create-msg.is-ok{color:#a5d6a7;}' +
         '.pm-dev-org-list{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px;max-height:290px;}' +
         '.pm-dev-org-item{width:100%;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:#251c33;color:#f3e5f5;cursor:pointer;display:flex;flex-direction:column;gap:2px;}' +
         '.pm-dev-org-item:hover{background:#34254a;border-color:#ba68c8;}' +
@@ -29010,7 +29038,19 @@
         '</div>' +
         '<div class="pm-dev-org-tools">' +
           '<input type="search" id="pmDevOrgSearch" class="pm-dev-org-search" placeholder="カンパニー名・コード検索">' +
+          '<button type="button" id="pmDevOrgNewBtn" class="pm-dev-org-add-btn">➕ 新規</button>' +
           '<button type="button" id="pmDevOrgHomeBtn" class="pm-dev-org-home-btn" style="display:none;">🏠 ホーム</button>' +
+        '</div>' +
+        '<div id="pmDevOrgCreateBox" class="pm-dev-org-create-box" style="display:none;">' +
+          '<input type="text" id="pmDevOrgNewName" class="pm-dev-org-create-input" placeholder="カンパニー名（必須・2〜60文字）" maxlength="60">' +
+          '<input type="text" id="pmDevOrgNewSlug" class="pm-dev-org-create-input" placeholder="カンパニーコード（任意・空欄で自動生成）" maxlength="32">' +
+          '<input type="text" id="pmDevOrgNewLoc" class="pm-dev-org-create-input" placeholder="初期拠点名（任意・既定: メイン農場）" maxlength="60">' +
+          '<label class="pm-dev-org-create-check"><input type="checkbox" id="pmDevOrgNewSwitch" checked> 作成後にこのカンパニーへ切り替える</label>' +
+          '<div id="pmDevOrgCreateMsg" class="pm-dev-org-create-msg"></div>' +
+          '<div class="pm-dev-org-create-actions">' +
+            '<button type="button" id="pmDevOrgCreateCancel" class="pm-dev-org-home-btn" style="border-color:#7e57c2;background:#2a2145;color:#ede7f6;">キャンセル</button>' +
+            '<button type="button" id="pmDevOrgCreateSubmit" class="pm-dev-org-add-btn">作成する</button>' +
+          '</div>' +
         '</div>' +
         '<div id="pmDevOrgList" class="pm-dev-org-list"></div>' +
       '</div>';
@@ -29025,10 +29065,99 @@
     var closeBtn = document.getElementById('pmDevOrgCloseBtn');
     var searchInp = document.getElementById('pmDevOrgSearch');
     var homeBtn = document.getElementById('pmDevOrgHomeBtn');
+    var newBtn = document.getElementById('pmDevOrgNewBtn');
+    var createBox = document.getElementById('pmDevOrgCreateBox');
+    var newNameInp = document.getElementById('pmDevOrgNewName');
+    var newSlugInp = document.getElementById('pmDevOrgNewSlug');
+    var newLocInp = document.getElementById('pmDevOrgNewLoc');
+    var newSwitchChk = document.getElementById('pmDevOrgNewSwitch');
+    var createMsgEl = document.getElementById('pmDevOrgCreateMsg');
+    var createCancelBtn = document.getElementById('pmDevOrgCreateCancel');
+    var createSubmitBtn = document.getElementById('pmDevOrgCreateSubmit');
     var listEl = document.getElementById('pmDevOrgList');
     var cachedOrgs = [];
     var homeOrgId = '';
     var switching = false;
+    var creating = false;
+
+    function setCreateMsg_(txt, ok) {
+      if (!createMsgEl) return;
+      createMsgEl.textContent = txt || '';
+      createMsgEl.classList.toggle('is-ok', !!ok);
+    }
+
+    function toggleCreateBox_(forceOpen) {
+      if (!createBox) return;
+      var open = (typeof forceOpen === 'boolean') ? forceOpen : (createBox.style.display === 'none');
+      createBox.style.display = open ? 'flex' : 'none';
+      if (open) {
+        setCreateMsg_('', false);
+        if (newNameInp) setTimeout(function () { try { newNameInp.focus(); } catch (ef) {} }, 20);
+      }
+    }
+
+    if (newBtn) {
+      newBtn.addEventListener('click', function () { toggleCreateBox_(); });
+    }
+    if (createCancelBtn) {
+      createCancelBtn.addEventListener('click', function () { toggleCreateBox_(false); });
+    }
+    if (createSubmitBtn) {
+      createSubmitBtn.addEventListener('click', async function () {
+        if (creating || switching) return;
+        var orgName = String(newNameInp ? newNameInp.value : '').trim();
+        var orgSlug = String(newSlugInp ? newSlugInp.value : '').trim().toLowerCase();
+        var location = String(newLocInp ? newLocInp.value : '').trim();
+        var switchAfter = !!(newSwitchChk && newSwitchChk.checked);
+        if (!orgName || orgName.length < 2) {
+          setCreateMsg_('カンパニー名（2〜60文字）を入力してください', false);
+          return;
+        }
+        if (orgSlug && !/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(orgSlug)) {
+          setCreateMsg_('コードは4〜32文字の半角英小文字・数字・ハイフンで入力してください', false);
+          return;
+        }
+        creating = true;
+        createSubmitBtn.disabled = true;
+        createSubmitBtn.textContent = '作成中...';
+        setCreateMsg_('', false);
+        try {
+          var res = await developerCreateOrganization_({
+            orgName: orgName,
+            orgSlug: orgSlug,
+            location: location
+          });
+          if (!res || res.success === false) {
+            setCreateMsg_((res && res.message) || 'カンパニー作成に失敗しました', false);
+            return;
+          }
+          if (switchAfter && res.orgId) {
+            setCreateMsg_('切り替えています...', true);
+            switching = true;
+            var sw = await switchOrganization_(res.orgId);
+            if (!sw || sw.success === false) {
+              switching = false;
+              setCreateMsg_((sw && sw.message) || '作成しましたが切替に失敗しました', false);
+              await loadOrgs_();
+              return;
+            }
+            window.location.reload();
+            return;
+          }
+          if (newNameInp) newNameInp.value = '';
+          if (newSlugInp) newSlugInp.value = '';
+          if (newLocInp) newLocInp.value = '';
+          toggleCreateBox_(false);
+          await loadOrgs_();
+        } catch (err) {
+          setCreateMsg_((err && err.message) || String(err), false);
+        } finally {
+          creating = false;
+          createSubmitBtn.disabled = false;
+          createSubmitBtn.textContent = '作成する';
+        }
+      });
+    }
 
     function updateButtonLabel_() {
       var ctx = getOrgContext_();
@@ -29446,6 +29575,7 @@
     getOrgContext: getOrgContext_,
     listAccessibleOrganizations: listAccessibleOrganizations_,
     switchOrganization: switchOrganization_,
+    developerCreateOrganization: developerCreateOrganization_,
     getUserLanguagePreference: getUserLanguagePreference_,
     saveUserLanguagePreference: saveUserLanguagePreference_,
     translateTexts: translateTexts_,

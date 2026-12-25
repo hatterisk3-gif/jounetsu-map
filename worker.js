@@ -5228,9 +5228,13 @@ window.openMainMenu = (id) => {
   } else {
     window._activeMainMenuFieldId = '';
     // 看板マーカーまたは worker2 の場合
+    const isLocPin = !!(p.isMarker && typeof window.isLocationPinSign_ === 'function' && window.isLocationPinSign_(p.signFunction));
+    const secondNavBtn = isLocPin
+      ? `<button type="button" class="field-infowindow-btn" onclick="window.openLocationInGoogleMaps_('${safePrintId}')" style="background:#1A73E8;">🗺️ Googleマップを開く</button>`
+      : `<button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>`;
     const navBtn = `<div class="field-infowindow-grid" style="margin-bottom:6px;">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
-              <button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>
+              ${secondNavBtn}
             </div>`;
     let actions = `<div class="field-infowindow-actions-list">`;
     actions += `<button type="button" onclick="actionManagePhotos('${id}', 'growth')" class="field-infowindow-btn-single" style="background:#4CAF50;">📷 現地写真 (${growthCount})</button>`;
@@ -5636,6 +5640,45 @@ window.executeNavigation = (id) => {
   if (p.isMarker) { lat = p.marker.getPosition().lat(); lng = p.marker.getPosition().lng(); }
   else { const b = new google.maps.LatLngBounds(); p.polygon.getPath().forEach(pt => b.extend(pt)); lat = b.getCenter().lat(); lng = b.getCenter().lng(); }
   window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`, '_blank');
+};
+
+window.openLocationInGoogleMaps_ = (id) => {
+  const p = loadedPolygons[id];
+  if (!p) return;
+  try {
+    if (typeof window.logPassionMapActivity === 'function') {
+      window.logPassionMapActivity('Googleマップを開く', p.name || '', p.location || '', {
+        source: 'client_nav',
+        category: 'nav',
+        fieldId: p.isMarker ? '' : String(id),
+        fieldName: p.isMarker ? '' : String(p.name || '')
+      });
+    }
+  } catch (e) {}
+  const customUrl = String(p.googleMapsUrl || '').trim();
+  if (/^https?:\/\//i.test(customUrl)) {
+    window.open(customUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  let lat = NaN, lng = NaN;
+  if (p.marker && typeof p.marker.getPosition === 'function' && p.marker.getPosition()) {
+    const pos = p.marker.getPosition();
+    lat = typeof pos.lat === 'function' ? Number(pos.lat()) : Number(pos.lat);
+    lng = typeof pos.lng === 'function' ? Number(pos.lng()) : Number(pos.lng);
+  } else if (p.polygon && typeof p.polygon.getPath === 'function') {
+    const b = new google.maps.LatLngBounds();
+    p.polygon.getPath().forEach(pt => b.extend(pt));
+    const c = b.getCenter();
+    lat = Number(c.lat());
+    lng = Number(c.lng());
+  } else if (Array.isArray(p.coords) && p.coords.length > 0) {
+    const c0 = p.coords[0];
+    lat = (typeof c0.lat === 'function') ? Number(c0.lat()) : Number(c0.lat);
+    lng = (typeof c0.lng === 'function') ? Number(c0.lng()) : Number(c0.lng);
+  }
+  if (!isFinite(lat) || !isFinite(lng)) return;
+  const query = encodeURIComponent(`${lat.toFixed(6)},${lng.toFixed(6)}`);
+  window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
 };
 
 function setupSearch() {

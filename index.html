@@ -205,6 +205,52 @@
             background: rgba(255, 179, 0, 0.18);
             color: #ffe082;
         }
+        .dev-org-btn.is-create {
+            border-color: #66bb6a;
+            background: rgba(46, 125, 50, 0.28);
+            color: #c8e6c9;
+        }
+        .dev-org-btn.is-create:hover { background: rgba(46, 125, 50, 0.45); }
+        .dev-org-create-box {
+            margin-top: 7px;
+            padding: 8px;
+            border-radius: 7px;
+            border: 1px solid rgba(179, 136, 255, 0.35);
+            background: rgba(18, 13, 29, 0.75);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .dev-org-create-input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid #6a1b9a;
+            background: #120d1d;
+            color: #fff;
+            font-size: 12px;
+        }
+        .dev-org-create-check {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            color: #e1bee7;
+            cursor: pointer;
+        }
+        .dev-org-create-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 6px;
+        }
+        .dev-org-create-msg {
+            font-size: 11px;
+            line-height: 1.35;
+            color: #ef9a9a;
+            min-height: 0;
+        }
+        .dev-org-create-msg.is-ok { color: #a5d6a7; }
         .btn-google {
             display: flex;
             align-items: center;
@@ -786,8 +832,20 @@
                     <select id="devOrgSelect" class="dev-org-select" onchange="onDevOrgSelectChange_(this.value)" aria-label="カンパニー切替">
                         <option value="">読み込み中...</option>
                     </select>
+                    <button type="button" id="devOrgCreateToggleBtn" class="dev-org-btn is-create" onclick="toggleDevCreateOrgBox_()" title="新しいカンパニーを作成">➕ 新規</button>
                     <button type="button" class="dev-org-btn" onclick="loadDevOrganizations_(true)" title="一覧を再読込">🔄</button>
                     <button type="button" id="devOrgHomeBtn" class="dev-org-btn is-home" onclick="returnToDevHomeOrg_()" style="display:none;">🏠 ホームへ</button>
+                </div>
+                <div id="devOrgCreateBox" class="dev-org-create-box" style="display:none;">
+                    <input type="text" id="devOrgCreateName" class="dev-org-create-input" placeholder="カンパニー名（必須・2〜60文字）" maxlength="60">
+                    <input type="text" id="devOrgCreateSlug" class="dev-org-create-input" placeholder="カンパニーコード（任意・空欄で自動生成）" maxlength="32">
+                    <input type="text" id="devOrgCreateLocation" class="dev-org-create-input" placeholder="初期拠点名（任意・既定: メイン農場）" maxlength="60">
+                    <label class="dev-org-create-check"><input type="checkbox" id="devOrgCreateSwitch" checked> 作成後にこのカンパニーへ切り替える</label>
+                    <div id="devOrgCreateMsg" class="dev-org-create-msg"></div>
+                    <div class="dev-org-create-actions">
+                        <button type="button" class="dev-org-btn" onclick="toggleDevCreateOrgBox_(false)">キャンセル</button>
+                        <button type="button" id="devOrgCreateSubmitBtn" class="dev-org-btn is-create" onclick="submitDevCreateOrg_()">作成する</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1221,7 +1279,7 @@
 
     <script src="api-client.js?v=1788600000672"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000684"></script>
+    <script src="supabase-bridge.js?v=1788600000692"></script>
     <script src="jmguide-apk.js?v=1788600000676"></script>
   <script>
       function getPortalUrlOrg_() {
@@ -2502,6 +2560,82 @@
         const homeOrg = (window.PassionMapOrg && typeof window.PassionMapOrg.getHomeOrg === 'function') ? window.PassionMapOrg.getHomeOrg() : { id: '' };
         const hid = _devHomeOrgId || homeOrg.id || '';
         if (hid) onDevOrgSelectChange_(hid);
+      }
+
+      let _devOrgCreateBusy = false;
+
+      function toggleDevCreateOrgBox_(forceOpen) {
+        const box = document.getElementById('devOrgCreateBox');
+        if (!box) return;
+        const msg = document.getElementById('devOrgCreateMsg');
+        const nextOpen = (typeof forceOpen === 'boolean') ? forceOpen : (box.style.display === 'none');
+        box.style.display = nextOpen ? 'flex' : 'none';
+        if (nextOpen) {
+          if (msg) { msg.textContent = ''; msg.classList.remove('is-ok'); }
+          const nameInp = document.getElementById('devOrgCreateName');
+          if (nameInp) setTimeout(function () { try { nameInp.focus(); } catch (e) {} }, 20);
+        }
+      }
+
+      async function submitDevCreateOrg_() {
+        if (_devOrgCreateBusy) return;
+        const nameInp = document.getElementById('devOrgCreateName');
+        const slugInp = document.getElementById('devOrgCreateSlug');
+        const locInp = document.getElementById('devOrgCreateLocation');
+        const swChk = document.getElementById('devOrgCreateSwitch');
+        const msgEl = document.getElementById('devOrgCreateMsg');
+        const btn = document.getElementById('devOrgCreateSubmitBtn');
+        const setCreateMsg = function (txt, ok) {
+          if (!msgEl) return;
+          msgEl.textContent = txt || '';
+          msgEl.classList.toggle('is-ok', !!ok);
+        };
+        const orgName = String(nameInp ? nameInp.value : '').trim();
+        const orgSlug = String(slugInp ? slugInp.value : '').trim().toLowerCase();
+        const location = String(locInp ? locInp.value : '').trim();
+        const switchAfter = !!(swChk && swChk.checked);
+        if (!orgName || orgName.length < 2) {
+          setCreateMsg('カンパニー名（2〜60文字）を入力してください', false);
+          return;
+        }
+        if (orgSlug && !/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(orgSlug)) {
+          setCreateMsg('コードは4〜32文字の半角英小文字・数字・ハイフンで入力してください', false);
+          return;
+        }
+        const bridge = window.PassionMapSupabaseBridge;
+        if (!bridge || typeof bridge.developerCreateOrganization !== 'function') {
+          setCreateMsg('カンパニー作成機能を利用できません', false);
+          return;
+        }
+        _devOrgCreateBusy = true;
+        if (btn) { btn.disabled = true; btn.textContent = '作成中...'; }
+        setCreateMsg('', false);
+        try {
+          const res = await bridge.developerCreateOrganization({
+            orgName: orgName,
+            orgSlug: orgSlug,
+            location: location
+          });
+          if (!res || res.success === false) {
+            setCreateMsg((res && res.message) || 'カンパニー作成に失敗しました', false);
+            return;
+          }
+          if (nameInp) nameInp.value = '';
+          if (slugInp) slugInp.value = '';
+          if (locInp) locInp.value = '';
+          toggleDevCreateOrgBox_(false);
+          await loadDevOrganizations_(true);
+          if (switchAfter && res.orgId) {
+            await onDevOrgSelectChange_(res.orgId);
+          } else {
+            showAppShareToast_('🏢 新規カンパニー「' + (res.orgName || orgName) + '」を作成しました', false);
+          }
+        } catch (e) {
+          setCreateMsg((e && e.message) || 'カンパニー作成エラー', false);
+        } finally {
+          _devOrgCreateBusy = false;
+          if (btn) { btn.disabled = false; btn.textContent = '作成する'; }
+        }
       }
 
       function renderPortalVisibility_(actualLoggedIn, actualRawRole) {

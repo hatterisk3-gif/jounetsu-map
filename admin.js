@@ -15775,6 +15775,35 @@ document.getElementById('cancelShapeBtn').onclick = () => {
 
 window.executeNavigation = (id) => { const p = loadedPolygons[id]; let lat, lng; if (p.isMarker) { lat = p.marker.getPosition().lat(); lng = p.marker.getPosition().lng(); } else { const b = new google.maps.LatLngBounds(); p.polygon.getPath().forEach(pt => b.extend(pt)); lat = b.getCenter().lat(); lng = b.getCenter().lng(); } window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`, '_blank'); };
 
+window.openLocationInGoogleMaps_ = (id) => {
+    const p = loadedPolygons[id];
+    if (!p) return;
+    const customUrl = String(p.googleMapsUrl || '').trim();
+    if (/^https?:\/\//i.test(customUrl)) {
+        window.open(customUrl, '_blank', 'noopener,noreferrer');
+        return;
+    }
+    let lat = NaN, lng = NaN;
+    if (p.marker && typeof p.marker.getPosition === 'function' && p.marker.getPosition()) {
+        const pos = p.marker.getPosition();
+        lat = typeof pos.lat === 'function' ? Number(pos.lat()) : Number(pos.lat);
+        lng = typeof pos.lng === 'function' ? Number(pos.lng()) : Number(pos.lng);
+    } else if (p.polygon && typeof p.polygon.getPath === 'function') {
+        const b = new google.maps.LatLngBounds();
+        p.polygon.getPath().forEach(pt => b.extend(pt));
+        const c = b.getCenter();
+        lat = Number(c.lat());
+        lng = Number(c.lng());
+    } else if (Array.isArray(p.coords) && p.coords.length > 0) {
+        const c0 = p.coords[0];
+        lat = (typeof c0.lat === 'function') ? Number(c0.lat()) : Number(c0.lat);
+        lng = (typeof c0.lng === 'function') ? Number(c0.lng()) : Number(c0.lng);
+    }
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    const query = encodeURIComponent(`${lat.toFixed(6)},${lng.toFixed(6)}`);
+    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
+};
+
 window.copyFieldUrl = function (id) {
     const input = document.getElementById('fieldShareUrl_' + id);
     if (!input) return;
@@ -15890,7 +15919,11 @@ window.openM = (id) => {
         h += `<button type="button" onclick="openAdminMaterialForm_('${id}')" style="width:100%; margin-bottom:8px; background:#5D4037; color:#fff; border:none; border-radius:4px; padding:9px 0; font-size:13px; font-weight:bold; cursor:pointer;">📦 資材を登録</button>`;
     }
     const safePrintId = String(id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    h += `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="width:100%; margin-bottom:8px; background:#1565C0; color:#fff; border:none; border-radius:4px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">🖨️ 道案内マップを拡大・印刷</button>`;
+    if (locPin) {
+        h += `<button type="button" onclick="window.openLocationInGoogleMaps_('${safePrintId}')" style="width:100%; margin-bottom:8px; background:#1A73E8; color:#fff; border:none; border-radius:4px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">🗺️ Googleマップを開く</button>`;
+    } else {
+        h += `<button type="button" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="width:100%; margin-bottom:8px; background:#1565C0; color:#fff; border:none; border-radius:4px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">🖨️ 道案内マップを拡大・印刷</button>`;
+    }
     if (!p.isMarker) {
         h += `<div style="display:flex;gap:4px;margin-bottom:4px;width:100%;"><button onclick="openAttr('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">情報変更</button><button onclick="actionEditShape('${id}')" style="flex:1;background:#f0f0f0;padding:8px 0;font-size:11px;border-radius:4px;color:#333;border:1px solid #ccc;white-space:nowrap;cursor:pointer;">範囲変更</button></div>`;
         h += `<div style="display:flex;gap:4px;width:100%;"><button onclick="openCadRegistry('${id}')" style="flex:1;background:#FF9800;color:white;padding:8px 0;font-size:11px;border-radius:4px;border:none;white-space:nowrap;cursor:pointer;">🚜 畝CADを開く</button><button onclick="actionDelete('${id}')" style="flex:1;background:#ffebee;color:red;padding:8px 0;font-size:11px;border-radius:4px;border:1px solid #f44336;white-space:nowrap;cursor:pointer;">削除</button></div></div>`;

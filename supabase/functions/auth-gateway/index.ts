@@ -3651,6 +3651,169 @@ Deno.serve(async (req: Request) => {
         break;
       }
 
+      case "developerCreateOrganization": {
+        const bearerCtx = await resolveBearerOrgAndMember(
+          req,
+          supabaseAdmin,
+          supabaseAnon,
+        );
+        if (!bearerCtx) {
+          data = { success: false, message: "ログインが必要です" };
+          break;
+        }
+        const devMember = bearerCtx.memberships.find(
+          (m) => normalizeDbRole(m.role) === "developer",
+        );
+        if (!devMember) {
+          data = { success: false, message: "開発者権限が必要です" };
+          break;
+        }
+
+        const orgName = String(params.orgName || "").trim();
+        if (!orgName || orgName.length < 2 || orgName.length > 60) {
+          data = {
+            success: false,
+            message: "カンパニー名は2〜60文字で入力してください",
+          };
+          break;
+        }
+
+        const requestedSlug = String(params.orgSlug || "")
+          .trim()
+          .toLowerCase();
+        let orgSlug = "";
+        if (requestedSlug) {
+          if (!/^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(requestedSlug)) {
+            data = {
+              success: false,
+              message:
+                "カンパニーコードは4〜32文字の半角英小文字・数字・ハイフン（先頭末尾は英数字）で入力してください",
+            };
+            break;
+          }
+          if (RESERVED_ORG_SLUGS.has(requestedSlug)) {
+            data = {
+              success: false,
+              message: `カンパニーコード「${requestedSlug}」は予約語のため使用できません`,
+            };
+            break;
+          }
+          const { data: slugDup } = await supabaseAdmin
+            .from("organizations")
+            .select("id")
+            .eq("slug", requestedSlug)
+            .maybeSingle();
+          if (slugDup) {
+            data = {
+              success: false,
+              message: `カンパニーコード「${requestedSlug}」は既に使用されています`,
+            };
+            break;
+          }
+          orgSlug = requestedSlug;
+        } else {
+          for (let i = 0; i < 8; i++) {
+            const candidate = generateAutoOrgSlug();
+            const { data: dup } = await supabaseAdmin
+              .from("organizations")
+              .select("id")
+              .eq("slug", candidate)
+              .maybeSingle();
+            if (!dup) {
+              orgSlug = candidate;
+              break;
+            }
+          }
+          if (!orgSlug) {
+            data = {
+              success: false,
+              message:
+                "カンパニーコードの自動生成に失敗しました。もう一度お試しください",
+            };
+            break;
+          }
+        }
+
+        const initialLocationRaw =
+          String(params.location || "").trim() || "メイン農場";
+        const initialLocation = initialLocationRaw.slice(0, 60);
+        const planRaw = String(params.plan || "free").trim().toLowerCase();
+        const plan =
+          planRaw === "standard" || planRaw === "pro" ? planRaw : "free";
+
+        const { data: newOrgRow, error: orgInsErr } = await supabaseAdmin
+          .from("organizations")
+          .insert({
+            slug: orgSlug,
+            name: orgName,
+            plan,
+            max_storage_mb: 2048,
+            settings: {},
+            is_active: true,
+          })
+          .select(
+            "id, slug, name, legacy_spreadsheet_id, plan, max_storage_mb, settings, is_active",
+          )
+          .single();
+
+        if (orgInsErr || !newOrgRow) {
+          data = {
+            success: false,
+            message: `カンパニーの作成に失敗しました: ${orgInsErr?.message || "db error"}`,
+          };
+          break;
+        }
+
+        const createdOrg = newOrgRow as OrgRow;
+        try {
+          await seedNewOrganizationMasters(
+            supabaseAdmin,
+            createdOrg.id,
+            initialLocation,
+          );
+        } catch (seedErr) {
+          await supabaseAdmin
+            .from("organizations")
+            .delete()
+            .eq("id", createdOrg.id);
+          data = {
+            success: false,
+            message:
+              seedErr instanceof Error ? seedErr.message : String(seedErr),
+          };
+          break;
+        }
+
+        const homeWithOrg = (
+          await attachActiveOrgsToMembers(supabaseAdmin, [devMember])
+        )[0];
+        const homeOrg = homeWithOrg?.org || bearerCtx.org;
+
+        await writeAuditLog(
+          supabaseAdmin,
+          createdOrg.id,
+          devMember.id,
+          devMember.display_name,
+          "開発者カンパニー新規作成",
+          createdOrg.slug,
+          `カンパニー名: ${createdOrg.name} / 初期拠点: ${initialLocation} / 作成元: ${homeOrg.slug}`,
+        );
+
+        data = {
+          success: true,
+          orgId: createdOrg.id,
+          orgSlug: createdOrg.slug,
+          orgName: createdOrg.name,
+          plan: createdOrg.plan || "free",
+          location: initialLocation,
+          homeOrgId: homeOrg.id,
+          homeOrgSlug: homeOrg.slug,
+          homeOrgName: homeOrg.name,
+          message: `新しいカンパニー「${createdOrg.name}」を作成しました`,
+        };
+        break;
+      }
+
       case "createAppHandoff": {
         const bearerCtx = await resolveBearerOrgAndMember(
           req,
