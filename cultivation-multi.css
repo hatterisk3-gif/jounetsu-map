@@ -43,6 +43,75 @@
   flex-shrink: 0;
 }
 
+/* デスクトップでは内部ラッパーを透過して従来の横並びレイアウトを維持 */
+.cm-header-top,
+.cm-header-nav,
+.cm-header-drawer,
+.cm-header-drawer-fields,
+.cm-header-drawer-actions {
+  display: contents;
+}
+
+.cm-header-primary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  order: 20;
+}
+
+.cm-header-drawer-fields {
+  order: 5;
+}
+
+.cm-header-drawer-actions {
+  order: 15;
+}
+
+.cm-header-top .cm-brand-title { order: 1; }
+.cm-header-nav .cm-view-tabs { order: 2; }
+.cm-header-drawer-fields .cm-title-input { order: 3; }
+.cm-header-drawer-fields .cm-header-select { order: 4; }
+.cm-header-top .cm-draft-badge { order: 6; }
+.cm-header-drawer-actions .cm-btn { order: 10; }
+.cm-header-nav .cm-btn { order: 12; }
+
+/* スマホ専用UI要素（デスクトップでは非表示） */
+.cm-mobile-only,
+.cm-mobile-mode-tabs,
+.cm-mobile-plan-summary {
+  display: none;
+}
+
+.cm-mobile-drawer-extra-actions {
+  display: none;
+}
+
+.cm-mobile-mode-tabs {
+  align-items: center;
+  background: #e2e8f0;
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.cm-mobile-mode-tab {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cm-mobile-mode-tab.is-active {
+  background: #0f172a;
+  color: #fff;
+}
+
 .cm-header-left {
   display: flex;
   align-items: center;
@@ -1285,4 +1354,670 @@
 
 .cm-map-pick-cancel:hover {
   background: rgba(15, 23, 42, 0.55);
+}
+
+/* ============================================================================
+ * 作物クイック選択チップ（行編集モーダル）
+ * ============================================================================ */
+.cm-crop-quick-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 6px 0 2px;
+}
+
+.cm-crop-quick-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.cm-crop-quick-chip {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.cm-crop-quick-chip:active,
+.cm-crop-quick-chip.is-active {
+  background: #00897b;
+  border-color: #00695c;
+  color: #fff;
+}
+
+/* ============================================================================
+ * スマホ向け 畝別カード編集ビュー（<= 768px デフォルト）
+ * ============================================================================ */
+.cm-m-quickbar {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.cm-m-quickbar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cm-m-quickbar-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cm-m-quickbar-actions .cm-btn {
+  height: 38px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.cm-m-ridge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cm-m-ridge-card {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.cm-m-ridge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: linear-gradient(135deg, #f0fdfa 0%, #f8fafc 100%);
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.cm-m-ridge-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.cm-m-ridge-title strong {
+  font-size: 15px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.cm-m-ridge-title span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.cm-m-ridge-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.cm-m-ridge-actions .cm-btn {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.cm-m-ridge-body {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f8fafc;
+}
+
+.cm-m-crop-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.cm-m-crop-card.has-warn {
+  border-color: #f59e0b;
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.cm-m-crop-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cm-m-crop-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+.cm-m-crop-name {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-m-crop-variety {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.cm-m-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cm-m-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  white-space: nowrap;
+}
+
+.cm-m-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cm-m-meta-chip {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.cm-m-timeline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cm-m-timeline-months {
+  display: grid;
+  grid-template-columns: repeat(var(--cm-months, 12), minmax(0, 1fr));
+  font-size: 9px;
+  font-weight: 700;
+  color: #64748b;
+  text-align: center;
+  line-height: 1.1;
+}
+
+.cm-m-timeline {
+  position: relative;
+  height: 22px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.cm-m-timeline-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cm-months, 12), minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.cm-m-timeline-grid > div {
+  border-right: 1px solid #e2e8f0;
+}
+
+.cm-m-timeline-grid > div:last-child {
+  border-right: none;
+}
+
+.cm-m-timeline-grid > div.is-dec {
+  background: #e2e8f0;
+}
+
+.cm-m-warn-box {
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cm-m-crop-actions {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 0.9fr;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.cm-m-crop-actions .cm-btn {
+  height: 34px;
+  font-size: 12px;
+}
+
+.cm-m-add-ridge-bottom {
+  width: 100%;
+  height: 44px;
+  margin-top: 10px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+
+/* ============================================================================
+ * スマホ向け 年度作業計画書（縦積み月別カード）
+ * ============================================================================ */
+.cm-wp-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cm-wp-m-card {
+  background: #fff;
+  border: 1.5px solid #1e293b;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.cm-wp-m-head {
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 900;
+  color: #111;
+  border-bottom: 1.5px solid #1e293b;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cm-wp-m-dekad {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid #cbd5e1;
+  cursor: pointer;
+  background: #fff;
+}
+
+.cm-wp-m-dekad:last-child {
+  border-bottom: none;
+}
+
+.cm-wp-m-dekad:active {
+  background: #f0f9ff;
+}
+
+.cm-wp-m-dekad-label {
+  flex: 0 0 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-right: 1px solid #e2e8f0;
+  padding-right: 8px;
+}
+
+.cm-wp-m-dekad-name {
+  font-size: 12px;
+  font-weight: 800;
+  color: #1e293b;
+}
+
+.cm-wp-m-dekad-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.cm-wp-m-empty {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.cm-wp-m-edit-hint {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+/* ============================================================================
+ * スマホ専用レスポンシブ最適化 (<= 768px)
+ * ============================================================================ */
+@media (max-width: 768px) {
+  .cm-header {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  body:not(.jg-cp-loaded) .cm-header {
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  }
+
+  .cm-header-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .cm-header-top .cm-brand-title {
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .cm-header-top .cm-draft-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    flex-shrink: 0;
+  }
+
+  .cm-header-primary-actions {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .cm-header-primary-actions .cm-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .cm-mobile-only {
+    display: inline-flex;
+  }
+
+  .cm-header-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .cm-header-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cm-header-nav .cm-view-tabs {
+    flex-shrink: 0;
+  }
+
+  .cm-header-nav .cm-view-tab {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .cm-mobile-mode-tabs {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .cm-mobile-mode-tabs.is-hidden {
+    display: none;
+  }
+
+  .cm-header-nav #cmBtnCheck {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .cm-mobile-plan-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #1e293b;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .cm-mobile-plan-summary-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cm-header-drawer {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+  }
+
+  .cm-header-drawer.is-open {
+    display: flex;
+  }
+
+  .cm-header-drawer-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .cm-header-drawer-fields .cm-title-input {
+    grid-column: 1 / -1;
+    max-width: none;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cm-header-drawer-fields #cmSpanPresetSelect {
+    grid-column: 1 / -1;
+  }
+
+  .cm-header-drawer-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .cm-header-drawer-actions .cm-btn {
+    height: 36px;
+    font-size: 12px;
+  }
+
+  .cm-mobile-drawer-extra-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .cm-mobile-drawer-extra-actions .cm-btn {
+    height: 36px;
+    font-size: 12px;
+  }
+
+  /* ツールバーを横スクロール1行化 */
+  .cm-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 8px;
+    gap: 8px;
+  }
+
+  .cm-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cm-tool-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .cm-summary-chips {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* 表モード時の畝・種類列固定＋ドラッグ描画保護 */
+  .cm-table .cm-col-ridge {
+    position: sticky;
+    left: 0;
+    z-index: 4;
+    width: 38px;
+  }
+
+  .cm-table .cm-col-crop {
+    position: sticky;
+    left: 38px;
+    z-index: 4;
+    width: 92px;
+    box-shadow: 2px 0 4px rgba(15, 23, 42, 0.1);
+  }
+
+  .cm-table thead th.cm-col-ridge,
+  .cm-table thead th.cm-col-crop {
+    z-index: 8;
+  }
+
+  .cm-ridge-add-btn {
+    display: inline-block;
+  }
+
+  .cm-timeline-cell.is-mode-select {
+    touch-action: pan-x pan-y;
+  }
+
+  .cm-timeline-cell:not(.is-mode-select) {
+    touch-action: none;
+  }
+
+  .cm-wp-toolbar {
+    padding: 8px;
+  }
+
+  .cm-wp-opts {
+    gap: 6px 10px;
+    font-size: 11.5px;
+  }
+
+  .cm-wp-toolbar #cmWpTitleOverride {
+    width: 100% !important;
+    height: 36px !important;
+    font-size: 15px !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .cm-submodal {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .cm-submodal-card,
+  .cm-submodal-card--wide {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .cm-submodal-foot {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cm-field--full {
+    grid-column: 1 / -1;
+  }
+
+  .cm-input,
+  .cm-select,
+  .cm-title-input,
+  .cm-header-select {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .cm-ann-row {
+    flex-wrap: wrap;
+  }
+
+  .cm-ann-pos-sel {
+    width: 120px !important;
+    flex: 0 0 auto;
+  }
+
+  .cm-ann-text-inp {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
 }

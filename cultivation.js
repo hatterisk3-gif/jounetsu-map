@@ -6280,7 +6280,7 @@ function renderCpPlanRow(plan, options) {
              </div>
              <div id="selectedFieldNames_${plan.id}" style="font-size:9px; color:#666; max-height:36px; overflow-y:auto; line-height:1.2; background:#f9f9f9; padding:2px; border:1px solid #eee; border-radius:3px; word-break:break-all; box-sizing:border-box;">未選択</div>
           </div>
-          <div style="display:flex; align-items:center; gap:3px;">
+          <div class="cp-card-detail-rates" style="display:flex; flex-wrap:wrap; align-items:center; gap:3px;">
             <span>歩留:</span>
             <select id="yieldRate_${plan.id}" onchange="updateRowParams('${plan.id}')" style="width:52px; height:18px; font-size:11px; padding:0 1px; border:1px solid #ccc; border-radius:3px;">
               ${buildDecimalSelectOptions(1, plan.yieldRate != null ? plan.yieldRate : 0.9, false)}
@@ -17895,10 +17895,10 @@ function renderCpSimpleCropCardHtml_(crop, cropRes, isLastSimulated) {
         <!-- 作物ヘッダー（クリックで作物を押してカレンダー・詳細を開閉） -->
         <div class="cp-simple-crop-header" onclick="toggleCpSimpleCropCard('${cropKey}')" style="padding:12px 14px; background:linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%); border-bottom:1px solid #e2e8f0; cursor:pointer; display:flex; justify-content:space-between; align-items:center; user-select:none; gap:12px;" title="クリックで作物別カレンダーを展開/折りたたみ">
           <!-- 左側: アイコン ＆ 作物名 ＆ 反映数 ＆ 推奨品種概要 -->
-          <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:0; overflow:hidden;">
+          <div class="cp-simple-crop-head-left" style="display:flex; align-items:center; gap:10px; flex:1; min-width:0; overflow:hidden;">
             <span style="font-size:22px; flex-shrink:0;">${cropIcon}</span>
             <div style="flex:1; min-width:0; overflow:hidden;">
-              <div style="display:flex; align-items:center; gap:8px;">
+              <div class="cp-simple-crop-title-row" style="display:flex; align-items:center; gap:8px;">
                 <span style="font-size:15px; font-weight:bold; color:#166534; white-space:nowrap;">${escCpSimple(crop)}</span>
                 <span style="font-size:11px; font-weight:bold; background:${types.length > 0 ? '#dcfce7' : '#f1f5f9'}; color:${types.length > 0 ? '#15803d' : '#64748b'}; border:1px solid ${types.length > 0 ? '#86efac' : '#cbd5e1'}; padding:1px 8px; border-radius:12px; white-space:nowrap;">
                   ${types.length} 作型カレンダー反映中（候補全${allCands.length}件）
@@ -17910,7 +17910,7 @@ function renderCpSimpleCropCardHtml_(crop, cropRes, isLastSimulated) {
             </div>
           </div>
           <!-- 右側: 売上 ＆ 面積 ＆ 操作ボタン -->
-          <div style="display:flex; align-items:center; gap:12px; flex-shrink:0; white-space:nowrap; margin-left:8px;">
+          <div class="cp-simple-crop-head-right" style="display:flex; align-items:center; gap:12px; flex-shrink:0; white-space:nowrap; margin-left:8px;">
             <div style="text-align:right; white-space:nowrap;">
               <div style="font-size:13px; font-weight:bold; color:#e65100; white-space:nowrap;">売上 ${Math.round(totalSales / 10000).toLocaleString()} 万円</div>
               <div style="font-size:11px; color:#64748b; white-space:nowrap;">ピーク面積: <b style="color:#1b5e20;">${peakArea} a</b></div>
@@ -17940,7 +17940,7 @@ function renderCpSimpleCropCardHtml_(crop, cropRes, isLastSimulated) {
             <div style="font-size:11px; color:#64748b; margin-bottom:10px;">
               下の候補から、作付けしたい品種の<b>［＋ カレンダーに追加］</b>をタップしてください。選んだ品種だけがカレンダーと売上・面積に反映されます。
             </div>
-            <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:8px; max-height:280px; overflow-y:auto; padding-right:4px;">
+            <div class="cp-simple-cand-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:8px; max-height:280px; overflow-y:auto; padding-right:4px;">
               ${candidateChipsHtml}
             </div>
           </div>

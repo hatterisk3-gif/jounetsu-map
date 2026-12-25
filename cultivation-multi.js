@@ -97,6 +97,12 @@
 
   var QUICK_ANNOTATIONS = ['寒冷紗', '不織布', '棚', 'P', 'P棚', '苗', '時間差', 'トンネル', 'マルチ', '茎', '赤シソ', 'ナリブシ', 'サトイモ'];
 
+  var QUICK_CROP_NAMES = [
+    'キャベツ', 'ブロッコリー', 'ネギ', 'レタス', 'トマト', 'ミニトマト',
+    'ナス', 'キュウリ', 'ピーマン', 'ダイコン', 'ニンジン', 'ジャガイモ',
+    'ホウレンソウ', 'コマツナ', 'エダマメ', 'トウモロコシ', 'タマネギ', 'ズッキーニ'
+  ];
+
   var TOOL_HINTS = {
     select: '行をクリックすると詳細編集ダイアログを開きます（畝列のクリックで畝番号・畝長を編集できます）',
     sow: 'タイムライン上を左右にドラッグして「🔴 播種・育苗（点線）」を描画します',
@@ -111,6 +117,9 @@
   var state = {
     plan: null,
     viewMode: 'gantt',
+    mobileView: 'cards',
+    mobileDrawerOpen: false,
+    lastIsMobile: false,
     activeTool: 'select',
     dirty: false,
     comparePlan: null,
@@ -125,6 +134,10 @@
     drag: null,
     domReady: false
   };
+
+  function isMobileViewport() {
+    return (typeof global.innerWidth === 'number' ? global.innerWidth : 1024) <= 768;
+  }
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -668,30 +681,51 @@
     root.innerHTML = [
       '<div class="cm-surface">',
       '  <div class="cm-header">',
-      '    <div class="cm-header-left">',
+      '    <div class="cm-header-top">',
       '      <h3 class="cm-brand-title">🥗 多品目栽培計画（圃場別）</h3>',
+      '      <span id="cmDraftBadge" class="cm-draft-badge">新規作成</span>',
+      '      <div class="cm-header-primary-actions">',
+      '        <button type="button" class="cm-btn cm-btn--save" id="cmBtnSave">💾 保存</button>',
+      '        <button type="button" class="cm-btn cm-mobile-only" id="cmBtnMobileSettings" aria-expanded="false">⚙️ 設定</button>',
+      '        <button type="button" class="cm-close-btn" id="cmBtnClose" title="閉じる">×</button>',
+      '      </div>',
+      '    </div>',
+      '    <div class="cm-header-nav">',
       '      <div class="cm-view-tabs" role="tablist">',
       '        <button type="button" class="cm-view-tab is-active" data-cm-view="gantt">📊 圃場別ガント表</button>',
       '        <button type="button" class="cm-view-tab" data-cm-view="workplan">📅 年度作業計画書</button>',
       '      </div>',
-      '      <input type="text" id="cmTitleInput" class="cm-title-input" placeholder="計画名（例: 2026年 本圃 多品目）">',
-      '      <select id="cmYearSelect" class="cm-header-select" title="年度"></select>',
-      '      <select id="cmLocationSelect" class="cm-header-select" title="拠点"></select>',
-      '      <select id="cmSpanPresetSelect" class="cm-header-select" title="表示期間">',
-      '        <option value="1:12">1月〜12月（12ヶ月）</option>',
-      '        <option value="3:10">3月〜12月（10ヶ月）</option>',
-      '        <option value="3:12">3月〜翌2月（12ヶ月）</option>',
-      '      </select>',
-      '      <span id="cmDraftBadge" class="cm-draft-badge">新規作成</span>',
-      '    </div>',
-      '    <div class="cm-header-actions">',
-      '      <button type="button" class="cm-btn" id="cmBtnList">📂 計画一覧</button>',
-      '      <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 地図から圃場を選択</button>',
+      '      <div class="cm-mobile-mode-tabs" id="cmMobileModeTabs" role="tablist">',
+      '        <button type="button" class="cm-mobile-mode-tab is-active" data-cm-mobile-view="cards">📋 カード</button>',
+      '        <button type="button" class="cm-mobile-mode-tab" data-cm-mobile-view="table">📊 表</button>',
+      '      </div>',
       '      <button type="button" class="cm-btn cm-btn--warn" id="cmBtnCheck">⚠️ 連作チェック</button>',
-      '      <button type="button" class="cm-btn" id="cmBtnPrint">🖨️ 印刷</button>',
-      '      <button type="button" class="cm-btn" id="cmBtnCsv">📥 CSV</button>',
-      '      <button type="button" class="cm-btn cm-btn--save" id="cmBtnSave">💾 保存</button>',
-      '      <button type="button" class="cm-close-btn" id="cmBtnClose" title="閉じる">×</button>',
+      '    </div>',
+      '    <button type="button" class="cm-mobile-plan-summary" id="cmMobilePlanSummary" aria-expanded="false">',
+      '      <span class="cm-mobile-plan-summary-text" id="cmMobilePlanSummaryText">計画設定</span>',
+      '      <span id="cmMobilePlanSummaryArrow">▾</span>',
+      '    </button>',
+      '    <div class="cm-header-drawer" id="cmHeaderDrawer">',
+      '      <div class="cm-header-drawer-fields">',
+      '        <input type="text" id="cmTitleInput" class="cm-title-input" placeholder="計画名（例: 2026年 本圃 多品目）">',
+      '        <select id="cmYearSelect" class="cm-header-select" title="年度"></select>',
+      '        <select id="cmLocationSelect" class="cm-header-select" title="拠点"></select>',
+      '        <select id="cmSpanPresetSelect" class="cm-header-select" title="表示期間">',
+      '          <option value="1:12">1月〜12月（12ヶ月）</option>',
+      '          <option value="3:10">3月〜12月（10ヶ月）</option>',
+      '          <option value="3:12">3月〜翌2月（12ヶ月）</option>',
+      '        </select>',
+      '      </div>',
+      '      <div class="cm-header-drawer-actions">',
+      '        <button type="button" class="cm-btn" id="cmBtnList">📂 計画一覧</button>',
+      '        <button type="button" class="cm-btn" id="cmBtnCadImport">🗺️ 地図から圃場を選択</button>',
+      '        <button type="button" class="cm-btn" id="cmBtnPrint">🖨️ 印刷</button>',
+      '        <button type="button" class="cm-btn" id="cmBtnCsv">📥 CSV</button>',
+      '      </div>',
+      '      <div class="cm-mobile-drawer-extra-actions">',
+      '        <button type="button" class="cm-btn" id="cmBtnCloneYearMobile">📅 翌年度へ複製</button>',
+      '        <button type="button" class="cm-btn" id="cmBtnLoadSampleMobile">📋 サンプル読込</button>',
+      '      </div>',
       '    </div>',
       '  </div>',
       '  <div class="cm-toolbar">',
@@ -735,12 +769,13 @@
       '          <label>畝番号</label>',
       '          <input type="text" id="cmEditRidgeNo" class="cm-input" placeholder="例: 1">',
       '        </div>',
-      '        <div class="cm-field">',
+      '        <div class="cm-field cm-field--full">',
       '          <label>種類（作物名）</label>',
       '          <div style="display:flex; gap:4px;">',
       '            <input type="text" id="cmEditCrop" class="cm-input" list="cmCropPresetDatalist" placeholder="例: キャベツ">',
       '            <button type="button" class="cm-btn cm-btn--sm" id="cmBtnApplyPresetTimeline" title="標準作型バーを適用">作型</button>',
       '          </div>',
+      '          <div id="cmEditCropQuickChips" class="cm-crop-quick-chips"></div>',
       '        </div>',
       '        <div class="cm-field">',
       '          <label>品種名（任意）</label>',
@@ -771,7 +806,7 @@
       '          <label>株間 (m)</label>',
       '          <input type="number" id="cmEditSpacing" class="cm-input" step="0.01" min="0" placeholder="例: 0.45">',
       '        </div>',
-      '        <div class="cm-field">',
+      '        <div class="cm-field cm-field--full">',
       '          <label>条数 / 数量</label>',
       '          <div style="display:flex; gap:4px;">',
       '            <input type="number" id="cmEditRowLines" class="cm-input" style="width:58px;" min="1" max="20" placeholder="条" title="条数">',
@@ -982,8 +1017,61 @@
       });
     }
 
+    var editChipWrap = document.getElementById('cmEditCropQuickChips');
+    if (editChipWrap) {
+      editChipWrap.innerHTML = QUICK_CROP_NAMES.map(function (name) {
+        return '<button type="button" class="cm-crop-quick-chip" data-quick-crop="' + esc(name) + '">' + esc(name) + '</button>';
+      }).join('');
+    }
+
     bindModalEvents();
+    state.lastIsMobile = isMobileViewport();
     state.domReady = true;
+  }
+
+  function syncMobileHeaderUi() {
+    var drawer = document.getElementById('cmHeaderDrawer');
+    var toggleBtn = document.getElementById('cmBtnMobileSettings');
+    var sumBtn = document.getElementById('cmMobilePlanSummary');
+    var sumTxt = document.getElementById('cmMobilePlanSummaryText');
+    var sumArrow = document.getElementById('cmMobilePlanSummaryArrow');
+    var modeTabs = document.getElementById('cmMobileModeTabs');
+
+    if (drawer) drawer.classList.toggle('is-open', !!state.mobileDrawerOpen);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', state.mobileDrawerOpen ? 'true' : 'false');
+    if (sumBtn) sumBtn.setAttribute('aria-expanded', state.mobileDrawerOpen ? 'true' : 'false');
+    if (sumArrow) sumArrow.textContent = state.mobileDrawerOpen ? '▴' : '▾';
+    if (sumTxt && state.plan) {
+      var parts = [
+        state.plan.title || '無題の計画',
+        state.plan.fiscalYear ? (state.plan.fiscalYear + '年度') : '',
+        state.plan.location || '',
+        state.plan.fieldName ? ('圃場:' + state.plan.fieldName) : ''
+      ].filter(Boolean);
+      sumTxt.textContent = parts.join(' ／ ');
+    }
+    if (modeTabs) {
+      modeTabs.classList.toggle('is-hidden', state.viewMode === 'workplan');
+      modeTabs.querySelectorAll('.cm-mobile-mode-tab[data-cm-mobile-view]').forEach(function (b) {
+        b.classList.toggle('is-active', b.getAttribute('data-cm-mobile-view') === state.mobileView);
+      });
+    }
+    var toolbar = document.querySelector('#cmPlanModal .cm-toolbar');
+    var hintBar = document.querySelector('#cmPlanModal .cm-hint-bar');
+    var hideBar = state.viewMode === 'workplan' || (isMobileViewport() && state.mobileView === 'cards');
+    if (toolbar) toolbar.style.display = hideBar ? 'none' : 'flex';
+    if (hintBar) hintBar.style.display = hideBar ? 'none' : 'flex';
+  }
+
+  function setMobileDrawerOpen(open) {
+    state.mobileDrawerOpen = !!open;
+    syncMobileHeaderUi();
+  }
+
+  function setMobileViewMode(mode) {
+    state.mobileView = mode === 'table' ? 'table' : 'cards';
+    syncMobileHeaderUi();
+    renderPlan();
   }
 
   function populateHeaderSelects() {
@@ -1025,6 +1113,7 @@
     if (titleInp && state.plan) {
       titleInp.value = state.plan.title || '';
     }
+    syncMobileHeaderUi();
   }
 
   function setTool(tool) {
@@ -1048,13 +1137,166 @@
     document.querySelectorAll('#cmPlanModal .cm-view-tab[data-cm-view]').forEach(function (btn) {
       btn.classList.toggle('is-active', btn.getAttribute('data-cm-view') === state.viewMode);
     });
-    var toolbar = document.querySelector('#cmPlanModal .cm-toolbar');
-    var hintBar = document.querySelector('#cmPlanModal .cm-hint-bar');
     var spanSel = document.getElementById('cmSpanPresetSelect');
-    if (toolbar) toolbar.style.display = state.viewMode === 'workplan' ? 'none' : 'flex';
-    if (hintBar) hintBar.style.display = state.viewMode === 'workplan' ? 'none' : 'flex';
     if (spanSel) spanSel.style.display = state.viewMode === 'workplan' ? 'none' : '';
+    syncMobileHeaderUi();
     renderPlan();
+  }
+
+  function buildGanttItemsHtml(r, startM, span) {
+    var ganttItems = [];
+    if (r.sowStart != null && r.sowEnd != null && r.sowEnd > r.sowStart) {
+      var sL = posToPercent(r.sowStart, startM, span);
+      var sR = posToPercent(r.sowEnd, startM, span);
+      if (sR > sL) {
+        ganttItems.push('<div class="cm-bar-sow" style="left:' + sL + '%; width:' + (sR - sL) + '%;"></div>');
+      }
+    }
+    if (r.growStart != null && r.growEnd != null && r.growEnd > r.growStart) {
+      var gL = posToPercent(r.growStart, startM, span);
+      var gR = posToPercent(r.growEnd, startM, span);
+      if (gR > gL) {
+        ganttItems.push('<div class="cm-bar-grow" style="left:' + gL + '%; width:' + (gR - gL) + '%;"></div>');
+      }
+    }
+    if (r.harvestStart != null && r.harvestEnd != null && r.harvestEnd > r.harvestStart) {
+      var hL = posToPercent(r.harvestStart, startM, span);
+      var hR = posToPercent(r.harvestEnd, startM, span);
+      if (hR > hL) {
+        ganttItems.push('<div class="cm-bar-harvest" style="left:' + hL + '%; width:' + (hR - hL) + '%;"></div>');
+      }
+    }
+    if (r.sowStart != null && r.sowDot && r.sowDot !== 'none') {
+      var sdPct = posToPercent(r.sowStart, startM, span);
+      ganttItems.push('<div class="cm-dot cm-dot--' + esc(r.sowDot) + '" style="left:' + sdPct + '%;"></div>');
+    }
+    if (r.growStart != null && r.growDot && r.growDot !== 'none') {
+      var gdPct = posToPercent(r.growStart, startM, span);
+      ganttItems.push('<div class="cm-dot cm-dot--' + esc(r.growDot) + '" style="left:' + gdPct + '%;"></div>');
+    }
+    (r.extraMarks || []).forEach(function (mk) {
+      var mp = posToPercent(mk.pos, startM, span);
+      if (mp != null) {
+        ganttItems.push('<div class="cm-dot cm-dot--' + (mk.color === 'red' ? 'red' : 'blue') + '" style="left:' + mp + '%;"></div>');
+      }
+    });
+    (r.annotations || []).forEach(function (ann) {
+      var ap = posToPercent(ann.pos, startM, span);
+      if (ap != null) {
+        ganttItems.push('<span class="cm-ann-label" style="left:' + ap + '%;">' + esc(ann.text) + '</span>');
+      }
+    });
+    return ganttItems.join('');
+  }
+
+  function renderMobileCardsView(wrap, groups, analysis, summaryStats) {
+    var months = getTimelineMonths(state.plan);
+    var startM = parseInt(state.plan.startMonth, 10) || 1;
+    var span = months.length;
+
+    var monthLabelsHtml = months.map(function (m) {
+      return '<span>' + m.label.replace('月', '') + '</span>';
+    }).join('');
+    var bgColsHtml = months.map(function (m) {
+      return '<div class="' + (m.isDec ? 'is-dec' : '') + '"></div>';
+    }).join('');
+
+    var cardsHtml = groups.map(function (g) {
+      var rk = g.ridgeNo;
+      var meta = (state.plan.ridgeMeta && state.plan.ridgeMeta[rk]) || {};
+      var metaTxt = [];
+      if (meta.lengthM) metaTxt.push(meta.lengthM + 'm');
+      if (meta.widthM) metaTxt.push('幅' + meta.widthM + 'm');
+      var has3d = !!(meta && meta.une3dPlan && Array.isArray(meta.une3dPlan.items) && meta.une3dPlan.items.length);
+
+      var rowsHtml = g.items.map(function (entry) {
+        var r = entry.row;
+        var rowIdx = entry.idx;
+        var famSt = getFamilyStyle(r.family);
+        var rotSt = getRotationStyle(r.rotation);
+        var warnMsg = analysis.rowWarns[rowIdx] || '';
+        var varAlertBadge = (global.PassionMapAlerts && r.variety && typeof global.PassionMapAlerts.buildVarietyBadgeHtml === 'function')
+          ? global.PassionMapAlerts.buildVarietyBadgeHtml(r.crop, r.variety, { compact: true })
+          : '';
+
+        var metaChips = [];
+        if (r.ph) metaChips.push('<span class="cm-m-meta-chip">pH ' + esc(r.ph) + '</span>');
+        if (r.light) metaChips.push('<span class="cm-m-meta-chip">光 ' + esc(r.light) + '</span>');
+        if (r.spacing !== '' && r.spacing != null) metaChips.push('<span class="cm-m-meta-chip">株間 ' + esc(r.spacing) + 'm</span>');
+        if (r.quantity !== '' && r.quantity != null) metaChips.push('<span class="cm-m-meta-chip">' + esc(r.quantity) + '株</span>');
+
+        return '<div class="cm-m-crop-card' + (warnMsg ? ' has-warn' : '') + '" data-edit-row="' + rowIdx + '">' +
+          '  <div class="cm-m-crop-top">' +
+          '    <div class="cm-m-crop-name-wrap">' +
+          (warnMsg ? '<span class="cm-warn-dot">⚠️</span>' : '') +
+          '      <span class="cm-m-crop-name">' + esc(r.crop || '(作物未設定)') + '</span>' +
+          (r.variety ? ('<span class="cm-m-crop-variety">(' + esc(r.variety) + ')</span>') : '') +
+          varAlertBadge +
+          '    </div>' +
+          '    <div class="cm-m-badges">' +
+          (r.family ? ('<span class="cm-m-badge" style="background:' + famSt.bg + '; color:' + famSt.fg + ';">' + esc(r.family) + '</span>') : '') +
+          '<span class="cm-m-badge" style="background:' + rotSt.bg + '; color:' + rotSt.fg + ';">連作' + esc(r.rotation || '0') + '</span>' +
+          '    </div>' +
+          '  </div>' +
+          (metaChips.length ? ('<div class="cm-m-meta-row">' + metaChips.join('') + '</div>') : '') +
+          (warnMsg ? ('<div class="cm-m-warn-box">⚠️ ' + esc(warnMsg) + '</div>') : '') +
+          '  <div class="cm-m-timeline-wrap">' +
+          '    <div class="cm-m-timeline-months" style="--cm-months:' + span + ';">' + monthLabelsHtml + '</div>' +
+          '    <div class="cm-m-timeline">' +
+          '      <div class="cm-m-timeline-grid" style="--cm-months:' + span + ';">' + bgColsHtml + '</div>' +
+          buildGanttItemsHtml(r, startM, span) +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="cm-m-crop-actions">' +
+          '    <button type="button" class="cm-btn cm-btn--primary" data-edit-row="' + rowIdx + '">✏️ 編集</button>' +
+          '    <button type="button" class="cm-btn" data-dup-row="' + rowIdx + '">📋 複製</button>' +
+          '    <button type="button" class="cm-btn cm-btn--danger" data-del-row="' + rowIdx + '">🗑 削除</button>' +
+          '  </div>' +
+          '</div>';
+      }).join('');
+
+      return '<section class="cm-m-ridge-card">' +
+        '  <div class="cm-m-ridge-head">' +
+        '    <div class="cm-m-ridge-title" data-ridge="' + esc(rk) + '">' +
+        '      <strong>畝 ' + esc(rk) + '</strong>' +
+        (metaTxt.length ? ('<span>' + esc(metaTxt.join(' / ')) + '</span>') : '') +
+        '    </div>' +
+        '    <div class="cm-m-ridge-actions">' +
+        '      <button type="button" class="cm-ridge-3d-btn' + (has3d ? ' has-3d' : '') + '" style="margin-top:0; height:30px; padding:0 8px; font-size:11px;" data-ridge-3d="' + esc(rk) + '">🧊 3D</button>' +
+        '      <button type="button" class="cm-btn cm-btn--sm" data-ridge="' + esc(rk) + '">⚙ 設定</button>' +
+        '      <button type="button" class="cm-btn cm-btn--sm cm-btn--primary" data-add-ridge="' + esc(rk) + '">＋ 作物</button>' +
+        '    </div>' +
+        '  </div>' +
+        '  <div class="cm-m-ridge-body">' + rowsHtml + '</div>' +
+        '</section>';
+    }).join('');
+
+    wrap.innerHTML = [
+      '<div class="cm-m-quickbar">',
+      '  <div class="cm-m-quickbar-chips">' +
+      '    <span class="cm-chip">畝: ' + groups.length + '</span>' +
+      '    <span class="cm-chip">作付け: ' + (state.plan.rows || []).length + '</span>' +
+      '    <span class="cm-chip">品目: ' + summaryStats.cropCount + '</span>' +
+      '    <span class="cm-chip">株数: ' + summaryStats.totalQty.toLocaleString('ja-JP') + '</span>' +
+      '  </div>',
+      '  <div class="cm-m-quickbar-actions">',
+      '    <button type="button" class="cm-btn cm-btn--primary" id="cmMobileAddRidge">＋ 畝追加</button>',
+      '    <button type="button" class="cm-btn" id="cmMobileAddRow">＋ 作物追加</button>',
+      '    <button type="button" class="cm-btn" id="cmMobileCadPick">🗺️ 圃場選択</button>',
+      '  </div>',
+      '</div>',
+      '<div class="cm-m-ridge-list">' + cardsHtml + '</div>',
+      '<button type="button" class="cm-btn cm-btn--primary cm-m-add-ridge-bottom" id="cmMobileAddRidgeBottom">＋ 新しい畝を追加</button>'
+    ].join('\n');
+
+    var bAddRidge = document.getElementById('cmMobileAddRidge');
+    if (bAddRidge) bAddRidge.onclick = addNewRidge;
+    var bAddRidgeBottom = document.getElementById('cmMobileAddRidgeBottom');
+    if (bAddRidgeBottom) bAddRidgeBottom.onclick = addNewRidge;
+    var bAddRow = document.getElementById('cmMobileAddRow');
+    if (bAddRow) bAddRow.onclick = function () { addRowToRidge(''); };
+    var bCad = document.getElementById('cmMobileCadPick');
+    if (bCad) bCad.onclick = startMapFieldPickForMultiCrop;
   }
 
   function renderPlan() {
@@ -1095,19 +1337,20 @@
     }
 
     var groups = groupRowsByRidge(state.plan.rows);
+    var uniqCrops = {};
+    var totalQty = 0;
+    (state.plan.rows || []).forEach(function (r) {
+      if (r.crop) uniqCrops[r.crop] = true;
+      if (isFinite(Number(r.quantity))) totalQty += Number(r.quantity);
+    });
+    var summaryStats = { cropCount: Object.keys(uniqCrops).length, totalQty: totalQty };
     var summaryEl = document.getElementById('cmSummaryChips');
     if (summaryEl) {
-      var uniqCrops = {};
-      var totalQty = 0;
-      (state.plan.rows || []).forEach(function (r) {
-        if (r.crop) uniqCrops[r.crop] = true;
-        if (isFinite(Number(r.quantity))) totalQty += Number(r.quantity);
-      });
       summaryEl.innerHTML = [
         '<span class="cm-chip">畝数: ' + groups.length + '</span>',
         '<span class="cm-chip">作付け行: ' + (state.plan.rows || []).length + '</span>',
-        '<span class="cm-chip">品目数: ' + Object.keys(uniqCrops).length + '</span>',
-        '<span class="cm-chip">合計株数: ' + totalQty.toLocaleString('ja-JP') + '</span>'
+        '<span class="cm-chip">品目数: ' + summaryStats.cropCount + '</span>',
+        '<span class="cm-chip">合計株数: ' + summaryStats.totalQty.toLocaleString('ja-JP') + '</span>'
       ].join('');
     }
 
@@ -1129,6 +1372,11 @@
       if (b2) b2.onclick = startMapFieldPickForMultiCrop;
       var b3 = document.getElementById('cmEmptyLoadSample');
       if (b3) b3.onclick = loadSampleWithConfirm;
+      return;
+    }
+
+    if (isMobileViewport() && state.mobileView === 'cards') {
+      renderMobileCardsView(wrap, groups, analysis, summaryStats);
       return;
     }
 
@@ -1174,49 +1422,7 @@
             '</td>';
         }
 
-        // ガント要素のHTML生成
-        var ganttItems = [];
-        if (r.sowStart != null && r.sowEnd != null && r.sowEnd > r.sowStart) {
-          var sL = posToPercent(r.sowStart, startM, span);
-          var sR = posToPercent(r.sowEnd, startM, span);
-          if (sR > sL) {
-            ganttItems.push('<div class="cm-bar-sow" style="left:' + sL + '%; width:' + (sR - sL) + '%;"></div>');
-          }
-        }
-        if (r.growStart != null && r.growEnd != null && r.growEnd > r.growStart) {
-          var gL = posToPercent(r.growStart, startM, span);
-          var gR = posToPercent(r.growEnd, startM, span);
-          if (gR > gL) {
-            ganttItems.push('<div class="cm-bar-grow" style="left:' + gL + '%; width:' + (gR - gL) + '%;"></div>');
-          }
-        }
-        if (r.harvestStart != null && r.harvestEnd != null && r.harvestEnd > r.harvestStart) {
-          var hL = posToPercent(r.harvestStart, startM, span);
-          var hR = posToPercent(r.harvestEnd, startM, span);
-          if (hR > hL) {
-            ganttItems.push('<div class="cm-bar-harvest" style="left:' + hL + '%; width:' + (hR - hL) + '%;"></div>');
-          }
-        }
-        if (r.sowStart != null && r.sowDot && r.sowDot !== 'none') {
-          var sdPct = posToPercent(r.sowStart, startM, span);
-          ganttItems.push('<div class="cm-dot cm-dot--' + esc(r.sowDot) + '" style="left:' + sdPct + '%;"></div>');
-        }
-        if (r.growStart != null && r.growDot && r.growDot !== 'none') {
-          var gdPct = posToPercent(r.growStart, startM, span);
-          ganttItems.push('<div class="cm-dot cm-dot--' + esc(r.growDot) + '" style="left:' + gdPct + '%;"></div>');
-        }
-        (r.extraMarks || []).forEach(function (mk) {
-          var mp = posToPercent(mk.pos, startM, span);
-          if (mp != null) {
-            ganttItems.push('<div class="cm-dot cm-dot--' + (mk.color === 'red' ? 'red' : 'blue') + '" style="left:' + mp + '%;"></div>');
-          }
-        });
-        (r.annotations || []).forEach(function (ann) {
-          var ap = posToPercent(ann.pos, startM, span);
-          if (ap != null) {
-            ganttItems.push('<span class="cm-ann-label" style="left:' + ap + '%;">' + esc(ann.text) + '</span>');
-          }
-        });
+        var ganttHtml = buildGanttItemsHtml(r, startM, span);
 
         var cropTitle = (r.variety ? (r.crop + '（' + r.variety + '）') : r.crop) + (warnMsg ? ('\n⚠️ ' + warnMsg) : '');
         var varAlertBadge = (global.PassionMapAlerts && r.variety && typeof global.PassionMapAlerts.buildVarietyBadgeHtml === 'function')
@@ -1240,7 +1446,7 @@
           '<td class="cm-col-qty" data-edit-row="' + rowIdx + '">' + esc(r.quantity !== '' && r.quantity != null ? r.quantity : '') + '</td>' +
           '<td class="cm-timeline-cell' + (state.activeTool === 'select' ? ' is-mode-select' : '') + '" colspan="' + span + '" data-timeline-row="' + rowIdx + '" style="--cm-months:' + span + ';">' +
           '  <div class="cm-timeline-grid">' + bgCellsHtml + '</div>' +
-          ganttItems.join('') +
+          ganttHtml +
           '</td>' +
           '<td class="cm-col-actions">' +
           '  <button type="button" class="cm-row-icon-btn" data-edit-row="' + rowIdx + '" title="詳細編集">✏️</button>' +
@@ -1550,6 +1756,9 @@
     setNearestPeriodSelect('cmEditHarvestEnd', r.harvestEnd);
 
     renderEditAnnotationsList(r.annotations || []);
+    document.querySelectorAll('#cmEditCropQuickChips .cm-crop-quick-chip').forEach(function (b) {
+      b.classList.toggle('is-active', b.getAttribute('data-quick-crop') === String(r.crop || '').trim());
+    });
     updateCmEditVarietyAlert_();
     var cmVarInp = document.getElementById('cmEditVariety');
     if (cmVarInp && !cmVarInp.dataset.alertBound) {
@@ -1766,6 +1975,17 @@
     renderPlan();
     var idx = state.plan.rows.findIndex(function (r) { return r.id === newRow.id; });
     if (idx >= 0) openRowEditModal(idx);
+  }
+
+  function duplicateRowAt(rowIdx) {
+    if (!state.plan || !state.plan.rows[rowIdx]) return;
+    var copy = clonePlan(state.plan.rows[rowIdx]);
+    copy.id = genId('mcr');
+    copy.sortOrder = (Number(copy.sortOrder) || 0) + 0.5;
+    state.plan.rows.push(copy);
+    sortPlanRowsInPlace(state.plan);
+    markDirty(true);
+    renderPlan();
   }
 
   function deleteRowAt(rowIdx) {
@@ -2524,9 +2744,62 @@
     ].join('\n');
   }
 
+  function buildWorkPlanMobileHtml(data) {
+    var wp = data.workPlan;
+    var dekadNames = ['上旬', '中旬', '下旬'];
+    var subMeta = [
+      state.plan && state.plan.location ? ('拠点: ' + state.plan.location) : '',
+      state.plan && state.plan.fieldName ? ('圃場: ' + state.plan.fieldName) : ''
+    ].filter(Boolean).join(' ／ ');
+
+    var cards = [];
+    for (var m = 1; m <= 12; m++) {
+      var rowsHtml = '';
+      for (var d = 0; d < 3; d++) {
+        var ck = m + '-' + d;
+        var cell = data.cells[ck];
+        var visibleAuto = cell.autoItems.filter(function (it) { return !it.hidden; });
+        var itemsHtml = visibleAuto.map(function (it) {
+          return '<li class="cm-wp-item' + (it.color === 'red' ? ' is-red' : '') + '">' + esc(it.displayText) + '</li>';
+        }).join('') + (cell.customItems || []).map(function (it) {
+          return '<li class="cm-wp-item' + (it.color === 'red' ? ' is-red' : '') + '">' + esc(it.text) + '</li>';
+        }).join('');
+        var tCls = cell.temp >= 16 ? 'is-warm' : 'is-cool';
+        rowsHtml += '<div class="cm-wp-m-dekad" data-wp-cell="' + ck + '">' +
+          '  <div class="cm-wp-m-dekad-label">' +
+          '    <span class="cm-wp-m-dekad-name">' + dekadNames[d] + '</span>' +
+          (wp.showTemps ? ('<span class="cm-wp-temp ' + tCls + '">' + esc(cell.temp) + '℃</span>') : '') +
+          '  </div>' +
+          '  <div class="cm-wp-m-dekad-body">' +
+          (itemsHtml ? ('<ul class="cm-wp-items">' + itemsHtml + '</ul>') : '<span class="cm-wp-m-empty">予定なし（タップで追加）</span>') +
+          (cell.weatherNote ? ('<div class="cm-wp-weather-note">' + esc(cell.weatherNote) + '</div>') : '') +
+          '  </div>' +
+          '  <span class="cm-wp-m-edit-hint">✎</span>' +
+          '</div>';
+      }
+      cards.push(
+        '<div class="cm-wp-m-card">' +
+        '  <div class="cm-wp-m-head cm-wp-m' + m + '"><span>' + m + '月</span></div>' +
+        rowsHtml +
+        '</div>'
+      );
+    }
+
+    return [
+      '<div class="cm-wp-mobile-list">',
+      '  <div class="cm-wp-head" style="margin-bottom:2px;">',
+      '    <h2 class="cm-wp-title" style="font-size:18px;">' + esc(data.title) + '</h2>',
+      (subMeta ? ('    <span class="cm-wp-submeta" style="position:static;">' + esc(subMeta) + '</span>') : ''),
+      '  </div>',
+      cards.join('\n'),
+      '</div>'
+    ].join('\n');
+  }
+
   function renderWorkPlanView(wrap) {
     var data = buildWorkPlanData(state.plan);
     var wp = data.workPlan;
+    var bodyContent = isMobileViewport() ? buildWorkPlanMobileHtml(data) : buildWorkPlanSheetHtml(data);
 
     wrap.innerHTML = [
       '<div class="cm-wp-toolbar">',
@@ -2537,13 +2810,13 @@
       '    <label class="cm-wp-opt-label"><input type="checkbox" id="cmWpOptRidge"' + (wp.showRidgeNums ? ' checked' : '') + '> 畝番号表示</label>',
       '    <label class="cm-wp-opt-label"><input type="checkbox" id="cmWpOptTemp"' + (wp.showTemps ? ' checked' : '') + '> 平年気温</label>',
       '  </div>',
-      '  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">',
+      '  <div class="cm-wp-toolbar-actions" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">',
       '    <input type="text" id="cmWpTitleOverride" class="cm-input" style="height:28px; width:190px; font-size:12px;" value="' + esc(wp.title) + '" placeholder="表題（空なら年度作業計画書）">',
       '    <button type="button" class="cm-btn cm-btn--sm" id="cmWpBtnRoutine">🗓️ 季節定例を追加</button>',
       '    <button type="button" class="cm-btn cm-btn--sm cm-btn--primary" id="cmWpBtnPrint">🖨️ A4縦1枚で印刷</button>',
       '  </div>',
       '</div>',
-      buildWorkPlanSheetHtml(data)
+      bodyContent
     ].join('\n');
 
     var bindChk = function (id, prop) {
@@ -2842,6 +3115,41 @@
       });
     });
 
+    document.querySelectorAll('#cmPlanModal .cm-mobile-mode-tab[data-cm-mobile-view]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setMobileViewMode(btn.getAttribute('data-cm-mobile-view'));
+      });
+    });
+
+    var mobSetBtn = document.getElementById('cmBtnMobileSettings');
+    if (mobSetBtn) {
+      mobSetBtn.onclick = function () { setMobileDrawerOpen(!state.mobileDrawerOpen); };
+    }
+    var mobSumBtn = document.getElementById('cmMobilePlanSummary');
+    if (mobSumBtn) {
+      mobSumBtn.onclick = function () { setMobileDrawerOpen(!state.mobileDrawerOpen); };
+    }
+    var cloneMobBtn = document.getElementById('cmBtnCloneYearMobile');
+    if (cloneMobBtn) cloneMobBtn.onclick = function () { setMobileDrawerOpen(false); cloneToNextYear(); };
+    var sampleMobBtn = document.getElementById('cmBtnLoadSampleMobile');
+    if (sampleMobBtn) sampleMobBtn.onclick = function () { setMobileDrawerOpen(false); loadSampleWithConfirm(); };
+
+    var resizeTimer = null;
+    global.addEventListener('resize', function () {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        var nowMob = isMobileViewport();
+        if (nowMob !== state.lastIsMobile) {
+          state.lastIsMobile = nowMob;
+          var modal = document.getElementById('cmPlanModal');
+          if (modal && modal.style.display !== 'none') {
+            syncMobileHeaderUi();
+            renderPlan();
+          }
+        }
+      }, 150);
+    });
+
     var ridgeOpen3dBtn = document.getElementById('cmRidgeOpen3dBtn');
     if (ridgeOpen3dBtn) {
       ridgeOpen3dBtn.onclick = function () {
@@ -2859,6 +3167,7 @@
       if (!state.plan) return;
       state.plan.title = e.target.value;
       markDirty(true);
+      syncMobileHeaderUi();
     });
     document.getElementById('cmYearSelect').addEventListener('change', function (e) {
       if (!state.plan) return;
@@ -2871,6 +3180,7 @@
       state.plan.location = e.target.value;
       state.cachedDekadTemps = null;
       markDirty(true);
+      syncMobileHeaderUi();
       if (state.viewMode === 'workplan') renderPlan();
     });
     document.getElementById('cmSpanPresetSelect').addEventListener('change', function (e) {
@@ -2898,7 +3208,7 @@
     document.addEventListener('pointercancel', handleTimelinePointerUp);
 
     wrap.addEventListener('click', function (ev) {
-      var wpCell = ev.target.closest('td.cm-wp-cell[data-wp-cell]');
+      var wpCell = ev.target.closest('[data-wp-cell]');
       if (wpCell) {
         openWorkCellModal(wpCell.getAttribute('data-wp-cell'));
         return;
@@ -2915,13 +3225,21 @@
         addRowToRidge(addBtn.getAttribute('data-add-ridge'));
         return;
       }
-      var ridgeTd = ev.target.closest('td.cm-col-ridge[data-ridge]');
+      var ridgeTd = ev.target.closest('[data-ridge]');
       if (ridgeTd) {
+        ev.stopPropagation();
         openRidgeEditModal(ridgeTd.getAttribute('data-ridge'));
+        return;
+      }
+      var dupBtn = ev.target.closest('[data-dup-row]');
+      if (dupBtn) {
+        ev.stopPropagation();
+        duplicateRowAt(parseInt(dupBtn.getAttribute('data-dup-row'), 10));
         return;
       }
       var delBtn = ev.target.closest('[data-del-row]');
       if (delBtn) {
+        ev.stopPropagation();
         deleteRowAt(parseInt(delBtn.getAttribute('data-del-row'), 10));
         return;
       }
@@ -2972,6 +3290,27 @@
     document.getElementById('cmEditCrop').addEventListener('change', function (e) {
       applyCropPresetMetaToEditFields(e.target.value, false);
     });
+    var editQuickChips = document.getElementById('cmEditCropQuickChips');
+    if (editQuickChips) {
+      editQuickChips.addEventListener('click', function (ev) {
+        var chip = ev.target.closest('[data-quick-crop]');
+        if (!chip) return;
+        var cropName = chip.getAttribute('data-quick-crop') || '';
+        var cropInp = document.getElementById('cmEditCrop');
+        if (cropInp) {
+          cropInp.value = cropName;
+          cropInp.dataset.lastPresetCrop = '';
+        }
+        var btnPreset = document.getElementById('cmBtnApplyPresetTimeline');
+        if (btnPreset && typeof btnPreset.onclick === 'function') {
+          btnPreset.onclick();
+        }
+        editQuickChips.querySelectorAll('.cm-crop-quick-chip').forEach(function (b) {
+          b.classList.toggle('is-active', b === chip);
+        });
+        updateCmEditVarietyAlert_();
+      });
+    }
     document.getElementById('cmBtnApplyPresetTimeline').onclick = function () {
       var preset = findCropPreset(document.getElementById('cmEditCrop').value);
       if (!preset) {
