@@ -11704,12 +11704,16 @@ window.openScheduleViewpointRegisterModal_ = function () {
   modal.style.display = 'flex';
 };
 
-window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom) {
+window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom, opts) {
+  opts = opts || {};
   const nLat = Number(lat);
   const nLng = Number(lng);
   if (!isFinite(nLat) || !isFinite(nLng)) return;
   if (window.ViewpointPicker && typeof window.ViewpointPicker.close === 'function') {
     try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+  }
+  if (typeof window.cancelScheduleViewpointRegisterFlow_ === 'function') {
+    window.cancelScheduleViewpointRegisterFlow_({ keepDraft: true });
   }
   const lat7 = Number(nLat.toFixed(7));
   const lng7 = Number(nLng.toFixed(7));
@@ -11723,7 +11727,7 @@ window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom) {
     zoom: defaultZoom || 16,
     nameAuto: true
   };
-  if (typeof map !== 'undefined' && map && typeof map.setCenter === 'function') {
+  if (!opts.keepMapView && typeof map !== 'undefined' && map && typeof map.setCenter === 'function') {
     try {
       map.setCenter({ lat: lat7, lng: lng7 });
       map.setZoom(defaultZoom || 16);
@@ -11731,6 +11735,131 @@ window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom) {
   }
   window.openScheduleViewpointRegisterModal_();
   if (window._schedVpDraft.nameAuto && !nearName) schedFillViewpointAddressName_(lat7, lng7);
+};
+
+window._schedVpRegMode = null;
+window._schedVpRegEscHandler = null;
+
+function schedVpCenterPinSvg_() {
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="44" viewBox="0 0 36 44">' +
+    '<path d="M18 2C9.716 2 3 8.716 3 17c0 10.6 15 25 15 25s15-14.4 15-25C33 8.716 26.284 2 18 2z" fill="#7B1FA2" stroke="#FFFFFF" stroke-width="2.5"/>' +
+    '<circle cx="18" cy="16.5" r="7.2" fill="#F3E5F5"/>' +
+    '<circle cx="18" cy="16.5" r="3.4" fill="#4A148C"/>' +
+    '</svg>';
+}
+
+function schedEnsureVpRegisterPrompt_() {
+  let el = document.getElementById('schedVpRegisterPrompt');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'schedVpRegisterPrompt';
+  el.className = 'sched-vp-register-prompt';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', '視野地点の登録確認');
+  el.innerHTML =
+    '<button type="button" class="sched-vp-register-prompt-btn" onclick="window.startScheduleViewpointPickMode_()">ここで視野地点を登録しますか？</button>' +
+    '<button type="button" class="sched-vp-register-prompt-cancel" onclick="window.cancelScheduleViewpointRegisterFlow_()" aria-label="やめる">✕</button>';
+  document.body.appendChild(el);
+  return el;
+}
+
+function schedEnsureVpCenterPin_() {
+  const mapEl = document.getElementById('map');
+  if (!mapEl) return null;
+  let pin = document.getElementById('schedVpCenterPin');
+  if (!pin) {
+    pin = document.createElement('div');
+    pin.id = 'schedVpCenterPin';
+    pin.className = 'sched-vp-center-pin';
+    pin.setAttribute('aria-hidden', 'true');
+    pin.innerHTML =
+      '<div class="viewpoint-pin-ground"><span class="viewpoint-pin-pulse"></span></div>' +
+      '<span class="viewpoint-pin-badge">🔭 この地点</span>' +
+      '<span class="viewpoint-pin-head">' + schedVpCenterPinSvg_() + '</span>';
+  }
+  if (pin.parentNode !== mapEl) mapEl.appendChild(pin);
+  return pin;
+}
+
+function schedEnsureVpPickBar_() {
+  let bar = document.getElementById('schedVpPickBar');
+  if (bar) return bar;
+  bar = document.createElement('div');
+  bar.id = 'schedVpPickBar';
+  bar.className = 'sched-vp-pick-bar';
+  bar.innerHTML =
+    '<div class="sched-vp-pick-bar-text">地図を動かしてピン位置を合わせてください</div>' +
+    '<div class="sched-vp-pick-bar-actions">' +
+      '<button type="button" class="sched-vp-pick-cancel" onclick="window.cancelScheduleViewpointRegisterFlow_()">✕ やめる</button>' +
+      '<button type="button" class="sched-vp-pick-confirm" onclick="window.confirmScheduleViewpointPick_()">この地点に決定</button>' +
+    '</div>';
+  document.body.appendChild(bar);
+  return bar;
+}
+
+function schedBindVpRegEsc_() {
+  if (window._schedVpRegEscHandler) return;
+  window._schedVpRegEscHandler = function (ev) {
+    if (ev && ev.key === 'Escape' && window._schedVpRegMode) {
+      window.cancelScheduleViewpointRegisterFlow_();
+    }
+  };
+  document.addEventListener('keydown', window._schedVpRegEscHandler);
+}
+
+function schedUnbindVpRegEsc_() {
+  if (!window._schedVpRegEscHandler) return;
+  document.removeEventListener('keydown', window._schedVpRegEscHandler);
+  window._schedVpRegEscHandler = null;
+}
+
+window.isScheduleViewpointRegisterFlowActive_ = function () {
+  return window._schedVpRegMode === 'prompt' || window._schedVpRegMode === 'pick';
+};
+
+window.cancelScheduleViewpointRegisterFlow_ = function (opts) {
+  opts = opts || {};
+  window._schedVpRegMode = null;
+  schedUnbindVpRegEsc_();
+  const prompt = document.getElementById('schedVpRegisterPrompt');
+  if (prompt) prompt.classList.remove('is-visible');
+  const pin = document.getElementById('schedVpCenterPin');
+  if (pin) pin.classList.remove('is-visible');
+  const bar = document.getElementById('schedVpPickBar');
+  if (bar) bar.classList.remove('is-visible');
+};
+
+window.showScheduleViewpointRegisterPrompt_ = function () {
+  if (window.ViewpointPicker && typeof window.ViewpointPicker.close === 'function') {
+    try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+  }
+  window.cancelScheduleViewpointRegisterFlow_({ keepDraft: true });
+  window._schedVpRegMode = 'prompt';
+  const prompt = schedEnsureVpRegisterPrompt_();
+  prompt.classList.add('is-visible');
+  schedBindVpRegEsc_();
+};
+
+window.startScheduleViewpointPickMode_ = function () {
+  window._schedVpRegMode = 'pick';
+  const prompt = document.getElementById('schedVpRegisterPrompt');
+  if (prompt) prompt.classList.remove('is-visible');
+  const pin = schedEnsureVpCenterPin_();
+  if (pin) pin.classList.add('is-visible');
+  const bar = schedEnsureVpPickBar_();
+  bar.classList.add('is-visible');
+  schedBindVpRegEsc_();
+};
+
+window.confirmScheduleViewpointPick_ = function () {
+  if (typeof map === 'undefined' || !map || typeof map.getCenter !== 'function') {
+    if (typeof customAlert === 'function') customAlert('地図が準備できていません');
+    return;
+  }
+  const center = map.getCenter();
+  if (!center) return;
+  const zoom = (typeof map.getZoom === 'function' && isFinite(map.getZoom())) ? map.getZoom() : 16;
+  window.beginScheduleViewpointRegisterAt_(center.lat(), center.lng(), zoom, { keepMapView: true });
 };
 
 window.saveScheduleViewpointForm_ = async function () {
@@ -11797,6 +11926,11 @@ window.saveScheduleViewpointForm_ = async function () {
 window.cycleNextViewpoint = function () {
   if (typeof map === 'undefined' || !map || typeof map.setCenter !== 'function') {
     if (typeof customAlert === 'function') customAlert('地図が準備できていません');
+    return;
+  }
+
+  if (typeof window.isScheduleViewpointRegisterFlowActive_ === 'function' && window.isScheduleViewpointRegisterFlowActive_()) {
+    window.cancelScheduleViewpointRegisterFlow_();
     return;
   }
 
@@ -11900,9 +12034,11 @@ window.cycleNextViewpoint = function () {
   if (window.ViewpointPicker && typeof window.ViewpointPicker.open === 'function') {
     window.ViewpointPicker.open(map, targetVps, {
       allowEmptyTap: true,
-      onEmptyTap: function (lat, lng) {
-        if (typeof window.beginScheduleViewpointRegisterAt_ === 'function') {
-          window.beginScheduleViewpointRegisterAt_(lat, lng, 16);
+      emptyTapAction: 'zoom',
+      emptyTapZoom: 17,
+      onEmptyTap: function () {
+        if (typeof window.showScheduleViewpointRegisterPrompt_ === 'function') {
+          window.showScheduleViewpointRegisterPrompt_();
         }
       },
       onSelect: function (picked, idx, validList) {
@@ -11917,7 +12053,7 @@ window.cycleNextViewpoint = function () {
 
   if (!targetVps.length) {
     if (typeof customAlert === 'function') {
-      customAlert('視野地点がまだ登録されていません。\n地図を表示できる状態で🔭を押し、空き地をタップして登録できます。');
+      customAlert('視野地点がまだ登録されていません。\n地図を表示できる状態で🔭を押し、空き地をタップして拡大したあと登録できます。');
     }
     return;
   }

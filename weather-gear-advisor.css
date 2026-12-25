@@ -16,6 +16,16 @@
   pointer-events: none;
 }
 
+#wgaWorkerBannerStack {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-height: min(78vh, calc(100dvh - 24px));
+  overflow-y: auto;
+  pointer-events: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .wga-banner {
   position: relative;
   width: 100%;
@@ -177,6 +187,125 @@
   line-height: 1;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wga-rain-graph {
+  margin-top: 8px;
+  padding: 7px 8px 6px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.wga-rain-graph.is-loading,
+.wga-rain-graph.is-empty {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.wga-rain-graph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  margin-bottom: 4px;
+}
+
+.wga-rain-graph-head span:last-child {
+  font-weight: 700;
+  color: #0369a1;
+}
+
+.wga-rain-graph-scroll {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.wga-rain-graph-day {
+  flex: 0 0 auto;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 10px;
+  font-weight: 800;
+  color: #0369a1;
+  letter-spacing: 0.08em;
+  padding: 0 2px 14px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wga-rain-graph-col {
+  flex: 0 0 12px;
+  width: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.wga-rain-graph-bar-wrap {
+  height: 46px;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.wga-rain-graph-bar {
+  width: 8px;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: #cbd5e1;
+}
+
+.wga-rain-graph-col.has-rain .wga-rain-graph-bar {
+  background: #0284c7;
+}
+
+.wga-rain-graph-col.is-now .wga-rain-graph-bar {
+  box-shadow: 0 0 0 1px #0f172a;
+}
+
+.wga-rain-graph-hour {
+  height: 12px;
+  font-size: 9px;
+  line-height: 12px;
+  font-weight: 700;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.wga-rain-graph-col.is-now .wga-rain-graph-hour {
+  color: #0f172a;
+}
+
+.wga-banner-hide-today {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wga-banner-hide-today input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
 }
 
@@ -724,6 +853,11 @@ html.mp-studio-open .wga-banner-stack {
   .wga-banner-stack {
     top: max(136px, calc(env(safe-area-inset-top, 0px) + 126px));
     width: calc(100vw - 16px);
+  }
+  #wgaWorkerBannerStack {
+    top: 50%;
+    width: calc(100vw - 16px);
+    max-height: min(78vh, calc(100dvh - 24px));
   }
   .wga-modal-dialog {
     max-height: 94vh;

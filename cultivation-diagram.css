@@ -592,6 +592,22 @@ html.cd-lock body {
   display: block;
 }
 
+.cd-node-hit {
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.cd-preview-stage.is-branch-dragging,
+.cd-preview-stage.is-branch-dragging .cd-node-hit {
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.cd-branch-preview {
+  pointer-events: none;
+}
+
 .cd-form-pane {
   min-height: 0;
   overflow: auto;

@@ -10,6 +10,7 @@
   var SETTINGS_STORAGE_KEY = 'passionMapWeatherAdvisorSettings_v1';
   var CHECKLIST_STORAGE_PREFIX = 'pmWgaChecklist:';
   var DISMISS_STORAGE_PREFIX = 'pmWgaDismiss:';
+  var SESSION_HIDE_PREFIX = 'pmWgaSessionHide:';
   var WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
 
   var GEAR_PRESETS = [
@@ -124,6 +125,11 @@
   function getJstYmd(offsetDays) {
     var d = new Date(Date.now() + 9 * 3600 * 1000 + (Number(offsetDays) || 0) * 86400000);
     return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+
+  function getJstHour() {
+    var d = new Date(Date.now() + 9 * 3600 * 1000);
+    return d.getUTCHours();
   }
 
   function formatMdW(ymd) {
@@ -311,6 +317,30 @@
     } catch (e) {}
   }
 
+  function isSessionHidden(key) {
+    try {
+      return sessionStorage.getItem(SESSION_HIDE_PREFIX + key) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setSessionHidden(key) {
+    try {
+      sessionStorage.setItem(SESSION_HIDE_PREFIX + key, '1');
+    } catch (e) {}
+  }
+
+  function clearWorkerBannerHideState() {
+    var todayKey = 'worker:' + getJstYmd(0);
+    try {
+      localStorage.removeItem(DISMISS_STORAGE_PREFIX + todayKey);
+    } catch (e) {}
+    try {
+      sessionStorage.removeItem(SESSION_HIDE_PREFIX + todayKey);
+    } catch (e) {}
+  }
+
   function loadChecklistMap(ymd) {
     try {
       var raw = localStorage.getItem(CHECKLIST_STORAGE_PREFIX + ymd);
@@ -407,6 +437,82 @@
       });
     }
     return days;
+  }
+
+  function formatRainMmLabel(mm) {
+    var n = Number(mm);
+    if (!isFinite(n) || n <= 0) return '0mm';
+    var r = Math.round(n * 10) / 10;
+    return (Math.abs(r - Math.round(r)) < 0.05 ? String(Math.round(r)) : r.toFixed(1)) + 'mm';
+  }
+
+  function extractHourlyPrecipTodayTomorrow(weatherData) {
+    if (!weatherData || !weatherData.hourly || !Array.isArray(weatherData.hourly.time)) return null;
+    var times = weatherData.hourly.time;
+    var precip = Array.isArray(weatherData.hourly.precipitation) ? weatherData.hourly.precipitation : [];
+    var today = getJstYmd(0);
+    var tomorrow = getJstYmd(1);
+    var nowHour = getJstHour();
+    var points = [];
+    for (var i = 0; i < times.length; i++) {
+      var stamp = String(times[i] || '');
+      var datePart = stamp.slice(0, 10);
+      var hour = parseInt(stamp.slice(11, 13), 10);
+      if (!datePart || !isFinite(hour)) continue;
+      if (datePart === today && hour < nowHour) continue;
+      if (datePart !== today && datePart !== tomorrow) continue;
+      var mm = numOrNull(precip[i]);
+      points.push({
+        date: datePart,
+        hour: hour,
+        mm: mm !== null ? Math.max(0, mm) : 0,
+        isToday: datePart === today,
+        isTomorrow: datePart === tomorrow,
+        isNow: datePart === today && hour === nowHour
+      });
+    }
+    return points;
+  }
+
+  function buildBannerRainGraphHtml(weatherData) {
+    var points = extractHourlyPrecipTodayTomorrow(weatherData);
+    if (points === null) {
+      return '<div class="wga-rain-graph is-loading">降水量を読み込み中</div>';
+    }
+    if (!points.length) {
+      return '<div class="wga-rain-graph is-empty">時間別降水量はありません</div>';
+    }
+    var maxMm = 0;
+    points.forEach(function (p) {
+      if (p.mm > maxMm) maxMm = p.mm;
+    });
+    var scaleMax = Math.max(maxMm, 0.1);
+    var bars = '';
+    var lastDay = '';
+    var firstOfDay = true;
+    points.forEach(function (p) {
+      if (p.date !== lastDay) {
+        bars += '<div class="wga-rain-graph-day">' + (p.isToday ? '今日' : '明日') + '</div>';
+        lastDay = p.date;
+        firstOfDay = true;
+      }
+      var barH = p.mm > 0 ? Math.max(4, Math.round((p.mm / scaleMax) * 44)) : 2;
+      var showLabel = firstOfDay || p.isNow || (p.hour % 3 === 0);
+      firstOfDay = false;
+      var cls = 'wga-rain-graph-col' + (p.isNow ? ' is-now' : '') + (p.mm > 0 ? ' has-rain' : '');
+      var dayLabel = p.isToday ? '今日' : '明日';
+      bars +=
+        '<div class="' + cls + '" title="' + esc(dayLabel + ' ' + p.hour + '時 ' + formatRainMmLabel(p.mm)) + '">' +
+        '  <div class="wga-rain-graph-bar-wrap"><div class="wga-rain-graph-bar" style="height:' + barH + 'px"></div></div>' +
+        '  <div class="wga-rain-graph-hour">' + (showLabel ? String(p.hour) : '') + '</div>' +
+        '</div>';
+    });
+    return (
+      '<div class="wga-rain-graph">' +
+      '  <div class="wga-rain-graph-head"><span>降水量（時間別）</span><span>最大 ' + esc(formatRainMmLabel(maxMm)) + '</span></div>' +
+      '  <div class="wga-rain-graph-scroll">' + bars + '</div>' +
+      '</div>'
+    );
   }
 
   // ========================================================================
@@ -923,7 +1029,7 @@
     }
   }
 
-  function renderWorkerBanner(todayAlerts, tomorrowAlerts, tomorrowTasks) {
+  function renderWorkerBanner(todayAlerts, tomorrowAlerts, tomorrowTasks, weatherData) {
     var stackId = 'wgaWorkerBannerStack';
     var bannerId = 'wgaWorkerBanner';
     var todayYmd = getJstYmd(0);
@@ -939,7 +1045,7 @@
       removeBanner(bannerId, stackId);
       return;
     }
-    if (isDismissed(dismissKey)) {
+    if (isDismissed(dismissKey) || isSessionHidden(dismissKey)) {
       removeBanner(bannerId, stackId);
       return;
     }
@@ -978,6 +1084,9 @@
     var old = document.getElementById(bannerId);
     if (old) old.remove();
 
+    var wxData = weatherData || ((global.weatherSunshineState && global.weatherSunshineState.data) || null);
+    var rainGraphHtml = buildBannerRainGraphHtml(wxData);
+
     var banner = document.createElement('div');
     banner.id = bannerId;
     banner.className = 'wga-banner ' + severityCls;
@@ -988,13 +1097,18 @@
       '  <div class="wga-banner-body">' +
       '    <div class="wga-banner-title">' + esc(titleText) + '</div>' +
       '    <div class="wga-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' +
+      rainGraphHtml +
       (chipsHtml ? ('    <div class="wga-banner-chips">' + chipsHtml + '</div>') : '') +
       '    <div class="wga-banner-actions">' +
       '      <button type="button" class="wga-banner-btn is-primary" data-wga-open-worker>🎒 明日の準備・装備を見る</button>' +
       (isCurrentUserAdmin() ? '      <button type="button" class="wga-banner-btn" data-wga-open-settings>⚙️ 基準設定</button>' : '') +
       '    </div>' +
+      '    <label class="wga-banner-hide-today">' +
+      '      <input type="checkbox" data-wga-hide-today>' +
+      '      <span>今日は今後表示しない</span>' +
+      '    </label>' +
       '  </div>' +
-      '  <button type="button" class="wga-banner-close" aria-label="閉じる" title="今日は閉じる">×</button>' +
+      '  <button type="button" class="wga-banner-close" aria-label="閉じる" title="閉じる">×</button>' +
       '</div>';
 
     banner.querySelector('[data-wga-open-worker]').addEventListener('click', function () {
@@ -1003,7 +1117,9 @@
     var setBtn = banner.querySelector('[data-wga-open-settings]');
     if (setBtn) setBtn.addEventListener('click', function () { openWeatherAdvisorSettingsModal(); });
     banner.querySelector('.wga-banner-close').addEventListener('click', function () {
-      setDismissed(dismissKey);
+      var hideToday = banner.querySelector('[data-wga-hide-today]');
+      if (hideToday && hideToday.checked) setDismissed(dismissKey);
+      else setSessionHidden(dismissKey);
       removeBanner(bannerId, stackId);
     });
     stack.appendChild(banner);
@@ -1580,7 +1696,7 @@
           saveLocalSettings(next);
           // バナー非表示状態をリセットして新しい基準で再表示
           try {
-            localStorage.removeItem(DISMISS_STORAGE_PREFIX + 'worker:' + getJstYmd(0));
+            clearWorkerBannerHideState();
             localStorage.removeItem(DISMISS_STORAGE_PREFIX + 'schedule:' + getJstYmd(0));
           } catch (e) {}
           root.style.display = 'none';
@@ -1707,7 +1823,7 @@
       var tomorrowAlerts = days[1] ? evaluateWorkerDayAlerts(days[1], 1, state.settings) : [];
       var wmList = getWorkMasterList();
       var tomorrowTasks = state.prepData ? resolveTasksGear(state.prepData.tomorrowTasks || [], wmList) : [];
-      renderWorkerBanner(todayAlerts, tomorrowAlerts, tomorrowTasks);
+      renderWorkerBanner(todayAlerts, tomorrowAlerts, tomorrowTasks, wxData);
       pushAlertsToActivityFeed(todayAlerts, tomorrowAlerts);
       if (document.getElementById('wgaWorkerModal') && document.getElementById('wgaWorkerModal').style.display === 'flex') {
         renderWorkerModalContent();

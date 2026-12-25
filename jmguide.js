@@ -460,15 +460,6 @@
     } else {
       badge.hidden = true;
     }
-    var mapBadge = $('pgMapBellBadge');
-    if (mapBadge) {
-      if (n > 0) {
-        mapBadge.hidden = false;
-        mapBadge.textContent = n > 99 ? '99+' : String(n);
-      } else {
-        mapBadge.hidden = true;
-      }
-    }
   }
 
   function syncLoginInstallButton() {
@@ -1481,7 +1472,6 @@
     state.map = null;
     var rainOn = !!state.mapRainOn;
     var findCount = visibleFindTrackers().length;
-    var bellN = (state.deliveries || []).length;
     var html = '<div class="pg-map-wrap' + (state.mapSelected ? ' has-card' : '') + (rainOn ? ' is-radar' : '') + '">';
     html += '<div id="pgMap"></div>';
     html += '<div class="pg-map-panel">';
@@ -1493,11 +1483,6 @@
     html += '<div class="pg-map-search pg-map-search--addr">';
     html += '<input type="text" id="pgMapAddrSearch" placeholder="🌍 住所・短縮URL..." autocomplete="off">';
     html += '</div>';
-    html += '<button type="button" class="pg-map-toolbtn" id="pgMapReloadBtn">🔄 更新</button>';
-    html += '<button type="button" class="pg-map-toolbtn is-bell" id="pgMapBellBtn" aria-label="通知">🔔';
-    html += '<span class="pg-map-bell-badge" id="pgMapBellBadge"' + (bellN ? '' : ' hidden') + '>' + (bellN > 99 ? '99+' : String(bellN || 0)) + '</span>';
-    html += '</button>';
-    html += '<button type="button" class="pg-map-toolbtn is-account" id="pgMapMeBtn">👤 マイページ</button>';
     html += '</div>';
     html += '<div class="pg-map-chips">';
     html += '<button type="button" class="pg-map-chip is-rain' + (rainOn ? ' is-radar-active' : '') + '" id="btnRainRadar" title="雨雲レーダー" aria-pressed="' + (rainOn ? 'true' : 'false') + '"><span aria-hidden="true">🌧️</span><span>雨雲</span></button>';
@@ -4683,9 +4668,6 @@
       }
 
       // Map controls
-      if (el.closest('#pgMapReloadBtn')) { refreshAll(); return; }
-      if (el.closest('#pgMapMeBtn')) { openMe(); return; }
-      if (el.closest('#pgMapBellBtn')) { openBell(); return; }
       if (el.closest('#pgMapWeatherHud')) { openMapWeatherSheet(); return; }
       if (el.closest('#btnRainRadar')) {
         if (typeof global.toggleMainMapRainRadar === 'function') global.toggleMainMapRainRadar();

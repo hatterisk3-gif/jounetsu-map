@@ -1152,10 +1152,12 @@
       var curZ = (mapRef && typeof mapRef.getZoom === 'function' && isFinite(mapRef.getZoom())) ? mapRef.getZoom() : 0;
       var destZoom = Math.max(targetZoom, Math.min(curZ, 19));
       ViewpointPicker.close({ restoreView: false, keepPoiSuppressed: true });
-      animateZoomToViewpoint_(mapRef, nLat, nLng, destZoom, restoreViewpointPoi_);
-      if (typeof cb === 'function') {
-        try { cb(nLat, nLng, mapRef); } catch (e) {}
-      }
+      animateZoomToViewpoint_(mapRef, nLat, nLng, destZoom, function () {
+        restoreViewpointPoi_();
+        if (typeof cb === 'function') {
+          try { cb(nLat, nLng, mapRef); } catch (e) {}
+        }
+      });
       return true;
     }
 

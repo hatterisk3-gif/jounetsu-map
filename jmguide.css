@@ -467,7 +467,6 @@ html.jg-no-session #pgLogin {
 /* ---------- App Shell ---------- */
 #pgApp { display: none; min-height: 100dvh; }
 #pgApp.is-ready { display: block; }
-#pgApp.is-map-tab .pg-top,
 #pgApp.is-map-tab .pg-install-banner { display: none; }
 
 .pg-top {
@@ -1492,7 +1491,7 @@ button.pg-item:active {
 /* ---------- Map (Worker.html 寄りの地図クローム) ---------- */
 .pg-map-wrap {
   position: relative;
-  height: calc(100dvh - var(--bottom) - var(--safe-bottom));
+  height: calc(100dvh - var(--top) - var(--safe-top) - var(--bottom) - var(--safe-bottom));
   min-height: 420px;
   width: 100%;
   overflow: hidden;
@@ -1532,7 +1531,7 @@ button.pg-item:active {
   left: 0;
   width: 100%;
   box-sizing: border-box;
-  padding: calc(8px + var(--safe-top)) 8px 4px;
+  padding: 8px 8px 4px;
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -1543,7 +1542,7 @@ button.pg-item:active {
 .pg-map-panel > * { pointer-events: auto; }
 .pg-map-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   align-items: center;
 }
@@ -1563,6 +1562,7 @@ button.pg-item:active {
   font-size: 16px;
 }
 .pg-map-search input::placeholder { color: #bbb; }
+.pg-map-search--addr { grid-column: 1 / -1; }
 .pg-map-search--addr input { background: rgba(255, 255, 255, 0.85); }
 .pg-map-suggest {
   display: none;
@@ -1592,46 +1592,6 @@ button.pg-item:active {
   font-size: 14px;
   text-align: left;
 }
-.pg-map-toolbtn {
-  background: #fff;
-  color: #333;
-  border: 1px solid #ccc;
-  font-weight: bold;
-  font-size: 12px;
-  padding: 7px 10px;
-  border-radius: 5px;
-  white-space: nowrap;
-}
-.pg-map-toolbtn.is-account {
-  position: relative;
-  background: #F3E5F5;
-  color: #7B1FA2;
-  border-color: #7B1FA2;
-  max-width: 38vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pg-map-toolbtn.is-bell {
-  position: relative;
-  min-width: 40px;
-  padding: 7px 8px;
-}
-.pg-map-bell-badge {
-  position: absolute;
-  top: -6px;
-  right: -4px;
-  background: #d32f2f;
-  color: #fff;
-  font-size: 10px;
-  min-width: 16px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 8px;
-  padding: 0 4px;
-  font-weight: bold;
-  text-align: center;
-}
-
 .pg-map-chips {
   display: flex;
   flex-wrap: nowrap;
@@ -1984,9 +1944,8 @@ button.pg-item:active {
     width: 100%;
   }
   .pg-map-search--field { grid-column: auto; width: 220px; }
-  .pg-map-search--addr { width: 180px; }
+  .pg-map-search--addr { grid-column: auto; width: 180px; }
   .pg-map-search input { padding: 8px 12px; }
-  .pg-map-toolbtn { font-size: 11px; padding: 8px 12px; }
   .pg-map-chips { gap: 8px; }
   .pg-map-chip { padding: 0 12px; font-size: 12px; }
   .pg-map-hud { font-size: 12px; min-height: 28px; padding: 4px 12px; }

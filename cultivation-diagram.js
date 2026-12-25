@@ -1027,10 +1027,21 @@
         );
       }
 
-      // クリックヒット領域（プレビュー操作用）
+      // 節番号＋節点のヒット領域（タップ選択と横ドラッグ操作用）
       if (interactive) {
+        var numW = (nd.node >= 10) ? 20 : 12;
+        var hitPad = 8;
+        var hitLeft = isLeft ? (numX - numW - hitPad) : (vx - 16);
+        var hitRight = isLeft ? (vx + 16) : (numX + numW + hitPad);
         svg.push(
-          '<circle class="cd-node-hit" data-cd-node="' + nd.node + '" cx="' + vx + '" cy="' + vy + '" r="15" fill="transparent" style="cursor:pointer;"/>'
+          '<rect class="cd-node-hit" data-cd-node="' + nd.node +
+          '" data-cd-side="' + nd.side +
+          '" data-cd-extended="' + (nd.lateralAction === 'extend' ? '1' : '0') +
+          '" data-cd-vx="' + vx.toFixed(1) +
+          '" data-cd-vy="' + vy.toFixed(1) +
+          '" data-cd-num-x="' + numX.toFixed(1) +
+          '" x="' + hitLeft.toFixed(1) + '" y="' + (vy - 16).toFixed(1) +
+          '" width="' + (hitRight - hitLeft).toFixed(1) + '" height="32" fill="transparent"/>'
         );
       }
     });
@@ -1520,9 +1531,201 @@
     });
   }
 
+  var previewNodeDrag_ = null;
+  var BRANCH_DRAG_START_PX = 10;
+  var BRANCH_DRAG_COMMIT_PX = 28;
+  var BRANCH_TAP_SLOP_PX = 8;
+
+  function getRuleLateralAction_(d, n) {
+    var lateral = 'none';
+    (d.rules || []).forEach(function (r) {
+      if (n >= r.fromNode && n <= r.toNode) lateral = r.lateralAction || 'none';
+    });
+    return lateral;
+  }
+
+  function isEmptyNodeOverride_(ov) {
+    if (!ov || typeof ov !== 'object') return true;
+    return Object.keys(ov).every(function (k) {
+      var v = ov[k];
+      return v == null || v === '';
+    });
+  }
+
+  function applyNodeBranchExtend_(d, n) {
+    var pack = resolveNodes_(d);
+    var nd = pack.nodes.find(function (x) { return x.node === n; });
+    if (!nd || nd.lateralAction === 'extend') return false;
+    if (!d.nodeOverrides || typeof d.nodeOverrides !== 'object') d.nodeOverrides = {};
+    var nKey = String(n);
+    var cur = (d.nodeOverrides[nKey] && typeof d.nodeOverrides[nKey] === 'object')
+      ? clone(d.nodeOverrides[nKey])
+      : {};
+    cur.lateralAction = 'extend';
+    d.nodeOverrides[nKey] = cur;
+    return true;
+  }
+
+  function applyNodeBranchRetract_(d, n) {
+    var pack = resolveNodes_(d);
+    var nd = pack.nodes.find(function (x) { return x.node === n; });
+    if (!nd || nd.lateralAction !== 'extend') return false;
+    if (!d.nodeOverrides || typeof d.nodeOverrides !== 'object') d.nodeOverrides = {};
+    var nKey = String(n);
+    var cur = (d.nodeOverrides[nKey] && typeof d.nodeOverrides[nKey] === 'object')
+      ? clone(d.nodeOverrides[nKey])
+      : {};
+    if (getRuleLateralAction_(d, n) === 'extend') {
+      cur.lateralAction = 'stop1';
+      d.nodeOverrides[nKey] = cur;
+    } else {
+      delete cur.lateralAction;
+      if (isEmptyNodeOverride_(cur)) delete d.nodeOverrides[nKey];
+      else d.nodeOverrides[nKey] = cur;
+    }
+    return true;
+  }
+
+  function clearBranchPreview_(root) {
+    var stage = root && root.querySelector('#cdPreviewStage');
+    if (!stage) return;
+    stage.classList.remove('is-branch-dragging');
+    stage.querySelectorAll('.cd-branch-preview').forEach(function (el) {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    });
+  }
+
+  function updateBranchPreview_(root, drag, clientX) {
+    var svg = root.querySelector('#cdPreviewStage svg');
+    if (!svg || !drag) return;
+    var dir = drag.side === 'left' ? -1 : 1;
+    var travel = Math.abs(clientX - drag.startX) / Math.max(0.45, state.zoom || 1);
+    var stub = Math.max(12, Math.min(56, travel));
+    var x2 = drag.extended
+      ? (drag.numX + dir * Math.max(8, 48 - stub))
+      : (drag.numX + dir * stub);
+    var line = svg.querySelector('.cd-branch-preview');
+    if (!line) {
+      line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('class', 'cd-branch-preview');
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', (state.draft && state.draft.vineColor) || '#6A994E');
+      line.setAttribute('stroke-width', '2.6');
+      line.setAttribute('stroke-linecap', 'round');
+      line.setAttribute('pointer-events', 'none');
+      svg.appendChild(line);
+    }
+    line.setAttribute('x1', String(drag.numX));
+    line.setAttribute('y1', String(drag.vy));
+    line.setAttribute('x2', String(x2));
+    line.setAttribute('y2', String(drag.vy));
+  }
+
+  function unbindPreviewNodeDrag_() {
+    if (!previewNodeDrag_) return;
+    window.removeEventListener('pointermove', previewNodeDrag_.onMove);
+    window.removeEventListener('pointerup', previewNodeDrag_.onUp);
+    window.removeEventListener('pointercancel', previewNodeDrag_.onCancel);
+    previewNodeDrag_ = null;
+  }
+
+  function bindPreviewNodeInteractions_(root) {
+    var stage = root.querySelector('#cdPreviewStage');
+    if (!stage) return;
+    stage.querySelectorAll('.cd-node-hit').forEach(function (hit) {
+      hit.addEventListener('pointerdown', function (ev) {
+        if (ev.button != null && ev.button !== 0) return;
+        var n = parseInt(hit.getAttribute('data-cd-node'), 10);
+        if (!isFinite(n)) return;
+        ev.stopPropagation();
+        unbindPreviewNodeDrag_();
+        clearBranchPreview_(root);
+
+        var drag = {
+          pointerId: ev.pointerId,
+          node: n,
+          side: hit.getAttribute('data-cd-side') === 'right' ? 'right' : 'left',
+          extended: hit.getAttribute('data-cd-extended') === '1',
+          numX: parseFloat(hit.getAttribute('data-cd-num-x')) || 0,
+          vy: parseFloat(hit.getAttribute('data-cd-vy')) || 0,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          mode: '',
+          onMove: null,
+          onUp: null,
+          onCancel: null
+        };
+
+        try { hit.setPointerCapture(ev.pointerId); } catch (eCap) {}
+
+        drag.onMove = function (mv) {
+          if (!previewNodeDrag_ || mv.pointerId !== drag.pointerId) return;
+          var dx = mv.clientX - drag.startX;
+          var dy = mv.clientY - drag.startY;
+          if (!drag.mode) {
+            if (Math.abs(dy) >= BRANCH_DRAG_START_PX && Math.abs(dy) > Math.abs(dx)) {
+              drag.mode = 'scroll';
+              return;
+            }
+            if (Math.abs(dx) >= BRANCH_DRAG_START_PX && Math.abs(dx) >= Math.abs(dy)) {
+              drag.mode = 'branch';
+              var stageEl = root.querySelector('#cdPreviewStage');
+              if (stageEl) stageEl.classList.add('is-branch-dragging');
+            }
+          }
+          if (drag.mode === 'branch') {
+            mv.preventDefault();
+            updateBranchPreview_(root, drag, mv.clientX);
+          }
+        };
+
+        drag.onUp = function (up) {
+          if (!previewNodeDrag_ || up.pointerId !== drag.pointerId) return;
+          var dx = up.clientX - drag.startX;
+          var dy = up.clientY - drag.startY;
+          var absDx = Math.abs(dx);
+          var absDy = Math.abs(dy);
+          var mode = drag.mode;
+          unbindPreviewNodeDrag_();
+          clearBranchPreview_(root);
+
+          if (mode === 'scroll') return;
+
+          if (absDx <= BRANCH_TAP_SLOP_PX && absDy <= BRANCH_TAP_SLOP_PX) {
+            state.selectedNode = (state.selectedNode === n) ? null : n;
+            renderPreviewOnly_(root);
+            return;
+          }
+
+          if (absDx >= BRANCH_DRAG_COMMIT_PX && absDx > absDy && state.draft) {
+            var outward = drag.side === 'left' ? dx < 0 : dx > 0;
+            var changed = false;
+            if (outward && !drag.extended) changed = applyNodeBranchExtend_(state.draft, n);
+            else if (!outward && drag.extended) changed = applyNodeBranchRetract_(state.draft, n);
+            if (changed) {
+              state.dirty = true;
+              renderPreviewOnly_(root);
+            }
+          }
+        };
+
+        drag.onCancel = function (cancelEv) {
+          if (!previewNodeDrag_ || cancelEv.pointerId !== drag.pointerId) return;
+          unbindPreviewNodeDrag_();
+          clearBranchPreview_(root);
+        };
+
+        previewNodeDrag_ = drag;
+        window.addEventListener('pointermove', drag.onMove, { passive: false });
+        window.addEventListener('pointerup', drag.onUp);
+        window.addEventListener('pointercancel', drag.onCancel);
+      });
+    });
+  }
+
   function renderSelectedNodeBox_(d) {
     if (!state.selectedNode) {
-      return '<div class="cd-node-hint">💡 プレビュー上の節番号（1〜' + d.totalNodes + '）をタップすると、その節だけ個別設定できます</div>';
+      return '<div class="cd-node-hint">💡 節番号を外側へ横に引っ張ると子づるが伸び、内側へ戻すと仕舞えます。タップで個別設定できます（1〜' + d.totalNodes + '）</div>';
     }
     var n = state.selectedNode;
     var resolved = resolveNodes_(d);
@@ -1563,16 +1766,7 @@
         includeHeader: true
       });
       stage.innerHTML = '<div class="cd-svg-frame" style="transform:scale(' + state.zoom + ');transform-origin:top center;">' + rendered.svg + '</div>';
-      stage.querySelectorAll('.cd-node-hit').forEach(function (hit) {
-        hit.addEventListener('click', function (ev) {
-          ev.stopPropagation();
-          var n = parseInt(hit.getAttribute('data-cd-node'), 10);
-          if (isFinite(n)) {
-            state.selectedNode = (state.selectedNode === n) ? null : n;
-            renderPreviewOnly_(root);
-          }
-        });
-      });
+      bindPreviewNodeInteractions_(root);
     }
     if (nodeBox) {
       nodeBox.innerHTML = renderSelectedNodeBox_(d);
@@ -1647,6 +1841,7 @@
         if (stage) {
           var rendered = renderDiagramSvg_(d, { interactive: true, selectedNode: state.selectedNode, includeHeader: true });
           stage.innerHTML = '<div class="cd-svg-frame" style="transform:scale(' + state.zoom + ');transform-origin:top center;">' + rendered.svg + '</div>';
+          bindPreviewNodeInteractions_(root);
         }
       });
     }
