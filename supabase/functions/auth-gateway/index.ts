@@ -1527,6 +1527,8 @@ Deno.serve(async (req: Request) => {
           break;
         }
         const targetOrg = authRes.org;
+        const callerRole = normalizeDbRole(authRes.admin.role);
+        const callerRank = roleRank(callerRole);
         const { data: inviteRows, error: invErr } = await supabaseAdmin
           .from("org_invites")
           .select(
@@ -1544,6 +1546,9 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
+        const visibleInviteRows = (inviteRows || []).filter(
+          (r) => roleRank(normalizeDbRole(r.role)) <= callerRank,
+        );
         const locations = await getLocationNames(supabaseAdmin, targetOrg.id);
         const departments = await getDepartmentNames(
           supabaseAdmin,
@@ -1551,6 +1556,8 @@ Deno.serve(async (req: Request) => {
         );
         data = {
           success: true,
+          callerRole,
+          callerRoleRank: callerRank,
           org: {
             id: targetOrg.id,
             slug: targetOrg.slug,
@@ -1558,7 +1565,7 @@ Deno.serve(async (req: Request) => {
             plan: targetOrg.plan || "free",
             maxStorageMb: targetOrg.max_storage_mb ?? 2048,
           },
-          invites: (inviteRows || []).map((r) => ({
+          invites: visibleInviteRows.map((r) => ({
             id: r.id,
             code: r.code,
             role: toUiRole(r.role),
@@ -1597,17 +1604,14 @@ Deno.serve(async (req: Request) => {
           break;
         }
         const targetOrg = authRes.org;
+        const callerRole = normalizeDbRole(authRes.admin.role);
         const requestedDbRole = toDbRole(
           String(params.rawRole || params.role || "worker"),
         );
-        if (requestedDbRole === "developer") {
-          data = {
-            success: false,
-            message: "招待リンクで開発者権限は付与できません",
-          };
-          break;
-        }
-        if (roleRank(requestedDbRole) > roleRank(authRes.admin.role)) {
+        if (
+          (requestedDbRole === "developer" && callerRole !== "developer") ||
+          roleRank(requestedDbRole) > roleRank(callerRole)
+        ) {
           data = {
             success: false,
             message: "自分の権限より上位の役職は招待できません",
@@ -1744,6 +1748,23 @@ Deno.serve(async (req: Request) => {
         const inviteId = String(params.inviteId || "").trim();
         if (!inviteId) {
           data = { success: false, message: "招待IDが指定されていません" };
+          break;
+        }
+        const { data: targetInv, error: targetInvErr } = await supabaseAdmin
+          .from("org_invites")
+          .select("id, role")
+          .eq("id", inviteId)
+          .eq("org_id", targetOrg.id)
+          .maybeSingle();
+        if (targetInvErr || !targetInv) {
+          data = { success: false, message: "指定された招待コードが見つかりません" };
+          break;
+        }
+        if (roleRank(normalizeDbRole(targetInv.role)) > roleRank(authRes.admin.role)) {
+          data = {
+            success: false,
+            message: "自分の権限より上位の招待コードは操作できません",
+          };
           break;
         }
         const { error: revErr } = await supabaseAdmin
@@ -2148,10 +2169,7 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const memberRole: DbRole =
-          invite.role === "owner" || invite.role === "admin"
-            ? invite.role
-            : "worker";
+        const memberRole: DbRole = normalizeDbRole(invite.role);
 
         const created = await createMemberRecord(supabaseAdmin, org, {
           loginId: userId,
@@ -2416,10 +2434,7 @@ Deno.serve(async (req: Request) => {
             }
             const password =
               String(params.password || "") || generateRandomSecret("g_");
-            const memberRole: DbRole =
-              invite.role === "owner" || invite.role === "admin"
-                ? invite.role
-                : "worker";
+            const memberRole: DbRole = normalizeDbRole(invite.role);
             const created = await createMemberRecord(supabaseAdmin, invOrg, {
               loginId: candidateId,
               password,
@@ -2849,10 +2864,7 @@ Deno.serve(async (req: Request) => {
             }
             const password =
               String(params.password || "") || generateRandomSecret("l_");
-            const memberRole: DbRole =
-              invite.role === "owner" || invite.role === "admin"
-                ? invite.role
-                : "worker";
+            const memberRole: DbRole = normalizeDbRole(invite.role);
             const created = await createMemberRecord(supabaseAdmin, invOrg, {
               loginId: candidateId,
               password,

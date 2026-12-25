@@ -27160,12 +27160,15 @@
       }
       var res = await Promise.all(tasks);
       var baseUrl = String(config_.supabaseUrl || '').replace(/\/+$/, '');
+      var trackers = Array.isArray(res[0]) ? res[0] : [];
+      var findInUse = trackers.some(function (t) { return t && t.archived !== true; });
       return {
-        trackers: res[0],
+        trackers: trackers,
         webhookConfig: res[1],
         isAdmin: !!res[2],
         categories: res[3],
         assets: includeAssets ? res[4] : null,
+        findInUse: findInUse,
         supabaseUrl: baseUrl,
         webhookUrl: baseUrl ? (baseUrl + '/functions/v1/find-hub-sync') : ''
       };

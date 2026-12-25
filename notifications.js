@@ -434,6 +434,7 @@
     memberSearch: '',
     customCropInput: '',
     loading: false,
+    findInUse: null,
     saving: false,
     savingPersonal: false,
     busyAction: '',
@@ -738,6 +739,42 @@
       return await global.callGAS(action, params || {}, 1, { timeoutMs: 30000 });
     }
     throw new Error('APIクライアントが準備できていません');
+  }
+
+  function readFindInUseFromHub_() {
+    try {
+      if (global.PassionMapFindHub && typeof global.PassionMapFindHub.isReady === 'function' && global.PassionMapFindHub.isReady()) {
+        return !!global.PassionMapFindHub.isInUse();
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function isFindNotifyVisible_() {
+    if (state.findInUse === false) return false;
+    const fromHub = readFindInUseFromHub_();
+    if (fromHub === false) return false;
+    return true;
+  }
+
+  async function refreshFindNotifyAvailability_() {
+    const fromHub = readFindInUseFromHub_();
+    if (fromHub !== null) {
+      state.findInUse = fromHub;
+      return state.findInUse;
+    }
+    try {
+      const bundle = await callBridgeAction('findHub_getBundle', { includeAssets: false });
+      if (bundle && typeof bundle.findInUse === 'boolean') {
+        state.findInUse = bundle.findInUse;
+      } else {
+        const trackers = bundle && Array.isArray(bundle.trackers) ? bundle.trackers : [];
+        state.findInUse = trackers.some(function (t) { return t && t.archived !== true; });
+      }
+    } catch (e) {
+      if (state.findInUse == null) state.findInUse = true;
+    }
+    return state.findInUse;
   }
 
   async function getActiveSwRegistration() {
@@ -3042,7 +3079,8 @@
     const isHvTab = tab === 'house_ventilation';
     const isRainTab = tab === 'rain_tomorrow';
     const isMsTab = tab === 'market_price_surge';
-    const isFindTab = tab === 'find_hub_sudden_move';
+    const showFindTab = isFindNotifyVisible_();
+    const isFindTab = showFindTab && tab === 'find_hub_sudden_move';
     const isGaTab = tab === 'growth_alert';
     const isDmTab = tab === 'daily_morning_brief';
     const isDeTab = tab === 'daily_evening_summary';
@@ -3160,10 +3198,12 @@
       '    <span>📈 相場高騰</span>' +
       '    <span class="pm-notify-tab-dot ' + (msRule.enabled ? 'is-on' : 'is-off') + '">' + (msRule.enabled ? 'ON' : 'OFF') + '</span>' +
       '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isFindTab ? ' is-active' : '') + '" data-pm-rule-tab="find_hub_sudden_move">' +
-      '    <span>📡 Find急移動</span>' +
-      '    <span class="pm-notify-tab-dot ' + (fhRule.enabled ? 'is-on' : 'is-off') + '">' + (fhRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
+      (showFindTab
+        ? ('  <button type="button" class="pm-notify-tab' + (isFindTab ? ' is-active' : '') + '" data-pm-rule-tab="find_hub_sudden_move">' +
+          '    <span>📡 Find急移動</span>' +
+          '    <span class="pm-notify-tab-dot ' + (fhRule.enabled ? 'is-on' : 'is-off') + '">' + (fhRule.enabled ? 'ON' : 'OFF') + '</span>' +
+          '  </button>')
+        : '') +
       '</div>';
 
     let statusBoxHtml = '';
@@ -5512,8 +5552,12 @@
       await syncLocalPushState();
       const [cfg] = await Promise.all([
         callBridgeAction('notifications_getConfig', {}),
-        ensureShippingDeadlinesLoaded(true)
+        ensureShippingDeadlinesLoaded(true),
+        refreshFindNotifyAvailability_()
       ]);
+      if (state.activeRuleKey === 'find_hub_sudden_move' && !isFindNotifyVisible_()) {
+        state.activeRuleKey = getDefaultRuleKey();
+      }
       state.config = cfg;
       state.draft = cloneJson(cfg.settings);
       ensureDraftRules(state.draft);

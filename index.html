@@ -49,6 +49,13 @@
             var target = (window.location.hostname === 'jounetsu-map.pages.dev') ? '/jmguide' : 'jmguide.html';
             window.location.replace(target + qs);
           }
+          if (state.indexOf('pm_line_inv_') === 0) {
+            window.__pmSkipBootSplash = true;
+            document.documentElement.style.background = '#0a0f0c';
+            document.documentElement.style.visibility = 'hidden';
+            var invTarget = (window.location.hostname === 'jounetsu-map.pages.dev') ? '/invite' : 'invite.html';
+            window.location.replace(invTarget + qs);
+          }
         } catch (e) {}
       })();
     </script>
@@ -535,57 +542,6 @@
         }
         .draft-resume-discard:active { opacity: 0.75; }
 
-        /* 起動画面設定ボタン・モーダル */
-        .boot-splash-bar-btn {
-            width: 100%;
-            margin-top: 10px;
-            padding: 9px 12px;
-            border-radius: 8px;
-            border: 1px solid #3c4f41;
-            background: #263129;
-            color: #e8f5e9;
-            font-size: 13px;
-            font-weight: bold;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            cursor: pointer;
-            box-sizing: border-box;
-            transition: background 0.15s, border-color 0.15s, opacity 0.15s;
-        }
-        .boot-splash-bar-btn:hover { background: #2e3d32; border-color: #4CAF50; }
-        .boot-splash-bar-btn:active { opacity: 0.8; }
-        .boot-splash-bar-current {
-            font-size: 11px;
-            color: #a5d6a7;
-            font-weight: normal;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 56%;
-        }
-        .boot-splash-web-toggle {
-            display: flex;
-            align-items: flex-start;
-            gap: 8px;
-            margin-bottom: 10px;
-            padding: 9px 10px;
-            border-radius: 9px;
-            border: 1px solid #38523e;
-            background: #1f2922;
-            color: #e8f5e9;
-            font-size: 12px;
-            font-weight: bold;
-            line-height: 1.4;
-            cursor: pointer;
-            text-align: left;
-        }
-        .boot-splash-web-toggle input[type="checkbox"] {
-            margin-top: 2px;
-            flex-shrink: 0;
-            accent-color: #4CAF50;
-        }
         /* JMGuide インストールカード & 手順モーダル */
         .jmguide-card {
             margin-top: 14px;
@@ -800,7 +756,6 @@
     <div class="container">
         <div class="top-right-actions">
             <button type="button" class="account-open-btn" id="btnAuthStatusToggle" onclick="openAccountModal('login')">🔑 ログイン / 登録</button>
-            <button type="button" class="share-link-btn" id="btnBootSplashTop" onclick="openBootSplashModal()" title="起動画面の設定" aria-label="起動画面の設定">🎬</button>
             <button type="button" class="share-link-btn" id="btnAppShare" onclick="shareAppLink()" title="アプリの共有リンク" aria-label="アプリの共有リンク">🔗</button>
             <a href="javascript:location.reload()" class="reload-btn" title="画面を更新">🔄</a>
         </div>
@@ -1123,10 +1078,6 @@
                 if (redlLink) redlLink.addEventListener('click', handleMapApkClick);
             })();
         </script>
-        <button type="button" id="btnBootSplashBar" class="boot-splash-bar-btn" onclick="openBootSplashModal()">
-            <span>🎬 アプリ起動画面の設定</span>
-            <span id="bootSplashCurrentLabel" class="boot-splash-bar-current">読み込み中... ▸</span>
-        </button>
         <div id="appShareToast" class="share-toast" role="status" aria-live="polite"></div>
         <div style="margin-top:16px; font-size:12px;"><a href="privacy.html" style="color:#9e9e9e; text-decoration:underline;">プライバシーポリシー</a></div>
     </div>
@@ -1142,6 +1093,15 @@
             <div id="authSectionLoggedIn" style="display:none;">
                 <div id="loggedInInfo" class="account-session-box"></div>
                 <div id="loggedInMsg" class="account-msg" aria-live="polite"></div>
+                <details id="portalInviteDetails" style="display:none; margin-bottom:10px; background:#14221a; border:1px solid #35503f; border-radius:8px; overflow:hidden; text-align:left;">
+                    <summary style="list-style:none; cursor:pointer; padding:10px 12px; font-size:13px; font-weight:bold; color:#c8e6c9; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span>🎫 スタッフを招待する（招待コードを送る）</span>
+                        <span style="font-size:11px; font-weight:normal; color:#81c784;">タップで開く ▾</span>
+                    </summary>
+                    <div style="padding:10px; border-top:1px solid #2b4534;">
+                        <div id="portalInviteMount"></div>
+                    </div>
+                </details>
                 <button type="button" class="btn-google" id="btnLinkGoogleAccount" onclick="startPortalGoogleAuth('link')" style="margin-bottom:8px;">
                     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
                     <span>このアカウントにGoogleを連携する</span>
@@ -1251,22 +1211,6 @@
         </div>
     </div>
 
-    <div id="bootSplashModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="bootSplashModalTitle" onclick="onBootSplashModalBackdrop(event)">
-        <div class="account-modal-card" onclick="event.stopPropagation()">
-            <div class="account-modal-header">
-                <h2 id="bootSplashModalTitle">🎬 アプリ起動画面の設定</h2>
-                <button type="button" class="account-modal-close" onclick="closeBootSplashModal()" aria-label="閉じる">×</button>
-            </div>
-            <p class="account-hint" style="text-align:left; margin-bottom:10px;">起動時の画面演出です。設定はこの端末にすぐ保存され、Androidアプリ・PWA・Webブラウザの全画面で共通反映されます。</p>
-            <label class="boot-splash-web-toggle">
-                <input type="checkbox" id="portalWebBootToggle" onchange="onPortalWebBootToggleChange(this.checked)">
-                <span>🌐 Web / PWA でも起動画面を表示する（初回のみ）</span>
-            </label>
-            <button type="button" class="btn btn-worker" onclick="previewPortalBootSplash()" style="margin-bottom:8px; padding:11px 12px; font-size:14px;">🎬 起動画面をプレビュー</button>
-            <button type="button" class="btn btn-muted" onclick="closeBootSplashModal()" style="margin-bottom:0; padding:11px 12px; font-size:14px;">閉じる</button>
-        </div>
-    </div>
-
     <div id="jmguideInstallModal" class="account-modal" role="dialog" aria-modal="true" aria-labelledby="jmguideInstallModalTitle">
         <div class="account-modal-card" onclick="event.stopPropagation()">
             <div class="account-modal-header">
@@ -1277,9 +1221,10 @@
         </div>
     </div>
 
-    <script src="api-client.js?v=1788600000672"></script>
+    <script src="api-client.js?v=1788600000694"></script>
     <script src="supabase-config.js?v=1788600000382"></script>
-    <script src="supabase-bridge.js?v=1788600000692"></script>
+    <script src="supabase-bridge.js?v=1788600000694"></script>
+    <script src="org-invite.js?v=1788600000694"></script>
     <script src="jmguide-apk.js?v=1788600000676"></script>
   <script>
       function getPortalUrlOrg_() {
@@ -1534,6 +1479,38 @@
               <span class="account-role-badge" style="background:${roleMeta.color};">${roleMeta.icon} ${escapeHtml(roleMeta.label)}</span>
             </div>
           `;
+        }
+        const invDetails = document.getElementById('portalInviteDetails');
+        const invMount = document.getElementById('portalInviteMount');
+        if (invDetails && invMount) {
+          const canInvite = !!(window.PassionMapInvite && typeof window.PassionMapInvite.isAdminEligible === 'function' && window.PassionMapInvite.isAdminEligible());
+          invDetails.style.display = canInvite ? 'block' : 'none';
+          const curOrgKey = (localStorage.getItem('passionMapOrgUuid') || '').trim() || getPortalCurrentOrgSlug_();
+          if (canInvite) {
+            if (invMount.getAttribute('data-pm-inv-org') && invMount.getAttribute('data-pm-inv-org') !== curOrgKey) {
+              invMount.removeAttribute('data-pm-inv-org');
+              invMount.innerHTML = '';
+              invDetails.open = false;
+            }
+            if (!invDetails.getAttribute('data-bound')) {
+              invDetails.setAttribute('data-bound', '1');
+              const hint = invDetails.querySelector('summary span:last-child');
+              invDetails.addEventListener('toggle', function () {
+                if (hint) hint.textContent = invDetails.open ? '閉じる ▴' : 'タップで開く ▾';
+                if (invDetails.open && !invMount.getAttribute('data-pm-inv-org') && window.PassionMapInvite && typeof window.PassionMapInvite.mountMyPageInvitePanel === 'function') {
+                  window.PassionMapInvite.mountMyPageInvitePanel(invMount, {
+                    theme: 'dark',
+                    onToast: function (msg, isErr) { showAppShareToast_(msg, !!isErr); }
+                  });
+                }
+              });
+            } else if (invDetails.open && !invMount.getAttribute('data-pm-inv-org') && window.PassionMapInvite && typeof window.PassionMapInvite.mountMyPageInvitePanel === 'function') {
+              window.PassionMapInvite.mountMyPageInvitePanel(invMount, {
+                theme: 'dark',
+                onToast: function (msg, isErr) { showAppShareToast_(msg, !!isErr); }
+              });
+            }
+          }
         }
       }
 
@@ -2903,92 +2880,8 @@
         }
       }
 
-      // --- アプリ起動画面設定モーダル ---
-      function isPortalWebBootEnabled_() {
-        const chime = window.PassionMapChime;
-        if (chime && typeof chime.isWebBootEnabled === 'function') {
-          return Boolean(chime.isWebBootEnabled());
-        }
-        try {
-          return localStorage.getItem('pmWebBootSplashEnabled') !== '0';
-        } catch (e) {
-          return true;
-        }
-      }
-
-      function updatePortalBootSplashLabel() {
-        const lbl = document.getElementById('bootSplashCurrentLabel');
-        if (!lbl) return;
-        lbl.textContent = isPortalWebBootEnabled_() ? 'Web / PWA：表示する ▸' : 'Web / PWA：表示しない ▸';
-      }
-
-      function syncPortalWebBootToggle() {
-        const chk = document.getElementById('portalWebBootToggle');
-        if (!chk) return;
-        chk.checked = isPortalWebBootEnabled_();
-      }
-
-      function onPortalWebBootToggleChange(checked) {
-        const enabled = Boolean(checked);
-        if (window.PassionMapChime && typeof window.PassionMapChime.setWebBootEnabled === 'function') {
-          window.PassionMapChime.setWebBootEnabled(enabled);
-        } else {
-          try {
-            localStorage.setItem('pmWebBootSplashEnabled', enabled ? '1' : '0');
-          } catch (e) {}
-        }
-        updatePortalBootSplashLabel();
-        if (typeof showAppShareToast_ === 'function') {
-          showAppShareToast_(enabled
-            ? '🌐 Web / PWA の起動演出を ON にしました'
-            : '🌐 Web / PWA の起動演出を OFF にしました');
-        }
-      }
-
-      function openBootSplashModal() {
-        const modal = document.getElementById('bootSplashModal');
-        if (!modal) return;
-        syncPortalWebBootToggle();
-        modal.classList.add('is-open');
-      }
-
-      function closeBootSplashModal() {
-        const modal = document.getElementById('bootSplashModal');
-        if (modal) modal.classList.remove('is-open');
-      }
-
-      function onBootSplashModalBackdrop(ev) {
-        const modal = document.getElementById('bootSplashModal');
-        if (ev && ev.target === modal) {
-          closeBootSplashModal();
-        }
-      }
-
-      function previewPortalBootSplash() {
-        if (window.PassionMapChime && typeof window.PassionMapChime.replayBootSplash === 'function') {
-          window.PassionMapChime.replayBootSplash();
-        }
-      }
-
-      document.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape') {
-          const modal = document.getElementById('bootSplashModal');
-          if (modal && modal.classList.contains('is-open')) {
-            closeBootSplashModal();
-          }
-        }
-      });
-
-      window.addEventListener('storage', function (ev) {
-        if (!ev || ev.key === 'pmWebBootSplashEnabled' || ev.key === null) {
-          updatePortalBootSplashLabel();
-          syncPortalWebBootToggle();
-        }
-      });
-
       document.addEventListener('DOMContentLoaded', function() {
         updateLoginDisplay();
-        updatePortalBootSplashLabel();
         handlePortalLineCallback_();
         syncPortalRoleFromServer_();
         if (isLoggedInPortal() && ((urlParams.get('next') || '') === 'jmguide.html' || (urlParams.get('next') || '') === 'jguide.html' || (urlParams.get('next') || '') === 'pguide.html')) {
@@ -3014,10 +2907,8 @@
       });
       window.addEventListener('pageshow', function() {
         updateLoginDisplay();
-        updatePortalBootSplashLabel();
       });
       updateLoginDisplay();
-      updatePortalBootSplashLabel();
     </script>
     <script src="terms.js?v=1786456000000"></script>
 </body>

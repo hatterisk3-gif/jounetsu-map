@@ -903,8 +903,9 @@
       });
     }
     var isJmguideReturn = o.returnTo === 'jmguide';
-    var redirectUri = isJmguideReturn ? (window.location.origin + '/') : getCleanRedirectUri_();
-    var statePrefix = isJmguideReturn ? 'pm_line_jg_' : 'pm_line_';
+    var isInviteReturn = o.returnTo === 'invite';
+    var redirectUri = (isJmguideReturn || isInviteReturn) ? (window.location.origin + '/') : getCleanRedirectUri_();
+    var statePrefix = isJmguideReturn ? 'pm_line_jg_' : (isInviteReturn ? 'pm_line_inv_' : 'pm_line_');
     var state = statePrefix + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
     try {
       sessionStorage.setItem('passionMapLineAuthPending', JSON.stringify({
@@ -967,7 +968,7 @@
     if (pending && pending.state && state && pending.state !== state) {
       return { error: 'LINE認証のstate検証に失敗しました。もう一度お試しください。', pending: pending };
     }
-    var fallbackRedirectUri = (state && state.indexOf('pm_line_jg_') === 0)
+    var fallbackRedirectUri = (state && (state.indexOf('pm_line_jg_') === 0 || state.indexOf('pm_line_inv_') === 0))
       ? (window.location.origin + '/')
       : getCleanRedirectUri_();
     return {

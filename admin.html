@@ -890,7 +890,7 @@
         </div>
       </div>
       <button type="button" id="btnFindHub" class="fh-top-btn-admin" onclick="toggleScheduleFindHubLayer()"
-        title="Find Hub 位置表示（タップでON/OFF）">📡 Find<span id="findHubCountBadge" class="fh-top-count-badge"
+        title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;">📡 Find<span id="findHubCountBadge" class="fh-top-count-badge"
           style="display:none;">0</span></button>
       <div style="position:relative; display:inline-block;">
         <button type="button" onclick="toggleAccountMenu(event)"
@@ -904,6 +904,10 @@
           <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
             style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
             通知設定</button>
+          <button type="button" id="accountMenuFindStartBtn" data-find-start hidden
+            onclick="closeAccountMenu(); if (window.startFindHubSetup) startFindHubSetup();"
+            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📡
+            Findを使い始める</button>
           <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
             style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🆕
             更新情報<span data-release-notes-badge
@@ -1072,23 +1076,25 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000672" defer></script>
+  <script src="api-client.js?v=1788600000694" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000692" defer></script>
+  <script src="supabase-bridge.js?v=1788600000694" defer></script>
+  <script src="org-invite.js?v=1788600000694" defer></script>
+  <script src="tutorial.js?v=1788600000694" defer></script>
   <script src="location-pin.js?v=1788600000691" defer></script>
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000692" defer></script>
-  <script src="find-hub.js?v=1788600000685" defer></script>
+  <script src="admin.js?v=1788600000694" defer></script>
+  <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
-  <script src="notifications.js?v=1788600000684" defer></script>
+  <script src="notifications.js?v=1788600000694" defer></script>
   <script src="weather-gear-advisor.js?v=1788600000691" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000692" defer></script>
+  <script src="release-notes.js?v=1788600000694" defer></script>
   <script src="tracking.js?v=1788600000644" defer></script>
   <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>

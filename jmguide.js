@@ -62,6 +62,7 @@
     report: null,
     reportYear: new Date().getFullYear(),
     findTrackers: [],
+    findInUse: false,
     homeTaskMode: 'mine',
     logSubTab: 'work',
     logFilterField: '',
@@ -955,6 +956,9 @@
     var fh = settledVal(results[5], {});
     state.findTrackers = fh.trackers || [];
     state.findCategories = fh.categories || [];
+    state.findInUse = fh.findInUse === true || (state.findTrackers || []).some(function (t) {
+      return t && t.archived !== true;
+    });
     if (global.FindHubMarkerHelper && typeof global.FindHubMarkerHelper.setCategories === 'function') {
       global.FindHubMarkerHelper.setCategories(state.findCategories);
     }
@@ -1486,8 +1490,10 @@
     html += '</div>';
     html += '<div class="pg-map-chips">';
     html += '<button type="button" class="pg-map-chip is-rain' + (rainOn ? ' is-radar-active' : '') + '" id="btnRainRadar" title="雨雲レーダー" aria-pressed="' + (rainOn ? 'true' : 'false') + '"><span aria-hidden="true">🌧️</span><span>雨雲</span></button>';
-    html += '<button type="button" class="pg-map-chip is-find' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn"><span>📡</span><span>Find</span>';
-    html += '<span class="pg-map-find-badge" id="pgMapFindBadge"' + (findCount ? '' : ' hidden') + '>' + findCount + '</span></button>';
+    if (state.findInUse) {
+      html += '<button type="button" class="pg-map-chip is-find' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn"><span>📡</span><span>Find</span>';
+      html += '<span class="pg-map-find-badge" id="pgMapFindBadge"' + (findCount ? '' : ' hidden') + '>' + findCount + '</span></button>';
+    }
     html += '<button type="button" class="pg-map-chip is-type' + (state.mapType === 'hybrid' ? ' is-on' : '') + '" id="pgMapTypeBtn">' + (state.mapType === 'hybrid' ? '航空写真' : '地図') + '</button>';
     html += '</div>';
     html += mapWeatherHudHtml();
@@ -1963,6 +1969,23 @@
     restoreJmguideRainRadar();
   }
 
+  function syncFindMapChip_() {
+    var chips = document.querySelector('.pg-map-chips');
+    if (!chips) return;
+    var btn = $('pgMapFindBtn');
+    if (state.findInUse) {
+      if (btn) return;
+      var findCount = visibleFindTrackers().length;
+      var html = '<button type="button" class="pg-map-chip is-find' + (state.mapShowFind ? ' is-on' : '') + '" id="pgMapFindBtn"><span>📡</span><span>Find</span>';
+      html += '<span class="pg-map-find-badge" id="pgMapFindBadge"' + (findCount ? '' : ' hidden') + '>' + findCount + '</span></button>';
+      var typeBtn = $('pgMapTypeBtn');
+      if (typeBtn) typeBtn.insertAdjacentHTML('beforebegin', html);
+      else chips.insertAdjacentHTML('beforeend', html);
+      return;
+    }
+    if (btn) btn.remove();
+  }
+
   function visibleFindTrackers() {
     var list = state.findTrackers || [];
     var helper = global.FindHubMarkerHelper;
@@ -2001,7 +2024,7 @@
   function renderFindMarkers() {
     (state.mapFindMarkers || []).forEach(function (m) { m.setMap(null); });
     state.mapFindMarkers = [];
-    if (!state.map || !state.mapShowFind) return false;
+    if (!state.map || !state.mapShowFind || !state.findInUse) return false;
     var helper = global.FindHubMarkerHelper;
     if (helper && typeof helper.setCategories === 'function' && Array.isArray(state.findCategories)) {
       helper.setCategories(state.findCategories);
@@ -4355,6 +4378,10 @@
     html += '</div></div>';
 
     html += '<button type="button" class="pg-btn secondary" id="pgMeSkinBtn">画面設定</button>';
+    html += '<button type="button" class="pg-btn secondary" id="pgMeTutorialBtn">📖 チュートリアルをもう一度見る</button>';
+    if (isAdmin()) {
+      html += '<button type="button" class="pg-btn secondary" id="pgOpenOrgInviteBtn">🎫 スタッフ招待コードを送る</button>';
+    }
     html += '<button type="button" class="pg-btn secondary" id="pgMeCalBtn">自分の担当予定</button>';
     html += '<button type="button" class="pg-btn secondary" id="pgMeLogBtn">作業ログを見る</button>';
     html += '<a class="pg-btn ghost" href="index.html">総合案内所へ戻る</a>';
@@ -4554,6 +4581,25 @@
     } finally {
       state.devOrgCreating = false;
       if (btn) { btn.disabled = false; btn.textContent = '作成する'; }
+    }
+  }
+
+  function openOrgInviteSheet() {
+    if (!global.PassionMapInvite || typeof global.PassionMapInvite.mountMyPageInvitePanel !== 'function') {
+      toast('招待機能モジュールが読み込まれていません', true);
+      return;
+    }
+    var html = '<div class="pg-chiprow">';
+    html += '<button type="button" class="pg-chip" id="pgBackToMeBtn">← マイページ</button>';
+    html += '</div>';
+    html += '<div id="pgInviteSheetMount"></div>';
+    openSheet('スタッフ招待コード', html, 'org-invite');
+    var mount = $('pgInviteSheetMount');
+    if (mount) {
+      global.PassionMapInvite.mountMyPageInvitePanel(mount, {
+        theme: 'dark',
+        onToast: function (msg, isErr) { toast(msg, !!isErr); }
+      });
     }
   }
 
@@ -4993,7 +5039,17 @@
         return;
       }
       if (el.closest('#pgMeLogBtn')) { closeSheet(); setTab('log'); return; }
+      if (el.closest('#pgMeTutorialBtn')) {
+        closeSheet();
+        if (global.PassionMapTutorial && typeof global.PassionMapTutorial.start === 'function') {
+          global.PassionMapTutorial.start('jmguide', { force: true });
+        } else {
+          toast('チュートリアルを読み込めませんでした', true);
+        }
+        return;
+      }
       if (el.closest('#pgOpenOrgSwitcherBtn')) { openOrgSwitcher(false); return; }
+      if (el.closest('#pgOpenOrgInviteBtn')) { openOrgInviteSheet(); return; }
       if (el.closest('#pgOrgCreateOpenBtn')) { openOrgCreateSheet(); return; }
       if (el.closest('#pgBackToOrgSwitcherBtn')) { openOrgSwitcher(false); return; }
       if (el.closest('#pgOrgCreateSubmitBtn')) { executeOrgCreate(); return; }
@@ -5236,6 +5292,7 @@
     loadStage2().then(function () {
       if (isSheetOpen()) return;
       if (state.tab === 'map') {
+        syncFindMapChip_();
         if (state.map) refreshMapMarkers();
       } else if (state.tab === 'home') {
         renderHome();

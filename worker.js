@@ -74929,11 +74929,23 @@ window.openMyPage = function () {
               <div id="changeIdResult" style="margin-top:8px; font-size:13px; font-weight:bold; min-height:1.2em;"></div>
             </div>
           </details>
+          ${(window.PassionMapInvite && typeof window.PassionMapInvite.isAdminEligible === 'function' && window.PassionMapInvite.isAdminEligible()) ? `
+          <details id="myInviteDetails" style="background:#f1f8e9; border:1px solid #a5d6a7; border-radius:8px; margin-top:8px; margin-bottom:4px; overflow:hidden;">
+            <summary style="list-style:none; cursor:pointer; padding:12px 14px; font-size:14px; font-weight:bold; color:#2e7d32; display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
+              <span>🎫 スタッフを招待する（招待コードを送る）</span>
+              <span style="font-size:11px; font-weight:normal; color:#666;">タップで開く ▾</span>
+            </summary>
+            <div style="padding:10px; border-top:1px solid #c8e6c9;">
+              <div id="myWorkerInviteMount"></div>
+            </div>
+          </details>` : ''}
+          <button type="button" onclick="if (typeof closeAppModal === 'function') closeAppModal(); else document.getElementById('modal').style.display='none'; if (window.PassionMapTutorial) window.PassionMapTutorial.start('worker', { force: true });"
+            style="width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; padding:11px; border-radius:8px; font-weight:bold; font-size:14px; cursor:pointer; margin-top:10px;">📖 チュートリアルをもう一度見る</button>
         </div>
     `;
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('modal').style.display = 'flex';
-  ['myPwDetails', 'myIdDetails'].forEach((id) => {
+  ['myPwDetails', 'myIdDetails', 'myInviteDetails'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     const hint = el.querySelector('summary span:last-child');
@@ -74942,7 +74954,15 @@ window.openMyPage = function () {
       hint.textContent = el.open ? '閉じる ▴' : 'タップで開く ▾';
     };
     syncHint();
-    el.addEventListener('toggle', syncHint);
+    el.addEventListener('toggle', () => {
+      syncHint();
+      if (id === 'myInviteDetails' && el.open) {
+        const mount = document.getElementById('myWorkerInviteMount');
+        if (mount && !mount.getAttribute('data-pm-inv-org') && window.PassionMapInvite && typeof window.PassionMapInvite.mountMyPageInvitePanel === 'function') {
+          window.PassionMapInvite.mountMyPageInvitePanel(mount, { theme: 'light' });
+        }
+      }
+    });
   });
   loadMyAttendance();
   if (typeof window.refreshMyPageRecentWorkRecords_ === 'function') {

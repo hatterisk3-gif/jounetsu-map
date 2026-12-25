@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>招待アカウント登録 | 情熱MAP</title>
+  <meta name="theme-color" content="#0f1712">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="icon_index.png">
+  <link rel="apple-touch-icon" href="icon_index.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1712;
+      --card: #18231c;
+      --border: #2c4033;
+      --text: #eef6f0;
+      --muted: #9eb5a6;
+      --green: #43a047;
+      --green-soft: #1d3524;
+      --blue: #1a73e8;
+      --line: #06c755;
+      --warn-bg: #332610;
+      --warn-bd: #d99b26;
+      --err-bg: #36191a;
+      --err-bd: #d9534f;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: radial-gradient(circle at top, #192b20 0%, #0f1712 58%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", Roboto, sans-serif;
+    }
+    .inv-wrap {
+      max-width: 440px;
+      margin: 0 auto;
+      padding: 20px 14px 40px;
+    }
+    .inv-brand {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .inv-brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+    }
+    .inv-brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .inv-brand-title span { color: #66bb6a; }
+    .inv-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 16px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+    }
+    .inv-title {
+      margin: 0 0 6px;
+      font-size: 18px;
+      font-weight: 800;
+      text-align: center;
+    }
+    .inv-sub {
+      margin: 0 0 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+      text-align: center;
+    }
+    .inv-banner {
+      border-radius: 11px;
+      padding: 11px 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.5;
+      background: var(--green-soft);
+      border: 1px solid #4caf50;
+      color: #d7f3da;
+    }
+    .inv-banner strong { font-size: 15px; color: #fff; }
+    .inv-banner-meta {
+      margin-top: 4px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      font-size: 12px;
+    }
+    .inv-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(102, 187, 106, 0.22);
+      color: #c8f5cc;
+      border: 1px solid rgba(102, 187, 106, 0.45);
+    }
+    .inv-warn {
+      border-radius: 10px;
+      padding: 10px 11px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-bd);
+      color: #ffe3a3;
+    }
+    .inv-msg {
+      min-height: 18px;
+      margin: 0 0 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      text-align: center;
+      color: var(--muted);
+    }
+    .inv-msg.is-ok { color: #9ae6a0; }
+    .inv-msg.is-error { color: #ff9c99; }
+    .inv-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: #cbe0d1;
+      margin: 10px 0 4px;
+    }
+    .inv-input, .inv-select {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 9px;
+      border: 1px solid #35503f;
+      background: #0f1712;
+      color: var(--text);
+      font-size: 15px;
+      outline: none;
+    }
+    .inv-input:focus, .inv-select:focus {
+      border-color: #66bb6a;
+    }
+    .inv-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .inv-row .inv-input { flex: 1; min-width: 0; }
+    .inv-btn {
+      width: 100%;
+      padding: 12px 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      box-sizing: border-box;
+      transition: opacity 0.15s;
+    }
+    .inv-btn:active { opacity: 0.85; }
+    .inv-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .inv-btn-primary {
+      background: var(--green);
+      color: #fff;
+      margin-top: 14px;
+    }
+    .inv-btn-sub {
+      background: #0288d1;
+      color: #fff;
+      width: auto;
+      padding: 0 16px;
+      white-space: nowrap;
+      font-size: 14px;
+    }
+    .inv-btn-google {
+      background: #fff;
+      color: #202124;
+      margin-bottom: 8px;
+    }
+    .inv-btn-line {
+      background: var(--line);
+      color: #fff;
+      margin-bottom: 10px;
+    }
+    .inv-btn-ghost {
+      background: #233329;
+      color: #d9ecdd;
+      border: 1px solid #35503f;
+      margin-top: 8px;
+      font-size: 14px;
+    }
+    .inv-divider {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .inv-divider::before, .inv-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: #2b3f32;
+    }
+    .inv-linked {
+      background: #1b3424;
+      border: 1px solid #4caf50;
+      border-radius: 9px;
+      padding: 9px 11px;
+      margin: 8px 0;
+      font-size: 12px;
+      color: #d3f3d7;
+      line-height: 1.45;
+    }
+    .inv-code-box {
+      background: #121c16;
+      border: 1px solid #2e4537;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .inv-footer {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 12px;
+    }
+    .inv-footer a {
+      color: var(--muted);
+      text-decoration: underline;
+    }
+    .inv-loading {
+      text-align: center;
+      padding: 20px 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .inv-done-icon {
+      text-align: center;
+      font-size: 40px;
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="inv-wrap">
+    <div class="inv-brand">
+      <img src="icon_index.png" alt="情熱MAP">
+      <div class="inv-brand-title">情熱<span>MAP</span></div>
+    </div>
+
+    <div class="inv-card">
+      <h1 class="inv-title">🎫 招待アカウント登録</h1>
+      <p class="inv-sub">組織コードの入力は不要です。このままアカウントを作成できます。</p>
+
+      <div id="invLoggedInWarn" class="inv-warn" style="display:none;"></div>
+      <div id="invMsg" class="inv-msg" aria-live="polite"></div>
+
+      <div id="invLoadingBox" class="inv-loading" style="display:none;">招待コードを確認しています...</div>
+
+      <!-- 招待コード手入力（URL未指定または無効時） -->
+      <div id="invCodeBox" class="inv-code-box" style="display:none;">
+        <label class="inv-label" for="invManualCode" style="margin-top:0;">招待コード</label>
+        <div class="inv-row">
+          <input id="invManualCode" class="inv-input" type="text" maxlength="24" placeholder="例: AB12CD34" style="text-transform:uppercase;" autocomplete="one-time-code">
+          <button type="button" id="invValidateBtn" class="inv-btn inv-btn-sub">確認</button>
+        </div>
+        <div style="margin-top:8px; font-size:11px; color:var(--muted); line-height:1.4;">
+          招待リンクに記載されたコードを入力してください（組織コードは不要です）。
+        </div>
+      </div>
+
+      <!-- 検証済みバナー＆登録フォーム -->
+      <div id="invSignupSection" style="display:none;">
+        <div id="invVerifiedBanner" class="inv-banner"></div>
+
+        <button type="button" id="invGoogleBtn" class="inv-btn inv-btn-google">
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          <span id="invGoogleBtnText">Googleアカウントで登録</span>
+        </button>
+        <button type="button" id="invLineBtn" class="inv-btn inv-btn-line">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>
+          <span id="invLineBtnText">LINEアカウントで登録</span>
+        </button>
+
+        <div id="invOAuthBanner" class="inv-linked" style="display:none;"></div>
+
+        <div class="inv-divider">または ID・パスワードで登録</div>
+
+        <label class="inv-label" for="invUserName">ユーザー名（ログインID）</label>
+        <input id="invUserName" class="inv-input" type="text" autocomplete="username" placeholder="例: 山田太郎">
+
+        <div id="invPasswordWrap">
+          <label class="inv-label" for="invPassword" id="invPasswordLabel">パスワード（4文字以上）</label>
+          <input id="invPassword" class="inv-input" type="password" autocomplete="new-password" placeholder="4文字以上">
+          <label class="inv-label" for="invPasswordConfirm">パスワード（確認）</label>
+          <input id="invPasswordConfirm" class="inv-input" type="password" autocomplete="new-password" placeholder="もう一度入力">
+        </div>
+
+        <label class="inv-label" for="invLocation">所属拠点</label>
+        <select id="invLocation" class="inv-select">
+          <option value="">拠点を選択...</option>
+        </select>
+
+        <label class="inv-label" for="invEmail" id="invEmailLabel">メールアドレス</label>
+        <input id="invEmail" class="inv-input" type="email" autocomplete="email" placeholder="example@mail.com">
+
+        <button type="button" id="invSubmitBtn" class="inv-btn inv-btn-primary">この招待でアカウント登録する</button>
+      </div>
+
+      <!-- 登録完了 -->
+      <div id="invDoneSection" style="display:none; text-align:center;">
+        <div class="inv-done-icon">🎉</div>
+        <div id="invDoneBanner" class="inv-banner" style="text-align:left;"></div>
+        <a href="worker.html" class="inv-btn inv-btn-primary" style="margin-top:8px;">🌿 作業員用MAPを開く</a>
+        <a href="jmguide.html" class="inv-btn inv-btn-ghost">📱 JMGuideを開く</a>
+        <a href="admin.html" id="invDoneAdminBtn" class="inv-btn inv-btn-ghost" style="display:none;">⚙️ 管理者用MAPを開く</a>
+        <a href="index.html" class="inv-btn inv-btn-ghost">🏠 総合案内所へ</a>
+      </div>
+    </div>
+
+    <div class="inv-footer">
+      <a href="index.html">ログイン・総合案内所へ戻る</a>
+    </div>
+  </div>
+
+  <script src="api-client.js?v=1788600000694"></script>
+  <script src="supabase-config.js?v=1788600000382"></script>
+  <script src="supabase-bridge.js?v=1788600000694"></script>
+  <script src="terms.js?v=1786456000000"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var validatedInvite = null;
+      var googleAccessToken = '';
+      var lineAccessToken = '';
+      var submitting = false;
+
+      function $(id) { return document.getElementById(id); }
+
+      function esc(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function setMsg(text, type) {
+        var el = $('invMsg');
+        if (!el) return;
+        el.textContent = text || '';
+        el.className = 'inv-msg' + (type === 'ok' ? ' is-ok' : (type === 'error' ? ' is-error' : ''));
+      }
+
+      function showLoggedInNotice() {
+        var warn = $('invLoggedInWarn');
+        if (!warn) return;
+        try {
+          var uid = String(localStorage.getItem('passionMapUserId') || '').trim();
+          var uname = String(localStorage.getItem('passionMapUserName') || uid || '').trim();
+          var hasSess = !!(window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.hasSession === 'function' && window.PassionMapSupabaseBridge.hasSession());
+          if (uid && hasSess) {
+            warn.style.display = 'block';
+            warn.textContent = '現在「' + uname + '」でログイン中です。新規登録すると新しいアカウントに切り替わります。';
+          }
+        } catch (e) {}
+      }
+
+      function getUrlInviteCode() {
+        try {
+          var sp = new URLSearchParams(window.location.search || '');
+          return String(sp.get('code') || sp.get('invite') || '').trim().toUpperCase();
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function populateLocations(locations, defaultLoc) {
+        var sel = $('invLocation');
+        if (!sel) return;
+        var list = Array.isArray(locations)
+          ? locations.map(function (l) { return String(l || '').trim(); }).filter(Boolean)
+          : [];
+        if (!list.length) {
+          var fallback = String(defaultLoc || '').trim() || 'メイン農場';
+          list = [fallback];
+        }
+        sel.innerHTML = '<option value="">拠点を選択...</option>' + list.map(function (l) {
+          return '<option value="' + esc(l) + '">' + esc(l) + '</option>';
+        }).join('');
+        if (defaultLoc && list.indexOf(defaultLoc) >= 0) {
+          sel.value = defaultLoc;
+        } else if (list.length === 1) {
+          sel.value = list[0];
+        }
+      }
+
+      function renderInviteBanner(data) {
+        var banner = $('invVerifiedBanner');
+        if (!banner || !data) return;
+        var orgName = data.orgName || data.orgSlug || 'カンパニー';
+        var roleLabel = data.roleLabel || data.role || '作業者';
+        var memo = String(data.label || '').trim();
+        banner.innerHTML =
+          '<div>参加先カンパニー: <strong>' + esc(orgName) + '</strong></div>' +
+          '<div class="inv-banner-meta">' +
+            '<span class="inv-pill">権限: ' + esc(roleLabel) + '</span>' +
+            '<span class="inv-pill">コード: ' + esc(data.inviteCode || '') + '</span>' +
+            (memo ? '<span>' + esc(memo) + '</span>' : '') +
+          '</div>';
+      }
+
+      function saveAccountSession(data, fallbackUser, fallbackPw, fallbackLoc) {
+        var uid = String(data.userId || fallbackUser || '').trim();
+        var pw = String(data.password || fallbackPw || '');
+        var uname = String(data.name || uid).trim();
+        var role = String(data.role || '作業員').trim();
+        var rawRole = String(data.rawRole || 'worker').trim();
+        var loc = String(data.location || fallbackLoc || '').trim();
+        var orgId = String(data.orgId || (validatedInvite && validatedInvite.orgId) || '').trim();
+        var orgSlug = String(data.orgSlug || (validatedInvite && validatedInvite.orgSlug) || '').trim();
+        var orgName = String(data.orgName || (validatedInvite && validatedInvite.orgName) || '').trim();
+        var sheetId = String(data.spreadsheetId || orgId || '').trim();
+
+        try {
+          if (window.PassionMapOrg && typeof window.PassionMapOrg.clearTenantCaches === 'function') {
+            window.PassionMapOrg.clearTenantCaches();
+          }
+          if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function' && (orgSlug || orgId)) {
+            window.PassionMapOrg.setCurrentOrg(orgSlug, orgId, orgName, true);
+          }
+        } catch (eOrg) {}
+
+        try {
+          localStorage.setItem('passionMapUserId', uid);
+          localStorage.setItem('passionMapUserPw', pw);
+          localStorage.setItem('passionMapUserName', uname);
+          localStorage.setItem('passionMapUserRole', role);
+          localStorage.setItem('passionMapUserRawRole', rawRole);
+          if (loc) localStorage.setItem('passionMapUserLocation', loc);
+          if (sheetId) localStorage.setItem('spreadsheetId', sheetId);
+          if (orgSlug) localStorage.setItem('passionMapOrgId', orgSlug);
+          if (orgId) localStorage.setItem('passionMapOrgUuid', orgId);
+          if (orgName) localStorage.setItem('passionMapOrgName', orgName);
+        } catch (eLs) {}
+
+        try {
+          if (window.PassionMapSupabaseBridge && typeof window.PassionMapSupabaseBridge.setSession === 'function' && data.supabaseSession &&
+              (typeof window.PassionMapSupabaseBridge.hasSession !== 'function' || !window.PassionMapSupabaseBridge.hasSession())) {
+            var sessObj = Object.assign({}, data.supabaseSession, {
+              loginId: uid,
+              orgId: orgId,
+              orgSlug: orgSlug,
+              orgName: orgName,
+              rawRole: rawRole,
+              memberId: data.memberId || ''
+            });
+            window.PassionMapSupabaseBridge.setSession(sessObj);
+          }
+        } catch (eSess) {}
+
+        return { uid: uid, uname: uname, role: role, rawRole: rawRole, orgName: orgName || orgSlug };
+      }
+
+      async function finishRegistration(data, fallbackUser, fallbackPw, fallbackLoc) {
+        var info = saveAccountSession(data, fallbackUser, fallbackPw, fallbackLoc);
+        googleAccessToken = '';
+        lineAccessToken = '';
+        if ($('invPassword')) $('invPassword').value = '';
+        if ($('invPasswordConfirm')) $('invPasswordConfirm').value = '';
+        if ($('invCodeBox')) $('invCodeBox').style.display = 'none';
+        if ($('invSignupSection')) $('invSignupSection').style.display = 'none';
+        if ($('invLoggedInWarn')) $('invLoggedInWarn').style.display = 'none';
+        var doneBanner = $('invDoneBanner');
+        if (doneBanner) {
+          doneBanner.innerHTML =
+            '<div><strong>' + esc(info.orgName) + '</strong> への登録が完了しました。</div>' +
+            '<div style="margin-top:4px; font-size:12px;">アカウント: ' + esc(info.uname) + '（' + esc(info.role) + '）</div>';
+        }
+        var adminBtn = $('invDoneAdminBtn');
+        var rr = info.rawRole.toLowerCase();
+        if (adminBtn) {
+          adminBtn.style.display = (rr === 'admin' || rr === 'owner' || rr === 'developer') ? 'inline-flex' : 'none';
+        }
+        if ($('invDoneSection')) $('invDoneSection').style.display = 'block';
+        setMsg(data.message || '登録が完了しました。利用する画面を開いてください。', 'ok');
+        try {
+          if (window.PassionMapTerms && typeof window.PassionMapTerms.ensureAccepted === 'function') {
+            await window.PassionMapTerms.ensureAccepted({ userId: info.uid });
+          }
+        } catch (eTerms) {}
+      }
+
+      function applyOAuthProfile(provider, profile, token, extra) {
+        var banner = $('invOAuthBanner');
+        var pwLabel = $('invPasswordLabel');
+        var emLabel = $('invEmailLabel');
+        var nameInp = $('invUserName');
+        var emailInp = $('invEmail');
+        if (provider === 'google') {
+          googleAccessToken = token || '';
+          lineAccessToken = '';
+          if (banner) {
+            banner.style.display = 'block';
+            banner.textContent = '✅ Googleアカウント連携済み' + (profile && profile.email ? '（' + profile.email + '）' : '') + '。内容を確認して「登録する」を押してください。';
+          }
+          if (pwLabel) pwLabel.textContent = 'パスワード（Google連携のため任意）';
+          if (emLabel) emLabel.textContent = 'メールアドレス';
+        } else {
+          lineAccessToken = token || '';
+          googleAccessToken = '';
+          if (banner) {
+            banner.style.display = 'block';
+            banner.textContent = '✅ LINEアカウント連携済み' + (profile && profile.name ? '（' + profile.name + '）' : '') + '。内容を確認して「登録する」を押してください。';
+          }
+          if (pwLabel) pwLabel.textContent = 'パスワード（LINE連携のため任意）';
+          if (emLabel) emLabel.textContent = 'メールアドレス（LINE連携のため任意）';
+        }
+        if (profile && profile.name && nameInp && !nameInp.value.trim()) {
+          nameInp.value = profile.name;
+        }
+        if (profile && profile.email && emailInp) {
+          emailInp.value = profile.email;
+        }
+        if (extra && Array.isArray(extra.locations)) {
+          populateLocations(extra.locations, (validatedInvite && validatedInvite.defaultLocation) || '');
+        }
+      }
+
+      async function validateInvite(rawCode, fromManual) {
+        var code = String(rawCode || '').trim().toUpperCase();
+        var manualInp = $('invManualCode');
+        if (manualInp && code) manualInp.value = code;
+        if (!code) {
+          validatedInvite = null;
+          if ($('invSignupSection')) $('invSignupSection').style.display = 'none';
+          if ($('invCodeBox')) $('invCodeBox').style.display = 'block';
+          setMsg(fromManual ? '招待コードを入力してください。' : '招待コードを入力して「確認」を押してください。', fromManual ? 'error' : '');
+          return null;
+        }
+        if ($('invLoadingBox')) $('invLoadingBox').style.display = 'block';
+        if ($('invValidateBtn')) $('invValidateBtn').disabled = true;
+        setMsg('', '');
+        try {
+          var res = await callGAS('validateInvite', { inviteCode: code });
+          if (!res || !res.success) {
+            validatedInvite = null;
+            if ($('invSignupSection')) $('invSignupSection').style.display = 'none';
+            if ($('invCodeBox')) $('invCodeBox').style.display = 'block';
+            setMsg((res && res.message) || '招待コードが無効または期限切れです。', 'error');
+            return null;
+          }
+          validatedInvite = res;
+          renderInviteBanner(res);
+          populateLocations(res.locations || [], res.defaultLocation || '');
+          if ($('invCodeBox')) $('invCodeBox').style.display = 'none';
+          if ($('invSignupSection')) $('invSignupSection').style.display = 'block';
+          setMsg('招待コードを確認しました。お好みの方法で登録してください。', 'ok');
+          return res;
+        } catch (err) {
+          validatedInvite = null;
+          if ($('invSignupSection')) $('invSignupSection').style.display = 'none';
+          if ($('invCodeBox')) $('invCodeBox').style.display = 'block';
+          setMsg((err && err.message) || '招待コードの確認に失敗しました。', 'error');
+          return null;
+        } finally {
+          if ($('invLoadingBox')) $('invLoadingBox').style.display = 'none';
+          if ($('invValidateBtn')) $('invValidateBtn').disabled = false;
+        }
+      }
+
+      async function handleGoogleSignup() {
+        if (!validatedInvite || !validatedInvite.inviteCode) {
+          setMsg('先に招待コードを確認してください。', 'error');
+          return;
+        }
+        if (!window.PassionMapGoogleAuth) {
+          setMsg('Google認証モジュールが読み込まれていません。', 'error');
+          return;
+        }
+        var btn = $('invGoogleBtn');
+        if (btn) btn.disabled = true;
+        setMsg('Googleアカウントを確認しています...', 'ok');
+        try {
+          var accessToken = await window.PassionMapGoogleAuth.requestAccessToken();
+          var loc = String($('invLocation') ? $('invLocation').value : '').trim();
+          var uname = String($('invUserName') ? $('invUserName').value : '').trim();
+          var pw = String($('invPassword') ? $('invPassword').value : '');
+          var data = await callGAS('googleAuth', {
+            accessToken: accessToken,
+            inviteCode: validatedInvite.inviteCode,
+            location: loc,
+            userName: uname,
+            password: pw
+          });
+          if (data && (data.status === 'needs_invite_signup' || data.status === 'needs_signup') && data.googleProfile) {
+            applyOAuthProfile('google', data.googleProfile, data.googleAccessToken || accessToken, { locations: data.locations });
+            setMsg(data.message || '不足項目を入力して「この招待でアカウント登録する」を押してください。', 'ok');
+            return;
+          }
+          if (!data || !data.success) {
+            setMsg((data && data.message) || 'Google登録に失敗しました。', 'error');
+            return;
+          }
+          await finishRegistration(data, uname, pw, loc);
+        } catch (err) {
+          setMsg((err && err.message) || 'Google登録に失敗しました。', 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      async function handleLineSignup() {
+        if (!validatedInvite || !validatedInvite.inviteCode) {
+          setMsg('先に招待コードを確認してください。', 'error');
+          return;
+        }
+        if (!window.PassionMapLineAuth) {
+          setMsg('LINE認証モジュールが読み込まれていません。', 'error');
+          return;
+        }
+        setMsg('LINE認証画面へ移動します...', 'ok');
+        try {
+          await window.PassionMapLineAuth.startRedirect({
+            returnTo: 'invite',
+            fromMode: 'signup',
+            inviteCode: validatedInvite.inviteCode,
+            location: String($('invLocation') ? $('invLocation').value : '').trim(),
+            userName: String($('invUserName') ? $('invUserName').value : '').trim()
+          });
+        } catch (err) {
+          setMsg((err && err.message) || 'LINE認証を開始できませんでした。', 'error');
+        }
+      }
+
+      async function handleLineCallbackIfNeeded() {
+        if (!window.PassionMapLineAuth) return false;
+        var cb = window.PassionMapLineAuth.consumeCallback();
+        if (!cb) return false;
+        if (cb.error) {
+          if (cb.inviteCode) await validateInvite(cb.inviteCode, false);
+          setMsg(cb.error, 'error');
+          return true;
+        }
+        var invCode = String(cb.inviteCode || getUrlInviteCode() || '').trim().toUpperCase();
+        if (invCode) await validateInvite(invCode, false);
+        setMsg('LINEアカウントを照合しています...', 'ok');
+        try {
+          var data = await callGAS('lineAuth', {
+            code: cb.code,
+            redirectUri: cb.redirectUri,
+            inviteCode: invCode,
+            location: cb.location || '',
+            userName: cb.userName || ''
+          });
+          if (data && (data.status === 'needs_invite_signup' || data.status === 'needs_signup') && data.lineProfile) {
+            applyOAuthProfile('line', data.lineProfile, data.lineAccessToken || '', { locations: data.locations });
+            setMsg(data.message || '内容を確認して「この招待でアカウント登録する」を押してください。', 'ok');
+            return true;
+          }
+          if (!data || !data.success) {
+            setMsg((data && data.message) || 'LINE登録に失敗しました。', 'error');
+            return true;
+          }
+          await finishRegistration(data, cb.userName || '', '', cb.location || '');
+        } catch (err) {
+          setMsg((err && err.message) || 'LINE認証に失敗しました。', 'error');
+        }
+        return true;
+      }
+
+      async function handleSubmit() {
+        if (submitting) return;
+        if (!validatedInvite || !validatedInvite.inviteCode) {
+          setMsg('先に招待コードを確認してください。', 'error');
+          return;
+        }
+        var userName = String($('invUserName') ? $('invUserName').value : '').trim();
+        var password = String($('invPassword') ? $('invPassword').value : '');
+        var confirmPw = String($('invPasswordConfirm') ? $('invPasswordConfirm').value : '');
+        var location = String($('invLocation') ? $('invLocation').value : '').trim();
+        var email = String($('invEmail') ? $('invEmail').value : '').trim();
+        var isOAuth = !!(googleAccessToken || lineAccessToken);
+        var isLine = !!lineAccessToken;
+
+        if (!userName) {
+          setMsg('ユーザー名（ログインID）を入力してください。', 'error');
+          return;
+        }
+        if (!isOAuth) {
+          if (!password || password.length < 4) {
+            setMsg('パスワードは4文字以上で入力してください。', 'error');
+            return;
+          }
+          if (password !== confirmPw) {
+            setMsg('パスワード（確認）が一致しません。', 'error');
+            return;
+          }
+        } else if (password) {
+          if (password.length < 4) {
+            setMsg('パスワードは4文字以上で入力してください。', 'error');
+            return;
+          }
+          if (password !== confirmPw) {
+            setMsg('パスワード（確認）が一致しません。', 'error');
+            return;
+          }
+        }
+        if (!location) {
+          setMsg('所属拠点を選択してください。', 'error');
+          return;
+        }
+        if (!isLine && !email) {
+          setMsg('メールアドレスを入力してください。', 'error');
+          return;
+        }
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          setMsg('メールアドレスの形式が正しくありません。', 'error');
+          return;
+        }
+
+        submitting = true;
+        var btn = $('invSubmitBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '登録しています...'; }
+        setMsg('', '');
+        try {
+          var data = await callGAS('signup', {
+            inviteCode: validatedInvite.inviteCode,
+            userId: userName,
+            userName: userName,
+            password: password,
+            location: location,
+            email: email,
+            googleAccessToken: googleAccessToken,
+            lineAccessToken: lineAccessToken
+          });
+          if (!data || !data.success) {
+            setMsg((data && data.message) || 'アカウント登録に失敗しました。', 'error');
+            return;
+          }
+          await finishRegistration(data, userName, password, location);
+        } catch (err) {
+          setMsg((err && err.message) || 'アカウント登録に失敗しました。', 'error');
+        } finally {
+          submitting = false;
+          if (btn) { btn.disabled = false; btn.textContent = 'この招待でアカウント登録する'; }
+        }
+      }
+
+      document.addEventListener('DOMContentLoaded', async function () {
+        showLoggedInNotice();
+        if ($('invValidateBtn')) {
+          $('invValidateBtn').addEventListener('click', function () {
+            validateInvite($('invManualCode') ? $('invManualCode').value : '', true);
+          });
+        }
+        if ($('invManualCode')) {
+          $('invManualCode').addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+              validateInvite($('invManualCode').value, true);
+            }
+          });
+        }
+        if ($('invGoogleBtn')) $('invGoogleBtn').addEventListener('click', handleGoogleSignup);
+        if ($('invLineBtn')) $('invLineBtn').addEventListener('click', handleLineSignup);
+        if ($('invSubmitBtn')) $('invSubmitBtn').addEventListener('click', handleSubmit);
+
+        var handledLine = await handleLineCallbackIfNeeded();
+        if (!handledLine) {
+          var urlCode = getUrlInviteCode();
+          await validateInvite(urlCode, false);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

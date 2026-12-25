@@ -114,6 +114,8 @@
     webhookUrl: '',
     supabaseUrl: '',
     isAdmin: false,
+    findInUse: false,
+    availabilityReady: false,
     assetsLoaded: false,
     revealedToken: '',
     testTokenInput: '',
@@ -661,6 +663,56 @@
     return !!(t && t.archived === true);
   }
 
+  function hasActiveFindTrackers_(list) {
+    var items = Array.isArray(list) ? list : state_.trackers;
+    return items.some(function (t) {
+      return t && t.archived !== true;
+    });
+  }
+
+  function findStartMenuButtons_() {
+    if (typeof document === 'undefined') return [];
+    return Array.prototype.slice.call(document.querySelectorAll('[data-find-start]'));
+  }
+
+  function applyFindAvailability_() {
+    var inUse = !!state_.findInUse;
+    var btn = document.getElementById('btnFindHub');
+    if (btn) {
+      if (inUse) {
+        btn.hidden = false;
+        btn.style.display = btn.classList.contains('fh-top-btn-admin') ? 'inline-flex' : '';
+      } else {
+        btn.hidden = true;
+        btn.style.display = 'none';
+      }
+    }
+    var showStart = !!(state_.availabilityReady && state_.isAdmin && !inUse);
+    findStartMenuButtons_().forEach(function (el) {
+      el.hidden = !showStart;
+      el.style.display = showStart ? 'block' : 'none';
+    });
+    if (!inUse) {
+      if (state_.active) {
+        toggleScheduleFindHubLayer(false, { persist: false });
+      } else {
+        stopPolling_();
+        clearMarkers_();
+        var bar = document.getElementById('findHubMapBar');
+        if (bar) bar.style.display = 'none';
+      }
+    }
+    try {
+      global.dispatchEvent(new CustomEvent('passionmap:find-availability', {
+        detail: {
+          findInUse: inUse,
+          isAdmin: !!state_.isAdmin,
+          ready: !!state_.availabilityReady
+        }
+      }));
+    } catch (e) {}
+  }
+
   function updateCountBadges_() {
     var badge = document.getElementById('findHubCountBadge');
     var positionedCount = state_.trackers.filter(function (t) {
@@ -1115,8 +1167,12 @@
     state_.visibilityListenerBound = true;
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState !== 'visible') return;
-      if (!state_.active) return;
       if (Date.now() - state_.lastRefreshAt < 5000) return;
+      if (!state_.findInUse) {
+        refreshScheduleFindHub({ includeAssets: false, showToast: false });
+        return;
+      }
+      if (!state_.active) return;
       refreshScheduleFindHub({ includeAssets: false, showToast: false });
     });
   }
@@ -1150,7 +1206,12 @@
       if (res && typeof res.isAdmin === 'boolean') state_.isAdmin = res.isAdmin;
       if (res && res.webhookUrl) state_.webhookUrl = res.webhookUrl;
       if (res && res.supabaseUrl) state_.supabaseUrl = res.supabaseUrl;
+      state_.findInUse = (res && typeof res.findInUse === 'boolean')
+        ? res.findInUse
+        : hasActiveFindTrackers_();
       state_.loadedOnce = true;
+      state_.availabilityReady = true;
+      applyFindAvailability_();
 
       if (state_.active) {
         var bar = ensureMapBar_();
@@ -1212,6 +1273,9 @@
 
   function toggleScheduleFindHubLayer(forceState, opts) {
     opts = opts || {};
+    if (!state_.findInUse && forceState !== false) {
+      return false;
+    }
     var mainMap = resolveMainGoogleMap_();
     if (!mainMap) {
       if (forceState !== false) {
@@ -2093,7 +2157,11 @@
       state_.editingId = '';
       state_.formDraft = null;
       await refreshScheduleFindHub({ includeAssets: true, showToast: false });
-      if (state_.active) {
+      state_.findInUse = hasActiveFindTrackers_();
+      applyFindAvailability_();
+      if (state_.findInUse && !state_.active) {
+        toggleScheduleFindHubLayer(true, { persist: false, showBar: true });
+      } else if (state_.active) {
         ensureMapBar_();
         renderMarkers_();
       } else {
@@ -2123,6 +2191,8 @@
       var res = await global.callGAS('findHub_deleteTracker', { id: id });
       if (res && Array.isArray(res.items)) state_.trackers = res.items;
       if (state_.selectedId === id) state_.selectedId = '';
+      state_.findInUse = hasActiveFindTrackers_();
+      applyFindAvailability_();
       if (state_.active) {
         ensureMapBar_();
         renderMarkers_();
@@ -2140,7 +2210,11 @@
     try {
       var res = await global.callGAS('findHub_restoreTracker', { id: id });
       if (res && Array.isArray(res.items)) state_.trackers = res.items;
-      if (state_.active) {
+      state_.findInUse = hasActiveFindTrackers_();
+      applyFindAvailability_();
+      if (state_.findInUse && !state_.active) {
+        toggleScheduleFindHubLayer(true, { persist: false, showBar: true });
+      } else if (state_.active) {
         ensureMapBar_();
         renderMarkers_();
       } else {
@@ -2886,21 +2960,48 @@
   }
 
   function activateOrSyncOnReady_() {
-    if (!resolveMainGoogleMap_() || !hasActiveSession_()) return false;
+    if (!hasActiveSession_()) return false;
+    if (!state_.loadedOnce && !state_.loading) {
+      refreshScheduleFindHub({ includeAssets: true, showToast: false }).then(function () {
+        if (state_.findInUse && resolveMainGoogleMap_() && isLayerEnabledByDefault_() && !state_.active) {
+          toggleScheduleFindHubLayer(true, { persist: false, showBar: false });
+        }
+      }).catch(function () {});
+    }
+    if (!resolveMainGoogleMap_()) return false;
+    if (!state_.loadedOnce) return false;
+    if (!state_.findInUse) return true;
     if (isLayerEnabledByDefault_()) {
       if (!state_.active) {
         toggleScheduleFindHubLayer(true, { persist: false, showBar: false });
-      } else if (!state_.loadedOnce) {
-        refreshScheduleFindHub({ includeAssets: true, showToast: false });
       }
-    } else if (typeof global.callGAS === 'function' && !state_.loadedOnce) {
-      refreshScheduleFindHub({ includeAssets: false, showToast: false }).catch(function () {});
     }
     return true;
   }
 
   // 初回ロード時、デフォルトON（明示的にOFF保存時のみ非表示）＆ログイン後に自動復元
+  async function startFindHubSetup() {
+    try {
+      if (typeof global.closeAccountMenu === 'function') global.closeAccountMenu();
+    } catch (e) {}
+    if (!state_.loadedOnce) {
+      await refreshScheduleFindHub({ includeAssets: true, showToast: false });
+    }
+    if (!state_.isAdmin) {
+      showToast_('Findの利用開始は管理者アカウントで行えます', 'error');
+      return;
+    }
+    await openFindHubManagerModal('list');
+    if (!hasActiveFindTrackers_()) {
+      state_.formOpen = true;
+      state_.editingId = '';
+      state_.formDraft = defaultDraft_();
+      renderModalContent_();
+    }
+  }
+
   function scheduleAutoRestore_() {
+    applyFindAvailability_();
     updateCountBadges_();
     bindVisibilityRefresh_();
 
@@ -2916,9 +3017,13 @@
           state_.active = false;
           state_.barVisible = false;
           state_.loadedOnce = false;
+          state_.availabilityReady = false;
+          state_.findInUse = false;
+          state_.isAdmin = false;
           state_.trackers = [];
           var bar = document.getElementById('findHubMapBar');
           if (bar) bar.style.display = 'none';
+          applyFindAvailability_();
           updateCountBadges_();
           return;
         }
@@ -2937,10 +3042,7 @@
     var tries = 0;
     var timer = setInterval(function () {
       tries++;
-      if (resolveMainGoogleMap_() && hasActiveSession_()) {
-        clearInterval(timer);
-        activateOrSyncOnReady_();
-      } else if (tries >= 60) {
+      if (activateOrSyncOnReady_() || tries >= 60) {
         clearInterval(timer);
       }
     }, 400);
@@ -3367,6 +3469,13 @@
   global.closeFindHubManagerModal = closeFindHubManagerModal;
   global.refreshScheduleFindHub = refreshScheduleFindHub;
   global.openFindHubHistory = openFindHubHistory_;
+  global.startFindHubSetup = startFindHubSetup;
+  global.PassionMapFindHub = {
+    isReady: function () { return !!state_.availabilityReady; },
+    isInUse: function () { return !!state_.findInUse; },
+    isAdmin: function () { return !!state_.isAdmin; },
+    startSetup: startFindHubSetup
+  };
   global.FindHubMarkerHelper = {
     setCategories: function (categories) {
       if (Array.isArray(categories)) {

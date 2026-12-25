@@ -10380,10 +10380,37 @@ window.openMyPage = function () {
         <h4 style="color:#555; margin-bottom:10px; margin-top:20px;">🗓️ 出勤カレンダー</h4>
         <button type="button" onclick="document.getElementById('modal').style.display='none'; if(typeof openAttendanceCalendar==='function') openAttendanceCalendar();" style="width:100%; background:#2e7d32; color:white; border:none; padding:12px; border-radius:6px; font-weight:bold;">出勤カレンダーを開く</button>
 
-        <button onclick="document.getElementById('modal').style.display='none'" style="width:100%; background:#9e9e9e; color:white; border:none; padding:12px; border-radius:6px; font-weight:bold; margin-top:15px;">閉じる</button>
+        ${(window.PassionMapInvite && typeof window.PassionMapInvite.isAdminEligible === 'function' && window.PassionMapInvite.isAdminEligible()) ? `
+        <details id="schedInviteDetails" style="background:#f1f8e9; border:1px solid #a5d6a7; border-radius:8px; margin-top:16px; overflow:hidden;">
+          <summary style="list-style:none; cursor:pointer; padding:12px 14px; font-size:14px; font-weight:bold; color:#2e7d32; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span>🎫 スタッフを招待する（招待コードを送る）</span>
+            <span style="font-size:11px; font-weight:normal; color:#666;">タップで開く ▾</span>
+          </summary>
+          <div style="padding:10px; border-top:1px solid #c8e6c9;">
+            <div id="schedInviteMount"></div>
+          </div>
+        </details>` : ''}
+
+        <button type="button" onclick="document.getElementById('modal').style.display='none'; if (window.PassionMapTutorial) window.PassionMapTutorial.start('schedule', { force: true });"
+          style="width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; padding:12px; border-radius:6px; font-weight:bold; margin-top:14px; cursor:pointer;">📖 チュートリアルをもう一度見る</button>
+
+        <button onclick="document.getElementById('modal').style.display='none'" style="width:100%; background:#9e9e9e; color:white; border:none; padding:12px; border-radius:6px; font-weight:bold; margin-top:10px;">閉じる</button>
     `;
   modalBody.innerHTML = html;
   modal.style.display = 'flex';
+  const schedInvDetails = document.getElementById('schedInviteDetails');
+  if (schedInvDetails) {
+    const hint = schedInvDetails.querySelector('summary span:last-child');
+    schedInvDetails.addEventListener('toggle', () => {
+      if (hint) hint.textContent = schedInvDetails.open ? '閉じる ▴' : 'タップで開く ▾';
+      if (schedInvDetails.open) {
+        const mount = document.getElementById('schedInviteMount');
+        if (mount && !mount.getAttribute('data-pm-inv-org') && window.PassionMapInvite && typeof window.PassionMapInvite.mountMyPageInvitePanel === 'function') {
+          window.PassionMapInvite.mountMyPageInvitePanel(mount, { theme: 'light' });
+        }
+      }
+    });
+  }
 };
 
 

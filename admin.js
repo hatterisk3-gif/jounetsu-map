@@ -17052,6 +17052,12 @@ window.openMyPage = function () {
     if (isAdmin) {
         const orgSlugDisp = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem('passionMapOrgId') || 'default');
         const orgNameDisp = (localStorage.getItem('passionMapOrgName') || '').trim();
+        const callerRank = (window.PassionMapInvite && typeof window.PassionMapInvite.getCallerRoleRank === 'function')
+            ? window.PassionMapInvite.getCallerRoleRank()
+            : 1;
+        const inviteRoleOptionsHtml = (window.PassionMapInvite && typeof window.PassionMapInvite.buildRoleSelectOptionsHtml === 'function')
+            ? window.PassionMapInvite.buildRoleSelectOptionsHtml(callerRank, 'worker')
+            : `<option value="worker">権限: 作業者</option><option value="admin">権限: 管理者</option>${callerRank >= 2 ? '<option value="owner">権限: 経営者</option>' : ''}${callerRank >= 3 ? '<option value="developer">権限: 開発者</option>' : ''}`;
         const escTxt = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
         html += `
         <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待リンク管理</h4>
@@ -17067,11 +17073,11 @@ window.openMyPage = function () {
             </div>
         </div>
         <div style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:10px; margin-bottom:8px;">
-            <div style="font-size:12px; font-weight:bold; color:#444; margin-bottom:6px;">➕ 新しい招待リンクを発行</div>
+            <div style="font-size:12px; font-weight:bold; color:#444; margin-bottom:4px;">➕ 新しい招待リンクを発行</div>
+            <div style="font-size:11px; color:#666; margin-bottom:6px;">共有した専用ページから、組織コードの入力なしで登録できます。</div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
                 <select id="inviteRoleSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
-                    <option value="worker">権限: 作業者</option>
-                    <option value="admin">権限: 管理者</option>
+                    ${inviteRoleOptionsHtml}
                 </select>
                 <select id="inviteLocationSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
                     <option value="">初期拠点: 指定なし</option>
@@ -17085,6 +17091,7 @@ window.openMyPage = function () {
             <button type="button" id="createInviteBtn" onclick="createOrgInviteFromMyPage()" style="width:100%; background:#2e7d32; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🎫 招待リンクを発行する</button>
             <div id="orgInviteManageMsg" style="margin-top:6px; font-size:12px; font-weight:bold;"></div>
         </div>
+        <div id="orgInviteJustCreatedBox" style="display:none; background:#e8f5e9; border:1px solid #66bb6a; border-radius:8px; padding:10px; margin-bottom:8px; font-size:12px;"></div>
         <div id="orgInviteListBox" style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:8px; max-height:200px; overflow-y:auto; margin-bottom:8px;">
             <div style="text-align:center; color:#999; font-size:12px; padding:10px;">読み込み中...</div>
         </div>
@@ -17100,7 +17107,8 @@ window.openMyPage = function () {
     }
 
     html += `
-        <button onclick="document.getElementById('modal').style.display='none'" style="width:100%; background:#9e9e9e; color:white; border:none; padding:12px; border-radius:6px; font-weight:bold; margin-top:15px;">閉じる</button>
+        <button type="button" onclick="document.getElementById('modal').style.display='none'; if (window.PassionMapTutorial) window.PassionMapTutorial.start('admin', { force: true });" style="width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; padding:12px; border-radius:6px; font-weight:bold; margin-top:15px; cursor:pointer;">📖 チュートリアルをもう一度見る</button>
+        <button onclick="document.getElementById('modal').style.display='none'" style="width:100%; background:#9e9e9e; color:white; border:none; padding:12px; border-radius:6px; font-weight:bold; margin-top:10px;">閉じる</button>
     `;
     document.getElementById('modalBody').innerHTML = html;
     document.getElementById('modal').style.display = 'flex';
@@ -17155,8 +17163,33 @@ window.copyOrgLoginUrl = function () {
 };
 
 window.copyOrgInviteLink = function (code) {
-    const url = buildOrgAppUrl_({ invite: code });
+    const url = (window.PassionMapInvite && typeof window.PassionMapInvite.buildInviteUrl === 'function')
+        ? window.PassionMapInvite.buildInviteUrl(code)
+        : buildOrgAppUrl_({ invite: code });
     window.copyTextWithFeedback_(url, window.setOrgInviteManageMsg, '招待リンク');
+};
+
+window.shareOrgInviteLink = async function (code, roleLabel) {
+    const orgNameEl = document.getElementById('orgInviteOrgName');
+    const orgName = (orgNameEl ? orgNameEl.textContent : '') || localStorage.getItem('passionMapOrgName') || '';
+    if (window.PassionMapInvite && typeof window.PassionMapInvite.shareInvite === 'function') {
+        const res = await window.PassionMapInvite.shareInvite({ orgName, code, roleLabel });
+        if (res.shared) window.setOrgInviteManageMsg('招待リンクを共有しました', true);
+        else if (!res.cancelled && res.copied) window.setOrgInviteManageMsg('招待リンクをコピーしました（貼り付けて送信できます）', true);
+        return;
+    }
+    window.copyOrgInviteLink(code);
+};
+
+window.lineShareOrgInviteLink = function (code, roleLabel) {
+    const orgNameEl = document.getElementById('orgInviteOrgName');
+    const orgName = (orgNameEl ? orgNameEl.textContent : '') || localStorage.getItem('passionMapOrgName') || '';
+    if (window.PassionMapInvite && typeof window.PassionMapInvite.openLineShare === 'function') {
+        window.PassionMapInvite.openLineShare({ orgName, code, roleLabel });
+        window.setOrgInviteManageMsg('LINEの共有画面を開きました', true);
+        return;
+    }
+    window.copyOrgInviteLink(code);
 };
 
 window.loadOrgInvitesPanel = async function () {
@@ -17186,12 +17219,27 @@ window.loadOrgInvitesPanel = async function () {
                 window.PassionMapOrg.setCurrentOrg(res.org.slug, res.org.id, res.org.name, true);
             }
         }
+        let effectiveRank = (window.PassionMapInvite && typeof window.PassionMapInvite.getCallerRoleRank === 'function')
+            ? window.PassionMapInvite.getCallerRoleRank()
+            : 1;
+        if (typeof res.callerRoleRank === 'number' && isFinite(res.callerRoleRank)) {
+            effectiveRank = res.callerRoleRank;
+            const roleSel = document.getElementById('inviteRoleSelect');
+            if (roleSel && window.PassionMapInvite && typeof window.PassionMapInvite.buildRoleSelectOptionsHtml === 'function') {
+                roleSel.innerHTML = window.PassionMapInvite.buildRoleSelectOptionsHtml(effectiveRank, roleSel.value);
+            }
+        }
         const locSel = document.getElementById('inviteLocationSelect');
         if (locSel && Array.isArray(res.locations)) {
             const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
             locSel.innerHTML = '<option value="">初期拠点: 指定なし</option>' + res.locations.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
         }
-        const invites = Array.isArray(res.invites) ? res.invites : [];
+        const invites = (Array.isArray(res.invites) ? res.invites : []).filter(inv => {
+            if (window.PassionMapInvite && typeof window.PassionMapInvite.getRoleRank === 'function') {
+                return window.PassionMapInvite.getRoleRank(inv.rawRole || inv.role, inv.role) <= effectiveRank;
+            }
+            return true;
+        });
         if (!invites.length) {
             listBox.innerHTML = '<div style="text-align:center; color:#888; font-size:12px; padding:10px;">発行済みの招待コードはまだありません</div>';
             return;
@@ -17218,7 +17266,9 @@ window.loadOrgInvitesPanel = async function () {
                     ${inv.label ? esc(inv.label) + ' ・ ' : ''}${inv.defaultLocation ? '拠点:' + esc(inv.defaultLocation) + ' ・ ' : ''}使用:${usageStr} ・ 期限:${expStr}
                   </div>
                 </div>
-                <div style="display:flex; gap:4px; flex-shrink:0;">
+                <div style="display:flex; gap:4px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+                  ${active ? `<button type="button" onclick="shareOrgInviteLink('${esc(inv.code)}','${esc(inv.roleLabel || inv.role)}')" style="padding:5px 8px; background:#1565c0; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📤 送る</button>` : ''}
+                  ${active ? `<button type="button" onclick="lineShareOrgInviteLink('${esc(inv.code)}','${esc(inv.roleLabel || inv.role)}')" style="padding:5px 8px; background:#06c755; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">💬 LINE</button>` : ''}
                   ${active ? `<button type="button" onclick="copyOrgInviteLink('${esc(inv.code)}')" style="padding:5px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">コピー</button>` : ''}
                   ${inv.isActive ? `<button type="button" onclick="revokeOrgInviteFromMyPage('${esc(inv.id)}','${esc(inv.code)}')" style="padding:5px 8px; background:#e53935; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">無効化</button>` : ''}
                 </div>
@@ -17300,6 +17350,24 @@ window.createOrgInviteFromMyPage = async function () {
         }
         const code = res.invite && res.invite.code;
         if (code) {
+            const roleLbl = (res.invite && (res.invite.roleLabel || res.invite.role)) || '作業者';
+            const invUrl = (window.PassionMapInvite && typeof window.PassionMapInvite.buildInviteUrl === 'function')
+                ? window.PassionMapInvite.buildInviteUrl(code)
+                : buildOrgAppUrl_({ invite: code });
+            const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+            const justBox = document.getElementById('orgInviteJustCreatedBox');
+            if (justBox) {
+                justBox.style.display = 'block';
+                justBox.innerHTML = `
+                  <div style="font-weight:bold; color:#1b5e20;">✅ 招待コード発行完了: <code style="background:#fff; padding:1px 6px; border:1px solid #a5d6a7; border-radius:4px;">${esc(code)}</code></div>
+                  <div style="font-size:11px; word-break:break-all; background:#fff; padding:5px 7px; border-radius:4px; border:1px solid #c8e6c9; margin:6px 0; color:#1b5e20;">${esc(invUrl)}</div>
+                  <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                    <button type="button" onclick="shareOrgInviteLink('${esc(code)}','${esc(roleLbl)}')" style="padding:6px 10px; background:#1565c0; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📤 共有して送る</button>
+                    <button type="button" onclick="lineShareOrgInviteLink('${esc(code)}','${esc(roleLbl)}')" style="padding:6px 10px; background:#06c755; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">💬 LINEで送る</button>
+                    <button type="button" onclick="copyOrgInviteLink('${esc(code)}')" style="padding:6px 10px; background:#0288d1; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📋 リンクをコピー</button>
+                  </div>
+                `;
+            }
             window.copyOrgInviteLink(code);
         } else {
             window.setOrgInviteManageMsg('招待リンクを発行しました', true);

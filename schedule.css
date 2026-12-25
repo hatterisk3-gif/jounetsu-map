@@ -322,6 +322,12 @@ html.mp-studio-open .schedule-map-weather-hud {
   border: 1px solid #81d4fa;
 }
 
+.sched-account-item-find {
+  background: #e0f2f1;
+  color: #00695c;
+  border: 1px solid #4db6ac;
+}
+
 .sched-top-btn-notify {
   width: 36px;
   min-width: 36px;
