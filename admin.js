@@ -13440,6 +13440,8 @@ window.openViewpointFormModal_ = () => {
       </div>
 
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${d.id ? `<button type="button" onclick="window.deleteViewpointFromForm_()"
+          style="flex:0 0 auto; background:#FFEBEE; color:#C62828; border:1px solid #EF9A9A; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>` : ''}
         <button type="button" onclick="window.repickViewpointLocation_()"
           style="flex:1 1 auto; background:#f5f5f5; color:#555; border:1px solid #ccc; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:bold; cursor:pointer;">📍 地点を選び直す</button>
         <button type="button" id="btnSaveVpForm" onclick="window.saveViewpointForm()"
@@ -13698,7 +13700,8 @@ window.changeViewpointFilterLoc = (loc) => {
     window.renderViewpointModalUI();
 };
 
-window.editViewpointItem = (id) => {
+window.editViewpointItem = (id, opts) => {
+    opts = opts || {};
     const vp = (window.pdlViewpoints || []).find(v => v.id === id);
     if (!vp) return;
     const lat = Number(vp.lat);
@@ -13714,6 +13717,7 @@ window.editViewpointItem = (id) => {
         zoom: Number(vp.zoom) || 16,
         nameAuto: false,
         sortOrder: vp.sortOrder,
+        fromViewpointPicker: !!opts.fromViewpointPicker,
         fieldCandidate: fieldCand,
         candidates: fieldCand ? [fieldCand] : [],
         candidatesLoading: isFinite(lat) && isFinite(lng)
@@ -13721,6 +13725,52 @@ window.editViewpointItem = (id) => {
     window._vpListShowing = false;
     window.openViewpointFormModal_();
     if (isFinite(lat) && isFinite(lng)) vpFillAddressName_(lat, lng);
+};
+
+window.deleteViewpointFromForm_ = async () => {
+    const d = window._vpDraft;
+    if (!d || !d.id) return;
+    const targetName = d.name || 'この視野地点';
+    if (!confirm('視野地点「' + targetName + '」を削除してもよろしいですか？')) return;
+    const wasFromPicker = !!d.fromViewpointPicker;
+    try {
+        const res = await callGAS('deleteViewpoint', { id: d.id, userName: currentUser }, 2, { timeoutMs: 30000 });
+        if (res && res.success) {
+            window._vpLastMutatedAt = Date.now();
+            window.pdlViewpoints = (window.pdlViewpoints || []).filter(v => v.id !== d.id);
+            try { persistAdminInitCache_(); } catch (e) { }
+            try {
+                const wCache = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
+                if (wCache && wCache.pdl) {
+                    wCache.pdl.viewpoints = window.pdlViewpoints;
+                    localStorage.setItem('passionMapInitData', JSON.stringify(wCache));
+                }
+            } catch (e) { }
+            window.closeViewpointManageModal();
+            if (wasFromPicker) {
+                const reopenViewpointOverview_ = () => {
+                    if (window.ViewpointPicker && typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) {
+                        try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+                    }
+                    if (typeof window.cycleNextViewpoint === 'function') {
+                        window.cycleNextViewpoint();
+                    }
+                };
+                if (typeof customAlert === 'function') {
+                    customAlert('削除しました', null, reopenViewpointOverview_);
+                } else {
+                    reopenViewpointOverview_();
+                }
+            } else {
+                customAlert('削除しました');
+                window.openViewpointListModal();
+            }
+        } else {
+            customAlert('削除に失敗しました: ' + ((res && res.message) || '応答エラー'));
+        }
+    } catch (err) {
+        customAlert('通信エラーが発生しました: ' + err.message);
+    }
 };
 
 window.deleteViewpointItem = async (id) => {
@@ -13879,6 +13929,11 @@ window.cycleNextViewpoint = function () {
             onEmptyTap: function (lat, lng) {
                 if (typeof window.beginViewpointRegisterAt_ === 'function') {
                     window.beginViewpointRegisterAt_(lat, lng, 16);
+                }
+            },
+            onEdit: function (pickedVp) {
+                if (pickedVp && pickedVp.id && typeof window.editViewpointItem === 'function') {
+                    window.editViewpointItem(pickedVp.id, { fromViewpointPicker: true });
                 }
             },
             onSelect: function (picked, idx, validList) {

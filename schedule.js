@@ -11826,7 +11826,7 @@ window.openScheduleViewpointRegisterModal_ = function () {
     modal.innerHTML = `
       <div style="background:#f5f7fa; width:94%; max-width:520px; max-height:90vh; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 8px 32px rgba(0,0,0,0.35);">
         <div style="background:#fff; padding:12px 16px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <h3 style="margin:0; color:#5E35B1; font-size:17px;">🔭 視野地点の登録</h3>
+          <h3 id="schedViewpointRegisterTitle" style="margin:0; color:#5E35B1; font-size:17px;">🔭 視野地点の登録</h3>
           <button type="button" onclick="window.closeScheduleViewpointRegisterModal_()"
             style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる ×</button>
         </div>
@@ -11834,6 +11834,8 @@ window.openScheduleViewpointRegisterModal_ = function () {
       </div>`;
     document.body.appendChild(modal);
   }
+  const titleEl = document.getElementById('schedViewpointRegisterTitle');
+  if (titleEl) titleEl.textContent = d.id ? '✏️ 視野地点の編集' : '🔭 視野地点の登録';
   const body = document.getElementById('schedViewpointRegisterBody');
   if (!body) return;
   const locs = schedCollectViewpointLocations_();
@@ -11854,15 +11856,96 @@ window.openScheduleViewpointRegisterModal_ = function () {
         style="width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:15px; box-sizing:border-box; margin-bottom:14px;">
       <div id="schedVpNameCandidates" style="margin:-6px 0 14px 0;"></div>
       <div style="font-size:12px; color:#666; margin-bottom:16px;">ズーム初期値: <b>${Number(d.zoom) || 16}</b>（登録後、ピンから拡大できます）</div>
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${d.id ? `<button type="button" onclick="window.deleteScheduleViewpointForm_()"
+          style="flex:0 0 auto; background:#FFEBEE; color:#C62828; border:1px solid #EF9A9A; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:bold; cursor:pointer;">🗑️ 削除</button>` : ''}
         <button type="button" onclick="window.closeScheduleViewpointRegisterModal_()"
           style="flex:1; background:#f5f5f5; color:#555; border:1px solid #ccc; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:bold; cursor:pointer;">キャンセル</button>
         <button type="button" id="btnSchedSaveVp" onclick="window.saveScheduleViewpointForm_()"
-          style="flex:2; background:#5E35B1; color:#fff; border:none; border-radius:8px; padding:10px 16px; font-size:15px; font-weight:bold; cursor:pointer;">＋ 登録する</button>
+          style="flex:2; background:#5E35B1; color:#fff; border:none; border-radius:8px; padding:10px 16px; font-size:15px; font-weight:bold; cursor:pointer;">${d.id ? '💾 変更を保存' : '＋ 登録する'}</button>
       </div>
     </div>`;
   modal.style.display = 'flex';
   schedRenderViewpointNameCandidates_();
+};
+
+window.beginScheduleViewpointEdit_ = function (vp) {
+  if (!vp) return;
+  const lat = Number(vp.lat);
+  const lng = Number(vp.lng);
+  if (!isFinite(lat) || !isFinite(lng)) return;
+  if (window.ViewpointPicker && typeof window.ViewpointPicker.close === 'function') {
+    try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+  }
+  if (typeof window.cancelScheduleViewpointRegisterFlow_ === 'function') {
+    window.cancelScheduleViewpointRegisterFlow_({ keepDraft: true });
+  }
+  const lat7 = Number(lat.toFixed(7));
+  const lng7 = Number(lng.toFixed(7));
+  const fieldCand = schedBuildFieldCandidate_(lat7, lng7);
+  window._schedVpDraft = {
+    id: vp.id || '',
+    location: vp.location || '',
+    name: vp.name || '',
+    lat: lat7,
+    lng: lng7,
+    zoom: Number(vp.zoom) || 16,
+    sortOrder: vp.sortOrder,
+    nameAuto: false,
+    fieldCandidate: fieldCand,
+    candidates: fieldCand ? [fieldCand] : [],
+    candidatesLoading: true
+  };
+  window.openScheduleViewpointRegisterModal_();
+  schedFillViewpointAddressName_(lat7, lng7);
+};
+
+window.deleteScheduleViewpointForm_ = async function () {
+  const d = window._schedVpDraft;
+  if (!d || !d.id) return;
+  const targetName = d.name || 'この視野地点';
+  if (!confirm('視野地点「' + targetName + '」を削除してもよろしいですか？')) return;
+  if (typeof callGAS !== 'function') {
+    if (typeof customAlert === 'function') customAlert('削除機能が利用できません');
+    return;
+  }
+  const userName = (typeof currentUser !== 'undefined' && currentUser)
+    ? currentUser
+    : (localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || '');
+  try {
+    const res = await callGAS('deleteViewpoint', { id: d.id, userName: userName }, 2, { timeoutMs: 30000 });
+    if (res && res.success) {
+      window.pdlViewpoints = (window.pdlViewpoints || []).filter(v => v && v.id !== d.id);
+      try { localStorage.setItem('passionMapViewpointsCache', JSON.stringify(window.pdlViewpoints)); } catch (e) { }
+      try {
+        const cache = JSON.parse(localStorage.getItem('passionMapInitData') || '{}');
+        if (!cache.pdl || typeof cache.pdl !== 'object') cache.pdl = {};
+        cache.pdl.viewpoints = window.pdlViewpoints;
+        localStorage.setItem('passionMapInitData', JSON.stringify(cache));
+      } catch (e) { }
+      window.closeScheduleViewpointRegisterModal_();
+      const reopenViewpointOverview_ = () => {
+        if (typeof window.cancelScheduleViewpointRegisterFlow_ === 'function') {
+          window.cancelScheduleViewpointRegisterFlow_();
+        }
+        if (window.ViewpointPicker && typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) {
+          try { window.ViewpointPicker.close({ restoreView: false }); } catch (e) { }
+        }
+        if (typeof window.cycleNextViewpoint === 'function') {
+          window.cycleNextViewpoint();
+        }
+      };
+      if (typeof customAlert === 'function') {
+        customAlert('削除しました', { onClose: reopenViewpointOverview_ });
+      } else {
+        reopenViewpointOverview_();
+      }
+    } else {
+      if (typeof customAlert === 'function') customAlert('削除に失敗しました: ' + ((res && res.message) || '応答エラー'));
+    }
+  } catch (err) {
+    if (typeof customAlert === 'function') customAlert('通信エラーが発生しました: ' + (err && err.message ? err.message : err));
+  }
 };
 
 window.beginScheduleViewpointRegisterAt_ = function (lat, lng, zoom, opts) {
@@ -12047,13 +12130,14 @@ window.saveScheduleViewpointForm_ = async function () {
   }
   if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
   const payload = {
-    id: '',
+    id: d.id || '',
     location: d.location || '',
     name: d.name,
     lat: Number(d.lat),
     lng: Number(d.lng),
     zoom: Number(d.zoom) || 16
   };
+  if (d.sortOrder != null) payload.sortOrder = d.sortOrder;
   const userName = (typeof currentUser !== 'undefined' && currentUser)
     ? currentUser
     : (localStorage.getItem('passionMapUserName') || localStorage.getItem('pMapAdminName') || '');
@@ -12094,11 +12178,11 @@ window.saveScheduleViewpointForm_ = async function () {
       }
     } else {
       if (typeof customAlert === 'function') customAlert('保存に失敗しました: ' + ((res && res.message) || '応答エラー'));
-      if (btn) { btn.disabled = false; btn.textContent = '＋ 登録する'; }
+      if (btn) { btn.disabled = false; btn.textContent = d.id ? '💾 変更を保存' : '＋ 登録する'; }
     }
   } catch (err) {
     if (typeof customAlert === 'function') customAlert('通信エラーが発生しました: ' + (err && err.message ? err.message : err));
-    if (btn) { btn.disabled = false; btn.textContent = '＋ 登録する'; }
+    if (btn) { btn.disabled = false; btn.textContent = d.id ? '💾 変更を保存' : '＋ 登録する'; }
   }
 };
 
@@ -12218,6 +12302,11 @@ window.cycleNextViewpoint = function () {
       onEmptyTap: function () {
         if (typeof window.showScheduleViewpointRegisterPrompt_ === 'function') {
           window.showScheduleViewpointRegisterPrompt_();
+        }
+      },
+      onEdit: function (pickedVp) {
+        if (pickedVp && typeof window.beginScheduleViewpointEdit_ === 'function') {
+          window.beginScheduleViewpointEdit_(pickedVp);
         }
       },
       onSelect: function (picked, idx, validList) {

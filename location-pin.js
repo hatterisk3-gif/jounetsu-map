@@ -756,11 +756,12 @@
   function ensureViewpointPinOverlayClass_() {
     if (global.ViewpointPinOverlay_) return global.ViewpointPinOverlay_;
     global.ViewpointPinOverlay_ = class ViewpointPinOverlay extends google.maps.OverlayView {
-      constructor(vp, idx, onPick) {
+      constructor(vp, idx, onPick, onEdit) {
         super();
         this.vp = vp;
         this.idx = idx;
         this.onPick = onPick;
+        this.onEdit = typeof onEdit === 'function' ? onEdit : null;
         this.position = new google.maps.LatLng(Number(vp.lat), Number(vp.lng));
         this.div = null;
       }
@@ -768,21 +769,30 @@
         var div = document.createElement('div');
         div.className = 'viewpoint-pin-wrap';
         var labelText = String((this.vp && this.vp.name) || ('視野地点 ' + (this.idx + 1)));
+        var escLabel = escapeVpHtml_(labelText);
         var delayMs = Math.min(this.idx * 40, 360);
+        var editBtnHtml = this.onEdit
+          ? '<button type="button" class="viewpoint-pin-edit-btn" title="視野地点を編集" aria-label="' + escLabel + 'を編集">✏️</button>'
+          : '';
         div.innerHTML =
           '<div class="viewpoint-pin-ground"><span class="viewpoint-pin-pulse"></span></div>' +
-          '<button type="button" class="viewpoint-pin-btn" style="animation-delay:' + delayMs + 'ms;" aria-label="' + escapeVpHtml_(labelText) + '">' +
-            '<span class="viewpoint-pin-badge">🔭 ' + escapeVpHtml_(labelText) + '</span>' +
-            '<span class="viewpoint-pin-head" aria-hidden="true">' + vpPinSvg_() + '</span>' +
-          '</button>';
+          '<div class="viewpoint-pin-stack" style="animation-delay:' + delayMs + 'ms;">' +
+            '<div class="viewpoint-pin-label-row">' +
+              '<button type="button" class="viewpoint-pin-badge viewpoint-pin-pick" aria-label="' + escLabel + '">🔭 ' + escLabel + '</button>' +
+              editBtnHtml +
+            '</div>' +
+            '<button type="button" class="viewpoint-pin-head-btn viewpoint-pin-pick" aria-label="' + escLabel + '">' +
+              '<span class="viewpoint-pin-head" aria-hidden="true">' + vpPinSvg_() + '</span>' +
+            '</button>' +
+          '</div>';
 
         if (typeof google !== 'undefined' && google.maps && google.maps.OverlayView && typeof google.maps.OverlayView.preventMapHitsFrom === 'function') {
           try { google.maps.OverlayView.preventMapHitsFrom(div); } catch (e) {}
         }
 
-        var btn = div.querySelector('.viewpoint-pin-btn');
         var self = this;
-        if (btn) {
+        var pickBtns = div.querySelectorAll('.viewpoint-pin-pick');
+        pickBtns.forEach(function (btn) {
           ['mousedown', 'touchstart', 'pointerdown'].forEach(function (evName) {
             btn.addEventListener(evName, function (ev) {
               ev.stopPropagation();
@@ -793,6 +803,22 @@
             ev.stopPropagation();
             if (typeof self.onPick === 'function') {
               self.onPick(self.vp, self.idx);
+            }
+          });
+        });
+
+        var editBtn = div.querySelector('.viewpoint-pin-edit-btn');
+        if (editBtn) {
+          ['mousedown', 'touchstart', 'pointerdown'].forEach(function (evName) {
+            editBtn.addEventListener(evName, function (ev) {
+              ev.stopPropagation();
+            }, { passive: true });
+          });
+          editBtn.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof self.onEdit === 'function') {
+              self.onEdit(self.vp, self.idx);
             }
           });
         }
@@ -1399,8 +1425,14 @@
 
       var PinClass = ensureViewpointPinOverlayClass_();
       var onSelectCb = vpState.onSelect;
+      var onEditCb = typeof opts.onEdit === 'function' ? opts.onEdit : null;
 
       validVps.forEach(function (vp, idx) {
+        var editHandler = onEditCb ? function (pickedVp, pickedIdx) {
+          vpState.lastHandledAt = Date.now();
+          ViewpointPicker.close({ restoreView: false });
+          try { onEditCb(pickedVp, pickedIdx, validVps); } catch (e) {}
+        } : null;
         var ov = new PinClass(vp, idx, function (pickedVp, pickedIdx) {
           vpState.lastHandledAt = Date.now();
           var lat = Number(pickedVp.lat);
@@ -1411,7 +1443,7 @@
           if (onSelectCb) {
             try { onSelectCb(pickedVp, pickedIdx, validVps); } catch (e) {}
           }
-        });
+        }, editHandler);
         ov.setMap(map);
         vpState.overlays.push(ov);
       });

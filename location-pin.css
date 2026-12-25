@@ -153,6 +153,7 @@
   }
 }
 
+.viewpoint-pin-stack,
 .viewpoint-pin-btn {
   position: relative;
   display: inline-flex;
@@ -163,20 +164,68 @@
   border: none;
   padding: 2px 4px 0;
   margin: 0;
-  cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transform-origin: center bottom;
   animation: viewpointPinDrop 0.36s cubic-bezier(0.22, 1.25, 0.36, 1) both;
-  transition: transform 0.16s ease, filter 0.16s ease;
 }
 
-.viewpoint-pin-btn:hover {
-  transform: scale(1.07);
+.viewpoint-pin-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.viewpoint-pin-btn:active {
-  transform: scale(0.96);
+.viewpoint-pin-head-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease;
+}
+
+.viewpoint-pin-head-btn:hover {
+  transform: scale(1.08);
+}
+
+.viewpoint-pin-head-btn:active {
+  transform: scale(0.95);
+}
+
+.viewpoint-pin-edit-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #5E35B1;
+  border: 2px solid #7B1FA2;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.viewpoint-pin-edit-btn:hover {
+  background: #F3E5F5;
+  transform: scale(1.1);
+}
+
+.viewpoint-pin-edit-btn:active {
+  transform: scale(0.94);
 }
 
 @keyframes viewpointPinDrop {
@@ -206,9 +255,22 @@
   color: #fff;
   font-size: 12px;
   font-weight: bold;
+  font-family: inherit;
   line-height: 1.25;
   border: 2px solid #fff;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease;
+}
+
+.viewpoint-pin-badge:hover {
+  transform: scale(1.05);
+}
+
+.viewpoint-pin-badge:active {
+  transform: scale(0.96);
 }
 
 .viewpoint-pin-head {
