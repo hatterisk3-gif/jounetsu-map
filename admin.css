@@ -105,6 +105,10 @@ body {
   filter: brightness(1.1);
 }
 
+.control-panel button:disabled:hover {
+  filter: none;
+}
+
 .admin-dev-wrap {
   position: relative;
   display: inline-block;

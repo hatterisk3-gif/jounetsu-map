@@ -12608,6 +12608,7 @@ function updateCustomDrawingVisuals() {
             splitPanel.style.display = 'none';
         }
     }
+    if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
 }
 
 function clearCustomDrawing() {
@@ -12738,7 +12739,7 @@ document.getElementById('btnDrawMode').onclick = () => {
 
     window._adminDrawManualMode = false;
     if (typeof window.syncAdminDrawModeBtn_ === 'function') window.syncAdminDrawModeBtn_();
-    customAlert("【圃場作成モード】\n筆ポリゴンを表示しています。\n青枠をタップして選ぶか、「👆 手動」で頂点を打てます。\n複数選んだときは、合体モードかマルチモードを選べます。", "drawMode");
+    customAlert("【圃場作成モード】\n筆ポリゴンを表示しています。\n青枠をタップして選ぶか、「👆 手動」で頂点を打てます。\n複数選んだときは、「合体する」か「複数登録する」を選べます。", "drawMode");
     if (typeof window.closeAdminRegPlusMenu_ === 'function') window.closeAdminRegPlusMenu_();
     if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('draw');
 };
@@ -14439,35 +14440,138 @@ document.getElementById('btnManualDraw').onclick = () => {
         map.setOptions({ draggableCursor: pinCursor });
     }
     window.syncAdminDrawModeBtn_();
+    if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
 };
 
 window._adminDrawRegMode = 'merge';
 
 window.syncAdminDrawRegModeUi_ = () => {
-    const mode = window._adminDrawRegMode === 'multi' ? 'multi' : 'merge';
-    window._adminDrawRegMode = mode;
+    const selectedPaths = window.selectedFudePaths || [];
+    const fudeCount = selectedPaths.length;
+    const manualCount = (typeof customDrawingPath !== 'undefined' && Array.isArray(customDrawingPath)) ? customDrawingPath.length : 0;
+    const hasAction = fudeCount > 0 || manualCount > 0;
+    const isMultiFude = fudeCount >= 2;
+    const canDecideSingle = !isMultiFude && (fudeCount === 1 || manualCount >= 3);
+
+    const undoBtn = document.getElementById('undoDrawBtn');
+    const step1SaveBtn = document.getElementById('step1SaveBtn');
+    const regRow = document.getElementById('drawRegModeRow');
     const mergeBtn = document.getElementById('btnDrawMergeMode');
     const multiBtn = document.getElementById('btnDrawMultiMode');
     const hint = document.getElementById('drawRegModeHint');
-    const n = (window.selectedFudePaths || []).length;
-    const paint = (btn, on, bg) => {
-        if (!btn) return;
-        btn.style.background = on ? bg : '#fff';
-        btn.style.color = on ? '#fff' : '#455A64';
-        btn.style.border = '2px solid ' + (on ? bg : '#B0BEC5');
-    };
-    paint(mergeBtn, mode === 'merge', '#E65100');
-    paint(multiBtn, mode === 'multi', '#1565C0');
-    if (!hint) return;
-    if (n < 2) hint.textContent = '2件以上選ぶと、合体かマルチを使えます';
-    else if (mode === 'multi') hint.textContent = n + '件選択中。形を決定で、1件ずつ画面の中央に出して登録します';
-    else hint.textContent = n + '件選択中。形を決定で、1つの圃場に合体します';
+
+    if (undoBtn) {
+        undoBtn.disabled = !hasAction;
+        undoBtn.style.display = hasAction ? '' : 'none';
+    }
+    if (step1SaveBtn) {
+        step1SaveBtn.disabled = !canDecideSingle;
+        step1SaveBtn.style.display = canDecideSingle ? '' : 'none';
+    }
+
+    if (!isMultiFude) {
+        if (regRow) regRow.style.display = 'none';
+        if (hint) hint.style.display = 'none';
+        return;
+    }
+
+    const canMerge = (typeof turf !== 'undefined') && !fudeSelectionIsDisconnected_(selectedPaths);
+    if (regRow) regRow.style.display = 'flex';
+    if (mergeBtn) {
+        mergeBtn.disabled = !canMerge;
+        mergeBtn.style.background = canMerge ? '#E65100' : '#CFD8DC';
+        mergeBtn.style.color = canMerge ? '#fff' : '#78909C';
+        mergeBtn.style.border = '2px solid ' + (canMerge ? '#E65100' : '#B0BEC5');
+        mergeBtn.style.cursor = canMerge ? 'pointer' : 'not-allowed';
+        mergeBtn.style.opacity = canMerge ? '1' : '0.75';
+        mergeBtn.title = canMerge ? '選んだ圃場を1つに合体して登録へ進みます' : '隣り合っていない圃場は合体できません';
+    }
+    if (multiBtn) {
+        multiBtn.disabled = false;
+        multiBtn.style.background = '#1565C0';
+        multiBtn.style.color = '#fff';
+        multiBtn.style.border = '2px solid #1565C0';
+        multiBtn.style.cursor = 'pointer';
+        multiBtn.style.opacity = '1';
+    }
+    if (hint) {
+        hint.style.display = 'block';
+        if (canMerge) {
+            hint.style.color = '#37474F';
+            hint.textContent = fudeCount + '件選択中。「合体する」か「複数登録する」を選ぶと登録に進みます';
+        } else {
+            hint.style.color = '#C62828';
+            hint.textContent = fudeCount + '件選択中（隣り合っていないため合体は選べません。「複数登録する」を選べます）';
+        }
+    }
 };
 
-window.setAdminDrawRegMode_ = (mode) => {
-    window._adminDrawRegMode = mode === 'multi' ? 'multi' : 'merge';
-    window.syncAdminDrawRegModeUi_();
+window.proceedAdminDrawStep1_ = () => {
+    const selectedPaths = window.selectedFudePaths || [];
+    if (selectedPaths.length > 0) {
+        try {
+            const mergedPath = mergeFudePathsToLatLngs(window.selectedFudePaths);
+            if (!mergedPath) return;
+
+            window.selectedFudePolygons.forEach(p => p.setVisible(false));
+
+            if (window.mergedPreviewPolygon) window.mergedPreviewPolygon.setMap(null);
+            window.mergedPreviewPolygon = new google.maps.Polygon({
+                map: map, paths: mergedPath,
+                fillColor: '#d32f2f', fillOpacity: 0.3, strokeColor: '#d32f2f', strokeOpacity: 1.0, strokeWeight: 3,
+                zIndex: 9999, clickable: false
+            });
+
+            customDrawingPath = mergedPath;
+            window.isMergedFude = window.selectedFudePaths.length > 1;
+            if (window.selectedFudePaths.length > 1) {
+                customAlert(`${window.selectedFudePaths.length}件の筆ポリゴンを合体しました。続けて圃場情報を入力してください。`);
+            }
+        } catch (err) {
+            console.error("結合エラー:", err);
+            customAlert("図形の結合に失敗しました。");
+            return;
+        }
+    } else if (customDrawingPath.length < 3) {
+        customAlert("図形が未完成です。");
+        return;
+    }
+
+    document.getElementById('drawStep1').style.display = 'none';
+    document.getElementById('drawStep2').style.display = 'block';
+    if (document.getElementById('addressHint').innerHTML) document.getElementById('addressHint').style.display = 'block';
+    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
+    const startWrap = document.getElementById('fieldStartNumberWrap');
+    if (startWrap) startWrap.style.display = 'none';
+    setFudeVisibility(false);
+    const stepTitle = document.getElementById('drawStep2Title');
+    if (stepTitle) stepTitle.textContent = 'この形の情報を入力';
+    window._adminMultiRegQueue = null;
+    window._adminMultiRegIndex = 0;
 };
+
+window.proceedAdminDrawReg_ = (mode) => {
+    const selectedPaths = window.selectedFudePaths || [];
+    if (selectedPaths.length < 2) return;
+    if (mode === 'multi') {
+        window._adminDrawRegMode = 'multi';
+        window._adminMultiRegQueue = selectedPaths.map(path => path.slice());
+        window._adminMultiRegIndex = 0;
+        window.openAdminMultiRegCurrent_();
+        return;
+    }
+    if (mode === 'merge') {
+        if (typeof turf === 'undefined' || fudeSelectionIsDisconnected_(selectedPaths)) {
+            customAlert('隣り合っていない圃場は合体できません。隣り合った圃場を選ぶか、「複数登録する」を選んでください。');
+            if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
+            return;
+        }
+        window._adminDrawRegMode = 'merge';
+        window.proceedAdminDrawStep1_();
+    }
+};
+
+window.setAdminDrawRegMode_ = (mode) => window.proceedAdminDrawReg_(mode);
 
 window.focusAdminFudePath_ = (path) => {
     if (!map || !path || !path.length) return;
@@ -14522,53 +14626,8 @@ window.openAdminMultiRegCurrent_ = () => {
 
 // 🌟修正：微細な隙間を無視して、複数の畑を美しく1つに結合する！
 document.getElementById('step1SaveBtn').onclick = () => {
-    const selectedPaths = window.selectedFudePaths || [];
-    if (selectedPaths.length > 1 && window._adminDrawRegMode === 'multi') {
-        window._adminMultiRegQueue = selectedPaths.map(path => path.slice());
-        window._adminMultiRegIndex = 0;
-        window.openAdminMultiRegCurrent_();
-        return;
-    }
-    if (selectedPaths.length > 0) {
-        try {
-            const mergedPath = mergeFudePathsToLatLngs(window.selectedFudePaths);
-            if (!mergedPath) return;
-
-            window.selectedFudePolygons.forEach(p => p.setVisible(false));
-
-            if (window.mergedPreviewPolygon) window.mergedPreviewPolygon.setMap(null);
-            window.mergedPreviewPolygon = new google.maps.Polygon({
-                map: map, paths: mergedPath,
-                fillColor: '#d32f2f', fillOpacity: 0.3, strokeColor: '#d32f2f', strokeOpacity: 1.0, strokeWeight: 3,
-                zIndex: 9999, clickable: false
-            });
-
-            customDrawingPath = mergedPath;
-            window.isMergedFude = window.selectedFudePaths.length > 1;
-            if (window.selectedFudePaths.length > 1) {
-                customAlert(`${window.selectedFudePaths.length}件の筆ポリゴンを合体しました。続けて圃場情報を入力してください。`);
-            }
-        } catch (err) {
-            console.error("結合エラー:", err);
-            customAlert("図形の結合に失敗しました。");
-            return;
-        }
-    } else if (customDrawingPath.length < 3) {
-        customAlert("図形が未完成です。");
-        return;
-    }
-
-    document.getElementById('drawStep1').style.display = 'none';
-    document.getElementById('drawStep2').style.display = 'block';
-    if (document.getElementById('addressHint').innerHTML) document.getElementById('addressHint').style.display = 'block';
-    if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
-    const startWrap = document.getElementById('fieldStartNumberWrap');
-    if (startWrap) startWrap.style.display = 'none';
-    setFudeVisibility(false);
-    const stepTitle = document.getElementById('drawStep2Title');
-    if (stepTitle) stepTitle.textContent = 'この形の情報を入力';
-    window._adminMultiRegQueue = null;
-    window._adminMultiRegIndex = 0;
+    window._adminDrawRegMode = 'merge';
+    window.proceedAdminDrawStep1_();
 };
 
 // 🌟変更：やり直すボタンを押したときに、選択状態をキープして復活させる！
@@ -14610,6 +14669,7 @@ document.getElementById('backToStep1Btn').onclick = () => {
     }
 
     if (window.loadedFudeRegion) setFudeVisibility(true);
+    if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
 };
 // 🌟変更：いま青枠が表示されているか記憶するフラグを追加！
 window.fudeCache = {};
@@ -16129,7 +16189,7 @@ function mergeFudePathsToLatLngs(paths) {
         return paths[0].map(p => new google.maps.LatLng(p.lat(), p.lng()));
     }
     if (fudeSelectionIsDisconnected_(paths)) {
-        customAlert('離れた位置の圃場は合体できません。近い筆だけを選ぶか、マルチモードで1件ずつ登録してください。');
+        customAlert('離れた位置の圃場は合体できません。近い筆だけを選ぶか、「複数登録する」で1件ずつ登録してください。');
         return null;
     }
     if (typeof turf === 'undefined') {
