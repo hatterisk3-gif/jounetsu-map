@@ -1,7 +1,7 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
-  "apkUrl": "downloads/jounetsu-jmguide.apk?v=1.1",
-  "fileName": "jounetsu-jmguide-v1.1.apk",
-  "notes": "JMGuide専用アイコン・ダーク起動画面・戻るボタン改善・アプリアイコン長押しショートカット・ネイティブ共有に対応しました。"
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "downloads/jounetsu-jmguide.apk?v=1.2",
+  "fileName": "jounetsu-jmguide-v1.2.apk",
+  "notes": "アプリアイコンを「JM Guide」の文字ロゴ入りデザインに刷新しました。"
 }

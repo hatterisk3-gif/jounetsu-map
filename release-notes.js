@@ -7,6 +7,12 @@
  */
 window.PASSION_MAP_RELEASES = [
   {
+    id: '1788600000701',
+    date: '2026-12-26',
+    tags: ['お知らせ・システム'],
+    message: 'JMGuide Androidアプリv1.2（新アイコン）をビルド'
+  },
+  {
     id: '1788600000700',
     date: '2026-12-26',
     tags: ['お知らせ・システム'],
