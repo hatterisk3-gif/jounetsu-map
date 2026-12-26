@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000703">
+  <link rel="stylesheet" href="admin.css?v=1788600000704">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -981,37 +981,41 @@
       <button id="btnDrawMode" class="mode-btn" type="button">✏️ 圃場</button>
       <button id="btnMarkerMode" class="mode-btn" type="button">📍 看板</button>
     </div>
+    <div id="adminPinRegBar" class="draw-step1-card admin-pin-reg-bar" style="display:none;">
+      <div class="draw-step1-head">
+        <div class="draw-step1-title-group">
+          <span class="draw-live-dot" aria-hidden="true"></span>
+          <span id="adminPinRegTitle" class="draw-step1-title">登録モード</span>
+          <span id="adminPinRegBadge" class="draw-step1-badge">置く場所をタップ</span>
+        </div>
+        <button type="button" class="draw-step1-exit" onclick="exitAdminPinRegMode_()">✕ 終了</button>
+      </div>
+    </div>
     <div id="drawArea" class="action-bar" style="display:none;">
-      <div id="drawStep1">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:rgba(255,255,255,0.95); border-radius:8px; padding:6px 10px; margin-bottom:8px; box-shadow:0 2px 8px rgba(0,0,0,0.22);">
-          <span style="font-size:12px; font-weight:bold; color:#d32f2f;">✏️ 圃場登録モード中</span>
-          <button id="exitDrawModeBtn" type="button" onclick="exitAdminDrawMode_()"
-            style="background:#607D8B; color:#fff; border:none; border-radius:6px; font-weight:bold; font-size:12px; padding:6px 12px; cursor:pointer; white-space:nowrap;">✕ 終了</button>
+      <div id="drawStep1" class="draw-step1-card">
+        <div class="draw-step1-head">
+          <div class="draw-step1-title-group">
+            <span class="draw-live-dot" aria-hidden="true"></span>
+            <span class="draw-step1-title">圃場登録</span>
+            <span id="drawStep1Badge" class="draw-step1-badge">青枠をタップ</span>
+          </div>
+          <button id="exitDrawModeBtn" type="button" class="draw-step1-exit" onclick="exitAdminDrawMode_()">✕ 終了</button>
         </div>
-        <div style="display:flex; gap:8px;">
-          <button id="btnManualDraw" type="button" title="手動で頂点を打つモードに切り替え"
-            style="flex:1; background:#00BCD4; color:white; border:none; border-radius:4px; font-weight:bold; padding:10px;">👆
-            手動</button>
+        <div class="draw-step1-actions">
+          <button id="btnManualDraw" type="button" class="draw-btn draw-btn-mode" title="手動で頂点を打つモードに切り替え">👆 手動</button>
           <button id="btnLoadFude" type="button" style="display:none;" aria-hidden="true">✏️ 筆ポリから</button>
-          <button id="undoDrawBtn" type="button"
-            style="display:none; background:#FF9800; color:white; flex:1; border:none; border-radius:4px; font-weight:bold; padding:10px;"
-            disabled>↩️ 1つ戻す</button>
-          <button id="step1SaveBtn" type="button"
-            style="display:none; background:#4CAF50; color:white; flex:1; border:none; border-radius:4px; font-weight:bold; padding:10px;"
-            disabled>形を決定</button>
+          <button id="undoDrawBtn" type="button" class="draw-btn draw-btn-undo" style="display:none;" disabled>↩️ 1つ戻す</button>
+          <button id="step1SaveBtn" type="button" class="draw-btn draw-btn-primary" style="display:none;" disabled>✓ 形を決定</button>
         </div>
-        <div id="drawRegModeRow" style="display:none; gap:8px; margin-top:8px;">
-          <button id="btnDrawMergeMode" type="button" onclick="proceedAdminDrawReg_('merge')"
-            style="flex:1; background:#E65100; color:#fff; border:2px solid #E65100; border-radius:4px; font-weight:bold; padding:8px; cursor:pointer;">合体する</button>
-          <button id="btnDrawMultiMode" type="button" onclick="proceedAdminDrawReg_('multi')"
-            style="flex:1; background:#1565C0; color:#fff; border:2px solid #1565C0; border-radius:4px; font-weight:bold; padding:8px; cursor:pointer;">複数登録する</button>
+        <div id="drawRegModeRow" class="draw-step1-multi" style="display:none;">
+          <button id="btnDrawMergeMode" type="button" class="draw-btn draw-btn-merge" onclick="proceedAdminDrawReg_('merge')">🔗 合体する</button>
+          <button id="btnDrawMultiMode" type="button" class="draw-btn draw-btn-multi" onclick="proceedAdminDrawReg_('multi')">📑 複数登録する</button>
         </div>
-        <div id="drawRegModeHint"
-          style="display:none; font-size:11px; color:#37474F; background:rgba(255,255,255,0.92); border-radius:6px; padding:4px 8px; margin-top:6px; font-weight:bold; box-shadow:0 1px 4px rgba(0,0,0,0.2); line-height:1.35; text-align:center;"></div>
+        <div id="drawRegModeHint" class="draw-step1-hint" style="display:none;"></div>
       </div>
 
       <div id="drawStep2"
-        style="display:none; width:min(92vw, 380px); max-height:68vh; overflow:auto; box-sizing:border-box; background:#fff; color:#333; border-radius:12px; padding:12px; text-align:left; box-shadow:0 6px 20px rgba(0,0,0,.28);">
+        style="display:none; width:min(92vw, 390px); max-height:68vh; overflow:auto; box-sizing:border-box; background:#fff; color:#333; border-radius:16px; padding:14px; text-align:left; box-shadow:0 12px 32px rgba(15,23,42,0.26);">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
           <div id="drawStep2Title" style="font-size:15px; font-weight:bold; color:#d32f2f; margin:0;">この形の情報を入力</div>
           <button type="button" onclick="exitAdminDrawMode_()"
@@ -1208,7 +1212,7 @@
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000703" defer></script>
+  <script src="admin.js?v=1788600000704" defer></script>
   <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1217,7 +1221,7 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000703" defer></script>
+  <script src="release-notes.js?v=1788600000704" defer></script>
   <script src="tracking.js?v=1788600000644" defer></script>
   <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>

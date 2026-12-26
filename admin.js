@@ -12910,12 +12910,40 @@ window.pickAdminRegPlus_ = (kind) => {
     }
 };
 
+window.exitAdminPinRegMode_ = () => {
+    const viewBtn = document.getElementById('btnViewMode');
+    if (viewBtn) viewBtn.click();
+};
+
 window.syncAdminRegPlusBtnState_ = (mode) => {
     const regModes = ['draw', 'marker', 'location', 'place'];
     const isReg = regModes.indexOf(mode) >= 0;
     const root = document.documentElement;
     root.classList.toggle('admin-reg-mode', isReg);
     root.classList.toggle('admin-reg-mode-draw', mode === 'draw');
+
+    const pinBar = document.getElementById('adminPinRegBar');
+    const pinTitle = document.getElementById('adminPinRegTitle');
+    const pinBadge = document.getElementById('adminPinRegBadge');
+    if (pinBar) {
+        const showPinBar = mode === 'marker' || mode === 'location' || mode === 'place';
+        pinBar.style.display = showPinBar ? 'block' : 'none';
+        if (showPinBar) {
+            if (pinTitle) {
+                if (mode === 'marker') {
+                    pinTitle.textContent = window._targetSignKind === 'parent'
+                        ? '大看板を登録'
+                        : (window._targetSignKind === 'child' ? '小看板を登録' : '看板を登録');
+                } else if (mode === 'location') {
+                    pinTitle.textContent = '拠点を登録';
+                } else {
+                    pinTitle.textContent = '地点を登録';
+                }
+            }
+            if (pinBadge) pinBadge.textContent = '置く場所をタップ';
+        }
+    }
+
     const plus = document.getElementById('btnAdminRegPlus');
     if (!plus) return;
     plus.classList.remove('is-reg-active', 'active');
@@ -14411,9 +14439,10 @@ window.syncAdminDrawModeBtn_ = function () {
     const btn = document.getElementById('btnManualDraw');
     if (!btn) return;
     const manual = !!window._adminDrawManualMode;
-    btn.innerHTML = manual ? '✏️ 筆ポリ' : '👆 手動';
-    btn.style.background = manual ? '#673AB7' : '#00BCD4';
+    btn.classList.toggle('is-manual', manual);
+    btn.innerHTML = manual ? '🗺️ 筆ポリ' : '👆 手動';
     btn.title = manual ? '筆ポリゴン選択に切り替え' : '手動で頂点を打つモードに切り替え';
+    if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
 };
 
 // 筆ポリ選択 ⇔ 手動描画 の切り替え
@@ -14459,6 +14488,7 @@ window.syncAdminDrawRegModeUi_ = () => {
     const mergeBtn = document.getElementById('btnDrawMergeMode');
     const multiBtn = document.getElementById('btnDrawMultiMode');
     const hint = document.getElementById('drawRegModeHint');
+    const badge = document.getElementById('drawStep1Badge');
 
     if (undoBtn) {
         undoBtn.disabled = !hasAction;
@@ -14471,38 +14501,51 @@ window.syncAdminDrawRegModeUi_ = () => {
 
     if (!isMultiFude) {
         if (regRow) regRow.style.display = 'none';
-        if (hint) hint.style.display = 'none';
+        if (hint) {
+            hint.style.display = 'none';
+            hint.classList.remove('is-warning');
+        }
+        if (badge) {
+            badge.classList.remove('is-manual', 'is-progress', 'is-ready', 'is-multi', 'is-warn');
+            if (fudeCount === 1) {
+                badge.textContent = '1件選択中';
+                badge.classList.add('is-ready');
+            } else if (manualCount >= 3) {
+                badge.textContent = manualCount + '点で描画中';
+                badge.classList.add('is-ready');
+            } else if (manualCount > 0) {
+                badge.textContent = manualCount + '点（あと' + (3 - manualCount) + '点）';
+                badge.classList.add('is-progress');
+            } else if (window._adminDrawManualMode) {
+                badge.textContent = '頂点をタップ';
+                badge.classList.add('is-manual');
+            } else {
+                badge.textContent = '青枠をタップ';
+            }
+        }
         return;
     }
 
     const canMerge = (typeof turf !== 'undefined') && !fudeSelectionIsDisconnected_(selectedPaths);
+    if (badge) {
+        badge.classList.remove('is-manual', 'is-progress', 'is-ready', 'is-multi', 'is-warn');
+        badge.textContent = fudeCount + '件選択中';
+        badge.classList.add(canMerge ? 'is-multi' : 'is-warn');
+    }
     if (regRow) regRow.style.display = 'flex';
     if (mergeBtn) {
         mergeBtn.disabled = !canMerge;
-        mergeBtn.style.background = canMerge ? '#E65100' : '#CFD8DC';
-        mergeBtn.style.color = canMerge ? '#fff' : '#78909C';
-        mergeBtn.style.border = '2px solid ' + (canMerge ? '#E65100' : '#B0BEC5');
-        mergeBtn.style.cursor = canMerge ? 'pointer' : 'not-allowed';
-        mergeBtn.style.opacity = canMerge ? '1' : '0.75';
         mergeBtn.title = canMerge ? '選んだ圃場を1つに合体して登録へ進みます' : '隣り合っていない圃場は合体できません';
     }
     if (multiBtn) {
         multiBtn.disabled = false;
-        multiBtn.style.background = '#1565C0';
-        multiBtn.style.color = '#fff';
-        multiBtn.style.border = '2px solid #1565C0';
-        multiBtn.style.cursor = 'pointer';
-        multiBtn.style.opacity = '1';
     }
     if (hint) {
         hint.style.display = 'block';
-        if (canMerge) {
-            hint.style.color = '#37474F';
-            hint.textContent = fudeCount + '件選択中。「合体する」か「複数登録する」を選ぶと登録に進みます';
-        } else {
-            hint.style.color = '#C62828';
-            hint.textContent = fudeCount + '件選択中（隣り合っていないため合体は選べません。「複数登録する」を選べます）';
-        }
+        hint.classList.toggle('is-warning', !canMerge);
+        hint.textContent = canMerge
+            ? '隣り合う圃場を合体、または1件ずつ登録できます'
+            : '⚠️ 隣り合っていないため合体できません（複数登録は可）';
     }
 };
 

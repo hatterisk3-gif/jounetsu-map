@@ -287,6 +287,278 @@ html.admin-reg-mode-draw #adminRegPlusWrap {
   display: none !important;
 }
 
+/* 登録モード UI（すりガラス・フローティングカード） */
+html.admin-reg-mode .control-panel {
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+  gap: 8px;
+}
+
+html.admin-reg-mode .control-row > .search-container {
+  width: min(92vw, 390px);
+}
+
+html.admin-reg-mode #mapSearchInput {
+  width: 100%;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
+  font-size: 13.5px;
+  color: #0F172A;
+  box-sizing: border-box;
+}
+
+html.admin-reg-mode #mapSearchInput:focus {
+  outline: none;
+  border-color: #3B82F6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22), 0 8px 24px rgba(15, 23, 42, 0.2);
+  filter: none;
+}
+
+/* 登録モード中の右下FABを再整列 */
+html.admin-reg-mode #btnCurrentLocation {
+  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 18px)) !important;
+  right: 14px !important;
+  width: 48px !important;
+  height: 48px !important;
+  font-size: 22px !important;
+  background: rgba(255, 255, 255, 0.95) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.24) !important;
+}
+
+html.admin-reg-mode #adminRegPlusWrap {
+  bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 78px)) !important;
+  right: 14px !important;
+}
+
+html.admin-reg-mode #adminRegPlusWrap .admin-reg-plus-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 26px;
+  box-shadow: 0 6px 20px rgba(211, 47, 47, 0.34);
+}
+
+.draw-step1-card {
+  width: min(92vw, 390px);
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 16px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.08);
+  box-sizing: border-box;
+}
+
+.draw-step1-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.draw-step1-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.draw-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #EF4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+  flex-shrink: 0;
+  animation: drawLivePulse 1.8s ease-in-out infinite;
+}
+
+@keyframes drawLivePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.08);
+    opacity: 0.78;
+  }
+}
+
+.draw-step1-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0F172A;
+  white-space: nowrap;
+}
+
+.draw-step1-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.draw-step1-badge.is-manual {
+  background: #F5F3FF;
+  color: #6D28D9;
+}
+
+.draw-step1-badge.is-progress {
+  background: #FFFBEB;
+  color: #B45309;
+}
+
+.draw-step1-badge.is-ready {
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.draw-step1-badge.is-multi {
+  background: #FFF7ED;
+  color: #C2410C;
+}
+
+.draw-step1-badge.is-warn {
+  background: #FEF2F2;
+  color: #DC2626;
+}
+
+.draw-step1-exit {
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.draw-step1-exit:hover {
+  background: #E2E8F0;
+  color: #0F172A;
+  filter: none;
+}
+
+.draw-step1-actions {
+  display: flex;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.draw-step1-multi {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #E2E8F0;
+}
+
+.draw-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 6px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease, opacity 0.18s ease;
+}
+
+.draw-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.draw-btn-mode {
+  background: #F0F9FF;
+  color: #0369A1;
+  border: 1.5px solid #BAE6FD;
+}
+
+.draw-btn-mode.is-manual {
+  background: #F5F3FF;
+  color: #6D28D9;
+  border-color: #DDD6FE;
+}
+
+.draw-btn-undo {
+  background: #FFF7ED;
+  color: #C2410C;
+  border: 1.5px solid #FED7AA;
+}
+
+.draw-btn-primary {
+  background: linear-gradient(135deg, #22C55E 0%, #16A34A 100%);
+  color: #fff;
+  border: none;
+  box-shadow: 0 4px 12px rgba(22, 163, 74, 0.3);
+}
+
+.draw-btn-merge {
+  background: linear-gradient(135deg, #F97316 0%, #EA580C 100%);
+  color: #fff;
+  border: none;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.28);
+}
+
+.draw-btn-merge:disabled {
+  background: #F1F5F9;
+  color: #94A3B8;
+  border: 1.5px dashed #CBD5E1;
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.9;
+}
+
+.draw-btn-multi {
+  background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+  color: #fff;
+  border: none;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
+
+.draw-step1-hint {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #F8FAFC;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.draw-step1-hint.is-warning {
+  background: #FEF2F2;
+  color: #DC2626;
+  border-color: #FECACA;
+}
+
 .admin-reg-plus-menu {
   display: none;
   position: fixed;
