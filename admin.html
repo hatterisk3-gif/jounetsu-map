@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000704">
+  <link rel="stylesheet" href="admin.css?v=1788600000705">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -1014,6 +1014,22 @@
         <div id="drawRegModeHint" class="draw-step1-hint" style="display:none;"></div>
       </div>
 
+      <div id="splitPreviewPanel" class="draw-step1-card" style="display:none;">
+        <div class="draw-step1-head">
+          <div class="draw-step1-title-group">
+            <span class="draw-live-dot" aria-hidden="true"></span>
+            <span class="draw-step1-title">分割プレビュー</span>
+            <span id="splitPreviewBadge" class="draw-step1-badge is-ready">2分割</span>
+          </div>
+          <button type="button" class="draw-step1-exit" onclick="exitAdminDrawMode_()">✕ 終了</button>
+        </div>
+        <div class="draw-step1-actions">
+          <button type="button" class="draw-btn draw-btn-undo" onclick="revertSplitPreview_()">↩️ 戻す</button>
+          <button type="button" class="draw-btn draw-btn-primary" onclick="confirmSplitPreview_()">✓ これで決定</button>
+        </div>
+        <div class="draw-step1-hint">地図上で切り分け結果を確認してください（拡大・移動できます）</div>
+      </div>
+
       <div id="drawStep2"
         style="display:none; width:min(92vw, 390px); max-height:68vh; overflow:auto; box-sizing:border-box; background:#fff; color:#333; border-radius:16px; padding:14px; text-align:left; box-shadow:0 12px 32px rgba(15,23,42,0.26);">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
@@ -1111,15 +1127,11 @@
         </div>
         <div style="margin-bottom:10px;">
           <div style="display:flex; align-items:center; gap:4px; margin-bottom:2px;">
-            <label class="form-label" for="fieldDirectDump" style="margin:0;">直ダンプ</label>
-            <button type="button" onclick="openFieldFormHelp_('directDump')" aria-label="直ダンプの説明" title="直ダンプの説明"
+            <span class="form-label" style="margin:0;">車両・ダンプ条件</span>
+            <button type="button" onclick="openFieldFormHelp_('directDump')" aria-label="車両・ダンプ条件の説明" title="車両・ダンプ条件の説明"
               style="width:16px; height:16px; border-radius:50%; border:1.5px solid #1976d2; background:#E3F2FD; color:#1565C0; font-size:10px; font-weight:bold; line-height:1; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">?</button>
           </div>
-          <select id="fieldDirectDump" class="form-input" style="margin-bottom:0;">
-            <option value="不可" selected>不可（豚糞散布依頼で確認）</option>
-            <option value="可">可</option>
-          </select>
-          <div id="fieldDirectDumpConditions" style="display:flex; flex-direction:column; gap:4px; margin-top:6px; padding:7px 9px; background:#F8FAFC; border:1px solid #CFD8DC; border-radius:6px; font-size:12px;">
+          <div id="fieldDirectDumpConditions" style="display:flex; flex-direction:column; gap:4px; margin-top:4px; padding:7px 9px; background:#F8FAFC; border:1px solid #CFD8DC; border-radius:6px; font-size:12px;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; color:#333;">
               <input type="checkbox" class="field-direct-dump-cond" value="４トン車まで可能" style="margin:0;">
               <span>４トン車まで可能</span>
@@ -1212,7 +1224,7 @@
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000704" defer></script>
+  <script src="admin.js?v=1788600000705" defer></script>
   <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1221,7 +1233,7 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000704" defer></script>
+  <script src="release-notes.js?v=1788600000705" defer></script>
   <script src="tracking.js?v=1788600000644" defer></script>
   <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>

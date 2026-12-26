@@ -1566,7 +1566,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000704';
+    const cacheBust = '1788600000705';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
@@ -2790,11 +2790,19 @@
 
       function openPigManureChoiceModal_(fieldId) {
         const dumpField = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[fieldId] : null;
-        if (dumpField && (dumpField.directDumpAllowed === false || dumpField.directDumpAllowed === '不可')) {
+        if (dumpField) {
           const dumpName = dumpField.name || 'この圃場';
-          const dumpConds = Array.isArray(dumpField.directDumpConditions) ? dumpField.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
-          const dumpCondLine = dumpConds.length ? '\n条件：' + dumpConds.join('、') : '';
-          if (!confirm('「' + dumpName + '」は直ダンプ不可です。' + dumpCondLine + '\n豚糞散布の依頼を続けますか？')) return;
+          const dumpConds = Array.isArray(dumpField.directDumpConditions)
+            ? dumpField.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean)
+            : [];
+          const has4tDump = dumpConds.some(v => {
+            const norm = v.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+            return norm === '4トン車まで可能' || /4\s*(?:t|ｔ|トン)車まで可能/i.test(norm);
+          });
+          if (!has4tDump) {
+            const dumpCondLine = dumpConds.length ? '\n設定されている条件：' + dumpConds.join('、') : '';
+            if (!confirm('「' + dumpName + '」は「４トン車まで可能」にチェックが入っていません。' + dumpCondLine + '\n豚糞散布の依頼を続けますか？')) return;
+          }
         }
         const built = buildPigShareText_(fieldId);
         if (!built) {

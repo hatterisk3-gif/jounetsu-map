@@ -727,6 +727,15 @@ html.admin-reg-mode #adminRegPlusWrap .admin-reg-plus-btn {
   text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
 }
 
+.split-preview-label {
+  background: rgba(21, 128, 61, 0.92);
+  color: #fff;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
 .signboard-label {
   background: rgba(255, 255, 255, 0.95);
   padding: 2px 6px;

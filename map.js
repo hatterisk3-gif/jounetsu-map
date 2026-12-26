@@ -1205,11 +1205,17 @@ window.sharePigManureRequest = function(pData) {
         alert('圃場情報がありません');
         return;
     }
-    if (field.directDumpAllowed === false || field.directDumpAllowed === '不可') {
+    const dumpConds = Array.isArray(field.directDumpConditions)
+        ? field.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean)
+        : [];
+    const has4tDump = dumpConds.some(v => {
+        const norm = v.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+        return norm === '4トン車まで可能' || /4\s*(?:t|ｔ|トン)車まで可能/i.test(norm);
+    });
+    if (!has4tDump) {
         const name = field.name || 'この圃場';
-        const conds = Array.isArray(field.directDumpConditions) ? field.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
-        const condLine = conds.length ? '\n条件：' + conds.join('、') : '';
-        if (!confirm('「' + name + '」は直ダンプ不可です。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
+        const condLine = dumpConds.length ? '\n設定されている条件：' + dumpConds.join('、') : '';
+        if (!confirm('「' + name + '」は「４トン車まで可能」にチェックが入っていません。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
     }
     const name = field.name || '圃場';
     const areaA = resolveFieldAreaA(field);

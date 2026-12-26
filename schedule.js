@@ -3366,11 +3366,19 @@ window.sharePigManureRequestFromSchedule = function (fieldId) {
     return window.openPigManureChoiceModal_(fieldId);
   }
   const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[fieldId] : null;
-  if (p && (p.directDumpAllowed === false || p.directDumpAllowed === '不可')) {
+  if (p) {
     const name = p.name || 'この圃場';
-    const conds = Array.isArray(p.directDumpConditions) ? p.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean) : [];
-    const condLine = conds.length ? '\n条件：' + conds.join('、') : '';
-    if (!confirm('「' + name + '」は直ダンプ不可です。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
+    const conds = Array.isArray(p.directDumpConditions)
+      ? p.directDumpConditions.map(v => String(v || '').trim()).filter(Boolean)
+      : [];
+    const has4tDump = conds.some(v => {
+      const norm = v.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      return norm === '4トン車まで可能' || /4\s*(?:t|ｔ|トン)車まで可能/i.test(norm);
+    });
+    if (!has4tDump) {
+      const condLine = conds.length ? '\n設定されている条件：' + conds.join('、') : '';
+      if (!confirm('「' + name + '」は「４トン車まで可能」にチェックが入っていません。' + condLine + '\n豚糞散布の依頼を続けますか？')) return;
+    }
   }
   return executePigManureShareFallback_(fieldId);
 };

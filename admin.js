@@ -10130,8 +10130,8 @@ function openAttr(id) {
         const simpleLblRow = (label, key) => `<div style="display:flex;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(key, label)}</div>`;
         const lblRow = (label, kind, selectId) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><span style="display:inline-flex;align-items:center;gap:4px;min-width:0;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(kind, label)}</span><button type="button" onclick="openFieldOptionManager_('${kind}', false, '${selectId}')" style="background:none;border:none;color:#1976d2;font-size:11px;cursor:pointer;padding:0;font-weight:bold;white-space:nowrap;">＋追加・編集</button></div>`;
         const curDumpConds = Array.isArray(p.directDumpConditions) ? p.directDumpConditions : [];
-        const dumpCondsHtml = `<div id="edDirectDumpConditions" style="display:flex;flex-direction:column;gap:3px;margin:-4px 0 8px;padding:6px 8px;background:#F8FAFC;border:1px solid #CFD8DC;border-radius:6px;font-size:11px;">${DIRECT_DUMP_CONDITION_OPTIONS_.map(opt => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;color:#333;"><input type="checkbox" value="${escapeAdminLogHtml_(opt)}" ${curDumpConds.includes(opt) ? 'checked' : ''} style="margin:0;"><span>${escapeAdminLogHtml_(opt)}</span></label>`).join('')}</div>`;
-        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location')"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('直ダンプ', 'directDump')}<select id="edDirectDump" class="form-input"><option value="可" ${p.directDumpAllowed === false ? '' : 'selected'}>可</option><option value="不可" ${p.directDumpAllowed === false ? 'selected' : ''}>不可</option></select>${dumpCondsHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
+        const dumpCondsHtml = `<div id="edDirectDumpConditions" style="display:flex;flex-direction:column;gap:3px;margin:0 0 8px;padding:6px 8px;background:#F8FAFC;border:1px solid #CFD8DC;border-radius:6px;font-size:11px;">${DIRECT_DUMP_CONDITION_OPTIONS_.map(opt => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;color:#333;"><input type="checkbox" value="${escapeAdminLogHtml_(opt)}" ${curDumpConds.includes(opt) ? 'checked' : ''} style="margin:0;"><span>${escapeAdminLogHtml_(opt)}</span></label>`).join('')}</div>`;
+        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location')"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('車両・ダンプ条件', 'directDump')}${dumpCondsHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
     }
 }
 
@@ -10232,11 +10232,12 @@ function execAttr(id) {
     } else {
         const n = document.getElementById('edN').value, l = document.getElementById('edL').value, c = document.getElementById('edC').value, soil = (document.getElementById('edSoil') || {}).value || '', s = document.getElementById('edS').value, t = p.toukiId;
         const mapUrlEl = document.getElementById('edMapUrl');
-        const dumpEl = document.getElementById('edDirectDump');
         if (!n) return; p.name = n; p.location = l; p.condition = c; p.soilType = soil; p.status = s; p.toukiId = t;
         if (mapUrlEl) p.googleMapsUrl = String(mapUrlEl.value || '').trim();
-        if (dumpEl) p.directDumpAllowed = dumpEl.value !== '不可';
-        if (document.getElementById('edDirectDumpConditions')) p.directDumpConditions = readDirectDumpConditions_('edDirectDumpConditions');
+        if (document.getElementById('edDirectDumpConditions')) {
+            p.directDumpConditions = readDirectDumpConditions_('edDirectDumpConditions');
+            p.directDumpAllowed = isFourTonDumpAllowed_(p.directDumpConditions);
+        }
         const isU = (s === '未使用（返却）' || s === '未使用'), col = getAdminColor(s);
         p.polygon.setOptions({ fillColor: col, strokeColor: col, fillOpacity: isU ? 0.5 : 0.3 }); p.marker.setMap(null); p.marker = createLabelMarker(n, p.polygon.getPath().getArray(), col, p.area);
         updateAdminLegend();
@@ -11403,6 +11404,7 @@ function initMap() {
                 return;
             }
             if (document.getElementById('drawStep2') && document.getElementById('drawStep2').style.display === 'block') return;
+            if (window._splitPreviewActive) return;
             // 筆ポリ選択中は、地図の余白を触っても頂点を打たない
             if (!window._adminDrawManualMode) return;
 
@@ -12630,6 +12632,8 @@ function clearCustomDrawing() {
     window.gridGeneratedPaths = [];
     if (document.getElementById('splitPolygonPanel')) document.getElementById('splitPolygonPanel').style.display = 'none';
     if (document.getElementById('splitCountModal')) document.getElementById('splitCountModal').style.display = 'none';
+    window._splitPreviewActive = false;
+    if (document.getElementById('splitPreviewPanel')) document.getElementById('splitPreviewPanel').style.display = 'none';
     clearSplitEdgePreview_();
 
     if (document.getElementById('step1SaveBtn')) document.getElementById('step1SaveBtn').disabled = true;
@@ -12644,7 +12648,6 @@ function clearCustomDrawing() {
     if (document.getElementById('fieldCondition')) document.getElementById('fieldCondition').value = '';
     if (document.getElementById('fieldSoilType')) document.getElementById('fieldSoilType').value = '';
     if (document.getElementById('fieldStatus')) document.getElementById('fieldStatus').value = '';
-    if (document.getElementById('fieldDirectDump')) document.getElementById('fieldDirectDump').value = '不可';
     resetDirectDumpConditions_('fieldDirectDumpConditions');
     if (document.getElementById('fieldGoogleMapsUrl')) document.getElementById('fieldGoogleMapsUrl').value = '';
     window._adminMultiRegQueue = null;
@@ -14701,6 +14704,8 @@ document.getElementById('backToStep1Btn').onclick = () => {
     }
 
     // ★追加：分割シミュレーション（緑ポリゴン）をクリアする（手動・筆ポリ共通）
+    window._splitPreviewActive = false;
+    if (document.getElementById('splitPreviewPanel')) document.getElementById('splitPreviewPanel').style.display = 'none';
     window.gridGeneratedPaths = [];
     if (window.gridDrawTempMarkers) {
         window.gridDrawTempMarkers.forEach(m => { if (m) m.setMap(null); });
@@ -15690,8 +15695,8 @@ window.pasteDrawingFieldGoogleMapsUrl_ = async () => {
 // 🌟変更：合体した外郭を「1つの圃場」として保存する
 document.getElementById('finalSaveBtn').onclick = async () => {
     const n = document.getElementById('fieldName').value, l = document.getElementById('fieldLocation').value, c = document.getElementById('fieldCondition').value, soil = (document.getElementById('fieldSoilType') || {}).value || '', s = document.getElementById('fieldStatus').value, t = "";
-    const directDumpAllowed = ((document.getElementById('fieldDirectDump') || {}).value || '不可') === '可';
     const directDumpConditions = readDirectDumpConditions_('fieldDirectDumpConditions');
+    const directDumpAllowed = isFourTonDumpAllowed_(directDumpConditions);
     const rawMapUrl = (document.getElementById('fieldGoogleMapsUrl') || {}).value || '';
     const mapUrl = (typeof extractHttpUrlFromText_ === 'function') ? extractHttpUrlFromText_(rawMapUrl) : String(rawMapUrl || '').trim();
     if (mapUrl && !/^https?:\/\//i.test(mapUrl)) {
@@ -17447,6 +17452,48 @@ function longSideBearingOfRing_(ring) {
     return longBearing;
 }
 
+function clearSplitPreviewMarkers_() {
+    if (window.gridDrawTempMarkers) {
+        window.gridDrawTempMarkers.forEach(m => { if (m) m.setMap(null); });
+    }
+    window.gridDrawTempMarkers = [];
+}
+
+function addSplitPreviewShape_(pathData, index) {
+    if (!Array.isArray(pathData) || !pathData.length || !map) return;
+    const gPoly = new google.maps.Polygon({
+        paths: pathData,
+        fillColor: '#22C55E',
+        fillOpacity: 0.34,
+        strokeColor: '#FFFFFF',
+        strokeOpacity: 0.95,
+        strokeWeight: 2.5,
+        zIndex: 10005,
+        map: map,
+        clickable: false
+    });
+    window.gridDrawTempMarkers.push(gPoly);
+    try {
+        const bounds = new google.maps.LatLngBounds();
+        pathData.forEach(pt => bounds.extend(pt));
+        const labelMarker = new google.maps.Marker({
+            position: bounds.getCenter(),
+            map: map,
+            icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
+            label: {
+                text: String(index + 1),
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 'bold',
+                className: 'split-preview-label'
+            },
+            zIndex: 10006,
+            clickable: false
+        });
+        window.gridDrawTempMarkers.push(labelMarker);
+    } catch (e) { }
+}
+
 window.executeSplitPolygon = () => {
     let count = parseInt(document.getElementById('splitCountInput').value) || 2;
     let axis = document.getElementById('splitTargetAxis').value;
@@ -17463,6 +17510,9 @@ window.executeSplitPolygon = () => {
     }
 
     if (!pathToSplit) return;
+
+    clearSplitPreviewMarkers_();
+    window.gridGeneratedPaths = [];
 
     if (!isFude && pathToSplit.length === 4 && (axis === 'long' || axis === 'short')) {
         let p1 = pathToSplit[0];
@@ -17505,9 +17555,6 @@ window.executeSplitPolygon = () => {
         let bearing2 = turf.bearing(line2Start, line2End);
         let dist2 = turf.distance(line2Start, line2End, { units: 'kilometers' });
 
-        window.gridGeneratedPaths = [];
-        if (!window.gridDrawTempMarkers) window.gridDrawTempMarkers = [];
-
         for (let i = 0; i < count; i++) {
             let f1 = i / count;
             let f2 = (i + 1) / count;
@@ -17526,11 +17573,7 @@ window.executeSplitPolygon = () => {
             ];
 
             window.gridGeneratedPaths.push(pathData);
-
-            let gPoly = new google.maps.Polygon({
-                paths: pathData, fillColor: '#8BC34A', fillOpacity: 0.4, strokeColor: '#558B2F', strokeOpacity: 0.8, strokeWeight: 2, map: map, clickable: false
-            });
-            window.gridDrawTempMarkers.push(gPoly);
+            addSplitPreviewShape_(pathData, window.gridGeneratedPaths.length - 1);
         }
     } else {
         let coords = pathToSplit.map(p => [p.lng(), (typeof p.lat === 'function') ? p.lat() : p.lat]);
@@ -17584,9 +17627,6 @@ window.executeSplitPolygon = () => {
             return [rx, ry];
         });
 
-        window.gridGeneratedPaths = [];
-        if (!window.gridDrawTempMarkers) window.gridDrawTempMarkers = [];
-
         let sliceWidth = (maxX - minX) / count;
 
         for (let i = 0; i < count; i++) {
@@ -17618,10 +17658,7 @@ window.executeSplitPolygon = () => {
                     });
 
                     window.gridGeneratedPaths.push(pathData);
-                    let gPoly = new google.maps.Polygon({
-                        paths: pathData, fillColor: '#8BC34A', fillOpacity: 0.4, strokeColor: '#558B2F', strokeOpacity: 0.8, strokeWeight: 2, map: map, clickable: false
-                    });
-                    window.gridDrawTempMarkers.push(gPoly);
+                    addSplitPreviewShape_(pathData, window.gridGeneratedPaths.length - 1);
                 });
             }
         }
@@ -17648,13 +17685,71 @@ window.executeSplitPolygon = () => {
         try { window._splitEdgePreview.setMap(null); } catch (e) { }
         window._splitEdgePreview = null;
     }
-    if (map && customDrawingMode === 'polygon') map.setOptions({ draggableCursor: pinCursor });
-    document.getElementById('drawStep1').style.display = 'none';
-    document.getElementById('drawStep2').style.display = 'block';
+
+    window._splitPreviewActive = true;
+    if (typeof setFudeVisibility === 'function') setFudeVisibility(false);
+    if (map) map.setOptions({ draggableCursor: null });
+
+    const step1 = document.getElementById('drawStep1');
+    const step2 = document.getElementById('drawStep2');
+    const previewPanel = document.getElementById('splitPreviewPanel');
+    const previewBadge = document.getElementById('splitPreviewBadge');
+    if (step1) step1.style.display = 'none';
+    if (step2) step2.style.display = 'none';
+    if (previewBadge) previewBadge.textContent = window.gridGeneratedPaths.length + '分割';
+    if (previewPanel) previewPanel.style.display = 'block';
+};
+
+window.confirmSplitPreview_ = () => {
+    if (!window.gridGeneratedPaths || !window.gridGeneratedPaths.length) return;
+    window._splitPreviewActive = false;
+    const previewPanel = document.getElementById('splitPreviewPanel');
+    const step1 = document.getElementById('drawStep1');
+    const step2 = document.getElementById('drawStep2');
+    if (previewPanel) previewPanel.style.display = 'none';
+    if (step1) step1.style.display = 'none';
+    if (step2) step2.style.display = 'block';
+    const addressHint = document.getElementById('addressHint');
+    if (addressHint && addressHint.innerHTML) addressHint.style.display = 'block';
     const startWrap = document.getElementById('fieldStartNumberWrap');
     if (startWrap) startWrap.style.display = 'block';
-    if (document.getElementById('fieldName')) document.getElementById('fieldName').placeholder = "共通の名前（うしろに番号が付きます）";
+    const fieldName = document.getElementById('fieldName');
+    if (fieldName) fieldName.placeholder = "共通の名前（うしろに番号が付きます）";
+    const stepTitle = document.getElementById('drawStep2Title');
+    if (stepTitle) stepTitle.textContent = '分割した圃場の情報を入力（' + window.gridGeneratedPaths.length + '件）';
     if (typeof window.renderFieldNameModeUi_ === 'function') window.renderFieldNameModeUi_();
+};
+
+window.revertSplitPreview_ = () => {
+    window._splitPreviewActive = false;
+    clearSplitPreviewMarkers_();
+    window.gridGeneratedPaths = [];
+
+    const previewPanel = document.getElementById('splitPreviewPanel');
+    const step1 = document.getElementById('drawStep1');
+    const step2 = document.getElementById('drawStep2');
+    if (previewPanel) previewPanel.style.display = 'none';
+    if (step2) step2.style.display = 'none';
+    if (step1) step1.style.display = 'block';
+
+    if (window.selectedFudePaths && window.selectedFudePaths.length > 0) {
+        if (window.selectedFudePolygons) {
+            window.selectedFudePolygons.forEach(p => { if (p) p.setVisible(true); });
+        }
+        if (window.loadedFudeRegion && typeof setFudeVisibility === 'function') {
+            setFudeVisibility(true);
+        }
+    } else {
+        if (typeof customDrawingMarkers !== 'undefined') {
+            customDrawingMarkers.forEach(m => { if (m) m.setMap(map); });
+        }
+        if (typeof updateCustomDrawingVisuals === 'function') updateCustomDrawingVisuals();
+    }
+
+    if (map && customDrawingMode === 'polygon') map.setOptions({ draggableCursor: pinCursor });
+    if (typeof window.syncAdminDrawRegModeUi_ === 'function') window.syncAdminDrawRegModeUi_();
+    const splitPanel = document.getElementById('splitPolygonPanel');
+    if (splitPanel) splitPanel.style.display = 'block';
 };
 
 if ('serviceWorker' in navigator) {
@@ -18854,6 +18949,14 @@ function readDirectDumpConditions_(containerId) {
     return out;
 }
 
+function isFourTonDumpAllowed_(conds) {
+    if (!Array.isArray(conds)) return false;
+    return conds.some((v) => {
+        const s = String(v || '').trim().replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+        return s === '4トン車まで可能' || /4\s*(?:t|ｔ|トン)車まで可能/i.test(s);
+    });
+}
+
 function resetDirectDumpConditions_(containerId) {
     const box = document.getElementById(containerId);
     if (!box) return;
@@ -18903,11 +19006,11 @@ const FIELD_FORM_HELP_CONTENT_ = {
     },
     directDump: {
         icon: '🚛',
-        title: '直ダンプの設定について',
+        title: '車両・ダンプ条件について',
         paragraphs: [
-            '畑の前の道に2車線分ほどの間隔（幅）があり、堆肥などを直接落としやすい畑は <b>「可」</b> にするのがおすすめです。',
-            '道幅が狭いなど直接落としにくい畑は <b>「不可」</b> にしておくと、豚糞散布依頼などの際に確認しやすくなります。',
-            '下のチェックボックスで「４トン車まで可能」「軽のダンプなら可能」「圃場の中に入ってなら可能」などの条件を複数選択できます。'
+            '圃場へ搬入できる車両の条件を複数選択できます。',
+            '<b>「４トン車まで可能」</b> にチェックが入っていない圃場は、豚糞散布依頼の際に確認メッセージが表示されます。',
+            '「軽のダンプなら可能」「圃場の中に入ってなら可能」などの条件もあわせて記録しておくと、作業・依頼時に確認しやすくなります。'
         ]
     },
     googleMapsUrl: {
