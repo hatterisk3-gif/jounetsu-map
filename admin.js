@@ -12910,6 +12910,11 @@ window.pickAdminRegPlus_ = (kind) => {
 };
 
 window.syncAdminRegPlusBtnState_ = (mode) => {
+    const regModes = ['draw', 'marker', 'location', 'place'];
+    const isReg = regModes.indexOf(mode) >= 0;
+    const root = document.documentElement;
+    root.classList.toggle('admin-reg-mode', isReg);
+    root.classList.toggle('admin-reg-mode-draw', mode === 'draw');
     const plus = document.getElementById('btnAdminRegPlus');
     if (!plus) return;
     plus.classList.remove('is-reg-active', 'active');

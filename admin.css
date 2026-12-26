@@ -269,6 +269,20 @@ button {
   color: #fff;
 }
 
+/* 登録モード中は登録に必要なボタンだけ表示 */
+html.admin-reg-mode .control-panel > .control-row > *:not(.search-container),
+html.admin-reg-mode #adminFieldSearchWrap,
+html.admin-reg-mode #btnAdminMaster,
+html.admin-reg-mode #btnToggleViewpoint,
+html.admin-reg-mode #viewpointToast,
+html.admin-reg-mode #btnClockBoard,
+html.admin-reg-mode #mapLayerFilterRoot,
+html.admin-reg-mode #mapPrintGuideFabRoot,
+html.admin-reg-mode #adminLegendUI,
+html.admin-reg-mode-draw #adminRegPlusWrap {
+  display: none !important;
+}
+
 .admin-reg-plus-menu {
   display: none;
   position: fixed;
