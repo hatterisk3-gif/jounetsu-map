@@ -277,8 +277,6 @@ button {
 html.admin-reg-mode .control-panel > .control-row > *:not(.search-container),
 html.admin-reg-mode #adminFieldSearchWrap,
 html.admin-reg-mode #btnAdminMaster,
-html.admin-reg-mode #btnToggleViewpoint,
-html.admin-reg-mode #viewpointToast,
 html.admin-reg-mode #btnClockBoard,
 html.admin-reg-mode #mapLayerFilterRoot,
 html.admin-reg-mode #mapPrintGuideFabRoot,
@@ -316,32 +314,6 @@ html.admin-reg-mode #mapSearchInput:focus {
   border-color: #3B82F6;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22), 0 8px 24px rgba(15, 23, 42, 0.2);
   filter: none;
-}
-
-/* 登録モード中の右下FABを再整列 */
-html.admin-reg-mode #btnCurrentLocation {
-  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 18px)) !important;
-  right: 14px !important;
-  width: 48px !important;
-  height: 48px !important;
-  font-size: 22px !important;
-  background: rgba(255, 255, 255, 0.95) !important;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(15, 23, 42, 0.08) !important;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.24) !important;
-}
-
-html.admin-reg-mode #adminRegPlusWrap {
-  bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 78px)) !important;
-  right: 14px !important;
-}
-
-html.admin-reg-mode #adminRegPlusWrap .admin-reg-plus-btn {
-  width: 48px;
-  height: 48px;
-  font-size: 26px;
-  box-shadow: 0 6px 20px rgba(211, 47, 47, 0.34);
 }
 
 .draw-step1-card {
