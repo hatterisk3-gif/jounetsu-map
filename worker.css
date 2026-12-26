@@ -1561,6 +1561,50 @@ body.bulk-work-memo-map-picking #workerMapSelectPlusWrap {
   box-sizing: border-box;
 }
 
+#workerMapSelectPlusMenu .admin-reg-plus-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  line-height: 1.3;
+}
+
+#workerMapSelectPlusMenu .admin-reg-plus-list button:last-child {
+  margin-bottom: 0;
+}
+
+#workerMapSelectPlusMenu .admin-reg-plus-icon {
+  flex: 0 0 auto;
+  width: 24px;
+  text-align: center;
+  font-size: 19px;
+  line-height: 1;
+}
+
+#workerMapSelectPlusMenu .admin-reg-plus-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#workerMapSelectPlusMenu .admin-reg-plus-label {
+  display: block;
+  font-size: 15px;
+  font-weight: bold;
+  color: #222;
+  line-height: 1.25;
+}
+
+#workerMapSelectPlusMenu .admin-reg-plus-desc {
+  display: block;
+  font-size: 11.5px;
+  font-weight: normal;
+  color: #666;
+  line-height: 1.35;
+}
+
 #workerMapSelectPlusMenu button.admin-reg-plus-cancel {
   flex: 0 0 auto;
   text-align: center;

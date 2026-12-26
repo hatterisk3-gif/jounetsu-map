@@ -35,6 +35,7 @@ import androidx.core.content.pm.PackageInfoCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
@@ -42,6 +43,7 @@ import com.getcapacitor.WebViewListener;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -136,11 +138,52 @@ public class MainActivity extends BridgeActivity {
                 Insets bars = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
-                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+                Insets ime = imeVisible ? windowInsets.getInsets(WindowInsetsCompat.Type.ime()) : Insets.NONE;
                 int bottom = Math.max(bars.bottom, ime.bottom);
-                v.setPadding(bars.left, bars.top, bars.right, bottom);
+                if (v.getPaddingLeft() != bars.left
+                    || v.getPaddingTop() != bars.top
+                    || v.getPaddingRight() != bars.right
+                    || v.getPaddingBottom() != bottom) {
+                    v.setPadding(bars.left, bars.top, bars.right, bottom);
+                    v.requestLayout();
+                }
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv != null) {
+                    wv.post(() -> {
+                        wv.requestLayout();
+                        wv.invalidate();
+                    });
+                }
                 return WindowInsetsCompat.CONSUMED;
             });
+            ViewCompat.setWindowInsetsAnimationCallback(
+                contentView,
+                new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @NonNull
+                    @Override
+                    public WindowInsetsCompat onProgress(
+                        @NonNull WindowInsetsCompat insets,
+                        @NonNull List<WindowInsetsAnimationCompat> runningAnimations
+                    ) {
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                        if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
+                            contentView.post(() -> {
+                                ViewCompat.requestApplyInsets(contentView);
+                                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                                if (wv != null) {
+                                    wv.requestLayout();
+                                    wv.invalidate();
+                                }
+                            });
+                        }
+                    }
+                }
+            );
             ViewCompat.requestApplyInsets(contentView);
         }
         ContextCompat.registerReceiver(
@@ -177,6 +220,7 @@ public class MainActivity extends BridgeActivity {
             updateTrustedOrigin(webView.getUrl());
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
             webView.addJavascriptInterface(new AndroidDownloadBridge(), "PassionMapAndroidDownload");
+            webView.addJavascriptInterface(new AndroidUiBridge(), "PassionMapAndroidUi");
             galleryBridge = new NativePhotoGalleryBridge(this, webView, this::isTrustedOrigin);
             webView.addJavascriptInterface(galleryBridge, "PassionMapAndroidGallery");
             locationBridge = new NativeLocationBridge(this, webView, this::isTrustedOrigin);
@@ -281,6 +325,10 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         resumed = true;
+        View contentView = findViewById(android.R.id.content);
+        if (contentView != null) {
+            contentView.post(() -> ViewCompat.requestApplyInsets(contentView));
+        }
         if (googleAuthPending) {
             WebView webView = getBridge() != null ? getBridge().getWebView() : null;
             if (webView != null) {
@@ -699,6 +747,26 @@ public class MainActivity extends BridgeActivity {
                     } catch (Exception ignored) {
                         googleAuthPending = false;
                     }
+                }
+            });
+        }
+    }
+
+    private class AndroidUiBridge {
+        @JavascriptInterface
+        public void refreshInsets() {
+            if (!isTrustedOrigin()) {
+                return;
+            }
+            runOnUiThread(() -> {
+                View contentView = findViewById(android.R.id.content);
+                if (contentView != null) {
+                    ViewCompat.requestApplyInsets(contentView);
+                }
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv != null) {
+                    wv.requestLayout();
+                    wv.invalidate();
                 }
             });
         }

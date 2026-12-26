@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <title>情熱MAP [管理者用] v2.31</title>
   <link rel="apple-touch-icon" href="icon_admin.png">
   <link rel="icon" href="icon_admin.png">
@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000562"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000697">
+  <link rel="stylesheet" href="admin.css?v=1788600000699">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -79,19 +79,66 @@
   </div>
   <div id="adminRegPlusMenu" class="admin-reg-plus-menu" style="display:none;" onclick="closeAdminRegPlusMenu_()">
     <div class="admin-reg-plus-sheet" onclick="event.stopPropagation()">
-      <div class="admin-reg-plus-title">登録メニュー</div>
-      <div class="admin-reg-plus-list">
-        <button type="button" onclick="pickAdminRegPlus_('draw')">✏️ 圃場を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('marker_child')">🏷️ 小看板を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('marker_parent')">🪧 大看板を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('location')">🏢 拠点を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('place')">📍 地点を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('member')">👥 メンバーを登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('viewpoint')">🔭 視野地点登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('machineReg')">🚜 機械を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('vehicleReg')">🛻 車両を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('toolReg')">🔧 道具を登録</button>
-        <button type="button" onclick="pickAdminRegPlus_('batchDelete')" style="color:#c62828;">🗑️ 一括削除</button>
+      <div class="admin-reg-plus-title" id="adminRegPlusTitle">登録メニュー</div>
+      <div class="admin-reg-plus-list" id="adminRegPlusMainList">
+        <button type="button" onclick="pickAdminRegPlus_('draw')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">✏️</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">圃場を登録</span>
+            <span class="admin-reg-plus-desc">地図上を囲んで畑・ハウスを登録</span>
+          </span>
+        </button>
+        <button type="button" onclick="showAdminRegPlusSignChoice_()">
+          <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">看板を登録</span>
+            <span class="admin-reg-plus-desc">小看板（個別の目印）か大看板（まとめる目印）を選んで登録</span>
+          </span>
+        </button>
+        <button type="button" onclick="pickAdminRegPlus_('location')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">🏢</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">拠点を登録</span>
+            <span class="admin-reg-plus-desc">本社や農場などの拠点ピンを地図に登録</span>
+          </span>
+        </button>
+        <button type="button" onclick="pickAdminRegPlus_('place')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">📍</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">地点を登録</span>
+            <span class="admin-reg-plus-desc">出荷先店舗など看板以外の場所を目印登録</span>
+          </span>
+        </button>
+        <button type="button" class="is-danger" onclick="pickAdminRegPlus_('batchDelete')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">🗑️</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">一括削除</span>
+            <span class="admin-reg-plus-desc">地図上で選んだ圃場や看板をまとめて削除</span>
+          </span>
+        </button>
+      </div>
+      <div class="admin-reg-plus-list" id="adminRegPlusSignList" style="display:none;">
+        <button type="button" onclick="pickAdminRegPlus_('marker_child')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">🏷️</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">小看板を登録</span>
+            <span class="admin-reg-plus-desc">給水口・倉庫・注意など個別の目印を登録</span>
+          </span>
+        </button>
+        <button type="button" onclick="pickAdminRegPlus_('marker_parent')">
+          <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">大看板を登録</span>
+            <span class="admin-reg-plus-desc">周辺の小看板を束ねてまとめる目印を登録</span>
+          </span>
+        </button>
+        <button type="button" onclick="showAdminRegPlusMain_()">
+          <span class="admin-reg-plus-icon" aria-hidden="true">↩️</span>
+          <span class="admin-reg-plus-body">
+            <span class="admin-reg-plus-label">戻る</span>
+            <span class="admin-reg-plus-desc">登録メニューに戻る</span>
+          </span>
+        </button>
       </div>
       <button type="button" class="admin-reg-plus-cancel" onclick="closeAdminRegPlusMenu_()">閉じる</button>
     </div>
@@ -1162,7 +1209,7 @@
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000697" defer></script>
+  <script src="admin.js?v=1788600000699" defer></script>
   <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1171,7 +1218,7 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000698" defer></script>
+  <script src="release-notes.js?v=1788600000699" defer></script>
   <script src="tracking.js?v=1788600000644" defer></script>
   <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>

@@ -3109,6 +3109,12 @@ window.openEquipmentManageFromMaster_ = () => {
     if (typeof window.openEquipmentManageModal === 'function') window.openEquipmentManageModal('machine');
 };
 
+window.openViewpointFromMaster_ = () => {
+    const mm = document.getElementById('masterModal');
+    if (mm) mm.style.display = 'none';
+    if (typeof window.startViewpointPickMode_ === 'function') window.startViewpointPickMode_();
+};
+
 window.closeEquipmentManageModal = (opts) => {
     const fromMaster = !!window._equipmentOpenedFromMaster;
     window._equipmentManageActive = false;
@@ -5226,6 +5232,7 @@ window.getMasterTypeInfo = (type) => {
     const listMap = {
         crop: { title: '🌱 作物マスタ', desc: '作物名・タグ略称・栽植設計（条数・株間・畝間→本/10a）の設定', list: pdlCrops || [] },
         location: { title: '🏢 拠点マスタ', desc: '拠点名・都道府県・産地データの設定', list: (pdlLocationDetails && pdlLocationDetails.length) ? pdlLocationDetails : (pdlLocations || []) },
+        viewpoint: { title: '🔭 視野地点', desc: 'よく見る地図の位置と拡大率を登録（拠点ごと・切替ボタン用）', list: window.pdlViewpoints || [] },
         member: {
             title: '👥 メンバーマスタ',
             desc: 'メンバー一覧・新規登録・所属拠点・部署・権限などの設定',
@@ -5277,7 +5284,7 @@ window.renderMasterMenu = () => {
     if (titleEl) titleEl.innerHTML = '⚙️ マスタ項目設定';
 
     const masterTypes = [
-        'crop', 'cropCultSetting', 'nurseryLocation', 'cropChemPlan', 'cropWorkPlan', 'costItem', 'cropCostPlan', 'container', 'contentUnit', 'location', 'member', 'workCategory',
+        'crop', 'cropCultSetting', 'nurseryLocation', 'cropChemPlan', 'cropWorkPlan', 'costItem', 'cropCostPlan', 'container', 'contentUnit', 'location', 'viewpoint', 'member', 'workCategory',
         'equipmentManage', 'inspection', 'work', 'tool', 'material', 'pesticide', 'fertilizer'
     ];
 
@@ -5294,7 +5301,7 @@ window.renderMasterMenu = () => {
         const count = info.list ? info.list.length : 0;
         const openAction = type === 'equipmentManage'
             ? 'openEquipmentManageFromMaster_()'
-            : `openMasterDetail('${type}')`;
+            : (type === 'viewpoint' ? 'openViewpointFromMaster_()' : `openMasterDetail('${type}')`);
         html += `
           <div onclick="${openAction}" style="background:#fff; border:1px solid #e0e0e0; border-radius:10px; padding:16px; cursor:pointer; transition:all 0.2s ease; box-shadow:0 2px 6px rgba(0,0,0,0.05); display:flex; flex-direction:column; justify-content:space-between;"
                onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 15px rgba(0,0,0,0.1)'; this.style.borderColor='#2196F3';"
@@ -11811,7 +11818,136 @@ function fetchAddressHint(latLng) {
     });
 }
 
+function isAdminCoarsePointer_() {
+    try {
+        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch (e) { }
+    try {
+        return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    } catch (e) { }
+    return false;
+}
+
+function blurAdminActiveInput_() {
+    try {
+        const ae = document.activeElement;
+        if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === 'function') {
+            ae.blur();
+        }
+    } catch (e) { }
+}
+
+function syncAdminViewportLayout_(opts) {
+    try { window.scrollTo(0, 0); } catch (e) { }
+    try { if (document.documentElement) document.documentElement.scrollTop = 0; } catch (e) { }
+    try { if (document.body) document.body.scrollTop = 0; } catch (e) { }
+
+    const modal = document.getElementById('modal');
+    if (modal) {
+        const isOpen = modal.style.display && modal.style.display !== 'none';
+        const vv = window.visualViewport;
+        if (isOpen && vv && vv.height > 0) {
+            const diff = Math.abs((window.innerHeight || vv.height) - vv.height);
+            if (diff >= 20 || vv.offsetTop >= 2) {
+                modal.style.top = Math.max(0, Math.round(vv.offsetTop || 0)) + 'px';
+                modal.style.height = Math.round(vv.height) + 'px';
+                modal.style.bottom = 'auto';
+            } else {
+                modal.style.top = '';
+                modal.style.height = '';
+                modal.style.bottom = '';
+            }
+        } else {
+            modal.style.top = '';
+            modal.style.height = '';
+            modal.style.bottom = '';
+        }
+    }
+
+    if (opts && opts.resizeMap && typeof map !== 'undefined' && map && window.google && google.maps) {
+        try {
+            const prevCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
+            google.maps.event.trigger(map, 'resize');
+            if (prevCenter && typeof map.setCenter === 'function') {
+                map.setCenter(prevCenter);
+            }
+        } catch (e) { }
+    }
+}
+
+window._adminViewportRecoveryTimers_ = window._adminViewportRecoveryTimers_ || [];
+
+function scheduleAdminViewportRecovery_() {
+    const timers = window._adminViewportRecoveryTimers_ || [];
+    while (timers.length) {
+        try { clearTimeout(timers.pop()); } catch (e) { }
+    }
+    try {
+        if (window.PassionMapAndroidUi && typeof window.PassionMapAndroidUi.refreshInsets === 'function') {
+            window.PassionMapAndroidUi.refreshInsets();
+        }
+    } catch (e) { }
+    syncAdminViewportLayout_({ resizeMap: true });
+    [180, 380].forEach((delay) => {
+        const tid = setTimeout(() => {
+            try {
+                if (window.PassionMapAndroidUi && typeof window.PassionMapAndroidUi.refreshInsets === 'function') {
+                    window.PassionMapAndroidUi.refreshInsets();
+                }
+            } catch (e) { }
+            syncAdminViewportLayout_({ resizeMap: true });
+        }, delay);
+        timers.push(tid);
+    });
+    window._adminViewportRecoveryTimers_ = timers;
+}
+
+function bindAdminViewportFix_() {
+    if (window._adminViewportFixBound_) return;
+    window._adminViewportFixBound_ = true;
+
+    let rafId = 0;
+    const onViewportChange = () => {
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            syncAdminViewportLayout_({ resizeMap: true });
+        });
+    };
+
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', onViewportChange);
+        window.visualViewport.addEventListener('scroll', onViewportChange);
+    }
+    window.addEventListener('resize', onViewportChange);
+
+    document.addEventListener('focusout', (ev) => {
+        const t = ev && ev.target;
+        if (!t || !t.tagName) return;
+        const tag = String(t.tagName).toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+            scheduleAdminViewportRecovery_();
+        }
+    }, true);
+
+    document.addEventListener('focusin', (ev) => {
+        const t = ev && ev.target;
+        if (!t || !t.tagName) return;
+        const tag = String(t.tagName).toUpperCase();
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+        const modal = document.getElementById('modal');
+        if (!modal || !modal.contains(t)) return;
+        setTimeout(() => {
+            syncAdminViewportLayout_();
+            try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { }
+        }, 220);
+    }, true);
+}
+
+bindAdminViewportFix_();
+
 window.cancelMarkerForm_ = () => {
+    blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     if (currentMarker) {
         currentMarker.setMap(null);
@@ -11822,6 +11958,7 @@ window.cancelMarkerForm_ = () => {
     window._targetSignKind = null;
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
+    scheduleAdminViewportRecovery_();
 };
 
 window._signRegQuickPresets_ = {
@@ -11894,6 +12031,9 @@ function openMarkerForm(markerObj) {
         return;
     }
     modal.style.display = 'flex';
+    const modalBodyEl = document.getElementById('modalBody');
+    if (modalBodyEl) modalBodyEl.scrollTop = 0;
+    syncAdminViewportLayout_();
 
     const preKind = window._targetSignKind || (window._signRegState.skipQuick ? 'child' : null);
     window._targetSignKind = null;
@@ -11930,7 +12070,7 @@ window.renderSignRegKindChoiceScreen_ = () => {
     if (!modalBody) return;
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     modalBody.innerHTML = `
-      <div style="width:min(92vw,380px);max-width:100%;box-sizing:border-box;padding:6px;color:#000;">
+      <div style="width:100%;max-width:100%;box-sizing:border-box;padding:6px;color:#000;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0; color:#d32f2f; font-size:18px;">🪧 看板作成</h3>
           <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -11962,6 +12102,8 @@ window.renderSignRegKindChoiceScreen_ = () => {
           style="width:100%; background:#eee; color:#666; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
       </div>
     `;
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
 };
 
 window.renderSignRegParentScreen_ = (opts) => {
@@ -11979,7 +12121,7 @@ window.renderSignRegParentScreen_ = (opts) => {
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
     modalBody.innerHTML = `
-      <div style="width:min(92vw,360px);max-width:100%;box-sizing:border-box;padding:4px;text-align:center;color:#000;">
+      <div style="width:100%;max-width:100%;box-sizing:border-box;padding:4px;text-align:center;color:#000;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <h3 style="margin:0; color:#6A1B9A; font-size:18px;">🪧 大看板（目印）の登録</h3>
           <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -12035,12 +12177,16 @@ window.renderSignRegParentScreen_ = (opts) => {
         }
     }
 
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
     setTimeout(() => {
         if (typeof window.selectMI === 'function') window.selectMI(presetIcon);
-        const nameEl = document.getElementById('mName');
-        if (nameEl) {
-            if (!presetName) nameEl.focus();
-            else nameEl.select();
+        if (!isAdminCoarsePointer_()) {
+            const nameEl = document.getElementById('mName');
+            if (nameEl) {
+                if (!presetName) nameEl.focus();
+                else nameEl.select();
+            }
         }
     }, 10);
 };
@@ -12051,7 +12197,7 @@ window.renderSignRegQuickScreen_ = () => {
     if (!modalBody) return;
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     modalBody.innerHTML = `
-      <div style="width:min(92vw,380px);max-width:100%;box-sizing:border-box;padding:4px;color:#000;">
+      <div style="width:100%;max-width:100%;box-sizing:border-box;padding:4px;color:#000;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <h3 style="margin:0; color:#2E7D32; font-size:18px;">🏷️ 小看板の登録</h3>
           <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -12157,6 +12303,8 @@ window.renderSignRegQuickScreen_ = () => {
           style="width:100%; margin-top:10px; background:#eee; color:#666; border:none; border-radius:8px; padding:11px; font-weight:bold; cursor:pointer;">キャンセル</button>
       </div>
     `;
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
 };
 
 window.pickSignRegQuick_ = (key) => {
@@ -12248,7 +12396,7 @@ window.renderSignRegDetailScreen_ = (opts) => {
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
     modalBody.innerHTML = `
-            <div style="width:min(92vw,360px);max-width:100%;box-sizing:border-box;padding:4px;text-align:center;color:#000;">
+            <div style="width:100%;max-width:100%;box-sizing:border-box;padding:4px;text-align:center;color:#000;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <h3 style="margin:0; color:#d32f2f; font-size:18px;">🪧 ${fromQuick ? '内容確認・登録' : '詳細登録'}</h3>
                 <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -12292,12 +12440,16 @@ window.renderSignRegDetailScreen_ = (opts) => {
         }
     }
 
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
     setTimeout(() => {
         if (typeof window.selectMI === 'function') window.selectMI(presetIcon);
-        const nameEl = document.getElementById('mName');
-        if (nameEl) {
-            if (!presetName) nameEl.focus();
-            else nameEl.select();
+        if (!isAdminCoarsePointer_()) {
+            const nameEl = document.getElementById('mName');
+            if (nameEl) {
+                if (!presetName) nameEl.focus();
+                else nameEl.select();
+            }
         }
     }, 10);
 };
@@ -12678,9 +12830,31 @@ window.startPlacePinMode_ = () => {
     if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('place');
 };
 
+window.showAdminRegPlusMain_ = () => {
+    const main = document.getElementById('adminRegPlusMainList');
+    const sign = document.getElementById('adminRegPlusSignList');
+    const title = document.getElementById('adminRegPlusTitle');
+    if (main) main.style.display = '';
+    if (sign) sign.style.display = 'none';
+    if (title) title.textContent = '登録メニュー';
+};
+
+window.showAdminRegPlusSignChoice_ = () => {
+    const main = document.getElementById('adminRegPlusMainList');
+    const sign = document.getElementById('adminRegPlusSignList');
+    const title = document.getElementById('adminRegPlusTitle');
+    if (main) main.style.display = 'none';
+    if (sign) {
+        sign.style.display = '';
+        sign.scrollTop = 0;
+    }
+    if (title) title.textContent = '看板の種類を選択';
+};
+
 window.closeAdminRegPlusMenu_ = () => {
     const menu = document.getElementById('adminRegPlusMenu');
     if (menu) menu.style.display = 'none';
+    if (typeof window.showAdminRegPlusMain_ === 'function') window.showAdminRegPlusMain_();
 };
 
 window.toggleAdminRegPlusMenu_ = (ev) => {
@@ -12690,6 +12864,7 @@ window.toggleAdminRegPlusMenu_ = (ev) => {
     const menu = document.getElementById('adminRegPlusMenu');
     if (!menu) return;
     const open = menu.style.display === 'none' || !menu.style.display;
+    if (open && typeof window.showAdminRegPlusMain_ === 'function') window.showAdminRegPlusMain_();
     menu.style.display = open ? 'flex' : 'none';
 };
 
@@ -14167,7 +14342,7 @@ window.cycleNextViewpoint = function () {
 
     if (!targetVps.length) {
         if (typeof customAlert === 'function') {
-            customAlert('視野地点がまだ登録されていません。\n「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
+            customAlert('視野地点がまだ登録されていません。\n「⚙️ マスタ」＞「🔭 視野地点」から登録してください。');
         }
         return;
     }
@@ -15515,7 +15690,7 @@ window.openLocationPinForm_ = (markerObj) => {
     }
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     modalBody.innerHTML = `
-      <div style="width:min(92vw,380px);max-width:100%;box-sizing:border-box;padding:4px;text-align:left;color:#000;max-height:78vh;overflow-y:auto;">
+      <div style="width:100%;max-width:100%;box-sizing:border-box;padding:4px;text-align:left;color:#000;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <h3 style="margin:0; color:#F57F17; font-size:18px;">🏢 拠点登録</h3>
           <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -15543,9 +15718,13 @@ window.openLocationPinForm_ = (markerObj) => {
         </div>
       </div>`;
     modal.style.display = 'flex';
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
     setTimeout(() => {
-        const nameEl = document.getElementById('pinLocName');
-        if (nameEl) nameEl.focus();
+        if (!isAdminCoarsePointer_()) {
+            const nameEl = document.getElementById('pinLocName');
+            if (nameEl) nameEl.focus();
+        }
         if (typeof ensureJpCitiesLoaded === 'function') ensureJpCitiesLoaded();
     }, 10);
 };
@@ -15579,9 +15758,11 @@ window.saveLocationPin_ = async () => {
     const btn = document.getElementById('btnSaveLocationPin');
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
 
+    blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
+    scheduleAdminViewportRecovery_();
     if (currentMarker) { currentMarker.setMap(null); currentMarker = null; }
 
     if (!already) applyOptimisticMasterChange_('location', 'add', locValue);
@@ -15677,7 +15858,7 @@ window.openPlacePinForm_ = (markerObj) => {
     const baseOptions = `<option value="">未設定</option>` + (pdlLocations || []).map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     modalBody.innerHTML = `
-      <div style="width:min(92vw,380px);max-width:100%;box-sizing:border-box;padding:4px;text-align:left;color:#000;max-height:78vh;overflow-y:auto;">
+      <div style="width:100%;max-width:100%;box-sizing:border-box;padding:4px;text-align:left;color:#000;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <h3 style="margin:0; color:#1565C0; font-size:18px;">📍 地点登録</h3>
           <span onclick="cancelMarkerForm_()" style="cursor:pointer; font-size:24px; color:#888; line-height:1;">×</span>
@@ -15700,9 +15881,13 @@ window.openPlacePinForm_ = (markerObj) => {
         </div>
       </div>`;
     modal.style.display = 'flex';
+    modalBody.scrollTop = 0;
+    syncAdminViewportLayout_();
     setTimeout(() => {
-        const nameEl = document.getElementById('placePinName');
-        if (nameEl) nameEl.focus();
+        if (!isAdminCoarsePointer_()) {
+            const nameEl = document.getElementById('placePinName');
+            if (nameEl) nameEl.focus();
+        }
     }, 10);
 };
 
@@ -15723,9 +15908,11 @@ window.savePlacePin_ = async () => {
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
     const signFunction = window.PLACE_PIN_SIGN_FUNCTION || '地点';
 
+    blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
+    scheduleAdminViewportRecovery_();
     if (currentMarker) { currentMarker.setMap(null); currentMarker = null; }
 
     createPolygonObject({
@@ -15805,9 +15992,11 @@ window.saveM = async () => {
         }]
         : [];
 
+    blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
+    scheduleAdminViewportRecovery_();
     if (currentMarker) { currentMarker.setMap(null); currentMarker = null; }
     window._pendingSignRegPhotos = [];
 

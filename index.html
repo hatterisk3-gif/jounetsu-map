@@ -858,14 +858,14 @@
         </div>
         <div id="androidApkInstallBox" style="margin-top:14px; padding:12px; border-radius:10px; background:rgba(46,125,50,0.12); border:1px solid rgba(129,199,132,0.45); text-align:center;">
             <div id="androidApkUpToDateRow" class="pm-apk-uptodate-row" hidden>
-                <span id="androidApkUpToDateText">✅ 情熱MAP アプリ v1.7（最新版）</span>
-                <a id="btnAndroidApkRedownload" href="downloads/jounetsu-map.apk?v=1.7" download="jounetsu-map-v1.7.apk" class="pm-apk-redl-link">再ダウンロード</a>
+                <span id="androidApkUpToDateText">✅ 情熱MAP アプリ v1.8（最新版）</span>
+                <a id="btnAndroidApkRedownload" href="downloads/jounetsu-map.apk?v=1.8" download="jounetsu-map-v1.8.apk" class="pm-apk-redl-link">再ダウンロード</a>
             </div>
             <div id="androidApkFullContent">
                 <div id="androidApkUpdateBadge" style="display:none; margin-bottom:8px; padding:4px 10px; border-radius:999px; background:#ffb300; color:#1b1b1b; font-size:12px; font-weight:bold;"></div>
-                <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.7" download="jounetsu-map-v1.7.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
+                <a id="btnAndroidApkDownload" href="downloads/jounetsu-map.apk?v=1.8" download="jounetsu-map-v1.8.apk" class="btn" style="background-color:#2E7D32; margin-bottom:6px; display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
                     <img src="icon.png" alt="" style="width:22px; height:22px; border-radius:5px; object-fit:cover;">
-                    <span id="btnAndroidApkDownloadLabel">情熱MAP アプリをインストール (v1.7)</span>
+                    <span id="btnAndroidApkDownloadLabel">情熱MAP アプリをインストール (v1.8)</span>
                 </a>
                 <div id="androidApkInstallNote" style="font-size:11px; color:#b0bec5; line-height:1.45;">
                     Android専用 ／ ダウンロード後に通知からインストール
@@ -874,7 +874,7 @@
         </div>
         <script>
             (function () {
-                var LATEST_VER = '1.7';
+                var LATEST_VER = '1.8';
                 var ua = String((navigator && navigator.userAgent) || '');
                 var isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator && navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
                 var installBox = document.getElementById('androidApkInstallBox');

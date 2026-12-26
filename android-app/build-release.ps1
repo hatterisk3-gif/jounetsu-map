@@ -4,8 +4,10 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = $PSScriptRoot
 $repoRoot = Split-Path $scriptDir -Parent
 $androidDir = Join-Path $scriptDir 'android'
-$releaseApk = Join-Path $androidDir 'app\build\outputs\apk\release\app-release.apk'
+$buildBase = Join-Path $env:LOCALAPPDATA 'jounetsu-map-build'
+$releaseApk = Join-Path $buildBase 'app\outputs\apk\release\app-release.apk'
 $destApk = Join-Path $repoRoot 'downloads\jounetsu-map.apk'
+$initScript = Join-Path $env:TEMP ("jounetsu-map-redirect-build-" + [guid]::NewGuid().ToString('N') + '.gradle')
 
 $keys = Join-Path $env:USERPROFILE '.android\jounetsu-map'
 $key = Join-Path $keys 'release.p12'
@@ -126,9 +128,22 @@ Restore debug.keystore from:
     Assert-KeystoreSha256 $debugKey $debugAlias 'JOUNETSUMAP_DEBUG_PASS' $legacyDebugSha256 'Legacy debug' $null
     Assert-KeystoreSha256 $key 'jounetsumap' 'JOUNETSUMAP_KEY_PASS' $releaseSha256 'Release' 'PKCS12'
 
+    # Build outside OneDrive to avoid AccessDeniedException ACL issues on app/build
+    $gradleInit = @"
+gradle.allprojects { proj ->
+    def base = new File(System.getenv("LOCALAPPDATA"), "jounetsu-map-build")
+    if (proj.name == "android") {
+        proj.layout.buildDirectory.set(new File(base, "root"))
+    } else {
+        proj.layout.buildDirectory.set(new File(base, proj.name))
+    }
+}
+"@
+    Set-Content -Path $initScript -Value $gradleInit -Encoding ASCII
+
     Push-Location $androidDir
     try {
-        & .\gradlew.bat assembleRelease
+        & .\gradlew.bat --init-script $initScript assembleRelease
         if ($LASTEXITCODE -ne 0) {
             throw "gradlew assembleRelease failed: $LASTEXITCODE"
         }
@@ -155,7 +170,7 @@ Restore debug.keystore from:
     }
 
     Write-Host "=== Signing APK with key rotation so v1.5 and earlier can update ==="
-    $signedApk = Join-Path $androidDir 'app\build\outputs\apk\release\app-release-rotated.apk'
+    $signedApk = Join-Path $buildBase 'app\outputs\apk\release\app-release-rotated.apk'
     if (Test-Path $signedApk) { Remove-Item $signedApk -Force }
     $signed = Invoke-ApkSigner @(
         'sign', '--in', $releaseApk, '--out', $signedApk,
@@ -201,4 +216,7 @@ Restore debug.keystore from:
 } finally {
     $env:JOUNETSUMAP_KEY_PASS = $null
     $env:JOUNETSUMAP_DEBUG_PASS = $null
+    if (Test-Path $initScript) {
+        Remove-Item -Force -Path $initScript -ErrorAction SilentlyContinue
+    }
 }

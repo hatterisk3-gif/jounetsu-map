@@ -4642,9 +4642,9 @@ window.cycleNextViewpoint = function () {
   if (!targetVps.length) {
     if (typeof customAlert === 'function') {
       if (trimmedUserLoc && allVps && allVps.length) {
-        customAlert(`所属拠点「${trimmedUserLoc}」の視野地点はまだ登録されていません。\n管理者画面（＋ ＞ 視野地点登録）で拠点を「${trimmedUserLoc}」にして地点を登録してください。`);
+        customAlert(`所属拠点「${trimmedUserLoc}」の視野地点はまだ登録されていません。\n管理者画面（⚙️ マスタ ＞ 🔭 視野地点）で拠点を「${trimmedUserLoc}」にして地点を登録してください。`);
       } else {
-        customAlert('視野地点がまだ登録されていません。\n管理者画面の「＋」メニュー ＞「🔭 視野地点登録」から登録してください。');
+        customAlert('視野地点がまだ登録されていません。\n管理者画面の「⚙️ マスタ」＞「🔭 視野地点」から登録してください。');
       }
     }
     return;
@@ -55211,14 +55211,66 @@ window.ensureWorkerMapSelectPlusElements_ = () => {
     menu.onclick = () => window.closeWorkerMapSelectPlusMenu_();
     menu.innerHTML = `
       <div class="admin-reg-plus-sheet" onclick="event.stopPropagation()">
-        <div class="admin-reg-plus-title">登録メニュー</div>
-        <div class="admin-reg-plus-list">
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('draw')">✏️ 圃場を登録</button>
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('marker_child')">🏷️ 小看板を登録</button>
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('marker_parent')">🪧 大看板を登録</button>
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('location')">🏢 拠点を登録</button>
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('place')">📍 地点を登録</button>
-          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('viewpoint')">🔭 視野地点を登録</button>
+        <div class="admin-reg-plus-title" id="workerMapSelectPlusTitle">登録メニュー</div>
+        <div class="admin-reg-plus-list" id="workerMapSelectPlusMainList">
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('draw')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">✏️</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">圃場を登録</span>
+              <span class="admin-reg-plus-desc">地図上を囲んで畑・ハウスを登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.showWorkerMapSelectPlusSignChoice_()">
+            <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">看板を登録</span>
+              <span class="admin-reg-plus-desc">小看板（個別の目印）か大看板（まとめる目印）を選んで登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('location')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">🏢</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">拠点を登録</span>
+              <span class="admin-reg-plus-desc">本社や農場などの拠点ピンを地図に登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('place')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">📍</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">地点を登録</span>
+              <span class="admin-reg-plus-desc">出荷先店舗など看板以外の場所を目印登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('viewpoint')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">🔭</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">視野地点を登録</span>
+              <span class="admin-reg-plus-desc">よく見る地図の位置と拡大率を切替用に保存</span>
+            </span>
+          </button>
+        </div>
+        <div class="admin-reg-plus-list" id="workerMapSelectPlusSignList" style="display:none;">
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('marker_child')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">🏷️</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">小看板を登録</span>
+              <span class="admin-reg-plus-desc">給水口・倉庫・注意など個別の目印を登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.openAdminRegFromWorkerMapSelect_('marker_parent')">
+            <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">大看板を登録</span>
+              <span class="admin-reg-plus-desc">周辺の小看板を束ねてまとめる目印を登録</span>
+            </span>
+          </button>
+          <button type="button" onclick="window.showWorkerMapSelectPlusMain_()">
+            <span class="admin-reg-plus-icon" aria-hidden="true">↩️</span>
+            <span class="admin-reg-plus-body">
+              <span class="admin-reg-plus-label">戻る</span>
+              <span class="admin-reg-plus-desc">登録メニューに戻る</span>
+            </span>
+          </button>
         </div>
         <button type="button" class="admin-reg-plus-cancel" onclick="window.closeWorkerMapSelectPlusMenu_()">閉じる</button>
       </div>
@@ -55241,6 +55293,27 @@ window.syncWorkerMapSelectPlusBtn_ = (isSelecting) => {
   }
 };
 
+window.showWorkerMapSelectPlusMain_ = () => {
+  const main = document.getElementById('workerMapSelectPlusMainList');
+  const sign = document.getElementById('workerMapSelectPlusSignList');
+  const title = document.getElementById('workerMapSelectPlusTitle');
+  if (main) main.style.display = '';
+  if (sign) sign.style.display = 'none';
+  if (title) title.textContent = '登録メニュー';
+};
+
+window.showWorkerMapSelectPlusSignChoice_ = () => {
+  const main = document.getElementById('workerMapSelectPlusMainList');
+  const sign = document.getElementById('workerMapSelectPlusSignList');
+  const title = document.getElementById('workerMapSelectPlusTitle');
+  if (main) main.style.display = 'none';
+  if (sign) {
+    sign.style.display = '';
+    sign.scrollTop = 0;
+  }
+  if (title) title.textContent = '看板の種類を選択';
+};
+
 window.toggleWorkerMapSelectPlusMenu_ = (ev) => {
   if (ev) {
     try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { }
@@ -55248,12 +55321,14 @@ window.toggleWorkerMapSelectPlusMenu_ = (ev) => {
   const { menu } = window.ensureWorkerMapSelectPlusElements_();
   if (!menu) return;
   const open = menu.style.display === 'none' || !menu.style.display;
+  if (open && typeof window.showWorkerMapSelectPlusMain_ === 'function') window.showWorkerMapSelectPlusMain_();
   menu.style.display = open ? 'flex' : 'none';
 };
 
 window.closeWorkerMapSelectPlusMenu_ = () => {
   const menu = document.getElementById('workerMapSelectPlusMenu');
   if (menu) menu.style.display = 'none';
+  if (typeof window.showWorkerMapSelectPlusMain_ === 'function') window.showWorkerMapSelectPlusMain_();
 };
 
 window.remapWorkerTempPolygonId_ = (tempId, realId) => {
