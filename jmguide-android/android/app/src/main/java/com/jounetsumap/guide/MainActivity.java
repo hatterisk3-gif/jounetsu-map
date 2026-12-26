@@ -50,6 +50,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
@@ -57,6 +58,7 @@ import com.getcapacitor.WebViewListener;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -155,6 +157,13 @@ public class MainActivity extends BridgeActivity {
             insetsController.setAppearanceLightStatusBars(false);
             insetsController.setAppearanceLightNavigationBars(false);
         }
+        View decorView = getWindow().getDecorView();
+        if (decorView != null && (decorView.getPaddingLeft() != 0
+            || decorView.getPaddingTop() != 0
+            || decorView.getPaddingRight() != 0
+            || decorView.getPaddingBottom() != 0)) {
+            decorView.setPadding(0, 0, 0, 0);
+        }
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
             contentView.setBackgroundColor(BG_DARK);
@@ -162,11 +171,56 @@ public class MainActivity extends BridgeActivity {
                 Insets bars = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
-                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+                Insets ime = imeVisible ? windowInsets.getInsets(WindowInsetsCompat.Type.ime()) : Insets.NONE;
                 int bottom = Math.max(bars.bottom, ime.bottom);
-                v.setPadding(bars.left, bars.top, bars.right, bottom);
-                return WindowInsetsCompat.CONSUMED;
+                if (v.getPaddingLeft() != bars.left
+                    || v.getPaddingTop() != bars.top
+                    || v.getPaddingRight() != bars.right
+                    || v.getPaddingBottom() != bottom) {
+                    v.setPadding(bars.left, bars.top, bars.right, bottom);
+                    v.requestLayout();
+                    WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                    if (wv != null) {
+                        wv.post(() -> {
+                            wv.requestLayout();
+                            wv.invalidate();
+                        });
+                    }
+                }
+                return new WindowInsetsCompat.Builder(windowInsets)
+                    .setInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(), Insets.NONE)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build();
             });
+            ViewCompat.setWindowInsetsAnimationCallback(
+                contentView,
+                new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @NonNull
+                    @Override
+                    public WindowInsetsCompat onProgress(
+                        @NonNull WindowInsetsCompat insets,
+                        @NonNull List<WindowInsetsAnimationCompat> runningAnimations
+                    ) {
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                        if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
+                            contentView.post(() -> {
+                                ViewCompat.requestApplyInsets(contentView);
+                                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                                if (wv != null) {
+                                    wv.requestLayout();
+                                    wv.invalidate();
+                                }
+                            });
+                        }
+                    }
+                }
+            );
             ViewCompat.requestApplyInsets(contentView);
             if (contentView instanceof FrameLayout) {
                 loadingOverlay = createLoadingOverlay();
@@ -479,6 +533,10 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         resumed = true;
+        View contentView = findViewById(android.R.id.content);
+        if (contentView != null) {
+            contentView.post(() -> ViewCompat.requestApplyInsets(contentView));
+        }
         if (googleAuthPending) {
             WebView webView = getBridge() != null ? getBridge().getWebView() : null;
             if (webView != null) {

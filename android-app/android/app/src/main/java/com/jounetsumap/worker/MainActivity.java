@@ -131,6 +131,13 @@ public class MainActivity extends BridgeActivity {
             insetsController.setAppearanceLightStatusBars(false);
             insetsController.setAppearanceLightNavigationBars(false);
         }
+        View decorView = getWindow().getDecorView();
+        if (decorView != null && (decorView.getPaddingLeft() != 0
+            || decorView.getPaddingTop() != 0
+            || decorView.getPaddingRight() != 0
+            || decorView.getPaddingBottom() != 0)) {
+            decorView.setPadding(0, 0, 0, 0);
+        }
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
             contentView.setBackgroundColor(Color.parseColor("#121212"));
@@ -147,15 +154,19 @@ public class MainActivity extends BridgeActivity {
                     || v.getPaddingBottom() != bottom) {
                     v.setPadding(bars.left, bars.top, bars.right, bottom);
                     v.requestLayout();
+                    WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                    if (wv != null) {
+                        wv.post(() -> {
+                            wv.requestLayout();
+                            wv.invalidate();
+                        });
+                    }
                 }
-                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
-                if (wv != null) {
-                    wv.post(() -> {
-                        wv.requestLayout();
-                        wv.invalidate();
-                    });
-                }
-                return WindowInsetsCompat.CONSUMED;
+                return new WindowInsetsCompat.Builder(windowInsets)
+                    .setInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(), Insets.NONE)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build();
             });
             ViewCompat.setWindowInsetsAnimationCallback(
                 contentView,

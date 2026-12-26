@@ -49,9 +49,9 @@
 <body>
 
   <div id="loginScreen"
-    style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #1a1a1a; z-index: 10000; flex-direction: column; justify-content: center; align-items: center;">
+    style="display:none; position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh; padding: 16px; box-sizing: border-box; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #1a1a1a; z-index: 10000; flex-direction: column; align-items: center;">
     <div
-      style="background: #222; padding: 30px; border-radius: 8px; width: 80%; max-width: 320px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
+      style="background: #222; padding: 30px; border-radius: 8px; width: min(100%, 320px); max-width: 320px; margin: auto; flex-shrink: 0; box-sizing: border-box; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
       <h2 style="color:#4CAF50; margin-top: 0;">情熱MAP (v1.51)</h2>
       <h2 style="color:#4CAF50; margin-top: 0;">情熱MAP (v1.55)</h2>
       <div id="loginError" style="color:red; margin-bottom:10px; font-size:14px;"></div>
@@ -1566,7 +1566,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000707';
+    const cacheBust = '1788600000708';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};

@@ -11938,7 +11938,12 @@ function bindAdminViewportFix_() {
         const tag = String(t.tagName).toUpperCase();
         if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
         const modal = document.getElementById('modal');
-        if (!modal || !modal.contains(t)) return;
+        const masterModal = document.getElementById('masterModal');
+        const loginScreen = document.getElementById('loginScreen');
+        const inContainer = (modal && modal.contains(t))
+            || (masterModal && masterModal.contains(t))
+            || (loginScreen && loginScreen.contains(t));
+        if (!inContainer) return;
         setTimeout(() => {
             syncAdminViewportLayout_();
             try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { }

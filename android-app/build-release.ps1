@@ -128,6 +128,11 @@ Restore debug.keystore from:
     Assert-KeystoreSha256 $debugKey $debugAlias 'JOUNETSUMAP_DEBUG_PASS' $legacyDebugSha256 'Legacy debug' $null
     Assert-KeystoreSha256 $key 'jounetsumap' 'JOUNETSUMAP_KEY_PASS' $releaseSha256 'Release' 'PKCS12'
 
+    # Sync Capacitor config into Android assets before build so insetsHandling cannot drift
+    $assetsDir = Join-Path $androidDir 'app\src\main\assets'
+    New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+    Copy-Item -Force (Join-Path $scriptDir 'capacitor.config.json') (Join-Path $assetsDir 'capacitor.config.json')
+
     # Build outside OneDrive to avoid AccessDeniedException ACL issues on app/build
     $gradleInit = @"
 gradle.allprojects { proj ->

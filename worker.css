@@ -14,23 +14,32 @@ body {
 #loginScreen {
   position: fixed;
   top: 0;
+  right: 0;
+  bottom: 0;
   left: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   background-color: rgba(0, 0, 0, 0.85);
   z-index: 20000;
   display: none;
-  justify-content: center;
   align-items: center;
   flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top, 0px)) 16px max(16px, env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .login-box {
   background: white;
   padding: 30px 20px;
   border-radius: 12px;
-  width: 85%;
-  max-width: 320px;
+  width: min(100%, 340px);
+  max-width: 340px;
+  margin: auto;
+  flex-shrink: 0;
+  box-sizing: border-box;
   text-align: center;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
 }
@@ -776,6 +785,9 @@ button {
   background: rgba(0, 0, 0, 0.6);
   justify-content: center;
   align-items: center;
+  padding: max(12px, env(safe-area-inset-top, 0px)) 12px max(12px, env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .modal-content {
@@ -783,10 +795,9 @@ button {
   color: #333;
   padding: 20px;
   border-radius: 12px;
-  width: 90%;
+  width: min(100%, 400px);
   max-width: 400px;
-  max-height: 85vh;
-  max-height: 85dvh;
+  max-height: 100%;
   overflow-y: auto;
   box-sizing: border-box;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
