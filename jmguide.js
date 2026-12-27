@@ -4333,7 +4333,11 @@
     if (!(state.deliveries || []).length) html += '<div class="pg-empty">新しい通知はありません</div>';
     (state.deliveries || []).forEach(function (d) {
       var at = d.created_at ? String(d.created_at).slice(0, 16).replace('T', ' ') : '';
-      html += '<div class="pg-item"><div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(d.title || '通知') + '</b>' +
+      var p = (d.payload && typeof d.payload === 'object') ? d.payload : {};
+      var thumbHtml = p.photoUrl
+        ? '<a href="' + esc(p.photoUrl) + '" target="_blank" rel="noopener" class="pg-bell-thumb-link"><img src="' + esc(p.photoUrl) + '" alt="" class="pg-bell-thumb" loading="lazy"></a>'
+        : '';
+      html += '<div class="pg-item">' + thumbHtml + '<div class="pg-grow"><div class="pg-item-title-row"><b>' + esc(d.title || '通知') + '</b>' +
         (at ? '<small style="margin-left:auto;">' + esc(at) + '</small>' : '') + '</div>' +
         '<small>' + esc(d.body || '') + '</small></div></div>';
     });

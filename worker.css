@@ -2176,6 +2176,36 @@ body.ridge-measuring-mode #clockOutNudgeBanner {
   line-height: 1;
 }
 
+.map-action-btn--clock {
+  background: #ffffff;
+  color: #546E7A;
+  border: 2px solid #90A4AE;
+  gap: 1px;
+  line-height: 1;
+}
+
+.map-action-btn--clock .clock-btn-icon {
+  font-size: 18px;
+  line-height: 1;
+  display: block;
+}
+
+.map-action-btn--clock .clock-btn-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  display: block;
+  white-space: nowrap;
+}
+
+.map-action-btn--clock.is-clocked-in {
+  background: #4CAF50;
+  color: #ffffff;
+  border: 2px solid #2E7D32;
+  box-shadow: 0 3px 10px rgba(46, 125, 50, 0.45);
+}
+
 /* インフォアイコンボタン & ポップオーバー */
 .info-icon-btn {
   display: inline-flex;

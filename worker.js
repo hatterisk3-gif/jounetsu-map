@@ -45853,6 +45853,12 @@ window.ensureClockOutNudgeBanner_ = () => {
 window.refreshClockOutNudgeUI_ = () => {
   const banner = window.ensureClockOutNudgeBanner_();
   const btn = document.getElementById('btnTracking');
+  if (btn && btn.getAttribute('data-simple-clock') === '1') {
+    btn.classList.remove('clock-out-nudge');
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
   const near = typeof window.isNearClockOutTime_ === 'function' && window.isNearClockOutTime_();
   const panelOpen = !!document.getElementById('rightPanel')?.classList.contains('open');
   const contOpen = document.getElementById('afterWorkSaveContinueModal')?.style.display === 'flex';
@@ -71642,10 +71648,21 @@ document.addEventListener('DOMContentLoaded', () => {
       const state = JSON.parse(clockInStr);
       if (state.active) {
         const btn = document.getElementById('btnTracking');
-        if (btn) {
-          btn.style.backgroundColor = '#4CAF50';
-          btn.style.color = 'white';
-          btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">出勤中</span>';
+        if (typeof window.refreshTrackingModeUI === 'function') {
+          window.refreshTrackingModeUI();
+        } else if (btn) {
+          if (btn.getAttribute('data-simple-clock') === '1') {
+            btn.classList.add('is-clocked-in');
+            btn.style.backgroundColor = '#4CAF50';
+            btn.style.color = '#ffffff';
+            btn.setAttribute('aria-pressed', 'true');
+            btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+            btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+          } else {
+            btn.style.backgroundColor = '#4CAF50';
+            btn.style.color = 'white';
+            btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">出勤中</span>';
+          }
         }
         // マーカー表示（mapはinitMap()で作成済み）
         if (window.plotClockInMarker) {
@@ -75569,14 +75586,29 @@ window.syncTrackingUI = function () {
     if (typeof window.refreshTrackingModeUI === 'function') {
       window.refreshTrackingModeUI();
     } else if (btn) {
-      btn.style.backgroundColor = '#4CAF50';
-      btn.style.color = 'white';
-      btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F<br><span style="font-size:10px; line-height:1;">\u51FA\u52E4\u4E2D</span>';
+      if (btn.getAttribute('data-simple-clock') === '1') {
+        btn.classList.add('is-clocked-in');
+        btn.style.backgroundColor = '#4CAF50';
+        btn.style.color = '#ffffff';
+        btn.setAttribute('aria-pressed', 'true');
+        btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+        btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+      } else {
+        btn.style.backgroundColor = '#4CAF50';
+        btn.style.color = 'white';
+        btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F<br><span style="font-size:10px; line-height:1;">\u51FA\u52E4\u4E2D</span>';
+      }
     }
     if (typeof window.plotClockInMarker === 'function') {
       window.plotClockInMarker(clockInState, false);
     }
-    if (navigator.geolocation && window.passionWatchId === null) {
+    if (typeof window.startMovementTracking_ === 'function') {
+      window.startMovementTracking_();
+    } else if (
+      !(typeof window.hasNativeBgTrackingBridge_ === 'function' && window.hasNativeBgTrackingBridge_()) &&
+      navigator.geolocation &&
+      window.passionWatchId === null
+    ) {
       window.passionWatchId = navigator.geolocation.watchPosition((p) => {
         const now = Date.now();
         if (now - window.passionLastTime < 10000) return;
@@ -75597,9 +75629,18 @@ window.syncTrackingUI = function () {
     if (typeof window.refreshTrackingModeUI === 'function') {
       window.refreshTrackingModeUI();
     } else if (btn) {
-      btn.style.backgroundColor = 'white';
-      btn.style.color = '#4CAF50';
-      btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F';
+      if (btn.getAttribute('data-simple-clock') === '1') {
+        btn.classList.remove('is-clocked-in', 'clock-out-nudge');
+        btn.style.backgroundColor = '#ffffff';
+        btn.style.color = '#546E7A';
+        btn.setAttribute('aria-pressed', 'false');
+        btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+        btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>';
+      } else {
+        btn.style.backgroundColor = 'white';
+        btn.style.color = '#4CAF50';
+        btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F';
+      }
     }
     if (window.passionWatchId !== null) {
       navigator.geolocation.clearWatch(window.passionWatchId);

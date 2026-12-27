@@ -60,6 +60,15 @@ import {
   normalizeGrowthAlertRule,
   resolveVarietyForFieldCrop,
 } from "./daily-summary.ts";
+import {
+  buildDefaultPhotoAnomalyRule,
+  composePhotoAnomalyContent,
+  evaluatePhotoAnomalyWithDecision,
+  normalizePhotoAnomalyRule,
+  PHOTO_ANOMALY_CATEGORY_LABELS,
+  PHOTO_ANOMALY_RULE_KEY,
+  type PhotoAnomalyAlertRule,
+} from "./photo-anomaly.ts";
 
 const SETTINGS_KEY = "notification_settings";
 const PERSONAL_SETTINGS_PREFIX = "notification_personal:";
@@ -73,6 +82,7 @@ const APP_URL_FIND_MOVE = "/worker.html";
 const APP_URL_GROWTH = "/worker.html?openNotice=growth";
 const APP_URL_DAILY_MORNING = "/schedule.html";
 const APP_URL_DAILY_EVENING = "/worker.html?openNotice=daily_report";
+const APP_URL_PHOTO_ANOMALY = "/worker.html?openNotice=photo_anomaly";
 const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 
 class HttpError extends Error {
@@ -158,7 +168,8 @@ type NotificationRule =
   | FindHubSuddenMoveRule
   | GrowthAlertRule
   | DailyMorningBriefRule
-  | DailyEveningSummaryRule;
+  | DailyEveningSummaryRule
+  | PhotoAnomalyAlertRule;
 
 function isHouseVentilationRule(rule: NotificationRule): rule is HouseVentilationRule {
   return rule.key === "house_ventilation";
@@ -184,12 +195,17 @@ function isDailyEveningSummaryRule(rule: NotificationRule): rule is DailyEvening
   return rule.key === DAILY_EVENING_SUMMARY_RULE_KEY;
 }
 
+function isPhotoAnomalyAlertRule(rule: NotificationRule): rule is PhotoAnomalyAlertRule {
+  return rule.key === PHOTO_ANOMALY_RULE_KEY;
+}
+
 function isRainRule(rule: NotificationRule): rule is RainNotificationRule {
   return rule.key !== "house_ventilation" && rule.key !== "market_price_surge" &&
     rule.key !== FIND_HUB_MOVE_RULE_KEY &&
     rule.key !== GROWTH_ALERT_RULE_KEY &&
     rule.key !== DAILY_MORNING_BRIEF_RULE_KEY &&
-    rule.key !== DAILY_EVENING_SUMMARY_RULE_KEY;
+    rule.key !== DAILY_EVENING_SUMMARY_RULE_KEY &&
+    rule.key !== PHOTO_ANOMALY_RULE_KEY;
 }
 
 type ReminderCategory = "shipping" | "work" | "meeting" | "other";
@@ -932,6 +948,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
   const gaRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === GROWTH_ALERT_RULE_KEY);
   const dmRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_MORNING_BRIEF_RULE_KEY);
   const deRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_EVENING_SUMMARY_RULE_KEY);
+  const paRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === PHOTO_ANOMALY_RULE_KEY);
   const normalizedRain = normalizeRainRule(rainRaw, defaultRain);
   const normalizedHv = normalizeHouseVentilationRule(hvRaw, defaultHv);
   const normalizedMs = normalizeMarketSurgeRule(
@@ -957,6 +974,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
     normalizeDaysOfWeek,
     oneLine,
   );
+  const normalizedPa = normalizePhotoAnomalyRule(paRaw, normalizeRecipientsAndChannels, oneLine);
 
   const extraRules = rawRules
     .filter((x) => {
@@ -966,7 +984,8 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
         k !== "market_price_surge" && k !== FIND_HUB_MOVE_RULE_KEY &&
         k !== GROWTH_ALERT_RULE_KEY &&
         k !== DAILY_MORNING_BRIEF_RULE_KEY &&
-        k !== DAILY_EVENING_SUMMARY_RULE_KEY;
+        k !== DAILY_EVENING_SUMMARY_RULE_KEY &&
+        k !== PHOTO_ANOMALY_RULE_KEY;
     })
     .slice(0, 10)
     .map((x) => normalizeRainRule(x, defaultRain));
@@ -991,7 +1010,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
       lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
     },
     emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
-    rules: [normalizedRain, normalizedHv, normalizedMs, normalizedFh, normalizedGa, normalizedDm, normalizedDe, ...extraRules],
+    rules: [normalizedRain, normalizedHv, normalizedMs, normalizedFh, normalizedGa, normalizedDm, normalizedDe, normalizedPa, ...extraRules],
     reminders,
     futureChannels: {
       lineEnabled: Boolean(futRaw.lineEnabled),
@@ -2382,6 +2401,197 @@ async function handleDispatchFindHubMove(
     rule,
     events,
   });
+}
+
+async function handleInspectPhotoAnomaly(
+  admin: SupabaseClient,
+  params: Record<string, unknown>,
+) {
+  const orgId = oneLine(params.orgId, 60);
+  const assetId = oneLine(params.assetId, 80);
+  const r2Key = oneLine(params.r2Key, 300);
+  const photoUrl = String(params.photoUrl || "").trim();
+  const category = oneLine(params.category, 60) || "other";
+  const mimeType = oneLine(params.mimeType, 80).toLowerCase() || "image/jpeg";
+  const linkedTable = oneLine(params.linkedTable, 80);
+  const linkedRecordId = oneLine(params.linkedRecordId, 120);
+  const uploadedBy = oneLine(params.uploadedBy, 80);
+
+  if (!orgId || !photoUrl) {
+    throw new HttpError(400, "orgId と photoUrl が必要です");
+  }
+  if (!mimeType.startsWith("image/")) {
+    return { inspected: false, skippedReason: "not_image" };
+  }
+  if (linkedTable === "crop_decision_history") {
+    return { inspected: false, skippedReason: "self_decision_photo" };
+  }
+  if (category === "quotation_files" || category === "croptype_files") {
+    return { inspected: false, skippedReason: "excluded_category" };
+  }
+
+  const loaded = await loadOrgAndSettings(admin, orgId);
+  const rule = loaded.settings.rules.find(isPhotoAnomalyAlertRule) || buildDefaultPhotoAnomalyRule();
+  if (!rule.enabled) {
+    return { inspected: false, skippedReason: "rule_disabled" };
+  }
+  if (!rule.condition.categories.includes(category as PhotoAnomalyAlertRule["condition"]["categories"][number])) {
+    return { inspected: false, skippedReason: "category_disabled" };
+  }
+
+  const apiKey = Deno.env.get("GEMINI_API_KEY")?.trim();
+  if (!apiKey) {
+    return { inspected: false, skippedReason: "missing_gemini_api_key" };
+  }
+
+  // 投稿者名・圃場/作物コンテキストをベストエフォートで取得
+  let uploaderName = "";
+  let fieldName = "";
+  let cropName = "";
+  let workName = "";
+  let fieldId = "";
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  try {
+    if (uploadedBy && UUID_RE.test(uploadedBy)) {
+      const { data: mem } = await admin
+        .from("org_members")
+        .select("display_name")
+        .eq("org_id", orgId)
+        .eq("id", uploadedBy)
+        .maybeSingle();
+      if (mem?.display_name) uploaderName = String(mem.display_name).trim();
+    }
+    if (linkedTable === "field_records" && linkedRecordId) {
+      const q = admin
+        .from("field_records")
+        .select("field_id, field_name, crop_name, work_name")
+        .eq("org_id", orgId);
+      const { data: rec } = UUID_RE.test(linkedRecordId)
+        ? await q.eq("id", linkedRecordId).maybeSingle()
+        : await q.eq("legacy_id", linkedRecordId).maybeSingle();
+      if (rec) {
+        fieldId = String(rec.field_id || "");
+        fieldName = String(rec.field_name || "").trim();
+        cropName = String(rec.crop_name || "").trim();
+        workName = String(rec.work_name || "").trim();
+      }
+    } else if (linkedTable === "fields" && linkedRecordId) {
+      const q = admin
+        .from("fields")
+        .select("id, name")
+        .eq("org_id", orgId);
+      const { data: f } = UUID_RE.test(linkedRecordId)
+        ? await q.eq("id", linkedRecordId).maybeSingle()
+        : await q.eq("legacy_id", linkedRecordId).maybeSingle();
+      if (f) {
+        fieldId = String(f.id || "");
+        fieldName = String(f.name || "").trim();
+      }
+    }
+  } catch (ctxErr) {
+    console.warn("[photo-anomaly context lookup warning]", errorMessage(ctxErr));
+  }
+
+  const contextHint = [
+    fieldName ? `圃場/場所: ${fieldName}` : "",
+    cropName ? `作物: ${cropName}` : "",
+    workName ? `作業: ${workName}` : "",
+  ].filter(Boolean).join(" / ");
+
+  const evaluation = await evaluatePhotoAnomalyWithDecision({
+    apiKey,
+    photoUrl,
+    mimeType,
+    category,
+    condition: rule.condition,
+    contextHint,
+  });
+
+  if (!evaluation.isAnomaly) {
+    return {
+      inspected: true,
+      isAnomaly: false,
+      model: evaluation.model,
+      fallbackFrom: evaluation.fallbackFrom,
+      severityScore: evaluation.severityScore,
+      primaryIssue: evaluation.primaryIssue,
+      overallConfidence: evaluation.overallConfidence,
+    };
+  }
+
+  const categoryLabel = PHOTO_ANOMALY_CATEGORY_LABELS[category] || category || "写真";
+  const content = composePhotoAnomalyContent({
+    orgName: loaded.org.name,
+    categoryLabel,
+    fieldName,
+    cropName,
+    workName,
+    uploaderName,
+    evaluation,
+  });
+
+  const members = await loadActiveMembers(admin, loaded.org.id);
+  const targetMembers = resolveTargetMembers(members, rule);
+  const targetDate = getJstNowParts().ymd;
+  const slotKey = `photo_anomaly:${assetId || r2Key || crypto.randomUUID()}`.slice(0, 180);
+  const commonPayload = {
+    kind: "photo_anomaly_alert",
+    assetId,
+    r2Key,
+    photoUrl,
+    category,
+    categoryLabel,
+    linkedTable,
+    linkedRecordId,
+    fieldId,
+    fieldName,
+    cropName,
+    workName,
+    uploaderName,
+    primaryIssue: evaluation.primaryIssue,
+    primaryConfidence: evaluation.primaryConfidence,
+    matchedIssues: evaluation.matchedIssues,
+    severityScore: evaluation.severityScore,
+    severityBestLevel: evaluation.severityBestLevel,
+    overallConfidence: evaluation.overallConfidence,
+    model: evaluation.model,
+    fallbackFrom: evaluation.fallbackFrom,
+    answers: evaluation.answers,
+    recipientMode: rule.recipients.mode,
+    memberIds: targetMembers.map((m) => m.id),
+  };
+
+  const counts = await deliverRuleNotificationChannels({
+    admin,
+    org: loaded.org,
+    settings: loaded.settings,
+    rule,
+    targetDate,
+    slotKey,
+    content,
+    commonPayload,
+    pushTag: `photo-anomaly-${assetId || Date.now()}`,
+    pushData: {
+      ruleKey: rule.key,
+      assetId,
+      photoUrl,
+      url: APP_URL_PHOTO_ANOMALY,
+    },
+    targetMembers,
+  });
+
+  return {
+    inspected: true,
+    isAnomaly: true,
+    model: evaluation.model,
+    fallbackFrom: evaluation.fallbackFrom,
+    severityScore: evaluation.severityScore,
+    primaryIssue: evaluation.primaryIssue,
+    matchedIssues: evaluation.matchedIssues,
+    overallConfidence: evaluation.overallConfidence,
+    ...counts,
+  };
 }
 
 function secretsEqual(a: string, b: string): boolean {
@@ -3869,6 +4079,7 @@ async function handleSendTest(
   const isGaTest = ruleKey === GROWTH_ALERT_RULE_KEY;
   const isDmTest = ruleKey === DAILY_MORNING_BRIEF_RULE_KEY;
   const isDeTest = ruleKey === DAILY_EVENING_SUMMARY_RULE_KEY;
+  const isPaTest = ruleKey === PHOTO_ANOMALY_RULE_KEY;
   const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
   const wantEmail = channelReq === "all" || channelReq === "email";
   const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
@@ -3888,7 +4099,7 @@ async function handleSendTest(
             : (isDeTest
               ? "本日の作業まとめを集計中..."
               : "サンプル: 明日 12.5mm の雨予報")))));
-  let targetDate = (isHvTest || isMsTest || isFhTest || isGaTest || isDmTest || isDeTest)
+  let targetDate = (isHvTest || isMsTest || isFhTest || isGaTest || isDmTest || isDeTest || isPaTest)
     ? getJstNowParts().ymd
     : addDaysYmd(getJstNowParts().ymd, 1);
   let testCustomTitle = "";
@@ -3896,7 +4107,25 @@ async function handleSendTest(
   let testCustomPushBody = "";
   let testCustomPayload: Record<string, unknown> = { isTest: true, ruleKey };
 
-  if (isGaTest) {
+  if (isPaTest) {
+    testCustomTitle = "【テスト】⚠️【AI写真異常検知】サンプル圃場：病害虫・病斑";
+    testCustomBody = "異常度: 3.8 / 5.0（信頼度 89%）\n検出内容: 🐛 病害虫・病斑 (88%)\n種別: 圃場・作業\n解析モデル: gemini-decision-2";
+    testCustomPushBody = "🐛 病害虫・病斑 (88%) ／ 異常度 3.8/5";
+    forecastSummary = testCustomPushBody;
+    testCustomPayload = {
+      isTest: true,
+      ruleKey,
+      kind: "photo_anomaly_alert",
+      category: "field_photos",
+      categoryLabel: "圃場・作業",
+      fieldName: fieldOptions[0]?.name || "サンプル圃場",
+      primaryIssue: "病害虫・病斑",
+      matchedIssues: [{ key: "pest_disease", label: "病害虫・病斑", icon: "🐛", probability: 0.88, confidence: 0.88 }],
+      severityScore: 3.8,
+      overallConfidence: 0.89,
+      model: "gemini-decision-2",
+    };
+  } else if (isGaTest) {
     const sampleContent = composeGrowthAlertContent({
       orgName: org.name,
       fieldName: fieldOptions[0]?.name || "サンプル圃場",
@@ -3998,7 +4227,9 @@ async function handleSendTest(
       ? APP_URL_FIND_MOVE
       : (isGaTest
         ? APP_URL_GROWTH
-        : (isDmTest ? APP_URL_DAILY_MORNING : (isDeTest ? APP_URL_DAILY_EVENING : APP_URL_FALLBACK))));
+        : (isPaTest
+          ? APP_URL_PHOTO_ANOMALY
+          : (isDmTest ? APP_URL_DAILY_MORNING : (isDeTest ? APP_URL_DAILY_EVENING : APP_URL_FALLBACK)))));
   const results: Record<string, unknown> = { forecastSummary, ruleKey };
 
   if (wantInApp) {
@@ -4166,7 +4397,7 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
     if (settingByOrg.has(orgId)) {
       for (const rule of settings.rules) {
         if (!rule.enabled) continue;
-        if (isFindHubSuddenMoveRule(rule) || isGrowthAlertRule(rule)) continue;
+        if (isFindHubSuddenMoveRule(rule) || isGrowthAlertRule(rule) || isPhotoAnomalyAlertRule(rule)) continue;
         if (!rule.schedule.daysOfWeek.includes(currentDow)) continue;
 
         let slotKeyForDispatch = isHouseVentilationRule(rule) ? jst.hhmm : currentSlot;
@@ -4357,6 +4588,15 @@ Deno.serve(async (req: Request) => {
       }
       const admin = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
       const data = await handleDispatchFindHubMove(admin, params);
+      return jsonResponse(req, { status: "success", data });
+    }
+
+    if (action === "inspectPhotoAnomaly") {
+      if (!isServiceRole && !isCron) {
+        throw new HttpError(401, "AI写真異常検知の内部呼び出し認証に失敗しました");
+      }
+      const admin = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
+      const data = await handleInspectPhotoAnomaly(admin, params);
       return jsonResponse(req, { status: "success", data });
     }
 

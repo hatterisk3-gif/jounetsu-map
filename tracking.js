@@ -967,40 +967,98 @@
     return 'clockOut';
   }
 
+  function isSimpleClockButton_() {
+    const btn = document.getElementById('btnTracking');
+    return !!(btn && btn.getAttribute('data-simple-clock') === '1');
+  }
+
+  let _simpleClockToastTimer = null;
+  function showSimpleClockToast_(message, isClockedIn) {
+    try {
+      let el = document.getElementById('simpleClockStatusToast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'simpleClockStatusToast';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        document.body.appendChild(el);
+      }
+      const bg = isClockedIn ? 'rgba(46, 125, 50, 0.94)' : 'rgba(55, 71, 79, 0.94)';
+      el.style.cssText =
+        'position:fixed;left:50%;bottom:max(22px, calc(env(safe-area-inset-bottom, 0px) + 22px));' +
+        'transform:translateX(-50%) translateY(0);z-index:12500;pointer-events:none;' +
+        'background:' + bg + ';color:#fff;padding:10px 16px;border-radius:999px;' +
+        'font-size:13px;font-weight:bold;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.3);' +
+        'opacity:1;transition:opacity 0.25s ease, transform 0.25s ease;max-width:calc(100vw - 24px);' +
+        'overflow:hidden;text-overflow:ellipsis;';
+      el.textContent = String(message || '');
+      if (_simpleClockToastTimer) {
+        clearTimeout(_simpleClockToastTimer);
+        _simpleClockToastTimer = null;
+      }
+      _simpleClockToastTimer = setTimeout(() => {
+        if (!el) return;
+        el.style.opacity = '0';
+        el.style.transform = 'translateX(-50%) translateY(8px)';
+      }, 2600);
+    } catch (e) {}
+  }
+
   function refreshTrackingModeUI() {
     const btn = document.getElementById('btnTracking');
-    if (!btn) return;
-    const mode = getTrackingMode();
-    if (mode === 'clockIn') {
-      btn.style.backgroundColor = 'white';
-      btn.style.color = '#4CAF50';
-      btn.title = '出勤';
-      btn.innerHTML = '🏃‍♂️';
-    } else if (mode === 'lunch') {
-      btn.style.backgroundColor = '#FF9800';
-      btn.style.color = 'white';
-      btn.title = '昼休憩登録';
-      btn.innerHTML = '🍱<br><span style="font-size:10px; line-height:1;">昼休憩</span>';
-    } else {
-      btn.style.backgroundColor = '#4CAF50';
-      btn.style.color = 'white';
-      const forgot =
-        typeof getForgotClockOutInfo === 'function' ? getForgotClockOutInfo() : null;
-      btn.title = forgot ? '退勤処理（未完了の出勤あり）' : '退勤処理';
-      btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">退勤</span>';
-    }
-    try {
-      const near = typeof window.isNearClockOutTime_ === 'function' && window.isNearClockOutTime_();
-      if (near && mode !== 'clockIn') {
-        btn.classList.add('clock-out-nudge');
-        btn.title = '退勤時間が近づいています';
-        btn.style.backgroundColor = '#E53935';
-        btn.style.color = 'white';
-        btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">退勤</span>';
-      } else {
+    if (btn) {
+      if (btn.getAttribute('data-simple-clock') === '1') {
+        const active = isLocallyClockedIn();
         btn.classList.remove('clock-out-nudge');
+        if (active) {
+          btn.classList.add('is-clocked-in');
+          btn.style.backgroundColor = '#4CAF50';
+          btn.style.color = '#ffffff';
+          btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+          btn.setAttribute('aria-pressed', 'true');
+          btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+        } else {
+          btn.classList.remove('is-clocked-in');
+          btn.style.backgroundColor = '#ffffff';
+          btn.style.color = '#546E7A';
+          btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+          btn.setAttribute('aria-pressed', 'false');
+          btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>';
+        }
+      } else {
+        const mode = getTrackingMode();
+        if (mode === 'clockIn') {
+          btn.style.backgroundColor = 'white';
+          btn.style.color = '#4CAF50';
+          btn.title = '出勤';
+          btn.innerHTML = '🏃‍♂️';
+        } else if (mode === 'lunch') {
+          btn.style.backgroundColor = '#FF9800';
+          btn.style.color = 'white';
+          btn.title = '昼休憩登録';
+          btn.innerHTML = '🍱<br><span style="font-size:10px; line-height:1;">昼休憩</span>';
+        } else {
+          btn.style.backgroundColor = '#4CAF50';
+          btn.style.color = 'white';
+          const forgot =
+            typeof getForgotClockOutInfo === 'function' ? getForgotClockOutInfo() : null;
+          btn.title = forgot ? '退勤処理（未完了の出勤あり）' : '退勤処理';
+          btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">退勤</span>';
+        }
+        try {
+          const near = typeof window.isNearClockOutTime_ === 'function' && window.isNearClockOutTime_();
+          if (near && mode !== 'clockIn') {
+            btn.classList.add('clock-out-nudge');
+            btn.title = '退勤時間が近づいています';
+            btn.style.backgroundColor = '#E53935';
+            btn.style.color = 'white';
+            btn.innerHTML = '🏃‍♂️<br><span style="font-size:10px; line-height:1;">退勤</span>';
+          } else {
+            btn.classList.remove('clock-out-nudge');
+          }
+        } catch (e) {}
       }
-    } catch (e) {}
+    }
     if (typeof window.refreshClockOutNudgeUI_ === 'function') {
       try { window.refreshClockOutNudgeUI_(); } catch (e) {}
     }
@@ -1842,6 +1900,7 @@
       } catch (e) {}
       _movementWatchId = null;
     }
+    _lastMovementTime = 0;
     _lastMovementLat = null;
     _lastMovementLng = null;
     _stationaryStreak = 0;
@@ -4123,6 +4182,9 @@
     const run = async (opts) => {
       opts = opts || {};
       if (!document.getElementById('btnTracking')) return;
+      if (isSimpleClockButton_() && window._simpleClockManualAt && (Date.now() - window._simpleClockManualAt) < 15000) {
+        return;
+      }
       // ログイン画面表示中は待たない（トラッキングボタンがあるページ向け）
       const login = document.getElementById('loginScreen');
       if (login && login.style.display !== 'none' && login.offsetParent !== null) {
@@ -4133,7 +4195,7 @@
       window._clockInStateSyncRunning = true;
       try {
         const info = await resolveForgotClockOutInfo();
-        if (info && opts.promptForgot !== false) {
+        if (info && opts.promptForgot !== false && !isSimpleClockButton_()) {
           promptForgotClockOut({ openEvenIfCancel: true });
         }
       } finally {
@@ -4165,6 +4227,161 @@
   }
 
   window.toggleTracking = async function () {
+    if (isSimpleClockButton_()) {
+      if (window._simpleClockToggleBusy) return;
+      window._simpleClockToggleBusy = true;
+      setTimeout(() => { window._simpleClockToggleBusy = false; }, 400);
+      window._simpleClockManualAt = Date.now();
+
+      const now = new Date();
+      const dateYmd = toYmd(now);
+      const timeStr = padHm_(now.getHours(), now.getMinutes());
+      const dateStr = now.toLocaleDateString();
+      const user = getCurrentUserName();
+
+      if (!isLocallyClockedIn()) {
+        // 退勤中 → 出勤中へ切替
+        clearLunchBreak();
+        clearLastClockOutSnapshot();
+        clearPending();
+        window._cancelableClockOutFromServer = null;
+
+        const clockInState = { lat: '', lng: '', time: timeStr, active: true, dateYmd: dateYmd, dateLocale: dateStr };
+        const clockInTodayState = { lat: '', lng: '', time: timeStr, date: dateStr, dateYmd: dateYmd };
+        try {
+          localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
+          localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
+        } catch (e) {}
+
+        if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
+        else refreshTrackingModeUI();
+
+        try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
+        try { startMovementTracking_(); } catch (eTrack) {}
+
+        showSimpleClockToast_('🟢 出勤中にしました（GPS移動記録ON）', true);
+
+        if (user && typeof callGAS === 'function') {
+          let sent = false;
+          let initMoveSent = false;
+          const sendClockIn_ = (lat, lng, accuracy) => {
+            const numLat = Number(lat);
+            const numLng = Number(lng);
+            const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
+              numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
+            if (!sent) {
+              sent = true;
+              if (validGeo) {
+                clockInState.lat = numLat;
+                clockInState.lng = numLng;
+                clockInTodayState.lat = numLat;
+                clockInTodayState.lng = numLng;
+                try {
+                  localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
+                  localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
+                } catch (e) {}
+                if (typeof window.plotClockInMarker === 'function') {
+                  try { window.plotClockInMarker(clockInState, false); } catch (e) {}
+                }
+              }
+              callGAS('saveTrackingData', {
+                userName: user,
+                lat: validGeo ? numLat : 0,
+                lng: validGeo ? numLng : 0,
+                type: '出勤',
+                time: now.getTime(),
+                dateYmd: dateYmd,
+                timeHm: timeStr,
+                clockInDateYmd: dateYmd,
+                clockInTime: timeStr
+              }).catch((e) => console.warn('シンプル出勤送信エラー:', e));
+            }
+            if (validGeo && !initMoveSent) {
+              initMoveSent = true;
+              const moveAt = Date.now();
+              _lastMovementTime = moveAt;
+              _lastMovementLat = numLat;
+              _lastMovementLng = numLng;
+              const movePayload = {
+                userName: user,
+                lat: numLat,
+                lng: numLng,
+                type: '移動',
+                time: moveAt,
+                mode: 'moving',
+                source: 'clock_in_init'
+              };
+              if (accuracy != null && !isNaN(Number(accuracy))) {
+                movePayload.accuracy = Math.round(Number(accuracy) * 10) / 10;
+              }
+              callGAS('saveTrackingData', movePayload).catch((e) => console.warn('初回移動記録エラー:', e));
+            }
+          };
+
+          const quick = getQuickLatLng_();
+          if (quick) {
+            sendClockIn_(quick.lat, quick.lng, null);
+          }
+          getPositionRobust()
+            .then((p) => sendClockIn_(p.coords.latitude, p.coords.longitude, p.coords.accuracy))
+            .catch(() => { if (!sent) sendClockIn_(0, 0, null); });
+        }
+      } else {
+        // 出勤中 → 退勤中へ切替
+        clearWatchers();
+        try { stopNativeBgTracking_(); } catch (eBg) {}
+        try {
+          localStorage.removeItem('passionMapClockIn');
+          localStorage.removeItem('passionMapClockInToday');
+        } catch (e) {}
+        clearLunchBreak();
+        clearPending();
+        window._trackingListOpenClockIn = null;
+        window._forgotClockOutPromptedOnce = false;
+        if (window.clockInMarker) {
+          try { window.clockInMarker.setMap(null); } catch (e) {}
+          window.clockInMarker = null;
+        }
+
+        if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
+        else refreshTrackingModeUI();
+
+        showSimpleClockToast_('⚪ 退勤中にしました（GPS移動記録OFF）', false);
+
+        if (user && typeof callGAS === 'function') {
+          let sent = false;
+          const sendClockOut_ = (lat, lng) => {
+            if (sent) return;
+            sent = true;
+            const numLat = Number(lat);
+            const numLng = Number(lng);
+            const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
+              numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
+            callGAS('saveTrackingData', {
+              userName: user,
+              lat: validGeo ? numLat : 0,
+              lng: validGeo ? numLng : 0,
+              type: '退勤',
+              time: now.getTime(),
+              dateYmd: dateYmd,
+              timeHm: timeStr,
+              clockOutDateYmd: dateYmd,
+              clockOutTime: timeStr
+            }).catch((e) => console.warn('シンプル退勤送信エラー:', e));
+          };
+          const quick = getQuickLatLng_();
+          if (quick) {
+            sendClockOut_(quick.lat, quick.lng);
+          } else {
+            getPositionRobust()
+              .then((p) => sendClockOut_(p.coords.latitude, p.coords.longitude))
+              .catch(() => sendClockOut_(0, 0));
+          }
+        }
+      }
+      return;
+    }
+
     // ★体感速度優先: 端末の状態で即UIを開き、サーバー確認は裏で行う
     // （以前は毎回 GAS を待ってからモーダル表示していたため遅かった）
 

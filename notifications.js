@@ -58,12 +58,29 @@
     'shipping_deadlines',
     'broadcast',
     'growth_alert',
+    'photo_anomaly_alert',
     'daily_morning_brief',
     'daily_evening_summary',
     'rain_tomorrow',
     'house_ventilation',
     'market_price_surge',
     'find_hub_sudden_move'
+  ];
+  const PHOTO_ANOMALY_ISSUE_OPTIONS = [
+    { key: 'pest_disease', label: '病害虫・病斑', icon: '🐛' },
+    { key: 'growth_env', label: '生育不良・圃場トラブル', icon: '🌿' },
+    { key: 'quality_pack', label: '品質不良・梱包不備', icon: '📦' },
+    { key: 'equipment_safety', label: '農機・設備・安全異常', icon: '🔧' }
+  ];
+  const PHOTO_ANOMALY_CATEGORY_OPTIONS = [
+    { key: 'field_photos', label: '圃場・作業' },
+    { key: 'sign_photos', label: '看板' },
+    { key: 'machine_photos', label: '農機' },
+    { key: 'vehicle_photos', label: '車両' },
+    { key: 'tool_photos', label: '道具' },
+    { key: 'material_photos', label: '資材' },
+    { key: 'manual_photos', label: 'マニュアル' },
+    { key: 'other', label: '受信箱・その他' }
   ];
   const GROWTH_CHECK_OPTIONS = [
     { key: 'harvestReady', label: '収穫可能', icon: '🧺' },
@@ -584,6 +601,24 @@
     };
   }
 
+  function buildDefaultPhotoAnomalyRule() {
+    return {
+      key: 'photo_anomaly_alert',
+      name: 'AI写真異常検知アラート',
+      description: '情熱MAPへ登録された写真をGemini Decisionで自動解析し、病害虫・生育不良・梱包不備・破損など問題がありそうな写真だけ通知します',
+      enabled: true,
+      condition: {
+        triggerKeys: ['pest_disease', 'growth_env', 'quality_pack', 'equipment_safety'],
+        categories: ['field_photos', 'sign_photos', 'machine_photos', 'vehicle_photos', 'tool_photos', 'material_photos', 'manual_photos', 'other'],
+        minProbability: 0.70,
+        minSeverity: 3
+      },
+      schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+      channels: { inApp: true, email: false, webPush: true },
+      recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+    };
+  }
+
   function ensureDraftRules(settings) {
     if (!settings || typeof settings !== 'object') return;
     if (!Array.isArray(settings.rules)) settings.rules = [];
@@ -602,6 +637,9 @@
     if (!settings.rules.some(function (r) { return r && r.key === 'growth_alert'; })) {
       settings.rules.push(buildDefaultGrowthAlertRule());
     }
+    if (!settings.rules.some(function (r) { return r && r.key === 'photo_anomaly_alert'; })) {
+      settings.rules.push(buildDefaultPhotoAnomalyRule());
+    }
     if (!settings.rules.some(function (r) { return r && r.key === 'daily_morning_brief'; })) {
       settings.rules.push(buildDefaultDailyMorningRule());
     }
@@ -618,6 +656,7 @@
     if (key === 'market_price_surge') return buildDefaultMarketSurgeRule();
     if (key === 'find_hub_sudden_move') return buildDefaultFindHubMoveRule();
     if (key === 'growth_alert') return buildDefaultGrowthAlertRule();
+    if (key === 'photo_anomaly_alert') return buildDefaultPhotoAnomalyRule();
     if (key === 'daily_morning_brief') return buildDefaultDailyMorningRule();
     if (key === 'daily_evening_summary') return buildDefaultDailyEveningRule();
     return buildDefaultRainRule();
@@ -1683,6 +1722,78 @@
     stack.appendChild(banner);
   }
 
+  function openPhotoAnomalyLightbox(url) {
+    if (!url) return;
+    const prev = document.getElementById('pmPaLightbox');
+    if (prev) prev.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'pmPaLightbox';
+    wrap.className = 'pm-pa-lightbox';
+    wrap.innerHTML =
+      '<button type="button" class="pm-pa-lb-close" aria-label="閉じる">×</button>' +
+      '<img src="' + esc(url) + '" alt="異常検知写真">';
+    wrap.addEventListener('click', function () { wrap.remove(); });
+    document.body.appendChild(wrap);
+  }
+
+  function showPhotoAnomalyBanner(info) {
+    const stack = ensureBannerStack();
+    if (!stack) return;
+    const bannerId = 'pmPaBanner_' + String(info.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');
+    const existing = document.getElementById(bannerId);
+    if (existing) existing.remove();
+
+    const sev = Number(info.severityScore);
+    const isUrgent = isFinite(sev) && sev >= 4.0;
+    const banner = document.createElement('div');
+    banner.id = bannerId;
+    banner.className = 'pm-weather-banner is-photo-anomaly' + (isUrgent ? ' is-urgent' : '');
+    banner.setAttribute('role', 'alert');
+
+    const issueSummary = Array.isArray(info.matchedIssues) && info.matchedIssues.length
+      ? info.matchedIssues.map(function (m) { return (m.icon || '⚠️') + ' ' + (m.label || '') + ' (' + Math.round((Number(m.probability) || 0) * 100) + '%)'; }).join('・')
+      : String(info.primaryIssue || '');
+    const detailParts = [];
+    if (issueSummary) detailParts.push(issueSummary);
+    if (isFinite(sev)) detailParts.push('異常度 ' + sev.toFixed(1) + '/5');
+    if (info.uploaderName) detailParts.push('投稿: ' + info.uploaderName);
+
+    const thumbHtml = info.photoUrl
+      ? '<img src="' + esc(info.photoUrl) + '" alt="" class="pm-pa-thumb" data-pm-pa-zoom>'
+      : '<div class="pm-weather-banner-icon">' + (isUrgent ? '🚨' : '⚠️') + '</div>';
+
+    banner.innerHTML =
+      '<div class="pm-weather-banner-row">' +
+      thumbHtml +
+      '  <div class="pm-weather-banner-body">' +
+      '    <div class="pm-weather-banner-title">' + esc(info.title || '⚠️ AI写真異常検知') + '</div>' +
+      (detailParts.length ? '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' : '') +
+      '    <div class="pm-weather-banner-actions">' +
+      (info.photoUrl ? '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-pa-open>🖼 写真を確認</button>' : '') +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-pa-settings>⚙️ 設定</button>' +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-pa-dismiss>OK</button>' +
+      '    </div>' +
+      '  </div>' +
+      '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる">×</button>' +
+      '</div>';
+
+    const dismiss = function () {
+      banner.remove();
+      cleanupBannerStackIfEmpty();
+    };
+    const zoomImg = banner.querySelector('[data-pm-pa-zoom]');
+    if (zoomImg) zoomImg.addEventListener('click', function () { openPhotoAnomalyLightbox(info.photoUrl); });
+    const openBtn = banner.querySelector('[data-pm-pa-open]');
+    if (openBtn) openBtn.addEventListener('click', function () { openPhotoAnomalyLightbox(info.photoUrl); });
+    banner.querySelector('[data-pm-pa-settings]').addEventListener('click', function () {
+      openNotificationSettingsModal('photo_anomaly_alert');
+      dismiss();
+    });
+    banner.querySelector('[data-pm-pa-dismiss]').addEventListener('click', dismiss);
+    banner.querySelector('.pm-weather-banner-close').addEventListener('click', dismiss);
+    stack.appendChild(banner);
+  }
+
   function showDailyReportBanner(info) {
     const stack = ensureBannerStack();
     if (!stack) return;
@@ -2152,6 +2263,46 @@
                 tag: 'growth-' + String(gaInfo.polyId || d.id),
                 renotify: true,
                 url: '/worker.html?openNotice=growth' + (gaInfo.polyId ? ('&polyId=' + encodeURIComponent(gaInfo.polyId)) : '')
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      if (rk === 'photo_anomaly_alert') {
+        const paInfo = {
+          id: 'srv_pa_' + String(d.id),
+          savedAt: createdMs,
+          targetDate: String(d.target_date || '').slice(0, 10),
+          title: String(d.title || '⚠️ AI写真異常検知'),
+          body: String(d.body || ''),
+          photoUrl: String(p.photoUrl || ''),
+          categoryLabel: String(p.categoryLabel || ''),
+          fieldName: String(p.fieldName || ''),
+          uploaderName: String(p.uploaderName || ''),
+          primaryIssue: String(p.primaryIssue || ''),
+          matchedIssues: Array.isArray(p.matchedIssues) ? p.matchedIssues : [],
+          severityScore: p.severityScore != null ? Number(p.severityScore) : null,
+          overallConfidence: p.overallConfidence != null ? Number(p.overallConfidence) : null
+        };
+        if (notifyLive && createdMs >= liveCutoff) {
+          const shownKey = 'pmNotifShown:' + String(d.id);
+          let alreadyShown = false;
+          try { alreadyShown = Boolean(localStorage.getItem(shownKey)); } catch (e) {}
+          if (!alreadyShown) {
+            try { localStorage.setItem(shownKey, '1'); } catch (e) {}
+            showPhotoAnomalyBanner(paInfo);
+            if (ps.soundEnabled !== false) {
+              playNotificationChime('alert');
+            }
+            if (ps.browserNotifEnabled !== false) {
+              showBrowserNotificationDeduped({
+                title: paInfo.title,
+                body: paInfo.body.split('\n').slice(0, 2).join(' ／ '),
+                tag: 'photo-anomaly-' + String(p.assetId || d.id),
+                renotify: true,
+                url: '/worker.html?openNotice=photo_anomaly'
               });
             }
           }
@@ -3082,24 +3233,27 @@
     const showFindTab = isFindNotifyVisible_();
     const isFindTab = showFindTab && tab === 'find_hub_sudden_move';
     const isGaTab = tab === 'growth_alert';
+    const isPaTab = tab === 'photo_anomaly_alert';
     const isDmTab = tab === 'daily_morning_brief';
     const isDeTab = tab === 'daily_evening_summary';
     const isDailyTab = isDmTab || isDeTab;
-    const isWeatherTab = isHvTab || isRainTab || isMsTab || isFindTab || isGaTab || isDailyTab;
+    const isWeatherTab = isHvTab || isRainTab || isMsTab || isFindTab || isGaTab || isPaTab || isDailyTab;
 
     const rainRule = getRuleByKey(draft, 'rain_tomorrow');
     const hvRule = getRuleByKey(draft, 'house_ventilation');
     const msRule = getRuleByKey(draft, 'market_price_surge');
     const fhRule = getRuleByKey(draft, 'find_hub_sudden_move');
     const gaRule = getRuleByKey(draft, 'growth_alert');
+    const paRule = getRuleByKey(draft, 'photo_anomaly_alert');
     const dmRule = getRuleByKey(draft, 'daily_morning_brief');
     const deRule = getRuleByKey(draft, 'daily_evening_summary');
     const rule = isHvTab ? hvRule
       : (isMsTab ? msRule
         : (isFindTab ? fhRule
           : (isGaTab ? gaRule
-            : (isDmTab ? dmRule
-              : (isDeTab ? deRule : rainRule)))));
+            : (isPaTab ? paRule
+              : (isDmTab ? dmRule
+                : (isDeTab ? deRule : rainRule))))));
 
     const ch = cfg.channelsStatus || {};
     const fields = Array.isArray(cfg.fields) ? cfg.fields : [];
@@ -3177,6 +3331,10 @@
       '  <button type="button" class="pm-notify-tab' + (isGaTab ? ' is-active' : '') + '" data-pm-rule-tab="growth_alert">' +
       '    <span>🌱 生育チェック</span>' +
       '    <span class="pm-notify-tab-dot ' + (gaRule.enabled ? 'is-on' : 'is-off') + '">' + (gaRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isPaTab ? ' is-active' : '') + '" data-pm-rule-tab="photo_anomaly_alert">' +
+      '    <span>🚨 AI写真異常</span>' +
+      '    <span class="pm-notify-tab-dot ' + (paRule.enabled ? 'is-on' : 'is-off') + '">' + (paRule.enabled ? 'ON' : 'OFF') + '</span>' +
       '  </button>' +
       '  <button type="button" class="pm-notify-tab' + (isDmTab ? ' is-active' : '') + '" data-pm-rule-tab="daily_morning_brief">' +
       '    <span>🌅 朝の予定連絡</span>' +
@@ -3440,7 +3598,47 @@
       const hvCond = hvRule.condition || {};
       const hvSched = hvRule.schedule || {};
       let ruleConditionHtml = '';
-      if (isGaTab) {
+      if (isPaTab) {
+        const paCond = paRule.condition || {};
+        const trigI = Array.isArray(paCond.triggerKeys) ? paCond.triggerKeys : [];
+        const trigC = Array.isArray(paCond.categories) ? paCond.categories : [];
+        const issueChips = PHOTO_ANOMALY_ISSUE_OPTIONS.map(function (opt) {
+          const active = trigI.indexOf(opt.key) >= 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-pa-issue="' + esc(opt.key) + '"' + disabledAttr + '>' + opt.icon + ' ' + esc(opt.label) + '</button>';
+        }).join('');
+        const catChips = PHOTO_ANOMALY_CATEGORY_OPTIONS.map(function (opt) {
+          const active = trigC.indexOf(opt.key) >= 0;
+          return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-pa-cat="' + esc(opt.key) + '"' + disabledAttr + '>' + esc(opt.label) + '</button>';
+        }).join('');
+        const minProb = Number(paCond.minProbability) || 0.70;
+        const minSev = Number(paCond.minSeverity) || 3;
+        ruleConditionHtml =
+          '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '  <div class="pm-notify-label" style="margin-bottom:6px;">🚨 検知・通知する異常の種類（問題がない写真は通知しません）</div>' +
+          '  <div class="pm-notify-chips" style="margin-bottom:10px;">' + issueChips + '</div>' +
+          '  <div class="pm-notify-field-grid" style="margin-bottom:10px;">' +
+          '    <div>' +
+          '      <label class="pm-notify-label" for="pmPaMinProb">判定感度（信頼確率しきい値）</label>' +
+          '      <select id="pmPaMinProb" class="pm-notify-select"' + disabledAttr + '>' +
+          '        <option value="0.6"' + (Math.abs(minProb - 0.6) < 0.05 ? ' selected' : '') + '>高感度（60%以上）</option>' +
+          '        <option value="0.7"' + (Math.abs(minProb - 0.7) < 0.05 ? ' selected' : '') + '>標準（70%以上・推奨）</option>' +
+          '        <option value="0.85"' + (minProb >= 0.8 ? ' selected' : '') + '>確実重視（85%以上）</option>' +
+          '      </select>' +
+          '    </div>' +
+          '    <div>' +
+          '      <label class="pm-notify-label" for="pmPaMinSeverity">通知する異常度レベル</label>' +
+          '      <select id="pmPaMinSeverity" class="pm-notify-select"' + disabledAttr + '>' +
+          '        <option value="3"' + (minSev <= 3 ? ' selected' : '') + '>3: 要確認 以上（推奨）</option>' +
+          '        <option value="4"' + (minSev === 4 ? ' selected' : '') + '>4: 注意・要対応 以上</option>' +
+          '        <option value="5"' + (minSev >= 5 ? ' selected' : '') + '>5: 緊急のみ</option>' +
+          '      </select>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="pm-notify-label" style="margin-bottom:6px;">📷 自動解析する写真カテゴリ（JMGuideの「AI自動判定」単独写真は二重通知を防ぐため対象外）</div>' +
+          '  <div class="pm-notify-chips">' + catChips + '</div>' +
+          '  <div class="pm-notify-note" style="margin-top:6px;">※ 情熱MAP（R2）へ写真アップロード完了後にバックグラウンドで <strong>gemini-decision-2</strong>（障害時は decision-1 へ自動切替）が自動解析します。アップロード速度への影響はありません。</div>' +
+          '</div>';
+      } else if (isGaTab) {
         const gaCond = gaRule.condition || {};
         const trig = Array.isArray(gaCond.triggerKeys) ? gaCond.triggerKeys : [];
         const gaChips = GROWTH_CHECK_OPTIONS.map(function (opt) {
@@ -3624,8 +3822,8 @@
         return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-daily-time="' + esc(t) + '"' + disabledAttr + '>' + esc(t) + '</button>';
       }).join('') : '';
 
-      const ruleScheduleHtml = (isFindTab || isGaTab)
-        ? '<div class="pm-notify-note" style="margin-bottom:12px;">' + (isGaTab ? 'この通知は時刻指定ではなく、生育記録で対象チェックを入れて保存したときに即時配信します。' : 'この通知は時刻指定ではなく、Findタグの位置受信時に配信します。') + '</div>'
+      const ruleScheduleHtml = (isFindTab || isGaTab || isPaTab)
+        ? '<div class="pm-notify-note" style="margin-bottom:12px;">' + (isPaTab ? 'この通知は時刻指定ではなく、情熱MAPへ写真がアップロードされたタイミングで自動解析し、異常を検出したときのみ即時配信します。' : (isGaTab ? 'この通知は時刻指定ではなく、生育記録で対象チェックを入れて保存したときに即時配信します。' : 'この通知は時刻指定ではなく、Findタグの位置受信時に配信します。')) + '</div>'
         : (isDailyTab
           ? (
             '<div style="margin-bottom:12px;">' +
@@ -3671,8 +3869,8 @@
         return '<option value="' + esc(f.id) + '"' + (selected ? ' selected' : '') + '>' + esc(f.name) + (f.locationName ? '（' + esc(f.locationName) + '）' : '') + '</option>';
       }).join('');
 
-      const ruleIcon = isHvTab ? '🌡️' : (isMsTab ? '📈' : (isFindTab ? '📡' : (isGaTab ? '🌱' : (isDmTab ? '🌅' : (isDeTab ? '🌇' : '☔')))));
-      const locationCardHtml = (isGaTab || isDailyTab)
+      const ruleIcon = isHvTab ? '🌡️' : (isMsTab ? '📈' : (isFindTab ? '📡' : (isGaTab ? '🌱' : (isPaTab ? '🚨' : (isDmTab ? '🌅' : (isDeTab ? '🌇' : '☔'))))));
+      const locationCardHtml = (isGaTab || isPaTab || isDailyTab)
         ? (
           '<div class="pm-notify-card">' +
           '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">📧 メール差出人名</div></div>' +
@@ -3771,7 +3969,7 @@
         '    </div>' +
         '  </div>' +
         ruleScheduleHtml +
-        (isFindTab || isGaTab ? '' : (
+        (isFindTab || isGaTab || isPaTab ? '' : (
         '  <div style="margin-bottom:12px;">' +
         '    <div class="pm-notify-label">チェック曜日</div>' +
         '    <div class="pm-notify-chips">' + dowChipsHtml + '</div>' +
@@ -3794,9 +3992,9 @@
         '<div class="pm-notify-card">' +
         '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">🧪 動作確認・テスト送信</div></div>' +
         '  <div style="display:flex; flex-wrap:wrap; gap:8px;">' +
-        (isFindTab || isGaTab ? '' : '    <button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>' + checkNowLabel + '</button>') +
+        (isFindTab || isGaTab || isPaTab ? '' : '    <button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>' + checkNowLabel + '</button>') +
         '    <button type="button" class="pm-notify-btn" data-pm-act="send-test"' + (state.busyAction ? ' disabled' : '') + '>📤 自分宛てにテスト通知</button>' +
-        (isAdmin && !isFindTab && !isGaTab ? '    <button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>' + dispatchNowLabel + '</button>' : '') +
+        (isAdmin && !isFindTab && !isGaTab && !isPaTab ? '    <button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>' + dispatchNowLabel + '</button>' : '') +
         '  </div>' +
         statusBoxHtml +
         '</div>';
@@ -4208,6 +4406,15 @@
       if (elCustom) state.customCropInput = String(elCustom.value || '');
     } else if (tab === 'find_hub_sudden_move') {
       // 判定条件は固定
+    } else if (tab === 'photo_anomaly_alert') {
+      const elProb = root.querySelector('#pmPaMinProb');
+      if (elProb && isFinite(Number(elProb.value))) {
+        rule.condition.minProbability = Math.max(0.5, Math.min(0.95, Number(elProb.value)));
+      }
+      const elSev = root.querySelector('#pmPaMinSeverity');
+      if (elSev && isFinite(Number(elSev.value))) {
+        rule.condition.minSeverity = Math.max(2, Math.min(5, Math.round(Number(elSev.value))));
+      }
     } else if (tab === 'growth_alert') {
       const elEdit = root.querySelector('#pmGaNotifyOnEdit');
       if (elEdit) rule.condition.notifyOnEdit = elEdit.checked;
@@ -4472,6 +4679,44 @@
       btn.addEventListener('click', function () {
         syncDraftFromDom(root);
         handleModalAction(btn.getAttribute('data-pm-act'));
+      });
+    });
+
+    // AI写真異常検知：対象異常種別チップ・対象カテゴリチップ
+    root.querySelectorAll('[data-pm-pa-issue]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const pa = getRuleByKey(state.draft, 'photo_anomaly_alert');
+        const k = btn.getAttribute('data-pm-pa-issue');
+        const list = Array.isArray(pa.condition.triggerKeys) ? pa.condition.triggerKeys.slice() : [];
+        const idx = list.indexOf(k);
+        if (idx >= 0) {
+          if (list.length <= 1) return;
+          list.splice(idx, 1);
+        } else {
+          list.push(k);
+        }
+        pa.condition.triggerKeys = list;
+        renderModal();
+      });
+    });
+    root.querySelectorAll('[data-pm-pa-cat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const pa = getRuleByKey(state.draft, 'photo_anomaly_alert');
+        const k = btn.getAttribute('data-pm-pa-cat');
+        const list = Array.isArray(pa.condition.categories) ? pa.condition.categories.slice() : [];
+        const idx = list.indexOf(k);
+        if (idx >= 0) {
+          if (list.length <= 1) return;
+          list.splice(idx, 1);
+        } else {
+          list.push(k);
+        }
+        pa.condition.categories = list;
+        renderModal();
       });
     });
 
@@ -5352,6 +5597,14 @@
               title: '【テスト】📈 値上がり予測：キャベツ+14.5%・トマト+11.2%',
               detailLine: 'キャベツ 150→172円/kg・トマト 380→423円/kg',
               marketLabel: 'テスト表示'
+            });
+          } else if (ruleKey === 'photo_anomaly_alert') {
+            showPhotoAnomalyBanner({
+              targetDate: testDate,
+              title: '【テスト】⚠️【AI写真異常検知】サンプル圃場：病害虫・病斑',
+              matchedIssues: [{ key: 'pest_disease', label: '病害虫・病斑', icon: '🐛', probability: 0.88 }],
+              severityScore: 3.8,
+              uploaderName: currentUserName() || 'テストユーザー'
             });
           } else if (ruleKey === 'growth_alert') {
             showGrowthAlertBanner({

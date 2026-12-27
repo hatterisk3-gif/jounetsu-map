@@ -91,6 +91,72 @@ function pickMembership(
   return memberships[0] || null;
 }
 
+function triggerPhotoAnomalyInspectionBestEffort(opts: {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  orgId: string;
+  asset: Record<string, unknown>;
+  fallbackMemberId: string;
+}): void {
+  const { supabaseUrl, serviceRoleKey, orgId, asset, fallbackMemberId } = opts;
+  const mimeType = String(asset.mime_type || "").trim().toLowerCase();
+  const category = String(asset.category || "other").trim();
+  const linkedTable = String(asset.linked_table || "").trim();
+  const photoUrl = String(asset.public_url || "").trim();
+
+  if (!mimeType.startsWith("image/") || !photoUrl) return;
+  if (linkedTable === "crop_decision_history") return;
+  if (category === "quotation_files" || category === "croptype_files") return;
+
+  const task = (async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45_000);
+    try {
+      const res = await fetch(
+        `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/notifications-dispatch`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${serviceRoleKey}`,
+          },
+          body: JSON.stringify({
+            action: "inspectPhotoAnomaly",
+            params: {
+              orgId,
+              assetId: String(asset.id || ""),
+              r2Key: String(asset.r2_key || ""),
+              photoUrl,
+              category,
+              mimeType,
+              linkedTable,
+              linkedRecordId: String(asset.linked_record_id || ""),
+              uploadedBy: String(asset.uploaded_by || fallbackMemberId || ""),
+            },
+          }),
+          signal: ctrl.signal,
+        },
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        console.warn("[r2-presign photo-anomaly notify failed]", res.status, txt.slice(0, 300));
+      }
+    } catch (err) {
+      console.warn(
+        "[r2-presign photo-anomaly notify error]",
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  const edgeRt = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (edgeRt && typeof edgeRt.waitUntil === "function") {
+    edgeRt.waitUntil(task);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -296,12 +362,21 @@ Deno.serve(async (req: Request) => {
       q = assetId ? q.eq("id", assetId) : q.eq("r2_key", r2Key);
 
       const { data: updated, error: updErr } = await q
-        .select("id, r2_key, public_url, status")
+        .select("id, r2_key, public_url, status, category, mime_type, linked_table, linked_record_id, uploaded_by")
         .single();
 
       if (updErr || !updated) {
         return jsonResponse(req, { error: "対象メディアが見つかりません" }, 404);
       }
+
+      triggerPhotoAnomalyInspectionBestEffort({
+        supabaseUrl: getEnvOrThrow("SUPABASE_URL"),
+        serviceRoleKey: getEnvOrThrow("SUPABASE_SERVICE_ROLE_KEY"),
+        orgId,
+        asset: updated as Record<string, unknown>,
+        fallbackMemberId: membership.id,
+      });
+
       return jsonResponse(req, { ok: true, asset: updated });
     }
 

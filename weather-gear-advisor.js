@@ -8,6 +8,7 @@
   'use strict';
 
   var SETTINGS_STORAGE_KEY = 'passionMapWeatherAdvisorSettings_v1';
+  var SCHEDULE_CROPS_CACHE_PREFIX = 'pmWgaScheduleCrops_v1:';
   var CHECKLIST_STORAGE_PREFIX = 'pmWgaChecklist:';
   var DISMISS_STORAGE_PREFIX = 'pmWgaDismiss:';
   var SESSION_HIDE_PREFIX = 'pmWgaSessionHide:';
@@ -90,7 +91,20 @@
     { name: 'ジャガイモ', aliases: ['じゃがいも', '馬鈴薯', 'ばれいしょ'], group: 'イモ', optTemp: '4〜8℃（加工用は8〜10℃）', optHum: '85〜90%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: false, note: '光遮断（緑化防止）＋多湿時の腐敗防止。濡れ芋は風乾必須' },
     { name: 'サツマイモ', aliases: ['さつまいも', '甘藷', '紅はるか', '鳴門金時'], group: 'イモ', optTemp: '13〜15℃', optHum: '85〜90%', chillSensitive: true, moistureSensitive: true, heatSensitive: false, drySensitive: false, note: '10℃以下で低温障害・腐敗。冬場・冷え込み時は保温保管必須' },
     { name: 'サトイモ', aliases: ['里芋', 'さといも'], group: 'イモ', optTemp: '10〜12℃', optHum: '85〜90%', chillSensitive: true, moistureSensitive: true, heatSensitive: false, drySensitive: true, note: '5℃以下で腐敗しやすい。寒波前は屋内保温＋適度な保湿' },
-    { name: 'ショウガ', aliases: ['生姜', 'しょうが'], group: '根菜', optTemp: '12〜15℃', optHum: '85〜90%', chillSensitive: true, moistureSensitive: true, heatSensitive: false, drySensitive: true, note: '低温障害に注意。冷え込み日は保温を徹底' }
+    { name: 'ショウガ', aliases: ['生姜', 'しょうが'], group: '根菜', optTemp: '12〜15℃', optHum: '85〜90%', chillSensitive: true, moistureSensitive: true, heatSensitive: false, drySensitive: true, note: '低温障害に注意。冷え込み日は保温を徹底' },
+    { name: 'イチゴ', aliases: ['いちご', '苺'], group: '果菜', optTemp: '0〜2℃', optHum: '90〜95%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '傷み・カビが極めて早い。無洗・一段並べて即冷蔵予冷' },
+    { name: 'スイカ', aliases: ['すいか', '西瓜'], group: '果菜', optTemp: '10〜15℃', optHum: '80〜85%', chillSensitive: true, moistureSensitive: false, heatSensitive: true, drySensitive: false, note: '冷やしすぎで低温障害・肉質劣化。高温時は直射日光を避け風通し良く保管' },
+    { name: 'メロン', aliases: ['めろん'], group: '果菜', optTemp: '10〜15℃（追熟18〜22℃）', optHum: '80〜90%', chillSensitive: true, moistureSensitive: true, heatSensitive: false, drySensitive: false, note: '未熟果は低温障害に注意。追熟後は冷蔵で鮮度維持' },
+    { name: 'アスパラガス', aliases: ['アスパラ', 'あすぱらがす'], group: '茎菜', optTemp: '0〜2℃', optHum: '95%', chillSensitive: false, moistureSensitive: false, heatSensitive: true, drySensitive: true, note: '呼吸量が高く高温で穂先開き・硬化。早朝収穫し立てて保湿冷蔵' },
+    { name: 'ニラ', aliases: ['にら', '韮'], group: '葉菜', optTemp: '0〜2℃', optHum: '95%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '高温・蒸れで黄化や腐敗が速い。即予冷・通気保湿で管理' },
+    { name: 'シュンギク', aliases: ['春菊', 'しゅんぎく', '菊菜'], group: '葉菜', optTemp: '0〜2℃', optHum: '95%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '乾燥で萎れやすく多湿で腐敗しやすい。水切り後に保湿冷蔵' },
+    { name: 'ゴーヤ', aliases: ['ごーや', 'ニガウリ', 'にがうり', '苦瓜'], group: '果菜', optTemp: '10〜13℃', optHum: '90〜95%', chillSensitive: true, moistureSensitive: false, heatSensitive: true, drySensitive: true, note: '低温障害と黄化に注意。保湿袋で冷やしすぎずに保管' },
+    { name: 'ソラマメ', aliases: ['そらまめ', 'そら豆', '蚕豆', '空豆'], group: '豆類', optTemp: '0〜2℃', optHum: '95%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '収穫後の鮮度・糖度低下が非常に速い。即予冷・早期出荷を優先' },
+    { name: 'レンコン', aliases: ['れんこん', '蓮根'], group: '根菜', optTemp: '2〜5℃', optHum: '90〜95%', chillSensitive: false, moistureSensitive: false, heatSensitive: true, drySensitive: true, note: '乾燥すると黒変・硬化。濡れ新聞や泥付き保湿で冷蔵' },
+    { name: 'ナガイモ', aliases: ['長芋', 'ながいも', 'ヤマイモ', '山芋', 'やまいも'], group: 'イモ', optTemp: '0〜5℃（常温は冷暗所）', optHum: '85〜90%', chillSensitive: false, moistureSensitive: true, heatSensitive: false, drySensitive: false, note: '切り口や傷からカビ・変色しやすい。おがくず・新聞で乾燥と過湿を防止' },
+    { name: 'モロヘイヤ', aliases: ['もろへいや'], group: '葉菜', optTemp: '8〜12℃', optHum: '90〜95%', chillSensitive: true, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '5℃以下で黒変する低温障害に注意。乾燥・蒸れ双方を防ぐ' },
+    { name: 'シソ', aliases: ['しそ', '大葉', 'おおば', '紫蘇'], group: '葉菜', optTemp: '5〜10℃', optHum: '90〜95%', chillSensitive: true, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '低温と乾燥で葉先が黒変・萎れやすい。適度に保湿し冷やしすぎない' },
+    { name: 'ベビーリーフ', aliases: ['べびーりーふ', 'ルッコラ', 'るっこら'], group: '葉菜', optTemp: '0〜2℃', optHum: '95〜98%', chillSensitive: false, moistureSensitive: true, heatSensitive: true, drySensitive: true, note: '極端に萎れ・蒸れに弱い。表面水分を切り即予冷・冷蔵管理' }
   ];
 
   var state = {
@@ -102,7 +116,12 @@
     isAdmin: false,
     activeWorkerTab: 'tomorrow',
     activeScheduleTab: 'storage',
-    cropSearch: ''
+    cropSearch: '',
+    scheduleActiveCrops: [],
+    scheduleContextLoaded: false,
+    scheduleContextLoading: false,
+    lastScheduleContextAt: 0,
+    scheduleCropFilterMode: 'active'
   };
 
   function cloneObj(o) {
@@ -251,6 +270,37 @@
   }
 
   state.settings = loadLocalSettings();
+
+  function getScheduleCropsCacheKey() {
+    var org = 'default';
+    try {
+      org = String(localStorage.getItem('passionMapOrgId') || localStorage.getItem('pMapAdminOrgId') || 'default').trim() || 'default';
+    } catch (e) {}
+    return SCHEDULE_CROPS_CACHE_PREFIX + org;
+  }
+
+  function loadLocalScheduleCrops() {
+    try {
+      var raw = localStorage.getItem(getScheduleCropsCacheKey());
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.activeCropDetails)) return parsed.activeCropDetails;
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  function saveLocalScheduleCrops(details) {
+    try {
+      localStorage.setItem(getScheduleCropsCacheKey(), JSON.stringify({
+        savedAt: Date.now(),
+        activeCropDetails: Array.isArray(details) ? details : []
+      }));
+    } catch (e) {}
+  }
+
+  state.scheduleActiveCrops = loadLocalScheduleCrops();
 
   function isCurrentUserAdmin() {
     try {
@@ -881,24 +931,139 @@
     return String(name || '').replace(/[\s・\/（）()]/g, '').toLowerCase();
   }
 
+  var GENERIC_CROP_WORDS = { '菜': true, '豆': true, '芋': true, 'いも': true, '野菜': true, '作物': true, 'その他': true };
+
   function matchCropStorageEntry(cropName) {
     var key = normalizeCropNameKey(cropName);
     if (!key) return null;
-    for (var i = 0; i < CROP_STORAGE_DB.length; i++) {
-      var entry = CROP_STORAGE_DB[i];
-      var names = [entry.name].concat(entry.aliases || []);
-      for (var j = 0; j < names.length; j++) {
-        var nk = normalizeCropNameKey(names[j]);
-        if (nk && (key === nk || key.indexOf(nk) >= 0 || nk.indexOf(key) >= 0)) {
-          return entry;
+
+    var i, j, entry, names, nk;
+
+    // Pass 1: exact match
+    for (i = 0; i < CROP_STORAGE_DB.length; i++) {
+      entry = CROP_STORAGE_DB[i];
+      names = [entry.name].concat(entry.aliases || []);
+      for (j = 0; j < names.length; j++) {
+        nk = normalizeCropNameKey(names[j]);
+        if (nk && key === nk) return entry;
+      }
+    }
+
+    // Pass 2: longest DB name/alias contained in cropName (e.g. タマネギ matches タマネギ, not ネギ)
+    var bestSub = null;
+    var bestSubLen = 0;
+    for (i = 0; i < CROP_STORAGE_DB.length; i++) {
+      entry = CROP_STORAGE_DB[i];
+      names = [entry.name].concat(entry.aliases || []);
+      for (j = 0; j < names.length; j++) {
+        nk = normalizeCropNameKey(names[j]);
+        if (nk && key.indexOf(nk) >= 0 && nk.length > bestSubLen) {
+          bestSub = entry;
+          bestSubLen = nk.length;
         }
       }
     }
+    if (bestSub) return bestSub;
+
+    // Pass 3: shortest DB name/alias containing cropName (skip too-short or generic words)
+    if (key.length >= 2 && !GENERIC_CROP_WORDS[key]) {
+      var bestRev = null;
+      var bestRevLen = Infinity;
+      for (i = 0; i < CROP_STORAGE_DB.length; i++) {
+        entry = CROP_STORAGE_DB[i];
+        names = [entry.name].concat(entry.aliases || []);
+        for (j = 0; j < names.length; j++) {
+          nk = normalizeCropNameKey(names[j]);
+          if (nk && nk.indexOf(key) >= 0 && nk.length < bestRevLen) {
+            bestRev = entry;
+            bestRevLen = nk.length;
+          }
+        }
+      }
+      if (bestRev) return bestRev;
+    }
+
     return null;
   }
 
-  function evaluateScheduleOpsAlerts(days7, activeCropNames, settings) {
+  function addDaysYmdLocal(ymd, offsetDays) {
+    var p = String(ymd || '').split('-').map(Number);
+    if (p.length < 3 || !p[0]) return getJstYmd(offsetDays);
+    var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2] + (Number(offsetDays) || 0)));
+    return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+  }
+
+  function normalizeActiveCropDetailsInput(input) {
+    var map = {};
+    var order = [];
+    var SKIP_CROP_TOKENS = { '-': true, 'ー': true, '不明な作物': true, 'その他': true };
+    var pushOne = function (rawName, srcLabels, latestDate, isHarvesting) {
+      var s = String(rawName == null ? '' : rawName).trim();
+      if (!s) return;
+      s.split(/[,、\/／・]+/).forEach(function (part) {
+        var tok = part.trim();
+        if (!tok || SKIP_CROP_TOKENS[tok]) return;
+        var k = tok.replace(/[\s　]+/g, '').toLowerCase();
+        if (!k) return;
+        if (!map[k]) {
+          map[k] = {
+            name: tok,
+            sources: [],
+            sourceLabels: [],
+            latestDate: String(latestDate || ''),
+            isHarvesting: Boolean(isHarvesting)
+          };
+          order.push(k);
+        }
+        var d = map[k];
+        if (Array.isArray(srcLabels)) {
+          srcLabels.forEach(function (lbl) {
+            var ls = String(lbl || '').trim();
+            if (ls && d.sourceLabels.indexOf(ls) < 0) d.sourceLabels.push(ls);
+          });
+        }
+        if (latestDate && (!d.latestDate || String(latestDate) > d.latestDate)) {
+          d.latestDate = String(latestDate);
+        }
+        if (isHarvesting) d.isHarvesting = true;
+      });
+    };
+
+    (Array.isArray(input) ? input : []).forEach(function (item) {
+      if (typeof item === 'string') {
+        pushOne(item, [], '', false);
+      } else if (item && typeof item === 'object' && item.name) {
+        pushOne(item.name, item.sourceLabels || item.sources || [], item.latestDate || '', Boolean(item.isHarvesting));
+        var k = String(item.name).trim().replace(/[\s　]+/g, '').toLowerCase();
+        if (k && map[k] && Array.isArray(item.sources)) {
+          item.sources.forEach(function (sk) {
+            if (sk && map[k].sources.indexOf(sk) < 0) map[k].sources.push(sk);
+          });
+        }
+      }
+    });
+
+    return order.map(function (k) { return map[k]; });
+  }
+
+  function formatCropListLabel(names, limit) {
+    var list = Array.isArray(names) ? names.filter(Boolean) : [];
+    var maxN = limit || 6;
+    if (list.length <= maxN) return list.join('・');
+    return list.slice(0, maxN).join('・') + ' ほか' + (list.length - maxN) + '品目';
+  }
+
+  function getActiveRowDisplayName(row) {
+    if (!row) return '';
+    if (row.matchedCrops && row.matchedCrops.length) {
+      return row.matchedCrops.join('・');
+    }
+    return row.entry ? row.entry.name : '';
+  }
+
+  function evaluateScheduleOpsAlerts(days7, activeCropInput, settings, options) {
     var st = normalizeSettings(settings || state.settings);
+    var filterToActive = !(options && options.filterToActive === false);
     var days = Array.isArray(days7) ? days7 : [];
     var nearDays = days.slice(0, 3);
     var summerLookahead = days.slice(0, st.summerTimeLookaheadDays);
@@ -941,123 +1106,220 @@
       };
     }
 
-    // ② 稼働・収穫中作物のマッチング
+    // ② 取扱中作物のマッチング（DB登録済は同一entryに集約、未登録もカスタム行として保持）
+    var activeCropDetails = normalizeActiveCropDetailsInput(activeCropInput);
     var matchedActiveEntries = {};
+    var activeEntryRowMap = {};
+    var customKeyMap = {};
     var activeCropRows = [];
-    (Array.isArray(activeCropNames) ? activeCropNames : []).forEach(function (cn) {
-      var clean = String(cn || '').trim();
+
+    activeCropDetails.forEach(function (detail) {
+      var clean = String(detail.name || '').trim();
       if (!clean) return;
       var entry = matchCropStorageEntry(clean);
-      if (entry && !matchedActiveEntries[entry.name]) {
-        matchedActiveEntries[entry.name] = true;
-        activeCropRows.push({ entry: entry, sourceCrop: clean, isActive: true });
+      var row;
+      if (entry) {
+        if (!activeEntryRowMap[entry.name]) {
+          matchedActiveEntries[entry.name] = true;
+          row = {
+            entry: entry,
+            sourceCrop: clean,
+            matchedCrops: [],
+            sourceLabels: [],
+            latestDate: '',
+            isHarvesting: false,
+            isActive: true,
+            isCustomFallback: false,
+            flags: []
+          };
+          activeEntryRowMap[entry.name] = row;
+          activeCropRows.push(row);
+        } else {
+          row = activeEntryRowMap[entry.name];
+        }
+      } else {
+        var ck = clean.replace(/[\s　]+/g, '').toLowerCase();
+        if (!customKeyMap[ck]) {
+          row = {
+            entry: {
+              name: clean,
+              aliases: [],
+              group: 'その他（取扱中）',
+              optTemp: '品目基準を確認',
+              optHum: '-',
+              chillSensitive: false,
+              moistureSensitive: false,
+              heatSensitive: false,
+              drySensitive: false,
+              note: '保存特性DB未登録の作物です。凍結・高温・多湿時の保管環境を確認してください'
+            },
+            sourceCrop: clean,
+            matchedCrops: [],
+            sourceLabels: [],
+            latestDate: '',
+            isHarvesting: false,
+            isActive: true,
+            isCustomFallback: true,
+            flags: []
+          };
+          customKeyMap[ck] = row;
+          activeCropRows.push(row);
+        } else {
+          row = customKeyMap[ck];
+        }
       }
+      if (row.matchedCrops.indexOf(clean) < 0) row.matchedCrops.push(clean);
+      (detail.sourceLabels || []).forEach(function (lbl) {
+        if (lbl && row.sourceLabels.indexOf(lbl) < 0) row.sourceLabels.push(lbl);
+      });
+      if (detail.latestDate && (!row.latestDate || detail.latestDate > row.latestDate)) {
+        row.latestDate = detail.latestDate;
+      }
+      if (detail.isHarvesting) row.isHarvesting = true;
     });
 
-    // ③ 野菜保存判断アラート（向こう3日）
+    // ③ 向こう3日間の気象リスクフラグ判定
+    var minLow = null, minLowDay = null;
+    var maxHigh = null, maxHighDay = null;
+    var maxHum = null, maxHumDay = null;
+    var minHum = null, minHumDay = null;
+    var rainyDays = [];
+    var dryStreak = (days[0] && days[0].dryStreak) || 0;
+
+    nearDays.forEach(function (d) {
+      if (d.tMin !== null && (minLow === null || d.tMin < minLow)) { minLow = d.tMin; minLowDay = d; }
+      if (d.tMax !== null && (maxHigh === null || d.tMax > maxHigh)) { maxHigh = d.tMax; maxHighDay = d; }
+      if (d.humidityAvg !== null && (maxHum === null || d.humidityAvg > maxHum)) { maxHum = d.humidityAvg; maxHumDay = d; }
+      if (d.humidityMin !== null && (minHum === null || d.humidityMin < minHum)) { minHum = d.humidityMin; minHumDay = d; }
+      if (d.isRainy) rainyDays.push(d);
+    });
+
+    var hasFrost = Boolean(st.enabled && st.storageAlertEnabled && nearDays.length > 0 && minLow !== null && minLow <= st.storageFrostTempC);
+    var hasChill = Boolean(!hasFrost && st.enabled && st.storageAlertEnabled && nearDays.length > 0 && minLow !== null && minLow <= st.storageChillTempC);
+    var hasHeat = Boolean(st.enabled && st.storageAlertEnabled && nearDays.length > 0 && maxHigh !== null && maxHigh >= st.storageHeatTempC);
+    var hasHumidity = Boolean(st.enabled && st.storageAlertEnabled && nearDays.length > 0 && (rainyDays.length > 0 || (maxHum !== null && maxHum >= st.storageHighHumidityPct)));
+    var hasDry = Boolean(st.enabled && st.storageAlertEnabled && nearDays.length > 0 && ((minHum !== null && minHum <= st.storageDryHumidityPct) || dryStreak >= 4));
+
+    // ④ 野菜保存判断アラート（filterToActive時は取扱中作物のみに限定）
     var storageAlerts = [];
-    if (st.enabled && st.storageAlertEnabled && nearDays.length > 0) {
-      var minLow = null, minLowDay = null;
-      var maxHigh = null, maxHighDay = null;
-      var maxHum = null, maxHumDay = null;
-      var minHum = null, minHumDay = null;
-      var rainyDays = [];
-      var dryStreak = (days[0] && days[0].dryStreak) || 0;
-
-      nearDays.forEach(function (d) {
-        if (d.tMin !== null && (minLow === null || d.tMin < minLow)) { minLow = d.tMin; minLowDay = d; }
-        if (d.tMax !== null && (maxHigh === null || d.tMax > maxHigh)) { maxHigh = d.tMax; maxHighDay = d; }
-        if (d.humidityAvg !== null && (maxHum === null || d.humidityAvg > maxHum)) { maxHum = d.humidityAvg; maxHumDay = d; }
-        if (d.humidityMin !== null && (minHum === null || d.humidityMin < minHum)) { minHum = d.humidityMin; minHumDay = d; }
-        if (d.isRainy) rainyDays.push(d);
-      });
-
-      if (minLow !== null && minLow <= st.storageFrostTempC) {
+    if (st.enabled && st.storageAlertEnabled && nearDays.length > 0 && !(filterToActive && activeCropRows.length === 0)) {
+      if (hasFrost) {
+        var frostNames = [];
+        activeCropRows.forEach(function (r) {
+          (r.matchedCrops || []).forEach(function (cn) { if (frostNames.indexOf(cn) < 0) frostNames.push(cn); });
+        });
+        var frostMsgPrefix = frostNames.length ? (formatCropListLabel(frostNames, 8) + '等の') : '';
         storageAlerts.push({
           key: 'storage_frost',
           severity: 'frost',
           icon: '❄️',
           title: '凍結・霜害リスク（最低 ' + minLow + '℃ / ' + minLowDay.offsetLabel + '）',
-          message: '作業場・常温倉庫での夜間凍結に注意。収穫物は屋内保温エリアへ退避し、断熱カバー・加温設備を確認してください。',
-          affectedTags: ['全作物', '根菜・葉菜']
+          message: frostMsgPrefix + '作業場・常温倉庫での夜間凍結に注意。収穫物は屋内保温エリアへ退避し、断熱カバー・加温設備を確認してください。',
+          affectedTags: frostNames.length ? frostNames : ['全作物', '根菜・葉菜']
         });
-      } else if (minLow !== null && minLow <= st.storageChillTempC) {
-        var chillNames = activeCropRows.filter(function (r) { return r.entry.chillSensitive; }).map(function (r) { return r.entry.name; });
-        var chillTarget = chillNames.length ? chillNames.join('・') : 'トマト・キュウリ・ナス・ピーマン・サツマイモ等';
-        storageAlerts.push({
-          key: 'storage_chill',
-          severity: 'cold',
-          icon: '🌡️',
-          title: '低温障害リスク（最低 ' + minLow + '℃ / ' + minLowDay.offsetLabel + '）',
-          message: chillTarget + 'は冷やしすぎによる変色・風味低下・腐敗リスクがあります。保管温度（10〜13℃目安）と夜間保温を確認してください。',
-          affectedTags: chillNames.length ? chillNames : ['果菜類', 'サツマイモ']
-        });
+      } else if (hasChill) {
+        var chillRows = activeCropRows.filter(function (r) { return r.entry.chillSensitive; });
+        var chillNames = chillRows.map(getActiveRowDisplayName).filter(Boolean);
+        if (!filterToActive || chillRows.length > 0) {
+          var chillTarget = chillNames.length ? formatCropListLabel(chillNames, 6) : 'トマト・キュウリ・ナス・ピーマン・サツマイモ等';
+          storageAlerts.push({
+            key: 'storage_chill',
+            severity: 'cold',
+            icon: '🌡️',
+            title: '低温障害リスク（最低 ' + minLow + '℃ / ' + minLowDay.offsetLabel + '）',
+            message: chillTarget + 'は冷やしすぎによる変色・風味低下・腐敗リスクがあります。保管温度（10〜13℃目安）と夜間保温を確認してください。',
+            affectedTags: chillNames.length ? chillNames : ['果菜類', 'サツマイモ']
+          });
+        }
       }
 
-      if (maxHigh !== null && maxHigh >= st.storageHeatTempC) {
-        var heatNames = activeCropRows.filter(function (r) { return r.entry.heatSensitive; }).map(function (r) { return r.entry.name; }).slice(0, 6);
-        var heatTarget = heatNames.length ? heatNames.join('・') : '葉菜類・トウモロコシ・エダマメ・ブロッコリー等';
-        storageAlerts.push({
-          key: 'storage_heat',
-          severity: 'heat',
-          icon: '🔥',
-          title: '高温・品温上昇リスク（最高 ' + maxHigh + '℃ / ' + maxHighDay.offsetLabel + '）',
-          message: heatTarget + 'の鮮度劣化が急進します。早朝収穫・遮光・即予冷（予冷庫/氷冷）を優先し、常温放置時間を最小化してください。',
-          affectedTags: heatNames.length ? heatNames : ['葉菜類', '果菜類']
-        });
+      if (hasHeat) {
+        var heatRows = activeCropRows.filter(function (r) { return r.entry.heatSensitive; });
+        var heatNames = heatRows.map(getActiveRowDisplayName).filter(Boolean);
+        if (!filterToActive || heatRows.length > 0) {
+          var heatTarget = heatNames.length ? formatCropListLabel(heatNames, 6) : '葉菜類・トウモロコシ・エダマメ・ブロッコリー等';
+          storageAlerts.push({
+            key: 'storage_heat',
+            severity: 'heat',
+            icon: '🔥',
+            title: '高温・品温上昇リスク（最高 ' + maxHigh + '℃ / ' + maxHighDay.offsetLabel + '）',
+            message: heatTarget + 'の鮮度劣化が急進します。早朝収穫・遮光・即予冷（予冷庫/氷冷）を優先し、常温放置時間を最小化してください。',
+            affectedTags: heatNames.length ? heatNames : ['葉菜類', '果菜類']
+          });
+        }
       }
 
-      if (rainyDays.length > 0 || (maxHum !== null && maxHum >= st.storageHighHumidityPct)) {
-        var moistNames = activeCropRows.filter(function (r) { return r.entry.moistureSensitive; }).map(function (r) { return r.entry.name; }).slice(0, 6);
-        var reasonTxt = rainyDays.length > 0
-          ? ('雨予報 ' + rainyDays.map(function (d) { return d.offsetLabel; }).join('・'))
-          : ('平均湿度 ' + maxHum + '% / ' + maxHumDay.offsetLabel);
-        var moistTarget = moistNames.length ? moistNames.join('・') : 'タマネギ・ジャガイモ・カボチャ・葉物類';
-        storageAlerts.push({
-          key: 'storage_humidity',
-          severity: 'rain',
-          icon: '💧',
-          title: '多湿・腐敗リスク（' + reasonTxt + '）',
-          message: moistTarget + 'は表面水分・蒸れから腐敗しやすくなります。収穫後の風乾・除湿・通風場所の確保を行い、長期保管を避け早期出荷を検討してください。',
-          affectedTags: moistNames.length ? moistNames : ['鱗茎・イモ類', '葉菜類']
-        });
+      if (hasHumidity) {
+        var moistRows = activeCropRows.filter(function (r) { return r.entry.moistureSensitive; });
+        var moistNames = moistRows.map(getActiveRowDisplayName).filter(Boolean);
+        if (!filterToActive || moistRows.length > 0) {
+          var reasonTxt = rainyDays.length > 0
+            ? ('雨予報 ' + rainyDays.map(function (d) { return d.offsetLabel; }).join('・'))
+            : ('平均湿度 ' + maxHum + '% / ' + maxHumDay.offsetLabel);
+          var moistTarget = moistNames.length ? formatCropListLabel(moistNames, 6) : 'タマネギ・ジャガイモ・カボチャ・葉物類';
+          storageAlerts.push({
+            key: 'storage_humidity',
+            severity: 'rain',
+            icon: '💧',
+            title: '多湿・腐敗リスク（' + reasonTxt + '）',
+            message: moistTarget + 'は表面水分・蒸れから腐敗しやすくなります。収穫後の風乾・除湿・通風場所の確保を行い、長期保管を避け早期出荷を検討してください。',
+            affectedTags: moistNames.length ? moistNames : ['鱗茎・イモ類', '葉菜類']
+          });
+        }
       }
 
-      if ((minHum !== null && minHum <= st.storageDryHumidityPct) || dryStreak >= 4) {
-        var dryReason = (minHum !== null && minHum <= st.storageDryHumidityPct)
-          ? ('最低湿度 ' + minHum + '% / ' + minHumDay.offsetLabel)
-          : ('連続無降水 ' + dryStreak + '日');
-        storageAlerts.push({
-          key: 'storage_dry',
-          severity: 'dry',
-          icon: '🏜️',
-          title: '乾燥・萎れリスク（' + dryReason + '）',
-          message: '葉菜類・根菜類の蒸散・萎れが進みやすい条件です。新聞紙・ポリ袋・保湿庫を活用し、直風を避けて保管してください。',
-          affectedTags: ['葉菜類', '根菜類']
-        });
+      if (hasDry) {
+        var dryRows = activeCropRows.filter(function (r) { return r.entry.drySensitive; });
+        var dryNames = dryRows.map(getActiveRowDisplayName).filter(Boolean);
+        if (!filterToActive || dryRows.length > 0) {
+          var dryReason = (minHum !== null && minHum <= st.storageDryHumidityPct)
+            ? ('最低湿度 ' + minHum + '% / ' + minHumDay.offsetLabel)
+            : ('連続無降水 ' + dryStreak + '日');
+          var dryTarget = dryNames.length ? formatCropListLabel(dryNames, 6) : '葉菜類・根菜類';
+          storageAlerts.push({
+            key: 'storage_dry',
+            severity: 'dry',
+            icon: '🏜️',
+            title: '乾燥・萎れリスク（' + dryReason + '）',
+            message: dryTarget + 'は蒸散・萎れが進みやすい条件です。新聞紙・ポリ袋・保湿庫を活用し、直風を避けて保管してください。',
+            affectedTags: dryNames.length ? dryNames : ['葉菜類', '根菜類']
+          });
+        }
       }
     }
 
-    // 保管判断テーブル用行リスト（稼働中作物を先頭表示）
-    var tableRows = activeCropRows.slice();
+    // 保管判断テーブル用行リスト（全品目リスト + 取扱中絞り込みリスト）
+    var allCropRows = activeCropRows.slice();
     CROP_STORAGE_DB.forEach(function (entry) {
       if (!matchedActiveEntries[entry.name]) {
-        tableRows.push({ entry: entry, sourceCrop: '', isActive: false });
+        allCropRows.push({
+          entry: entry,
+          sourceCrop: '',
+          matchedCrops: [],
+          sourceLabels: [],
+          latestDate: '',
+          isHarvesting: false,
+          isActive: false,
+          isCustomFallback: false,
+          flags: []
+        });
       }
     });
 
-    tableRows.forEach(function (row) {
+    allCropRows.forEach(function (row) {
       var flags = [];
-      if (row.entry.chillSensitive && storageAlerts.some(function (a) { return a.key === 'storage_chill' || a.key === 'storage_frost'; })) {
+      if (hasFrost) {
+        flags.push({ label: '凍結注意', kind: 'frost' });
+      } else if (hasChill && row.entry.chillSensitive) {
         flags.push({ label: '低温注意', kind: 'cold' });
       }
-      if (row.entry.heatSensitive && storageAlerts.some(function (a) { return a.key === 'storage_heat'; })) {
+      if (hasHeat && row.entry.heatSensitive) {
         flags.push({ label: '即予冷', kind: 'heat' });
       }
-      if (row.entry.moistureSensitive && storageAlerts.some(function (a) { return a.key === 'storage_humidity'; })) {
+      if (hasHumidity && row.entry.moistureSensitive) {
         flags.push({ label: '風乾・通風', kind: 'rain' });
       }
-      if (row.entry.drySensitive && storageAlerts.some(function (a) { return a.key === 'storage_dry'; })) {
+      if (hasDry && row.entry.drySensitive) {
         flags.push({ label: '保湿', kind: 'dry' });
       }
       row.flags = flags;
@@ -1067,8 +1329,12 @@
       summerTimeAlert: summerTimeAlert,
       summerDaysWeek: summerDaysWeek,
       storageAlerts: storageAlerts,
-      cropRows: tableRows,
+      cropRows: filterToActive ? activeCropRows : allCropRows,
+      activeCropRows: activeCropRows,
+      allCropRows: allCropRows,
       activeCropCount: activeCropRows.length,
+      activeCropDetails: activeCropDetails,
+      filterToActive: filterToActive,
       lookaheadDays: summerLookahead
     };
   }
@@ -1076,36 +1342,142 @@
   // ========================================================================
   // 天気データ・翌日作業予定・稼働中作物の取得
   // ========================================================================
-  function collectActiveCropNamesFromPage() {
-    var names = [];
-    var seen = {};
-    var add = function (raw) {
-      var s = String(raw || '').trim();
-      if (!s) return;
-      s.split(/[,、\/・]+/).forEach(function (part) {
-        var p = part.trim();
-        if (p && !seen[p]) { seen[p] = true; names.push(p); }
+  function collectActiveCropDetailsFromPage() {
+    var todayYmd = getJstYmd(0);
+    var future30 = addDaysYmdLocal(todayYmd, 30);
+    var merged = [];
+
+    if (Array.isArray(state.scheduleActiveCrops)) {
+      state.scheduleActiveCrops.forEach(function (it) {
+        if (it) merged.push(it);
       });
-    };
+    }
+
+    // a) getActiveScheduleList()（直近30日以内または実行中・日付未設定）
     try {
       if (typeof global.getActiveScheduleList === 'function') {
         (global.getActiveScheduleList() || []).forEach(function (s) {
-          if (s && s.cropName) add(s.cropName);
+          if (!s || !s.cropName) return;
+          var sYmd = String(s.schedDateYmd || '').slice(0, 10);
+          var dYmd = String(s.deadlineYmd || '').slice(0, 10);
+          var isNear = Boolean(s.isMidWork) ||
+            (sYmd && sYmd <= future30) ||
+            (dYmd && dYmd <= future30) ||
+            (!sYmd && !dYmd);
+          if (!isNear) return;
+          var isHarvest = String(s.workName || '').indexOf('収穫') >= 0;
+          var labels = [];
+          if (s.isCultivationHistory) labels.push('栽培歴');
+          else labels.push('作業予定');
+          if (isHarvest) labels.push('収穫中・直近収穫');
+          merged.push({
+            name: s.cropName,
+            sourceLabels: labels,
+            latestDate: sYmd || dYmd || '',
+            isHarvesting: isHarvest
+          });
         });
       }
     } catch (e) {}
+
+    // b) キャッシュ済みの _schedInitPolygonsById の写真から定植・片付け履歴を判定
+    try {
+      var initMap = global._schedInitPolygonsById;
+      if (initMap && typeof initMap === 'object') {
+        var CLEAR_RE = /チッパー|畝つぶし|片付け|残渣処理/;
+        Object.keys(initMap).forEach(function (pid) {
+          var p = initMap[pid];
+          var photos = (p && Array.isArray(p.photos)) ? p.photos : [];
+          if (!photos.length) return;
+          var sorted = photos.slice().sort(function (a, b) {
+            var dA = String(((a && a.data && a.data.workDate) || (a && a.date) || '')).replace(/\//g, '-');
+            var dB = String(((b && b.data && b.data.workDate) || (b && b.date) || '')).replace(/\//g, '-');
+            return dB.localeCompare(dA);
+          });
+          for (var i = 0; i < sorted.length; i++) {
+            var ph = sorted[i];
+            var wn = String((ph && ph.data && ph.data.workName) || '');
+            if (!wn) continue;
+            if (CLEAR_RE.test(wn)) break;
+            if (wn.indexOf('定植') >= 0) {
+              var crop = String((ph.data && (ph.data.crop || ph.data.cropName)) || '').trim();
+              var wDate = String((ph.data && ph.data.workDate) || ph.date || '').replace(/\//g, '-').slice(0, 10);
+              if (crop) {
+                merged.push({
+                  name: crop,
+                  sourceLabels: ['生育中（作業記録）'],
+                  latestDate: wDate,
+                  isHarvesting: false
+                });
+              }
+              break;
+            }
+          }
+        });
+      }
+    } catch (e) {}
+
+    // c) loadedPolygons の明示的作物フィールド
     try {
       if (typeof global.loadedPolygons === 'object' && global.loadedPolygons) {
         Object.keys(global.loadedPolygons).forEach(function (pid) {
           var p = global.loadedPolygons[pid];
           if (!p || p.isMarker) return;
-          if (p.cropName) add(p.cropName);
-          if (p.crop) add(p.crop);
-          if (p.currentCrop) add(p.currentCrop);
+          var cn = p.cropName || p.crop || p.currentCrop;
+          if (cn) {
+            merged.push({
+              name: cn,
+              sourceLabels: ['圃場'],
+              latestDate: '',
+              isHarvesting: false
+            });
+          }
         });
       }
     } catch (e) {}
-    return names;
+
+    return normalizeActiveCropDetailsInput(merged);
+  }
+
+  function collectActiveCropNamesFromPage() {
+    return collectActiveCropDetailsFromPage().map(function (d) { return d.name; });
+  }
+
+  async function fetchScheduleOpsContext(force) {
+    if (!hasActiveSession() || typeof global.callGAS !== 'function') return null;
+    if (!force && state.scheduleContextLoaded && (Date.now() - state.lastScheduleContextAt < 3 * 60 * 1000)) {
+      return state.scheduleActiveCrops;
+    }
+    if (state.scheduleContextLoading) return state.scheduleActiveCrops;
+    state.scheduleContextLoading = true;
+    try {
+      var res = await global.callGAS('getScheduleWeatherOpsContext', {
+        todayYmd: getJstYmd(0)
+      }, 1, { timeoutMs: 25000 });
+      if (res && res.success) {
+        var details = Array.isArray(res.activeCropDetails)
+          ? res.activeCropDetails
+          : (Array.isArray(res.activeCrops) ? res.activeCrops.map(function (n) { return { name: n }; }) : []);
+        state.scheduleActiveCrops = normalizeActiveCropDetailsInput(details);
+        state.scheduleContextLoaded = true;
+        state.lastScheduleContextAt = Date.now();
+        saveLocalScheduleCrops(state.scheduleActiveCrops);
+        if (res.settings) {
+          state.settings = normalizeSettings(res.settings);
+          state.settingsLoaded = true;
+          saveLocalSettings(state.settings);
+        }
+        return state.scheduleActiveCrops;
+      }
+    } catch (e) {
+      console.warn('getScheduleWeatherOpsContext failed:', e);
+      if (!state.settingsLoaded) {
+        await fetchSettingsOnly();
+      }
+    } finally {
+      state.scheduleContextLoading = false;
+    }
+    return state.scheduleActiveCrops;
   }
 
   async function ensureWeatherDataLoaded() {
@@ -1377,7 +1749,16 @@
 
     var details = [];
     if (hasSummer) details.push('対象: ' + ops.summerTimeAlert.summary);
-    if (storageAlerts.length) details.push('野菜保存判断 ' + storageAlerts.length + '件');
+    if (storageAlerts.length) {
+      var tagNames = [];
+      storageAlerts.forEach(function (a) {
+        (a.affectedTags || []).forEach(function (tn) {
+          if (tn && tagNames.indexOf(tn) < 0) tagNames.push(tn);
+        });
+      });
+      var tagSummary = tagNames.length ? ('（対象: ' + formatCropListLabel(tagNames, 4) + '）') : '';
+      details.push('野菜保存判断 ' + storageAlerts.length + '件' + tagSummary);
+    }
 
     var stack = ensureBannerStack(stackId);
     if (!stack) return;
@@ -1636,8 +2017,12 @@
     var tab = state.activeScheduleTab || 'storage';
     var wxData = (global.weatherSunshineState && global.weatherSunshineState.data) || null;
     var days7 = extractDaysForecast(wxData, getJstYmd(0), state.settings);
-    var activeCrops = collectActiveCropNamesFromPage();
-    var ops = evaluateScheduleOpsAlerts(days7, activeCrops, state.settings);
+    var activeCropDetails = collectActiveCropDetailsFromPage();
+    var opsActive = evaluateScheduleOpsAlerts(days7, activeCropDetails, state.settings, { filterToActive: true });
+    var isAllMode = state.scheduleCropFilterMode === 'all';
+    var ops = isAllMode
+      ? evaluateScheduleOpsAlerts(days7, activeCropDetails, state.settings, { filterToActive: false })
+      : opsActive;
     var isAdmin = isCurrentUserAdmin();
 
     var bodyHtml = '';
@@ -1654,37 +2039,103 @@
           '</div>';
       }).join('');
 
-      var stAlertsHtml = ops.storageAlerts.length
-        ? ops.storageAlerts.map(function (a) {
+      var activeChipsHtml = '';
+      if (opsActive.activeCropDetails.length > 0) {
+        activeChipsHtml = '<div class="wga-active-crops-wrap">' + opsActive.activeCropDetails.map(function (d) {
+          var srcTxt = (d.sourceLabels && d.sourceLabels.length) ? d.sourceLabels.join('・') : '';
+          return '<span class="wga-active-crop-chip' + (d.isHarvesting ? ' is-harvest' : '') + '">' +
+            (d.isHarvesting ? '🧺 ' : '🌱 ') + esc(d.name) +
+            (srcTxt ? '<span class="wga-active-crop-src">' + esc(srcTxt) + '</span>' : '') +
+            '</span>';
+        }).join('') + '</div>';
+      } else if (state.scheduleContextLoading && !state.scheduleContextLoaded) {
+        activeChipsHtml = '<div style="font-size:12px;color:#64748b;">作業記録・作業予定・栽培計画から取扱中の作物を取得中です...</div>';
+      } else {
+        activeChipsHtml = '<div style="font-size:12px;color:#64748b;">直近の作業記録・作業予定・栽培計画・出荷待ちロットに該当する作物が見つかりませんでした。</div>';
+      }
+
+      var filterBarHtml =
+        '<div class="wga-card">' +
+        '  <div class="wga-card-title"><span>🌱 今取り扱っている作物（' + opsActive.activeCropDetails.length + '品目）</span>' +
+        (state.scheduleContextLoading ? '<span style="font-size:11px;color:#64748b;font-weight:600;">同期中...</span>' : '') +
+        '  </div>' +
+        activeChipsHtml +
+        '  <div class="wga-filter-bar">' +
+        '    <div class="wga-filter-toggle">' +
+        '      <button type="button" class="wga-filter-btn' + (!isAllMode ? ' is-active' : '') + '" data-wga-crop-mode="active">🌱 取扱中のみ (' + opsActive.activeCropCount + '品目)</button>' +
+        '      <button type="button" class="wga-filter-btn' + (isAllMode ? ' is-active' : '') + '" data-wga-crop-mode="all">📚 全品目を表示 (' + ops.allCropRows.length + '品目)</button>' +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+
+      var stAlertsHtml = '';
+      if (ops.storageAlerts.length > 0) {
+        stAlertsHtml = ops.storageAlerts.map(function (a) {
+          var tagsHtml = (a.affectedTags && a.affectedTags.length)
+            ? ('<div class="wga-alert-crops">' + a.affectedTags.map(function (tn) {
+              return '<span class="wga-reason-tag is-' + esc(a.severity) + '">' + esc(tn) + '</span>';
+            }).join('') + '</div>')
+            : '';
           return '<div class="wga-alert-box is-' + esc(a.severity) + '">' +
             '<div class="wga-alert-title">' + esc(a.icon) + ' ' + esc(a.title) + '</div>' +
             '<div class="wga-alert-msg">' + esc(a.message) + '</div>' +
+            tagsHtml +
             '</div>';
-        }).join('')
-        : '<div class="wga-alert-box is-ok"><div class="wga-alert-title">✅ 極端な保存リスクは検出されていません</div><div class="wga-alert-msg">各野菜の標準的な保存適温・適湿に従って保管してください。</div></div>';
+        }).join('');
+      } else if (!isAllMode && opsActive.activeCropCount === 0) {
+        stAlertsHtml =
+          '<div class="wga-alert-box is-ok">' +
+          '  <div class="wga-alert-title">ℹ️ 現在取り扱っている作物が検出されませんでした</div>' +
+          '  <div class="wga-alert-msg">作業記録・作業予定・栽培計画・栽培歴・播種記録・出荷待ちロットに該当データがありません。一般的な保存基準を確認したい場合は「📚 全品目を表示」に切り替えてください。</div>' +
+          '  <div style="margin-top:8px;"><button type="button" class="wga-btn is-sm" data-wga-crop-mode="all">📚 全品目を表示する</button></div>' +
+          '</div>';
+      } else if (!isAllMode) {
+        stAlertsHtml = '<div class="wga-alert-box is-ok"><div class="wga-alert-title">✅ 現在取り扱っている作物（' + opsActive.activeCropCount + '品目）に対する極端な保存リスクは検出されていません</div><div class="wga-alert-msg">各品目の標準的な保存適温・適湿に従って保管してください。</div></div>';
+      } else {
+        stAlertsHtml = '<div class="wga-alert-box is-ok"><div class="wga-alert-title">✅ 極端な保存リスクは検出されていません</div><div class="wga-alert-msg">各野菜の標準的な保存適温・適湿に従って保管してください。</div></div>';
+      }
 
       var q = String(state.cropSearch || '').trim().toLowerCase();
       var rows = ops.cropRows.filter(function (r) {
         if (!q) return true;
-        return (r.entry.name + ' ' + r.entry.group + ' ' + (r.entry.aliases || []).join(' ') + ' ' + r.sourceCrop).toLowerCase().indexOf(q) >= 0;
+        var matchedText = (r.matchedCrops || []).join(' ');
+        var srcText = (r.sourceLabels || []).join(' ');
+        return (r.entry.name + ' ' + r.entry.group + ' ' + (r.entry.aliases || []).join(' ') + ' ' + r.sourceCrop + ' ' + matchedText + ' ' + srcText).toLowerCase().indexOf(q) >= 0;
       });
-      var tableRowsHtml = rows.map(function (r) {
-        var flagHtml = (r.flags || []).map(function (f) {
-          return '<span class="wga-reason-tag is-' + esc(f.kind) + '" style="margin-right:3px;">' + esc(f.label) + '</span>';
-        }).join('');
-        return '<tr class="' + (r.isActive ? 'is-active-crop' : '') + '">' +
-          '<td><strong>' + esc(r.entry.name) + '</strong>' + (r.isActive ? ' <span class="wga-reason-tag is-work">稼働中</span>' : '') + '<div style="font-size:10px;color:#64748b;">' + esc(r.entry.group) + '</div></td>' +
-          '<td><div>' + esc(r.entry.optTemp) + '</div><div style="font-size:10px;color:#64748b;">湿度 ' + esc(r.entry.optHum) + '</div></td>' +
-          '<td>' + (flagHtml ? ('<div style="margin-bottom:3px;">' + flagHtml + '</div>') : '') + '<div style="font-size:11px;color:#334155;">' + esc(r.entry.note) + '</div></td>' +
-          '</tr>';
-      }).join('');
+      var tableTitle = isAllMode
+        ? ('全品目の保存適温・適湿（取扱中 ' + opsActive.activeCropCount + '品目を先頭表示）')
+        : ('取扱中の品目別 保存適温・適湿（' + opsActive.activeCropCount + '品目）');
+      var tableRowsHtml = rows.length > 0
+        ? rows.map(function (r) {
+          var dispName = r.isActive ? getActiveRowDisplayName(r) : r.entry.name;
+          var showBaseName = r.isActive && !r.isCustomFallback && dispName !== r.entry.name;
+          var flagHtml = (r.flags || []).map(function (f) {
+            return '<span class="wga-reason-tag is-' + esc(f.kind) + '" style="margin-right:3px;">' + esc(f.label) + '</span>';
+          }).join('');
+          var srcBadges = '';
+          if (r.isActive) {
+            srcBadges += ' <span class="wga-reason-tag is-work">' + (r.isHarvesting ? '収穫・出荷' : '取扱中') + '</span>';
+            if (r.sourceLabels && r.sourceLabels.length) {
+              srcBadges += '<div style="font-size:10px;color:#2e7d32;margin-top:2px;">' + esc(r.sourceLabels.join('・')) + '</div>';
+            }
+          }
+          return '<tr class="' + (r.isActive ? 'is-active-crop' : '') + '">' +
+            '<td><strong>' + esc(dispName) + '</strong>' + srcBadges +
+            (showBaseName ? ('<div style="font-size:10px;color:#475569;">保存基準: ' + esc(r.entry.name) + '</div>') : '') +
+            '<div style="font-size:10px;color:#64748b;">' + esc(r.entry.group) + '</div></td>' +
+            '<td><div>' + esc(r.entry.optTemp) + '</div><div style="font-size:10px;color:#64748b;">湿度 ' + esc(r.entry.optHum) + '</div></td>' +
+            '<td>' + (flagHtml ? ('<div style="margin-bottom:3px;">' + flagHtml + '</div>') : '') + '<div style="font-size:11px;color:#334155;">' + esc(r.entry.note) + '</div></td>' +
+            '</tr>';
+        }).join('')
+        : '<tr><td colspan="3" style="text-align:center;color:#64748b;padding:16px 8px;">' + (q ? '検索条件に一致する品目がありません。' : '取扱中の作物がありません。「📚 全品目を表示」で全保存基準を確認できます。') + '</td></tr>';
 
       bodyHtml =
+        filterBarHtml +
         '<div class="wga-card"><div class="wga-card-title"><span>🌤️ 今日〜3日先の保存判断用 気象条件</span></div><div class="wga-timeline-grid">' + nearSummary + '</div></div>' +
         '<div class="wga-card"><div class="wga-card-title"><span>🥬 現在の野菜保存判断アドバイス</span></div>' + stAlertsHtml + '</div>' +
         '<div class="wga-card">' +
-        '  <div class="wga-card-title"><span>品目別の保存適温・適湿と対応（稼働中 ' + ops.activeCropCount + '品目を先頭表示）</span></div>' +
-        '  <input type="text" id="wgaCropSearchInput" class="wga-gear-input" value="' + esc(state.cropSearch) + '" placeholder="🔍 野菜名・分類で絞り込み..." style="margin-bottom:8px;">' +
+        '  <div class="wga-card-title"><span>' + esc(tableTitle) + '</span></div>' +
+        '  <input type="text" id="wgaCropSearchInput" class="wga-gear-input" value="' + esc(state.cropSearch) + '" placeholder="🔍 野菜名・分類・根拠で絞り込み..." style="margin-bottom:8px;">' +
         '  <div class="wga-storage-table-wrap"><table class="wga-storage-table"><thead><tr><th>品目</th><th>保存適温・適湿</th><th>今回の天気での判断・注意</th></tr></thead><tbody>' + tableRowsHtml + '</tbody></table></div>' +
         '</div>';
     } else if (tab === 'summertime') {
@@ -1699,13 +2150,13 @@
           '</div>';
       }).join('');
 
-      var stStatusHtml = ops.summerTimeAlert
+      var stStatusHtml = opsActive.summerTimeAlert
         ? (
           '<div class="wga-alert-box is-heat">' +
-          '  <div class="wga-alert-title">' + esc(ops.summerTimeAlert.icon) + ' ' + esc(ops.summerTimeAlert.title) + '</div>' +
-          '  <div class="wga-alert-msg">対象日: <strong>' + esc(ops.summerTimeAlert.summary) + '</strong></div>' +
+          '  <div class="wga-alert-title">' + esc(opsActive.summerTimeAlert.icon) + ' ' + esc(opsActive.summerTimeAlert.title) + '</div>' +
+          '  <div class="wga-alert-msg">対象日: <strong>' + esc(opsActive.summerTimeAlert.summary) + '</strong></div>' +
           '  <ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:#334155;line-height:1.55;">' +
-          ops.summerTimeAlert.recommendations.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') +
+          opsActive.summerTimeAlert.recommendations.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') +
           '  </ul>' +
           '  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">' +
           (typeof global.openWorkAssignPlanner === 'function' ? '<button type="button" class="wga-btn is-orange" data-wga-go-assign>🧑‍🌾 作業割振を開く</button>' : '') +
@@ -1740,13 +2191,13 @@
       '  <div class="wga-modal-header">' +
       '    <div>' +
       '      <h3 class="wga-modal-title">🌡️ スケジュール運用通知（野菜保存・サマータイム）</h3>' +
-      '      <div class="wga-modal-subtitle">予報気温・湿度・降水からサマータイム検討と野菜の保存判断をサポートします</div>' +
+      '      <div class="wga-modal-subtitle">作業記録・作業予定・栽培計画から今取り扱っている作物に絞り込んで表示します</div>' +
       '    </div>' +
       '    <button type="button" class="wga-modal-close" data-wga-close>閉じる ×</button>' +
       '  </div>' +
       '  <div class="wga-modal-tabs">' +
-      '    <button type="button" class="wga-modal-tab ' + (tab === 'storage' ? 'is-active' : '') + '" data-wga-stab="storage">🥬 野菜の保存判断 (' + ops.storageAlerts.length + ')</button>' +
-      '    <button type="button" class="wga-modal-tab ' + (tab === 'summertime' ? 'is-active' : '') + '" data-wga-stab="summertime">☀️ サマータイム検討' + (ops.summerTimeAlert ? ' ⚠️' : '') + '</button>' +
+      '    <button type="button" class="wga-modal-tab ' + (tab === 'storage' ? 'is-active' : '') + '" data-wga-stab="storage">🥬 野菜の保存判断 (' + opsActive.storageAlerts.length + ')</button>' +
+      '    <button type="button" class="wga-modal-tab ' + (tab === 'summertime' ? 'is-active' : '') + '" data-wga-stab="summertime">☀️ サマータイム検討' + (opsActive.summerTimeAlert ? ' ⚠️' : '') + '</button>' +
       '    <button type="button" class="wga-modal-tab ' + (tab === 'worker' ? 'is-active' : '') + '" data-wga-stab="worker">👷 ワーカー装備周知</button>' +
       '  </div>' +
       '  <div class="wga-modal-body">' + bodyHtml + '</div>' +
@@ -1765,6 +2216,13 @@
     root.querySelectorAll('[data-wga-stab]').forEach(function (b) {
       b.addEventListener('click', function () {
         state.activeScheduleTab = b.getAttribute('data-wga-stab');
+        renderScheduleModalContent();
+      });
+    });
+    root.querySelectorAll('[data-wga-crop-mode]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var mode = b.getAttribute('data-wga-crop-mode');
+        state.scheduleCropFilterMode = mode === 'all' ? 'all' : 'active';
         renderScheduleModalContent();
       });
     });
@@ -1788,7 +2246,9 @@
     var refBtn = root.querySelector('[data-wga-refresh]');
     if (refBtn) {
       refBtn.addEventListener('click', async function () {
-        await ensureWeatherDataLoaded();
+        refBtn.disabled = true;
+        refBtn.textContent = '更新中...';
+        await Promise.all([ensureWeatherDataLoaded(), fetchScheduleOpsContext(true)]);
         renderScheduleModalContent();
         refreshSchedule();
       });
@@ -1804,7 +2264,7 @@
     var root = ensureModal('wgaScheduleModal');
     root.style.display = 'flex';
     renderScheduleModalContent();
-    await Promise.all([ensureWeatherDataLoaded(), fetchSettingsOnly()]);
+    await Promise.all([ensureWeatherDataLoaded(), fetchScheduleOpsContext(false)]);
     renderScheduleModalContent();
   }
 
@@ -2066,11 +2526,11 @@
   async function refreshSchedule() {
     if (!isSchedulePage() || !hasActiveSession()) return;
     try {
-      if (!state.settingsLoaded) await fetchSettingsOnly();
+      await fetchScheduleOpsContext(false);
       var wxData = await ensureWeatherDataLoaded();
       var days7 = extractDaysForecast(wxData, getJstYmd(0), state.settings);
-      var activeCrops = collectActiveCropNamesFromPage();
-      var ops = evaluateScheduleOpsAlerts(days7, activeCrops, state.settings);
+      var activeCropDetails = collectActiveCropDetailsFromPage();
+      var ops = evaluateScheduleOpsAlerts(days7, activeCropDetails, state.settings, { filterToActive: true });
       renderScheduleBanner(ops);
       if (document.getElementById('wgaScheduleModal') && document.getElementById('wgaScheduleModal').style.display === 'flex') {
         renderScheduleModalContent();
@@ -2118,6 +2578,7 @@
     findMatchingWorkMaster: findMatchingWorkMaster,
     resolveTasksGear: resolveTasksGear,
     mergeGearChecklist: mergeGearChecklist,
+    matchCropStorageEntry: matchCropStorageEntry,
     evaluateScheduleOpsAlerts: evaluateScheduleOpsAlerts,
     buildWorkMasterGearEditorHtml: buildWorkMasterGearEditorHtml,
     toggleWorkMasterGearChip: toggleWorkMasterGearChip,

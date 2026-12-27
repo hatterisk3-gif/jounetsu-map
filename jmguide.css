@@ -3765,3 +3765,17 @@ html[data-jg-skin="field-photo"] .pg-main:not(.is-map) {
   font-size: 24px;
   line-height: 1;
 }
+
+.pg-bell-thumb-link {
+  flex-shrink: 0;
+  display: block;
+}
+.pg-bell-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 9px;
+  object-fit: cover;
+  display: block;
+  border: 1px solid var(--line-strong);
+  background: var(--card-2);
+}

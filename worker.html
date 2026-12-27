@@ -37,13 +37,13 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000708">
+  <link rel="stylesheet" href="worker.css?v=1788600000715">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
-  <link rel="stylesheet" href="notifications.css?v=1788600000668">
-  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000713">
+  <link rel="stylesheet" href="notifications.css?v=1788600000715">
+  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000715">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000687">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <style>
@@ -325,6 +325,11 @@
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path fill="currentColor" d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/>
       </svg>
+    </button>
+    <button type="button" id="btnTracking" class="map-action-btn map-action-btn--clock"
+      data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
+      aria-label="出退勤切替" aria-pressed="false">
+      <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
     </button>
   </div>
 
@@ -995,23 +1000,23 @@
   <script src="weather-agri.js?v=1788600000625"></script>
   <script src="api-client.js?v=1788600000713"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000711"></script>
+  <script src="supabase-bridge.js?v=1788600000715"></script>
   <script src="org-invite.js?v=1788600000711"></script>
   <script src="tutorial.js?v=1788600000711"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000711"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000713"></script>
+  <script src="worker.js?v=1788600000715"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000694"></script>
   <script src="inventory.js?v=1788600000659"></script>
-  <script src="notifications.js?v=1788600000694"></script>
-  <script src="weather-gear-advisor.js?v=1788600000713"></script>
+  <script src="notifications.js?v=1788600000715"></script>
+  <script src="weather-gear-advisor.js?v=1788600000715"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000714"></script>
-  <script src="tracking.js?v=1788600000711"></script>
+  <script src="release-notes.js?v=1788600000715"></script>
+  <script src="tracking.js?v=1788600000715"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {

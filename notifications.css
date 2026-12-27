@@ -132,6 +132,69 @@
 .pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-btn.is-primary { background: #d32f2f; border-color: #d32f2f; color: #ffffff; }
 .pm-weather-banner.is-growth-alert.is-urgent .pm-weather-banner-close { background: rgba(198, 40, 40, 0.12); color: #c62828; }
 
+.pm-weather-banner.is-photo-anomaly {
+  background: linear-gradient(135deg, #fff8e1 0%, #ffffff 100%);
+  border-color: #ef6c00;
+  box-shadow: 0 8px 24px rgba(239, 108, 0, 0.28);
+  color: #4e342e;
+}
+.pm-weather-banner.is-photo-anomaly .pm-weather-banner-title { color: #e65100; }
+.pm-weather-banner.is-photo-anomaly .pm-weather-banner-btn { border-color: #ffcc80; color: #e65100; }
+.pm-weather-banner.is-photo-anomaly .pm-weather-banner-btn.is-primary { background: #ef6c00; border-color: #ef6c00; color: #ffffff; }
+.pm-weather-banner.is-photo-anomaly .pm-weather-banner-close { background: rgba(239, 108, 0, 0.12); color: #e65100; }
+
+.pm-weather-banner.is-photo-anomaly.is-urgent {
+  background: linear-gradient(135deg, #ffebee 0%, #ffffff 100%);
+  border-color: #c62828;
+  box-shadow: 0 8px 24px rgba(198, 40, 40, 0.32);
+  color: #4a1515;
+}
+.pm-weather-banner.is-photo-anomaly.is-urgent .pm-weather-banner-title { color: #b71c1c; }
+.pm-weather-banner.is-photo-anomaly.is-urgent .pm-weather-banner-btn { border-color: #ef9a9a; color: #c62828; }
+.pm-weather-banner.is-photo-anomaly.is-urgent .pm-weather-banner-btn.is-primary { background: #c62828; border-color: #c62828; color: #ffffff; }
+.pm-weather-banner.is-photo-anomaly.is-urgent .pm-weather-banner-close { background: rgba(198, 40, 40, 0.12); color: #c62828; }
+
+.pm-pa-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  cursor: zoom-in;
+}
+
+.pm-pa-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 20060;
+  background: rgba(0, 0, 0, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.pm-pa-lightbox img {
+  max-width: 100%;
+  max-height: 92vh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.pm-pa-lb-close {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
 .pm-weather-banner.is-daily-morning {
   background: linear-gradient(135deg, #e0f7fa 0%, #fffde7 100%);
   border-color: #00838f;

@@ -8789,6 +8789,357 @@
       return { success: true, settings: saved, message: '気象・服装通知の基準を保存しました' };
     });
 
+    registerAction('getScheduleWeatherOpsContext', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var todayYmd = normYmdStr_(params.todayYmd) || formatJstNowParts_().ymd;
+      var cutoff240 = addDaysYmdUtc_(todayYmd, -240);
+      var cutoff120 = addDaysYmdUtc_(todayYmd, -120);
+      var cutoff30 = addDaysYmdUtc_(todayYmd, -30);
+      var cutoff14 = addDaysYmdUtc_(todayYmd, -14);
+      var cutoff300 = addDaysYmdUtc_(todayYmd, -300);
+      var future7 = addDaysYmdUtc_(todayYmd, 7);
+      var future30 = addDaysYmdUtc_(todayYmd, 30);
+
+      var fetched = await Promise.all([
+        getSettingValue_(orgId, 'weather_advisor_settings', null).catch(function () { return null; }),
+        restSelectAll_(
+          'field_records',
+          'org_id=eq.' + encOrg +
+          '&record_type=eq.work' +
+          '&work_date=gte.' + encodeURIComponent(cutoff240) +
+          '&select=field_legacy_id,field_name,work_date,work_name,crop_name,progress' +
+          '&order=work_date.asc,recorded_at.asc'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'work_schedules',
+          'org_id=eq.' + encOrg +
+          '&schedule_kind=in.(work,daily)&is_completed=eq.false' +
+          '&select=crop_name,work_name,planned_date,due_date,schedule_kind,payload'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'org_masters',
+          'org_id=eq.' + encOrg +
+          '&master_type=eq.cult_record&is_active=eq.true' +
+          '&select=name,data'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'cultivation_plans',
+          'org_id=eq.' + encOrg +
+          '&select=fiscal_year,crop_name,plan_data'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'sowing_records',
+          'org_id=eq.' + encOrg +
+          '&sowing_date=gte.' + encodeURIComponent(cutoff120) +
+          '&sowing_date=lte.' + encodeURIComponent(future7) +
+          '&select=crop_name,sowing_date'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'lots',
+          'org_id=eq.' + encOrg +
+          '&status=neq.' + encodeURIComponent('出荷済') +
+          '&status=neq.' + encodeURIComponent('完了') +
+          '&select=crop_name,remaining_containers,status'
+        ).catch(function () { return []; }),
+        restSelectAll_(
+          'org_settings',
+          'org_id=eq.' + encOrg +
+          '&setting_key=like.' + encodeURIComponent('cultmulti.plan.*') +
+          '&select=setting_key,value'
+        ).catch(function () { return []; })
+      ]);
+
+      var rawSettings = fetched[0] || null;
+      var workRecords = Array.isArray(fetched[1]) ? fetched[1] : [];
+      var schedRows = Array.isArray(fetched[2]) ? fetched[2] : [];
+      var cultMasterRows = Array.isArray(fetched[3]) ? fetched[3] : [];
+      var cultPlanRows = Array.isArray(fetched[4]) ? fetched[4] : [];
+      var sowingRows = Array.isArray(fetched[5]) ? fetched[5] : [];
+      var lotRows = Array.isArray(fetched[6]) ? fetched[6] : [];
+      var multiPlanRows = Array.isArray(fetched[7]) ? fetched[7] : [];
+
+      var SOURCE_LABELS = {
+        lot: '保管・出荷待ロット',
+        work_harvest: '収穫中・直近収穫',
+        field_growing: '生育中（作業記録）',
+        work_log: '直近の作業記録',
+        schedule: '作業予定',
+        cult_history: '栽培歴',
+        cultivation_plan: '栽培計画',
+        sowing: '播種記録',
+        multi_plan: '多品目計画'
+      };
+      var SOURCE_PRIORITY = {
+        lot: 0,
+        work_harvest: 0,
+        field_growing: 1,
+        work_log: 1,
+        schedule: 2,
+        cult_history: 2,
+        cultivation_plan: 3,
+        sowing: 3,
+        multi_plan: 3
+      };
+      var SKIP_TOKENS = { '-': true, 'ー': true, '不明な作物': true, 'その他': true };
+      var cropMap = {};
+
+      function addCrop(rawName, sourceKey, dateYmd, isHarvesting) {
+        var s = String(rawName == null ? '' : rawName).trim();
+        if (!s) return;
+        var parts = s.split(/[,、／\/・]+/);
+        var cleanDate = normYmdStr_(dateYmd) || '';
+        for (var i = 0; i < parts.length; i++) {
+          var tok = String(parts[i] || '').trim();
+          if (!tok || SKIP_TOKENS[tok]) continue;
+          var key = tok.replace(/[\s　]+/g, '').toLowerCase();
+          if (!key) continue;
+          if (!cropMap[key]) {
+            cropMap[key] = {
+              name: tok,
+              sources: [],
+              sourceLabels: [],
+              latestDate: cleanDate,
+              isHarvesting: Boolean(isHarvesting)
+            };
+          }
+          var entry = cropMap[key];
+          if (sourceKey && entry.sources.indexOf(sourceKey) < 0) {
+            entry.sources.push(sourceKey);
+            var lbl = SOURCE_LABELS[sourceKey] || sourceKey;
+            if (entry.sourceLabels.indexOf(lbl) < 0) entry.sourceLabels.push(lbl);
+          }
+          if (cleanDate && (!entry.latestDate || cleanDate > entry.latestDate)) {
+            entry.latestDate = cleanDate;
+          }
+          if (isHarvesting) entry.isHarvesting = true;
+        }
+      }
+
+      // 1. field_records
+      var CLEAR_RE = /チッパー|畝つぶし|片付け|残渣処理/;
+      var fieldGrowing = {};
+      var latestCompleted = {};
+      var midWorkCandidates = [];
+
+      for (var ri = 0; ri < workRecords.length; ri++) {
+        var rec = workRecords[ri];
+        if (!rec) continue;
+        var wName = String(rec.work_name || '').trim();
+        var cName = String(rec.crop_name || '').trim();
+        var wDate = normYmdStr_(rec.work_date) || '';
+        var prog = String(rec.progress || '').trim();
+        var primaryField = String(rec.field_name || '').split(',')[0].trim();
+        var fKey = String(rec.field_legacy_id || primaryField || '').trim();
+
+        if (fKey) {
+          if (wName.indexOf('定植') >= 0 && cName) {
+            fieldGrowing[fKey] = { crop: cName, date: wDate };
+          } else if (CLEAR_RE.test(wName)) {
+            delete fieldGrowing[fKey];
+          }
+        }
+
+        var doneKey = primaryField + '_' + wName + '_' + cName;
+        if (prog === '完了' && wDate) {
+          if (!latestCompleted[doneKey] || wDate > latestCompleted[doneKey]) {
+            latestCompleted[doneKey] = wDate;
+          }
+        }
+        if ((prog === '途中' || prog === '作業中') && wName && cName) {
+          midWorkCandidates.push({
+            key: doneKey,
+            workName: wName,
+            cropName: cName,
+            workDate: wDate
+          });
+        }
+
+        if (wDate && wDate >= cutoff30 && cName) {
+          if (CLEAR_RE.test(wName) && prog === '完了') continue;
+          if (wName.indexOf('収穫') >= 0 && (prog !== '完了' || wDate >= cutoff14)) {
+            addCrop(cName, 'work_harvest', wDate, true);
+          } else {
+            addCrop(cName, 'work_log', wDate, false);
+          }
+        }
+      }
+
+      Object.keys(fieldGrowing).forEach(function (fk) {
+        var fg = fieldGrowing[fk];
+        if (fg && fg.crop) addCrop(fg.crop, 'field_growing', fg.date, false);
+      });
+
+      for (var mi = 0; mi < midWorkCandidates.length; mi++) {
+        var mw = midWorkCandidates[mi];
+        var doneDate = latestCompleted[mw.key];
+        if (doneDate && (!mw.workDate || doneDate >= mw.workDate)) continue;
+        if (mw.workName.indexOf('収穫') >= 0) {
+          addCrop(mw.cropName, 'work_harvest', mw.workDate, true);
+        } else {
+          addCrop(mw.cropName, 'work_log', mw.workDate, false);
+        }
+      }
+
+      // 2. work_schedules (uncompleted)
+      for (var si = 0; si < schedRows.length; si++) {
+        var sr = schedRows[si];
+        if (!sr) continue;
+        var sCrop = String(sr.crop_name || '').trim();
+        if (!sCrop) continue;
+        var sPlanned = normYmdStr_(sr.planned_date) || '';
+        var sDue = normYmdStr_(sr.due_date) || '';
+        var inRange = (sPlanned && sPlanned <= future30) || (sDue && sDue <= future30) || (!sPlanned && !sDue);
+        if (!inRange) continue;
+        var sPayload = (sr.payload && typeof sr.payload === 'object') ? sr.payload : {};
+        var sSrc = sPayload.chRecordId ? 'cult_history' : 'schedule';
+        var sIsHarvest = String(sr.work_name || '').indexOf('収穫') >= 0;
+        addCrop(sCrop, sSrc, sPlanned || sDue, sIsHarvest);
+      }
+
+      // 3. org_masters (cult_record)
+      for (var ci = 0; ci < cultMasterRows.length; ci++) {
+        var cm = cultMasterRows[ci];
+        var cd = (cm && cm.data && typeof cm.data === 'object') ? cm.data : {};
+        if (cd.status === 'finished') continue;
+        var cPlantDate = normYmdStr_(cd.plantDate) || '';
+        if (cPlantDate && (cPlantDate < cutoff300 || cPlantDate > future30)) continue;
+        addCrop(cd.cropName || (cm && cm.name) || '', 'cult_history', cPlantDate, false);
+      }
+
+      // 4. cultivation_plans (local helper matching cpPeriodDayRange_)
+      function pad2Local_(n) { return n < 10 ? '0' + n : String(n); }
+      function cpCellToYmdRange_(planYear, cell) {
+        if (!cell || !planYear || !isFinite(planYear)) return null;
+        var monthIndex = cell.monthIndex != null ? Number(cell.monthIndex) : 0;
+        var month = Number(cell.month) || ((monthIndex % 12) + 1);
+        var periodIndex = cell.periodIndex != null ? Number(cell.periodIndex) : (Number(cell.period) || 0);
+        if (!isFinite(month) || month < 1 || month > 12) return null;
+        var y = monthIndex >= 12 ? (planYear + 1) : planYear;
+        var lastDay = new Date(Date.UTC(y, month, 0)).getUTCDate();
+        var startDay = Math.min(Math.max(0, periodIndex) * 5 + 1, lastDay);
+        var endDay = periodIndex >= 5 ? lastDay : Math.min(Math.max(0, periodIndex) * 5 + 5, lastDay);
+        var ym = y + '-' + pad2Local_(month) + '-';
+        return { start: ym + pad2Local_(startDay), end: ym + pad2Local_(endDay) };
+      }
+
+      for (var pi = 0; pi < cultPlanRows.length; pi++) {
+        var cp = cultPlanRows[pi];
+        if (!cp) continue;
+        var pd = (cp.plan_data && typeof cp.plan_data === 'object') ? cp.plan_data : {};
+        var pCrop = String(pd.crop || cp.crop_name || '').trim();
+        var pYear = Number(pd.year || cp.fiscal_year);
+        if (!pCrop || !isFinite(pYear) || pYear <= 0) continue;
+        var tasks = (pd.tasks && typeof pd.tasks === 'object') ? pd.tasks : {};
+        var minStart = '';
+        var maxEnd = '';
+        var hMin = '';
+        var hMax = '';
+        ['sowing', 'planting', 'harvesting'].forEach(function (tk) {
+          var arr = Array.isArray(tasks[tk]) ? tasks[tk] : [];
+          for (var ti = 0; ti < arr.length; ti++) {
+            var rng = cpCellToYmdRange_(pYear, arr[ti]);
+            if (!rng) continue;
+            if (!minStart || rng.start < minStart) minStart = rng.start;
+            if (!maxEnd || rng.end > maxEnd) maxEnd = rng.end;
+            if (tk === 'harvesting') {
+              if (!hMin || rng.start < hMin) hMin = rng.start;
+              if (!hMax || rng.end > hMax) hMax = rng.end;
+            }
+          }
+        });
+        if (!minStart || !maxEnd) continue;
+        if (todayYmd >= addDaysYmdUtc_(minStart, -14) && todayYmd <= addDaysYmdUtc_(maxEnd, 14)) {
+          var pIsHarvest = Boolean(hMin && hMax && todayYmd >= addDaysYmdUtc_(hMin, -7) && todayYmd <= addDaysYmdUtc_(hMax, 7));
+          addCrop(pCrop, 'cultivation_plan', pIsHarvest ? hMax : maxEnd, pIsHarvest);
+        }
+      }
+
+      // 5. sowing_records
+      for (var swi = 0; swi < sowingRows.length; swi++) {
+        var sw = sowingRows[swi];
+        if (!sw || !sw.crop_name) continue;
+        addCrop(sw.crop_name, 'sowing', normYmdStr_(sw.sowing_date) || '', false);
+      }
+
+      // 6. lots (unshipped / incomplete)
+      for (var li = 0; li < lotRows.length; li++) {
+        var lt = lotRows[li];
+        if (!lt || !lt.crop_name) continue;
+        var rem = lt.remaining_containers;
+        if (rem != null && Number(rem) <= 0) continue;
+        addCrop(lt.crop_name, 'lot', todayYmd, true);
+      }
+
+      // 7. org_settings (cultmulti.plan.*)
+      var tParts = String(todayYmd).split('-').map(Number);
+      var tY = tParts[0] || 0;
+      var tM = tParts[1] || 1;
+      var tD = tParts[2] || 1;
+      for (var mpi = 0; mpi < multiPlanRows.length; mpi++) {
+        var mp = multiPlanRows[mpi];
+        var mv = (mp && mp.value && typeof mp.value === 'object') ? mp.value : {};
+        var fy = Number(mv.fiscalYear);
+        var rows = Array.isArray(mv.rows) ? mv.rows : [];
+        if (!isFinite(fy) || fy <= 0 || !rows.length) continue;
+        var curPos = (tY - fy) * 12 + tM + (tD - 1) / 31;
+        for (var mri = 0; mri < rows.length; mri++) {
+          var mr = rows[mri];
+          if (!mr || !mr.crop) continue;
+          var posVals = [];
+          ['sowStart', 'sowEnd', 'growStart', 'growEnd', 'harvestStart', 'harvestEnd'].forEach(function (pk) {
+            var v = mr[pk];
+            if (v !== '' && v != null && isFinite(Number(v))) posVals.push(Number(v));
+          });
+          if (!posVals.length) continue;
+          var minPos = Math.min.apply(null, posVals);
+          var maxPos = Math.max.apply(null, posVals);
+          if (curPos >= minPos - 0.5 && curPos <= maxPos + 0.5) {
+            var hs = (mr.harvestStart !== '' && mr.harvestStart != null && isFinite(Number(mr.harvestStart))) ? Number(mr.harvestStart) : null;
+            var he = (mr.harvestEnd !== '' && mr.harvestEnd != null && isFinite(Number(mr.harvestEnd))) ? Number(mr.harvestEnd) : null;
+            var mpHarvest = false;
+            if (hs != null || he != null) {
+              var hLo = hs != null ? hs : he;
+              var hHi = he != null ? he : hs;
+              mpHarvest = curPos >= hLo - 0.25 && curPos <= hHi + 0.25;
+            }
+            addCrop(mr.crop, 'multi_plan', mpHarvest ? todayYmd : '', mpHarvest);
+          }
+        }
+      }
+
+      function bestPriority(entry) {
+        var best = 99;
+        entry.sources.forEach(function (sk) {
+          var p = SOURCE_PRIORITY[sk] != null ? SOURCE_PRIORITY[sk] : 99;
+          if (p < best) best = p;
+        });
+        return best;
+      }
+
+      var activeCropDetails = Object.keys(cropMap).map(function (k) {
+        return cropMap[k];
+      }).sort(function (a, b) {
+        if (Boolean(a.isHarvesting) !== Boolean(b.isHarvesting)) return a.isHarvesting ? -1 : 1;
+        var pa = bestPriority(a);
+        var pb = bestPriority(b);
+        if (pa !== pb) return pa - pb;
+        var da = a.latestDate || '';
+        var db = b.latestDate || '';
+        if (da !== db) return db.localeCompare(da);
+        return String(a.name || '').localeCompare(String(b.name || ''), 'ja');
+      });
+
+      return {
+        success: true,
+        todayYmd: todayYmd,
+        settings: rawSettings ? normalizeWeatherAdvisorSettings_(rawSettings) : null,
+        activeCrops: activeCropDetails.map(function (x) { return x.name; }),
+        activeCropDetails: activeCropDetails
+      };
+    });
+
     function extractAssignTasksForMember_(plan, member, targetYmd, isAdminUser) {
       var out = [];
       if (!plan || typeof plan !== 'object') return out;
@@ -9149,7 +9500,7 @@
       'getShiftMonthData', 'saveShiftConfig', 'saveShiftPlan', 'publishShiftPlan',
       'getWorkAssignData', 'saveWorkAssignPlan',
       'saveTrackingData', 'saveTrackingDataBatch', 'issueBgTrackingToken', 'getTrackingData', 'saveTempWorkRecord', 'getTempWorkRecord', 'clearTempWorkRecord',
-      'getClothingRules', 'saveClothingRules', 'getWeatherAdvisorSettings', 'saveWeatherAdvisorSettings', 'getWorkerNextDayPrep', 'getFertilizerRateSettings', 'saveFertilizerRateSettings',
+      'getClothingRules', 'saveClothingRules', 'getWeatherAdvisorSettings', 'saveWeatherAdvisorSettings', 'getScheduleWeatherOpsContext', 'getWorkerNextDayPrep', 'getFertilizerRateSettings', 'saveFertilizerRateSettings',
       'getOpsIndex', 'saveOpsRoute', 'deleteOpsRoute'
     ];
   }
@@ -21165,6 +21516,81 @@
       };
     }
 
+    var PHOTO_ANOMALY_DEFAULT_ISSUES_ = ['pest_disease', 'growth_env', 'quality_pack', 'equipment_safety'];
+    var PHOTO_ANOMALY_DEFAULT_CATS_ = ['field_photos', 'sign_photos', 'machine_photos', 'vehicle_photos', 'tool_photos', 'material_photos', 'manual_photos', 'other'];
+
+    function notifDefaultPhotoAnomalyRule_() {
+      return {
+        key: 'photo_anomaly_alert',
+        name: 'AI写真異常検知アラート',
+        description: '情熱MAPへ登録された写真をGemini Decisionで自動解析し、病害虫・生育不良・梱包不備・破損など問題がありそうな写真だけ通知します',
+        enabled: true,
+        condition: {
+          triggerKeys: PHOTO_ANOMALY_DEFAULT_ISSUES_.slice(),
+          categories: PHOTO_ANOMALY_DEFAULT_CATS_.slice(),
+          minProbability: 0.70,
+          minSeverity: 3
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'all', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizePhotoAnomalyRule_(raw) {
+      var fb = notifDefaultPhotoAnomalyRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      var triggerKeys = fb.condition.triggerKeys.slice();
+      if (Array.isArray(cond.triggerKeys)) {
+        var seenI = {};
+        var pickedI = [];
+        cond.triggerKeys.forEach(function (k) {
+          var s = String(k || '').trim();
+          if (PHOTO_ANOMALY_DEFAULT_ISSUES_.indexOf(s) < 0 || seenI[s]) return;
+          seenI[s] = true;
+          pickedI.push(s);
+        });
+        if (pickedI.length) triggerKeys = pickedI;
+      }
+      var categories = fb.condition.categories.slice();
+      if (Array.isArray(cond.categories)) {
+        var seenC = {};
+        var pickedC = [];
+        cond.categories.forEach(function (k) {
+          var s = String(k || '').trim();
+          if (PHOTO_ANOMALY_DEFAULT_CATS_.indexOf(s) < 0 || seenC[s]) return;
+          seenC[s] = true;
+          pickedC.push(s);
+        });
+        if (pickedC.length) categories = pickedC;
+      }
+      var rawProb = Number(cond.minProbability);
+      var minProbability = isFinite(rawProb)
+        ? Math.round(notifClamp_(rawProb, 0.50, 0.95) * 100) / 100
+        : fb.condition.minProbability;
+      var rawSev = Number(cond.minSeverity);
+      var minSeverity = isFinite(rawSev)
+        ? Math.round(notifClamp_(rawSev, 2, 5))
+        : fb.condition.minSeverity;
+      return {
+        key: 'photo_anomaly_alert',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          triggerKeys: triggerKeys,
+          categories: categories,
+          minProbability: minProbability,
+          minSeverity: minSeverity
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
     function notifDefaultSettings_() {
       return {
         location: { mode: 'auto_fields', fieldId: '', label: '', lat: null, lng: null },
@@ -21176,7 +21602,8 @@
           notifDefaultFindHubMoveRule_(),
           notifDefaultGrowthAlertRule_(),
           notifDefaultDailyMorningRule_(),
-          notifDefaultDailyEveningRule_()
+          notifDefaultDailyEveningRule_(),
+          notifDefaultPhotoAnomalyRule_()
         ],
         reminders: [],
         futureChannels: { lineEnabled: false, webhookUrl: '' }
@@ -21313,6 +21740,7 @@
       var gaRaw = rawRules.find(function (x) { return x && x.key === 'growth_alert'; }) || null;
       var dmRaw = rawRules.find(function (x) { return x && x.key === 'daily_morning_brief'; }) || null;
       var deRaw = rawRules.find(function (x) { return x && x.key === 'daily_evening_summary'; }) || null;
+      var paRaw = rawRules.find(function (x) { return x && x.key === 'photo_anomaly_alert'; }) || null;
       var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
 
       var rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
@@ -21341,7 +21769,8 @@
           notifNormalizeFindHubMoveRule_(fhRaw),
           notifNormalizeGrowthAlertRule_(gaRaw),
           notifNormalizeDailyMorningRule_(dmRaw),
-          notifNormalizeDailyEveningRule_(deRaw)
+          notifNormalizeDailyEveningRule_(deRaw),
+          notifNormalizePhotoAnomalyRule_(paRaw)
         ],
         reminders: reminders,
         futureChannels: {

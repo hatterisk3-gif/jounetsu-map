@@ -32,8 +32,8 @@
   <link rel="stylesheet" href="cultivation-multi.css?v=1788600000698">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
-  <link rel="stylesheet" href="notifications.css?v=1788600000668">
-  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000713">
+  <link rel="stylesheet" href="notifications.css?v=1788600000715">
+  <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000715">
   <script type="importmap">
     {
       "imports": {
@@ -1410,6 +1410,9 @@
       <button type="button"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; document.getElementById('mobileWorkListMenu').style.display='flex'">📋
         作業一覧</button>
+      <button type="button" id="btnMobileTracking"
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openMobileTrackingMenu()"
+        title="GPS移動軌跡を表示">🏃‍♂️ 軌跡表示</button>
       <button type="button"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openShippingAccountingModal && openShippingAccountingModal()"
         title="出荷会計記録">🧾 出荷会計</button>
@@ -1457,9 +1460,6 @@
       <button
         onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openWorkRecordAnalysisModal()">📊
         作業分析</button>
-      <button
-        onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openMobileTrackingMenu()">🏃‍♂️
-        軌跡表示</button>
       <button class="cancel-btn"
         onclick="document.getElementById('mobileWorkListMenu').style.display='none'">キャンセル</button>
     </div>
@@ -1567,7 +1567,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000714';
+    const cacheBust = '1788600000715';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
