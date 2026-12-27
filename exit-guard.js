@@ -140,3 +140,14 @@
 
   window.passionMapPerformLogout = performLogout;
 })();
+
+window.forceUpdateApp = function () {
+  if (confirm('最新のシステムデータに更新（再読込）しますか？\n※Cloudflareの更新を即座に反映します。')) {
+    if ('caches' in window) {
+      caches.keys().then(function (names) {
+        names.forEach(function (name) { caches.delete(name); });
+      });
+    }
+    window.location.href = window.location.pathname + '?v=' + new Date().getTime();
+  }
+};

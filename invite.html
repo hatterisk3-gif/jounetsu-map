@@ -106,6 +106,18 @@
       color: #c8f5cc;
       border: 1px solid rgba(102, 187, 106, 0.45);
     }
+    .inv-welcome-msg {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border-left: 3px solid #66bb6a;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #f1fbf2;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     .inv-warn {
       border-radius: 10px;
       padding: 10px 11px;
@@ -335,9 +347,9 @@
     </div>
   </div>
 
-  <script src="api-client.js?v=1788600000713"></script>
+  <script src="api-client.js?v=1788600000718"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000715"></script>
+  <script src="supabase-bridge.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script>
     (function () {
@@ -413,14 +425,14 @@
         if (!banner || !data) return;
         var orgName = data.orgName || data.orgSlug || 'カンパニー';
         var roleLabel = data.roleLabel || data.role || '作業者';
-        var memo = String(data.label || '').trim();
+        var welcomeMsg = String(data.label || '').trim();
         banner.innerHTML =
           '<div>参加先カンパニー: <strong>' + esc(orgName) + '</strong></div>' +
           '<div class="inv-banner-meta">' +
             '<span class="inv-pill">役割: ' + esc(roleLabel) + '</span>' +
             '<span class="inv-pill">コード: ' + esc(data.inviteCode || '') + '</span>' +
-            (memo ? '<span>' + esc(memo) + '</span>' : '') +
-          '</div>';
+          '</div>' +
+          (welcomeMsg ? '<div class="inv-welcome-msg">💬 ' + esc(welcomeMsg) + '</div>' : '');
       }
 
       function saveAccountSession(data, fallbackUser, fallbackPw, fallbackLoc) {

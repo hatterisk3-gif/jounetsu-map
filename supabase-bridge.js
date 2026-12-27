@@ -29049,6 +29049,79 @@
       });
     });
 
+    var cropIconDecisionCache_ = {};
+    var CROP_ICON_DECISION_TTL_MS = 10 * 60 * 1000;
+    var cropIconDecisionTimers_ = {};
+    var cropIconDecisionSeq_ = {};
+
+    registerAction('decideCropIcon', async function (params) {
+      params = params || {};
+      var cropName = String(params.cropName || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 40);
+      if (!cropName) throw new Error('判定する作物名が指定されていません');
+      var cacheKey = cropName.toLowerCase();
+      var cached = cropIconDecisionCache_[cacheKey];
+      if (cached && (Date.now() - cached.at) < CROP_ICON_DECISION_TTL_MS) {
+        return cached.data;
+      }
+      var data = await callEdgeFunction_('gemini-proxy', {
+        action: 'decideCropIcon',
+        params: { cropName: cropName }
+      });
+      if (data && data.icon) {
+        cropIconDecisionCache_[cacheKey] = { at: Date.now(), data: data };
+      }
+      return data;
+    });
+
+    global.requestCropIconDecision_ = async function (cropName) {
+      var name = String(cropName || '').trim();
+      if (!name) return null;
+      if (typeof global.callGAS === 'function') {
+        return await global.callGAS('decideCropIcon', { cropName: name });
+      }
+      var handler = registeredHandlers_.decideCropIcon;
+      if (typeof handler === 'function') return await handler({ cropName: name });
+      throw new Error('作物アイコン判定を呼び出せません');
+    };
+
+    global.scheduleCropIconDecision_ = function (key, cropName, applyFn, opts) {
+      opts = opts || {};
+      var slot = String(key || 'default').trim() || 'default';
+      var name = String(cropName || '').trim();
+      var delayMs = Math.max(200, Number(opts.delayMs) || 500);
+      if (cropIconDecisionTimers_[slot]) {
+        clearTimeout(cropIconDecisionTimers_[slot]);
+        cropIconDecisionTimers_[slot] = null;
+      }
+      cropIconDecisionSeq_[slot] = (cropIconDecisionSeq_[slot] || 0) + 1;
+      var seq = cropIconDecisionSeq_[slot];
+      if (!name || typeof applyFn !== 'function') return seq;
+      cropIconDecisionTimers_[slot] = setTimeout(function () {
+        cropIconDecisionTimers_[slot] = null;
+        Promise.resolve()
+          .then(function () { return global.requestCropIconDecision_(name); })
+          .then(function (res) {
+            if (cropIconDecisionSeq_[slot] !== seq) return;
+            var icon = res && res.icon ? String(res.icon).trim() : '';
+            applyFn(icon, res, name);
+          })
+          .catch(function () {
+            if (cropIconDecisionSeq_[slot] !== seq) return;
+            applyFn('', null, name);
+          });
+      }, delayMs);
+      return seq;
+    };
+
+    global.cancelCropIconDecision_ = function (key) {
+      var slot = String(key || 'default').trim() || 'default';
+      if (cropIconDecisionTimers_[slot]) {
+        clearTimeout(cropIconDecisionTimers_[slot]);
+        cropIconDecisionTimers_[slot] = null;
+      }
+      cropIconDecisionSeq_[slot] = (cropIconDecisionSeq_[slot] || 0) + 1;
+    };
+
     registerAction('listCropDecisionHistory', async function (params) {
       params = params || {};
       var orgId = await resolveCurrentOrgId_();

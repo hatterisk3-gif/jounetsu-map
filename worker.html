@@ -14,7 +14,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1788600000711"></script>
+  <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script>
     // 保存済みセッションがあるときは、CSS読込前からログイン画面を隠さない（チラつき防止）
@@ -37,7 +37,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000715">
+  <link rel="stylesheet" href="worker.css?v=1788600000718">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -780,9 +780,7 @@
       <div class="search-container">
         <input type="text" id="mapSearchInput" placeholder="🌍 住所・短縮URL...">
       </div>
-      <button class="worker-reload-btn" onclick="location.reload()"
-        style="background:#fff; color:#333; border:1px solid #ccc; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px;">🔄
-        更新</button>
+      <button type="button" class="worker-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新">🔄</button>
       <div class="worker-account-wrap" style="position:relative; display:inline-block;">
         <button type="button" class="worker-account-btn" onclick="toggleAccountMenu(event)"
           style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;">👤
@@ -998,16 +996,16 @@
   <script src="map-loading.js?v=1788600000621"></script>
   <script src="machine-taxonomy.js?v=1788600000637"></script>
   <script src="weather-agri.js?v=1788600000625"></script>
-  <script src="api-client.js?v=1788600000713"></script>
+  <script src="api-client.js?v=1788600000718"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000715"></script>
-  <script src="org-invite.js?v=1788600000711"></script>
+  <script src="supabase-bridge.js?v=1788600000718"></script>
+  <script src="org-invite.js?v=1788600000718"></script>
   <script src="tutorial.js?v=1788600000711"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000711"></script>
   <script src="map-filter.js?v=1788600000621"></script>
   <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000715"></script>
+  <script src="worker.js?v=1788600000718"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000694"></script>
   <script src="inventory.js?v=1788600000659"></script>
@@ -1015,8 +1013,8 @@
   <script src="weather-gear-advisor.js?v=1788600000715"></script>
   <script src="photo-manual.js?v=1788600000563"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000715"></script>
-  <script src="tracking.js?v=1788600000715"></script>
+  <script src="release-notes.js?v=1788600000718"></script>
+  <script src="tracking.js?v=1788600000718"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {

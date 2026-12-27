@@ -12011,28 +12011,113 @@ window.cadGetAvailableCropsList_ = () => {
     return Array.from(set);
 };
 
+if (!Array.isArray(window.CROP_ICON_PRESETS_) || !window.CROP_ICON_PRESETS_.length) {
+    window.CROP_ICON_PRESETS_ = [
+        '🌱', '🥬', '🥦', '🥒', '🍅', '🌶️', '🥕', '🧅', '🧄', '🥔',
+        '🍆', '🌽', '🫘', '🫛', '🍄', '🍓', '🍇', '🍉', '🍑', '🍎',
+        '🍊', '🍋', '🥝', '🍍', '🥑', '🌿', '🍃', '🌾', '🌻', '🌷',
+        '🌸', '🪴', '🌳', '☘️', '🍀', '🎋', '💮', '🫐', '🍈', '🥜'
+    ];
+}
+if (!Array.isArray(window.CROP_ICON_NAME_RULES_) || !window.CROP_ICON_NAME_RULES_.length) {
+    window.CROP_ICON_NAME_RULES_ = [
+        [/ミニトマト|ミニとまと/i, '🍅'],
+        [/トマト|とまと|tomato/i, '🍅'],
+        [/きゅうり|キュウリ|胡瓜/i, '🥒'],
+        [/なす|ナス|茄子/i, '🍆'],
+        [/ピーマン|ししとう|唐辛子|とうがらし|パプリカ/i, '🌶️'],
+        [/オクラ|おくら/i, '🫛'],
+        [/かぼちゃ|カボチャ|南瓜|ズッキーニ|ずっきーに|ゴーヤ|ごーや|苦瓜|にがうり/i, '🥒'],
+        [/キャベツ|レタス|白菜|はくさい|ほうれん草|ホウレン|小松菜|こまつな|チンゲン|水菜|みずな|春菊/i, '🥬'],
+        [/ブロッコリ|カリフラワー/i, '🥦'],
+        [/にんじん|ニンジン|人参/i, '🥕'],
+        [/大根|だいこん|ダイコン|かぶ|カブ|蕪|ごぼう|ゴボウ|牛蒡|れんこん|レンコン|蓮根/i, '🥔'],
+        [/たまねぎ|タマネギ|玉ねぎ/i, '🧅'],
+        [/ねぎ|ネギ|長ねぎ|葉ねぎ/i, '🧅'],
+        [/にら|ニラ|韮|アスパラ|アスパラガス|セロリ|セルリー/i, '🥬'],
+        [/にんにく|ニンニク/i, '🧄'],
+        [/しょうが|ショウガ|生姜/i, '🌱'],
+        [/じゃがいも|ジャガイモ|馬鈴薯/i, '🥔'],
+        [/さつまいも|サツマイモ|里芋|さといも|やまいも|山芋/i, '🥔'],
+        [/とうもろこし|トウモロコシ|コーン/i, '🌽'],
+        [/えだまめ|枝豆|大豆|いんげん|そらまめ|落花生|ピーナッツ/i, '🫘'],
+        [/豆/i, '🫘'],
+        [/いちご|イチゴ|苺/i, '🍓'],
+        [/ぶどう|ブドウ|葡萄/i, '🍇'],
+        [/すいか|スイカ|西瓜/i, '🍉'],
+        [/メロン/i, '🍈'],
+        [/さくらんぼ|サクランボ|桜桃/i, '🍓'],
+        [/もも|モモ|桃/i, '🍑'],
+        [/りんご|リンゴ|林檎|梨|ナシ/i, '🍎'],
+        [/みかん|ミカン|柑橘|オレンジ|ゆず|レモン|ライム|柿|カキ/i, '🍊'],
+        [/ブルーベリー|ぶるーべりー/i, '🫐'],
+        [/キウイ/i, '🥝'],
+        [/パイナップル|パイン/i, '🍍'],
+        [/アボカド/i, '🥑'],
+        [/栗|くり/i, '🥜'],
+        [/きのこ|シイタケ|しいたけ|マッシュルーム|えのき|しめじ/i, '🍄'],
+        [/米|稲|いね|もみ|稲作/i, '🌾'],
+        [/ひまわり|ヒマワリ/i, '🌻'],
+        [/ケイトウ|鶏頭|けいとう|トルコギキョウ|ストック|カーネーション/i, '🌸'],
+        [/花|バラ|菊|きく|チューリップ/i, '🌸'],
+        [/ハーブ|バジル|ミント|パセリ/i, '🌿'],
+        [/木|果樹|樹木/i, '🌳']
+    ];
+}
+if (typeof window.guessCropIconFromName_ !== 'function') {
+    window.guessCropIconFromName_ = (cropName) => {
+        const n = String(cropName || '').trim();
+        if (!n || n === '共通' || n === '__common__') return '🌿';
+        const rules = Array.isArray(window.CROP_ICON_NAME_RULES_) ? window.CROP_ICON_NAME_RULES_ : [];
+        for (let i = 0; i < rules.length; i++) {
+            if (rules[i][0].test(n)) return rules[i][1];
+        }
+        return '🌱';
+    };
+}
+if (typeof window.suggestCropIconsFromName_ !== 'function') {
+    window.suggestCropIconsFromName_ = (cropName) => {
+        const n = String(cropName || '').trim();
+        const out = [];
+        const seen = new Set();
+        const push = (ic) => {
+            const icon = String(ic || '').trim();
+            if (!icon || seen.has(icon)) return;
+            seen.add(icon);
+            out.push(icon);
+        };
+        if (!n || n === '共通' || n === '__common__') {
+            push('🌿');
+            return out;
+        }
+        (window.CROP_ICON_NAME_RULES_ || []).forEach(rule => {
+            if (rule[0].test(n)) push(rule[1]);
+        });
+        if (!out.length && n.length >= 2) {
+            const head = n.slice(0, 2);
+            (window.CROP_ICON_NAME_RULES_ || []).forEach(rule => {
+                const src = String(rule[0]);
+                if (src.indexOf(head) >= 0) push(rule[1]);
+            });
+        }
+        push('🌱');
+        push('🥬');
+        push('🌿');
+        return out.slice(0, 8);
+    };
+}
 if (typeof window.getCropIconEmoji_ !== 'function') {
     window.getCropIconEmoji_ = (cropName) => {
-        const s = String(cropName || '');
-        if (/さつまいも|甘藷|紅はるか|鳴門金時|シルクスイート/.test(s)) return '🍠';
-        if (/じゃがいも|馬鈴薯/.test(s)) return '🥔';
-        if (/にんじん|人参/.test(s)) return '🥕';
-        if (/たまねぎ|玉ねぎ|玉葱/.test(s)) return '🧅';
-        if (/にんにく|大蒜/.test(s)) return '🧄';
-        if (/トマト|ミニトマト/.test(s)) return '🍅';
-        if (/なす|茄子/.test(s)) return '🍆';
-        if (/きゅうり|胡瓜/.test(s)) return '🥒';
-        if (/とうもろこし|コーン/.test(s)) return '🌽';
-        if (/ピーマン|パプリカ|ししとう|唐辛子/.test(s)) return '🫑';
-        if (/ブロッコリー|カリフラワー|キャベツ|白菜|レタス|ほうれん草|小松菜|水菜|春菊|ねぎ|ネギ|大根|かぶ|蕪/.test(s)) return '🥬';
-        if (/いちご|苺/.test(s)) return '🍓';
-        if (/スイカ|西瓜/.test(s)) return '🍉';
-        if (/メロン/.test(s)) return '🍈';
-        if (/かぼちゃ|南瓜/.test(s)) return '🎃';
-        if (/枝豆|大豆|そら豆|インゲン|えんどう/.test(s)) return '🫛';
-        if (/稲|米|水稲/.test(s)) return '🌾';
-        if (/れんこん|蓮根/.test(s)) return '🪷';
-        return '🌱';
+        const n = String(cropName || '').trim();
+        if (!n || n === '共通' || n === '__common__') return '🌿';
+        const hit = (typeof pdlCrops !== 'undefined' && Array.isArray(pdlCrops))
+            ? pdlCrops.find(c => c && String(c.name || '').trim() === n)
+            : null;
+        const stored = hit ? String(hit.icon || '').trim() : '';
+        if (stored) return stored;
+        return (typeof window.guessCropIconFromName_ === 'function')
+            ? window.guessCropIconFromName_(n)
+            : '🌱';
     };
 }
 
@@ -12131,10 +12216,13 @@ window.cadMakeUniqueDrawingName_ = (baseName, existingNamesSet) => {
 };
 
 /** CAD共通: 作物マスタへ新しい作物を追加してローカルキャッシュにも反映 */
-window.cadAddNewCropToMaster_ = async (rawName) => {
+window.cadAddNewCropToMaster_ = async (rawName, iconOverride) => {
     const name = String(rawName || '').trim();
     if (!name) return { ok: false, reason: 'empty' };
-    const icon = (typeof window.getCropIconEmoji_ === 'function') ? window.getCropIconEmoji_(name) : '🌱';
+    const icon = String(iconOverride || '').trim()
+        || ((typeof window.guessCropIconFromName_ === 'function') ? window.guessCropIconFromName_(name) : '')
+        || ((typeof window.getCropIconEmoji_ === 'function') ? window.getCropIconEmoji_(name) : '🌱')
+        || '🌱';
     const existing = window.cadGetAvailableCropsList_();
     if (existing.includes(name)) {
         return { ok: true, name: name, alreadyExists: true };
@@ -12219,13 +12307,15 @@ window.cadPickDrawingMeta_ = (opts) => {
                             <button type="button" id="cadMetaClearCropsBtn" style="background:none; border:none; color:#d32f2f; font-size:11px; cursor:pointer; text-decoration:underline; padding:0;">選択解除</button>
                         </div>
                     </div>
-                    <div style="display:flex; gap:6px; margin-bottom:8px;">
+                    <div style="display:flex; gap:6px; margin-bottom:8px; align-items:center;">
+                        <span id="cadMetaNewCropIconPreview" title="推定アイコン" style="width:34px; height:34px; flex-shrink:0; border:1px solid #c8e6c9; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; font-size:20px; background:#f1f8e9; line-height:1;">🌱</span>
                         <input type="text" id="cadMetaNewCropInput" placeholder="＋ 新しい作物名を追加..."
                             style="flex:1; box-sizing:border-box; padding:7px 10px; font-size:13px; border:1px solid #c8e6c9; border-radius:6px; outline:none; background:#fff;"
                         />
                         <button type="button" id="cadMetaAddCropBtn"
                             style="background:#1565C0; color:#fff; border:none; border-radius:6px; padding:7px 12px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 追加</button>
                     </div>
+                    <div id="cadMetaNewCropIconStatus" style="font-size:11px; color:#888; min-height:14px; margin:-4px 0 8px;"></div>
                     <input type="text" id="cadMetaCropFilterInput" placeholder="🔍 作物を絞り込み..."
                         style="width:100%; box-sizing:border-box; padding:6px 10px; font-size:12px; border:1px solid #e0e0e0; border-radius:6px; margin-bottom:8px; outline:none; display:${masterCrops.length > 8 ? 'block' : 'none'};"
                     />
@@ -12266,7 +12356,40 @@ window.cadPickDrawingMeta_ = (opts) => {
         const nameLockHint = panel.querySelector('#cadMetaNameLockHint');
         const manualNameBtn = panel.querySelector('#cadMetaManualNameBtn');
         const newCropInput = panel.querySelector('#cadMetaNewCropInput');
+        const newCropIconPreview = panel.querySelector('#cadMetaNewCropIconPreview');
+        const newCropIconStatus = panel.querySelector('#cadMetaNewCropIconStatus');
         const addCropBtn = panel.querySelector('#cadMetaAddCropBtn');
+        let cadNewCropIcon = '🌱';
+        let cadNewCropComposing = false;
+        const setCadNewCropIconPreview_ = (icon, judging) => {
+            cadNewCropIcon = String(icon || '🌱').trim() || '🌱';
+            if (newCropIconPreview) newCropIconPreview.textContent = cadNewCropIcon;
+            if (newCropIconStatus) newCropIconStatus.textContent = judging ? 'アイコンを判定中' : '';
+        };
+        const refreshCadNewCropIcon_ = (opts) => {
+            opts = opts || {};
+            const name = newCropInput ? String(newCropInput.value || '').trim() : '';
+            if (!name) {
+                if (typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_('cad_meta_new_crop');
+                setCadNewCropIconPreview_('🌱', false);
+                return;
+            }
+            const guessed = (typeof window.guessCropIconFromName_ === 'function')
+                ? window.guessCropIconFromName_(name)
+                : '🌱';
+            setCadNewCropIconPreview_(guessed, false);
+            if (opts.skipDecision || typeof window.scheduleCropIconDecision_ !== 'function') return;
+            setCadNewCropIconPreview_(guessed, true);
+            window.scheduleCropIconDecision_('cad_meta_new_crop', name, (icon, _res, judgedName) => {
+                const latest = newCropInput ? String(newCropInput.value || '').trim() : '';
+                if (latest !== String(judgedName || '').trim()) return;
+                if (!icon) {
+                    setCadNewCropIconPreview_(cadNewCropIcon, false);
+                    return;
+                }
+                setCadNewCropIconPreview_(icon, false);
+            });
+        };
         const countEl = panel.querySelector('#cadMetaSelectedCount');
         const clearBtn = panel.querySelector('#cadMetaClearCropsBtn');
         const filterInput = panel.querySelector('#cadMetaCropFilterInput');
@@ -12457,6 +12580,7 @@ window.cadPickDrawingMeta_ = (opts) => {
                 selectedSet.add(raw);
                 markCropsChangedIfNeeded();
                 newCropInput.value = '';
+                refreshCadNewCropIcon_();
                 renderCrops();
                 syncAutoDrawingName(true);
                 return;
@@ -12466,7 +12590,7 @@ window.cadPickDrawingMeta_ = (opts) => {
                 addCropBtn.textContent = '追加中…';
             }
             try {
-                const res = await window.cadAddNewCropToMaster_(raw);
+                const res = await window.cadAddNewCropToMaster_(raw, cadNewCropIcon);
                 if (res && res.ok) {
                     if (!masterCrops.includes(res.name)) {
                         masterCrops.push(res.name);
@@ -12474,6 +12598,7 @@ window.cadPickDrawingMeta_ = (opts) => {
                     selectedSet.add(res.name);
                     markCropsChangedIfNeeded();
                     newCropInput.value = '';
+                    refreshCadNewCropIcon_();
                     renderCrops();
                     syncAutoDrawingName(true);
                 }
@@ -12489,6 +12614,14 @@ window.cadPickDrawingMeta_ = (opts) => {
 
         if (addCropBtn) addCropBtn.onclick = handleAddCrop;
         if (newCropInput) {
+            newCropInput.addEventListener('compositionstart', () => { cadNewCropComposing = true; });
+            newCropInput.addEventListener('compositionend', () => {
+                cadNewCropComposing = false;
+                refreshCadNewCropIcon_();
+            });
+            newCropInput.addEventListener('input', () => {
+                refreshCadNewCropIcon_(cadNewCropComposing ? { skipDecision: true } : {});
+            });
             newCropInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
                     e.preventDefault();
@@ -12510,6 +12643,9 @@ window.cadPickDrawingMeta_ = (opts) => {
         }
 
         const finish = (val) => {
+            if (typeof window.cancelCropIconDecision_ === 'function') {
+                window.cancelCropIconDecision_('cad_meta_new_crop');
+            }
             if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
             resolve(val);
         };

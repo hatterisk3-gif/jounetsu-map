@@ -1028,7 +1028,9 @@ window.validateWorkerInviteCode = async function (overrideCode) {
     _workerValidatedInvite = res;
     if (banner) {
       banner.style.display = 'block';
-      banner.innerHTML = '✅ 参加先: <strong>' + String(res.orgName || res.orgSlug).replace(/</g, '&lt;') + '</strong>（役割: ' + String(res.roleLabel || res.role || '作業者').replace(/</g, '&lt;') + '）';
+      const welcomeMsg = String(res.label || '').trim();
+      banner.innerHTML = '✅ 参加先: <strong>' + String(res.orgName || res.orgSlug).replace(/</g, '&lt;') + '</strong>（役割: ' + String(res.roleLabel || res.role || '作業者').replace(/</g, '&lt;') + '）'
+        + (welcomeMsg ? '<div style="margin-top:6px; padding:6px 8px; background:rgba(255,255,255,0.75); border-left:3px solid #66bb6a; border-radius:0 5px 5px 0; font-size:12px; line-height:1.45; white-space:pre-wrap; word-break:break-word;">💬 ' + welcomeMsg.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</div>' : '');
     }
     await loadWorkerSignupLocations_(res.locations || [], res.defaultLocation || '');
     if (err) {
@@ -15561,18 +15563,24 @@ window.CROP_ICON_PRESETS_ = [
   '🌸', '🪴', '🌳', '☘️', '🍀', '🎋', '💮', '🫐', '🍈', '🥜'
 ];
 
-/** 作物名 → アイコン推定ルール（上から優先） */
+/** 作物名 → アイコン推定ルール（上から優先。ミニトマトはトマト、玉ねぎはねぎより先） */
 window.CROP_ICON_NAME_RULES_ = [
+  [/ミニトマト|ミニとまと/i, '🍅'],
   [/トマト|とまと|tomato/i, '🍅'],
   [/きゅうり|キュウリ|胡瓜/i, '🥒'],
   [/なす|ナス|茄子/i, '🍆'],
   [/ピーマン|ししとう|唐辛子|とうがらし|パプリカ/i, '🌶️'],
+  [/オクラ|おくら/i, '🫛'],
+  [/かぼちゃ|カボチャ|南瓜|ズッキーニ|ずっきーに|ゴーヤ|ごーや|苦瓜|にがうり/i, '🥒'],
   [/キャベツ|レタス|白菜|はくさい|ほうれん草|ホウレン|小松菜|こまつな|チンゲン|水菜|みずな|春菊/i, '🥬'],
   [/ブロッコリ|カリフラワー/i, '🥦'],
   [/にんじん|ニンジン|人参/i, '🥕'],
+  [/大根|だいこん|ダイコン|かぶ|カブ|蕪|ごぼう|ゴボウ|牛蒡|れんこん|レンコン|蓮根/i, '🥔'],
   [/たまねぎ|タマネギ|玉ねぎ/i, '🧅'],
   [/ねぎ|ネギ|長ねぎ|葉ねぎ/i, '🧅'],
+  [/にら|ニラ|韮|アスパラ|アスパラガス|セロリ|セルリー/i, '🥬'],
   [/にんにく|ニンニク/i, '🧄'],
+  [/しょうが|ショウガ|生姜/i, '🌱'],
   [/じゃがいも|ジャガイモ|馬鈴薯/i, '🥔'],
   [/さつまいも|サツマイモ|里芋|さといも|やまいも|山芋/i, '🥔'],
   [/とうもろこし|トウモロコシ|コーン/i, '🌽'],
@@ -15582,15 +15590,19 @@ window.CROP_ICON_NAME_RULES_ = [
   [/ぶどう|ブドウ|葡萄/i, '🍇'],
   [/すいか|スイカ|西瓜/i, '🍉'],
   [/メロン/i, '🍈'],
+  [/さくらんぼ|サクランボ|桜桃/i, '🍓'],
   [/もも|モモ|桃/i, '🍑'],
-  [/りんご|リンゴ|林檎/i, '🍎'],
-  [/みかん|ミカン|柑橘|オレンジ|ゆず|レモン|ライム/i, '🍊'],
+  [/りんご|リンゴ|林檎|梨|ナシ/i, '🍎'],
+  [/みかん|ミカン|柑橘|オレンジ|ゆず|レモン|ライム|柿|カキ/i, '🍊'],
+  [/ブルーベリー|ぶるーべりー/i, '🫐'],
   [/キウイ/i, '🥝'],
   [/パイナップル|パイン/i, '🍍'],
   [/アボカド/i, '🥑'],
+  [/栗|くり/i, '🥜'],
   [/きのこ|シイタケ|しいたけ|マッシュルーム|えのき|しめじ/i, '🍄'],
   [/米|稲|いね|もみ|稲作/i, '🌾'],
   [/ひまわり|ヒマワリ/i, '🌻'],
+  [/ケイトウ|鶏頭|けいとう|トルコギキョウ|ストック|カーネーション/i, '🌸'],
   [/花|バラ|菊|きく|チューリップ/i, '🌸'],
   [/ハーブ|バジル|ミント|パセリ/i, '🌿'],
   [/木|果樹|樹木/i, '🌳']
@@ -15707,6 +15719,10 @@ window.pickCropIconInput_ = (inputId, icon, manual) => {
     input.value = ic;
     if (manual) input.setAttribute('data-manual', '1');
   }
+  if (manual) {
+    if (typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
+    if (typeof window.setCropIconDecisionStatus_ === 'function') window.setCropIconDecisionStatus_(id, false);
+  }
   if (preview) preview.textContent = ic;
   const paint = (box) => {
     if (!box) return;
@@ -15720,6 +15736,25 @@ window.pickCropIconInput_ = (inputId, icon, manual) => {
   paint(suggest);
 };
 
+window.setCropIconDecisionStatus_ = (inputId, judging) => {
+  const id = String(inputId || '').trim();
+  const statusEl = document.getElementById(id + '_status');
+  if (statusEl) statusEl.textContent = judging ? 'アイコンを判定中' : '';
+};
+
+window.applyDecidedCropIconIfAuto_ = (inputId, icon, judgedName, currentName) => {
+  const id = String(inputId || '').trim();
+  const input = document.getElementById(id);
+  if (!input) return false;
+  if (input.getAttribute('data-manual') === '1') return false;
+  if (String(currentName || '').trim() !== String(judgedName || '').trim()) return false;
+  const ic = String(icon || '').trim();
+  if (!ic) return false;
+  if (typeof window.pickCropIconInput_ === 'function') window.pickCropIconInput_(id, ic, false);
+  else input.value = ic;
+  return true;
+};
+
 /** 作物名に合わせて候補行を更新。手動選択していなければ先頭候補を自動セット */
 window.refreshCropIconSuggestions_ = (inputId, cropName, opts) => {
   opts = opts || {};
@@ -15728,19 +15763,26 @@ window.refreshCropIconSuggestions_ = (inputId, cropName, opts) => {
   const suggestBox = document.getElementById(id + '_suggest');
   const input = document.getElementById(id);
   if (!suggestBox) return;
+  const name = String(cropName || '').trim();
   const suggestions = (typeof window.suggestCropIconsFromName_ === 'function')
-    ? window.suggestCropIconsFromName_(cropName)
+    ? window.suggestCropIconsFromName_(name)
     : ['🌱'];
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const cur = String((input && input.value) || '').trim() || '🌱';
   const manual = input && input.getAttribute('data-manual') === '1';
-  if (!String(cropName || '').trim() || !suggestions.length) {
+  if (opts.skipDecision && cur && suggestions.indexOf(cur) < 0) suggestions.unshift(cur);
+  if (!name || !suggestions.length) {
     suggestBox.style.display = 'none';
     suggestBox.innerHTML = '';
+    if (typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
+    window.setCropIconDecisionStatus_(id, false);
     return;
   }
+  const selected = (manual || opts.skipDecision || opts.autoSelect === false)
+    ? cur
+    : (suggestions[0] || cur);
   const btns = suggestions.map(ic => {
-    const on = ic === cur;
+    const on = ic === selected;
     const safe = String(ic).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const style = window.cropIconBtnStyle_({
       size: 44, fontSize: 22,
@@ -15750,11 +15792,29 @@ window.refreshCropIconSuggestions_ = (inputId, cropName, opts) => {
     return `<button type="button" data-icon="${esc(ic)}" onclick="window.pickCropIconInput_('${esc(id)}','${safe}', true)" style="${style}">${window.cropIconBtnInnerHtml_(ic)}</button>`;
   }).join('');
   suggestBox.style.display = 'block';
-  suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補</div>
+  suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補 <span id="${esc(id)}_status" style="font-weight:normal; color:#888;"></span></div>
           <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">${btns}</div>`;
-  if (!manual && opts.autoSelect !== false && suggestions[0] && suggestions[0] !== cur) {
+  if (!opts.skipDecision && !manual && opts.autoSelect !== false && suggestions[0] && suggestions[0] !== cur) {
     window.pickCropIconInput_(id, suggestions[0], false);
   }
+  if (opts.skipDecision || manual) {
+    if (manual && typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
+    window.setCropIconDecisionStatus_(id, false);
+    return;
+  }
+  if (typeof window.scheduleCropIconDecision_ !== 'function') return;
+  window.setCropIconDecisionStatus_(id, true);
+  window.scheduleCropIconDecision_(id, name, (icon, _res, judgedName) => {
+    const latestNameEl = document.getElementById(id.replace(/_icon$/, '_name'))
+      || document.getElementById('crop_add_editor_name')
+      || document.getElementById('add_crop_name')
+      || document.getElementById('edit_crop_name');
+    const latestName = latestNameEl ? String(latestNameEl.value || '').trim() : name;
+    window.setCropIconDecisionStatus_(id, false);
+    if (!icon) return;
+    if (!window.applyDecidedCropIconIfAuto_(id, icon, judgedName, latestName)) return;
+    window.refreshCropIconSuggestions_(id, latestName, { skipDecision: true });
+  });
 };
 
 /** 作物名＋アイコンの追加／編集モーダル。{ name, icon } または null を返す */
@@ -15798,6 +15858,9 @@ window.openCropAddEditor_ = (opts) => {
             </div>
           </div>`;
     const finish = (val) => {
+      if (typeof window.cancelCropIconDecision_ === 'function') {
+        window.cancelCropIconDecision_('crop_add_editor_icon');
+      }
       try { modal.remove(); } catch (e) { }
       resolve(val);
     };
@@ -15825,24 +15888,30 @@ window.openCropAddEditor_ = (opts) => {
       paint(grid);
       paint(suggestBox);
     };
-    const refreshSuggest_ = () => {
+    const refreshSuggest_ = (opts) => {
+      opts = opts || {};
       const name = String((nameEl && nameEl.value) || '').trim();
       const suggestions = (typeof window.suggestCropIconsFromName_ === 'function')
         ? window.suggestCropIconsFromName_(name)
         : ['🌱'];
       const cur = String((iconInput && iconInput.value) || '').trim() || '🌱';
       const manual = iconInput && iconInput.getAttribute('data-manual') === '1';
+      if (opts.skipDecision && cur && suggestions.indexOf(cur) < 0) suggestions.unshift(cur);
       if (!suggestBox) return;
       if (!name) {
         suggestBox.innerHTML = '<div style="font-size:11px; color:#888;">作物名を入れると候補が出ます</div>';
+        if (typeof window.cancelCropIconDecision_ === 'function') {
+          window.cancelCropIconDecision_('crop_add_editor_icon');
+        }
         return;
       }
-      suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補</div>
+      const selected = (manual || opts.skipDecision) ? cur : (suggestions[0] || cur);
+      suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補 <span id="crop_add_editor_icon_status" style="font-weight:normal; color:#888;"></span></div>
               <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">${suggestions.map(ic => {
         const style = window.cropIconBtnStyle_({
           size: 44, fontSize: 22,
-          border: ic === cur ? '#2E7D32' : '#A5D6A7',
-          bg: ic === cur ? '#E8F5E9' : '#F1F8E9'
+          border: ic === selected ? '#2E7D32' : '#A5D6A7',
+          bg: ic === selected ? '#E8F5E9' : '#F1F8E9'
         });
         return `<button type="button" data-icon="${esc(ic)}" style="${style}">${window.cropIconBtnInnerHtml_(ic)}</button>`;
       }).join('')}</div>`;
@@ -15850,22 +15919,58 @@ window.openCropAddEditor_ = (opts) => {
         btn.onclick = (e) => {
           e.stopPropagation();
           applyIcon_(btn.getAttribute('data-icon'), true);
+          if (typeof window.cancelCropIconDecision_ === 'function') {
+            window.cancelCropIconDecision_('crop_add_editor_icon');
+          }
+          const statusEl = modal.querySelector('#crop_add_editor_icon_status');
+          if (statusEl) statusEl.textContent = '';
         };
       });
-      if (!manual && suggestions[0]) applyIcon_(suggestions[0], false);
-      else applyIcon_(cur, false);
+      if (!opts.skipDecision && !manual && suggestions[0]) applyIcon_(suggestions[0], false);
+      else applyIcon_(opts.skipDecision ? cur : (iconInput && iconInput.value) || cur, false);
+      if (opts.skipDecision || manual || typeof window.scheduleCropIconDecision_ !== 'function') {
+        if (manual && typeof window.cancelCropIconDecision_ === 'function') {
+          window.cancelCropIconDecision_('crop_add_editor_icon');
+        }
+        return;
+      }
+      const statusEl = modal.querySelector('#crop_add_editor_icon_status');
+      if (statusEl) statusEl.textContent = 'アイコンを判定中';
+      window.scheduleCropIconDecision_('crop_add_editor_icon', name, (icon, _res, judgedName) => {
+        const latestName = String((nameEl && nameEl.value) || '').trim();
+        const latestStatus = modal.querySelector('#crop_add_editor_icon_status');
+        if (latestStatus) latestStatus.textContent = '';
+        if (!icon) return;
+        if (!iconInput || iconInput.getAttribute('data-manual') === '1') return;
+        if (latestName !== String(judgedName || '').trim()) return;
+        applyIcon_(icon, false);
+        refreshSuggest_({ skipDecision: true });
+      });
     };
     if (grid) {
       grid.querySelectorAll('.crop-icon-pick-btn').forEach(btn => {
         btn.onclick = (e) => {
           e.stopPropagation();
           applyIcon_(btn.getAttribute('data-icon'), true);
+          if (typeof window.cancelCropIconDecision_ === 'function') {
+            window.cancelCropIconDecision_('crop_add_editor_icon');
+          }
+          const statusEl = modal.querySelector('#crop_add_editor_icon_status');
+          if (statusEl) statusEl.textContent = '';
         };
       });
     }
     const nameEl = modal.querySelector('#crop_add_editor_name');
     if (nameEl) {
-      nameEl.addEventListener('input', refreshSuggest_);
+      let composing = false;
+      nameEl.addEventListener('compositionstart', () => { composing = true; });
+      nameEl.addEventListener('compositionend', () => {
+        composing = false;
+        refreshSuggest_();
+      });
+      nameEl.addEventListener('input', () => {
+        refreshSuggest_(composing ? { skipDecision: true } : {});
+      });
       setTimeout(() => { try { nameEl.focus(); nameEl.select(); } catch (e) { } }, 50);
     }
     refreshSuggest_();
@@ -24643,10 +24748,16 @@ window.openWorkMapPinPicker_ = (scope, uid) => {
   window._workMapPinSelectMode = true;
   window._workMapPinSelectTarget = { scope: scope === 'bulk' ? 'bulk' : 'record', uid: String(uid || 'record') };
   window._workMapPinPendingList = window.getWorkMapPinListByScope_(scope, uid).map(p => Object.assign({}, p));
+  window._workMapPinReturnScreen = document.getElementById('bulk_work_memo_manual_add_scroll')
+    ? 'manual'
+    : (document.getElementById('bulk_work_memo_review_scroll') ? 'review' : '');
   if (typeof infoWindow !== 'undefined' && infoWindow) {
     try { infoWindow.close(); } catch (e) { }
   }
   if (scope === 'bulk') {
+    window._bulkWorkMemoActive = true;
+    const rp = document.getElementById('rightPanel');
+    if (rp) rp.style.display = 'none';
     const modalEl = document.getElementById('modal');
     if (modalEl) modalEl.style.display = 'flex';
     if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('map-picking');
@@ -24657,14 +24768,17 @@ window.openWorkMapPinPicker_ = (scope, uid) => {
   if (typeof window.setMapSelectingMode_ === 'function') window.setMapSelectingMode_(true);
   const selectUI = document.getElementById('mapSelectUI');
   if (selectUI) {
+    selectUI.classList.add('work-map-pin-select');
     if (scope === 'bulk') selectUI.classList.add('bulk-work-memo-map-select');
     const cnt = window._workMapPinPendingList.length;
     selectUI.innerHTML = ''
       + `<div style="width:100%; text-align:center; font-weight:bold; font-size:14px; margin-bottom:4px;" id="workMapPinPickerTitle">📍 地図をタップしてピンを立ててください（${cnt}件）</div>`
-      + '<div style="width:100%; text-align:center; font-size:11px; color:#ffcdd2; margin-bottom:6px;">複数立てられます。ピンはドラッグで位置を微調整できます。</div>'
-      + '<button type="button" onclick="window.addPendingWorkMapPinAtCurrentPos_()" style="background:#fff; color:#C62828; border:none; padding:10px 10px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;">🎯 現在地</button>'
-      + `<button type="button" id="workMapPinPickerSaveBtn" onclick="window.confirmWorkMapPinPicker_()" style="flex:1; background:#4CAF50; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor:pointer;">✅ ピンを保存 (${cnt}件)</button>`
-      + '<button type="button" onclick="window.cancelWorkMapPinPicker_()" style="background:#666; color:white; border:none; padding:10px 12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">キャンセル</button>';
+      + '<div class="work-map-pin-select-hint">複数立てられます。ピンはドラッグで位置を微調整できます。</div>'
+      + '<div class="work-map-pin-select-actions">'
+      + '<button type="button" class="work-map-pin-select-btn work-map-pin-select-current" onclick="window.addPendingWorkMapPinAtCurrentPos_()">🎯 現在地</button>'
+      + '<button type="button" class="work-map-pin-select-btn work-map-pin-select-cancel" onclick="window.cancelWorkMapPinPicker_()">キャンセル</button>'
+      + `<button type="button" class="work-map-pin-select-btn work-map-pin-select-save" id="workMapPinPickerSaveBtn" onclick="window.confirmWorkMapPinPicker_()">✅ ピンを保存 (${cnt}件)</button>`
+      + '</div>';
     selectUI.style.display = 'flex';
     if (scope === 'bulk' && typeof window.applyBulkWorkMemoMapSelectLayout_ === 'function') {
       window.applyBulkWorkMemoMapSelectLayout_();
@@ -24710,6 +24824,35 @@ window.addPendingWorkMapPinAtCurrentPos_ = () => {
   }
 };
 
+window.restoreBulkWorkMemoAfterMapPin_ = (uid) => {
+  const returnScreen = String(window._workMapPinReturnScreen || '').trim();
+  window._workMapPinReturnScreen = '';
+  if (typeof window.finishBulkWorkMemoMapSelect_ === 'function') {
+    window.finishBulkWorkMemoMapSelect_();
+  } else {
+    if (typeof window.restoreBulkWorkMemoMapSelectLayout_ === 'function') {
+      window.restoreBulkWorkMemoMapSelectLayout_();
+    }
+    if (typeof window.setBulkWorkMemoModalClass_ === 'function') {
+      window.setBulkWorkMemoModalClass_('open');
+    }
+  }
+  const modalEl = document.getElementById('modal');
+  if (modalEl) modalEl.style.display = 'flex';
+  const manualOpen = returnScreen === 'manual'
+    || (returnScreen !== 'review' && !!document.getElementById('bulk_work_memo_manual_add_scroll'));
+  if (manualOpen && typeof window.renderBulkWorkMemoManualAddModal_ === 'function') {
+    window.renderBulkWorkMemoManualAddModal_();
+    return;
+  }
+  if (typeof window.renderBulkWorkMemoReviewModal_ === 'function') {
+    window.renderBulkWorkMemoReviewModal_({
+      scrollUid: String(uid || '').trim(),
+      keepScroll: true
+    });
+  }
+};
+
 window.closeWorkMapPinPickerUi_ = () => {
   const target = window._workMapPinSelectTarget || { scope: 'record', uid: 'record' };
   window._workMapPinSelectMode = false;
@@ -24719,13 +24862,17 @@ window.closeWorkMapPinPickerUi_ = () => {
   const selectUI = document.getElementById('mapSelectUI');
   if (selectUI) {
     selectUI.style.display = 'none';
-    selectUI.classList.remove('bulk-work-memo-map-select');
+    selectUI.classList.remove('bulk-work-memo-map-select', 'work-map-pin-select');
+    if (typeof window.getDefaultMapSelectUIHtml === 'function') {
+      selectUI.innerHTML = window.getDefaultMapSelectUIHtml();
+    }
   }
   if (target.scope === 'bulk') {
-    if (typeof window.setBulkWorkMemoModalClass_ === 'function') window.setBulkWorkMemoModalClass_('');
-    const modalEl = document.getElementById('modal');
-    if (modalEl) modalEl.style.display = 'flex';
+    if (typeof window.restoreBulkWorkMemoAfterMapPin_ === 'function') {
+      window.restoreBulkWorkMemoAfterMapPin_(target.uid);
+    }
   } else {
+    window._workMapPinReturnScreen = '';
     const rp = document.getElementById('rightPanel');
     if (rp) rp.style.display = 'block';
   }
@@ -24734,8 +24881,9 @@ window.closeWorkMapPinPickerUi_ = () => {
 
 window.confirmWorkMapPinPicker_ = () => {
   const pins = window.normalizeWorkMapPins_(window._workMapPinPendingList);
-  const target = window.closeWorkMapPinPickerUi_();
-  window.setWorkMapPinListByScope_(target.scope, target.uid, pins);
+  const pendingTarget = window._workMapPinSelectTarget || { scope: 'record', uid: 'record' };
+  window.setWorkMapPinListByScope_(pendingTarget.scope, pendingTarget.uid, pins);
+  window.closeWorkMapPinPickerUi_();
 };
 
 window.cancelWorkMapPinPicker_ = () => {
@@ -55864,7 +56012,7 @@ window.restoreBulkWorkMemoMapSelectLayout_ = () => {
   document.body.classList.remove('bulk-work-memo-map-picking');
   if (mapUi) {
     mapUi.style.display = 'none';
-    mapUi.classList.remove('bulk-work-memo-map-select');
+    mapUi.classList.remove('bulk-work-memo-map-select', 'work-map-pin-select');
   }
   if (typeof window.syncBulkWorkMemoMapSelectOffset_ === 'function') {
     window.syncBulkWorkMemoMapSelectOffset_();
@@ -55875,7 +56023,7 @@ window.finishBulkWorkMemoMapSelect_ = () => {
   window.restoreBulkWorkMemoMapSelectLayout_();
   window.setBulkWorkMemoModalClass_('open');
   const mapUi = document.getElementById('mapSelectUI');
-  if (mapUi) mapUi.classList.remove('bulk-work-memo-map-select');
+  if (mapUi) mapUi.classList.remove('bulk-work-memo-map-select', 'work-map-pin-select');
 };
 
 window.buildBulkWorkMemoModalHeaderHtml_ = (title, subtitleHtml, opts) => {
@@ -75225,7 +75373,7 @@ window.openMyPage = function () {
           ${(window.PassionMapInvite && typeof window.PassionMapInvite.isAdminEligible === 'function' && window.PassionMapInvite.isAdminEligible()) ? `
           <details id="myInviteDetails" style="background:#f1f8e9; border:1px solid #a5d6a7; border-radius:8px; margin-top:8px; margin-bottom:4px; overflow:hidden;">
             <summary style="list-style:none; cursor:pointer; padding:12px 14px; font-size:14px; font-weight:bold; color:#2e7d32; display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
-              <span>🎫 スタッフを招待する（招待コードを送る）</span>
+              <span>🎫 スタッフを招待する</span>
               <span style="font-size:11px; font-weight:normal; color:#666;">タップで開く ▾</span>
             </summary>
             <div style="padding:10px; border-top:1px solid #c8e6c9;">

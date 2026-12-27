@@ -4404,7 +4404,7 @@
     html += '<button type="button" class="pg-btn secondary" id="pgMeSkinBtn">画面設定</button>';
     html += '<button type="button" class="pg-btn secondary" id="pgMeTutorialBtn">📖 チュートリアルをもう一度見る</button>';
     if (isAdmin()) {
-      html += '<button type="button" class="pg-btn secondary" id="pgOpenOrgInviteBtn">🎫 スタッフ招待コードを送る</button>';
+      html += '<button type="button" class="pg-btn secondary" id="pgOpenOrgInviteBtn">🎫 スタッフを招待する</button>';
     }
     html += '<button type="button" class="pg-btn secondary" id="pgMeCalBtn">自分の担当予定</button>';
     html += '<button type="button" class="pg-btn secondary" id="pgMeLogBtn">作業ログを見る</button>';
@@ -4617,7 +4617,7 @@
     html += '<button type="button" class="pg-chip" id="pgBackToMeBtn">← マイページ</button>';
     html += '</div>';
     html += '<div id="pgInviteSheetMount"></div>';
-    openSheet('スタッフ招待コード', html, 'org-invite');
+    openSheet('スタッフを招待する', html, 'org-invite');
     var mount = $('pgInviteSheetMount');
     if (mount) {
       global.PassionMapInvite.mountMyPageInvitePanel(mount, {
@@ -5328,11 +5328,17 @@
     }
     hideBoot();
     $('pgApp').classList.add('is-ready');
+    if (typeof global.refreshTrackingModeUI === 'function') {
+      try { global.refreshTrackingModeUI(); } catch (e) {}
+    }
     updateHeaderIdentity();
     renderInstallBanner();
     renderSkeletonHome();
 
     await loadStage1();
+    if (typeof global.refreshTrackingModeUI === 'function') {
+      try { global.refreshTrackingModeUI(); } catch (e) {}
+    }
     state.appReady = true;
     setTab('home');
     nativeNotifyReady();

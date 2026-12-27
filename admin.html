@@ -14,10 +14,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1788600000711"></script>
+  <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000708">
+  <link rel="stylesheet" href="admin.css?v=1788600000718">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
@@ -78,6 +78,11 @@
     <button type="button" id="btnAdminRegPlus" class="admin-reg-plus-btn" onclick="toggleAdminRegPlusMenu_(event)"
       title="登録" aria-label="登録">＋</button>
   </div>
+  <button type="button" id="btnTracking" class="admin-clock-fab"
+    data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
+    aria-label="出退勤切替" aria-pressed="false">
+    <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
+  </button>
   <div id="adminRegPlusMenu" class="admin-reg-plus-menu" style="display:none;" onclick="closeAdminRegPlusMenu_()">
     <div class="admin-reg-plus-sheet" onclick="event.stopPropagation()">
       <div class="admin-reg-plus-title" id="adminRegPlusTitle">登録メニュー</div>
@@ -917,9 +922,7 @@
       <div class="search-container">
         <input type="text" id="mapSearchInput" class="search-input" placeholder="🌍 住所・短縮URL...">
       </div>
-      <button onclick="forceUpdateApp()"
-        style="background:#4CAF50; color:white; border:none; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px;">🔄
-        最新に更新</button>
+      <button type="button" class="admin-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新">🔄</button>
       <button type="button" id="btnAdminAllLogs" onclick="openAdminAllLogsModal_()" title="操作・在庫・機械のログ"
         style="background:#ECEFF1; color:#37474F; border:1px solid #90A4AE; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer;">📋
         ログ</button>
@@ -1217,16 +1220,16 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000713" defer></script>
+  <script src="api-client.js?v=1788600000718" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000715" defer></script>
-  <script src="org-invite.js?v=1788600000711" defer></script>
+  <script src="supabase-bridge.js?v=1788600000718" defer></script>
+  <script src="org-invite.js?v=1788600000718" defer></script>
   <script src="tutorial.js?v=1788600000711" defer></script>
   <script src="location-pin.js?v=1788600000711" defer></script>
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000711" defer></script>
+  <script src="admin.js?v=1788600000718" defer></script>
   <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1235,9 +1238,9 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000715" defer></script>
-  <script src="tracking.js?v=1788600000715" defer></script>
-  <script src="cad.js?v=1788600000684" defer></script>
+  <script src="release-notes.js?v=1788600000718" defer></script>
+  <script src="tracking.js?v=1788600000718" defer></script>
+  <script src="cad.js?v=1788600000718" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>
   <script type="importmap">

@@ -129,6 +129,26 @@ button {
   box-sizing: border-box;
 }
 
+.worker-reload-btn {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  background: #2a2a2a;
+  color: #fff;
+  border: 1px solid #4a4a4a;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
 .gps-btn {
   background-color: white;
   color: #4285F4;
@@ -894,6 +914,69 @@ button {
 #mapSelectUI.bulk-work-memo-map-select>button {
   flex: 1 1 40%;
   min-width: 120px;
+  min-height: 48px;
+  font-size: 16px !important;
+  padding: 14px 12px !important;
+  border-radius: 10px !important;
+}
+
+#mapSelectUI.work-map-pin-select {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-hint {
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  color: #ffcdd2;
+  margin: 0 0 2px;
+  line-height: 1.4;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 8px;
+  font-weight: bold;
+  cursor: pointer;
+  padding: 10px 8px;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-current {
+  background: #fff;
+  color: #C62828;
+  font-size: 13px;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-cancel {
+  background: #666;
+  color: #fff;
+  font-size: 13px;
+}
+
+#mapSelectUI.work-map-pin-select .work-map-pin-select-save {
+  grid-column: 1 / -1;
+  background: #4CAF50;
+  color: #fff;
+  font-size: 15px;
+  min-height: 48px;
+}
+
+#mapSelectUI.bulk-work-memo-map-select.work-map-pin-select .work-map-pin-select-btn {
   min-height: 48px;
   font-size: 16px !important;
   padding: 14px 12px !important;
@@ -2000,7 +2083,15 @@ html.mp-studio-open .worker-map-weather-hud {
     font-size: 14px;
   }
 
-  #mainControlRow .worker-reload-btn,
+  #mainControlRow .worker-reload-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    padding: 0;
+    font-size: 15px;
+    border-radius: 8px;
+  }
+
   #mainControlRow .worker-account-btn {
     padding: 7px 10px;
     font-size: 12px;

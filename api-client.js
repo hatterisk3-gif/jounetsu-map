@@ -50,6 +50,8 @@
     getMarketYearOverview: 90000,
     searchPesticideCatalog: 90000,
     getPesticideApplicationTable: 60000,
+    decideCropIcon: 60000,
+    evaluateCropDecision: 60000,
     searchFertilizerCatalog: 90000,
     importPesticideCatalogChunk: 120000,
     importFertilizerCatalogChunk: 120000

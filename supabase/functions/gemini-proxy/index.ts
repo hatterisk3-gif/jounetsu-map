@@ -2018,6 +2018,135 @@ async function handleEvaluateCropDecision(
   return sanitizeCropDecisionResult(result, usedModel, { fallbackFrom, fallbackReason });
 }
 
+const CROP_ICON_DECISION_OPTIONS: Array<{ id: string; icon: string; desc: string }> = [
+  { id: "seedling", icon: "🌱", desc: "汎用・苗・分類しにくい作物" },
+  { id: "leafy", icon: "🥬", desc: "キャベツ・レタス・白菜・ほうれん草などの葉物野菜向け" },
+  { id: "broccoli", icon: "🥦", desc: "ブロッコリー・カリフラワー向け" },
+  { id: "cucumber", icon: "🥒", desc: "きゅうり・かぼちゃ・ズッキーニ・ゴーヤなどのウリ科向け" },
+  { id: "tomato", icon: "🍅", desc: "トマト・ミニトマト向け" },
+  { id: "pepper", icon: "🌶️", desc: "ピーマン・パプリカ・ししとう・唐辛子向け" },
+  { id: "carrot", icon: "🥕", desc: "にんじん向け" },
+  { id: "onion", icon: "🧅", desc: "玉ねぎ・ねぎ向け" },
+  { id: "garlic", icon: "🧄", desc: "にんにく向け" },
+  { id: "potato", icon: "🥔", desc: "じゃがいも・さつまいも・大根・かぶ・ごぼう・れんこんなどの根菜・芋向け" },
+  { id: "eggplant", icon: "🍆", desc: "なす向け" },
+  { id: "corn", icon: "🌽", desc: "とうもろこし向け" },
+  { id: "bean", icon: "🫘", desc: "大豆・枝豆・いんげんなど豆類向け" },
+  { id: "pea", icon: "🫛", desc: "えんどう・オクラなどさやもの向け" },
+  { id: "mushroom", icon: "🍄", desc: "きのこ・しいたけ向け" },
+  { id: "strawberry", icon: "🍓", desc: "いちご・さくらんぼ向け" },
+  { id: "grape", icon: "🍇", desc: "ぶどう向け" },
+  { id: "watermelon", icon: "🍉", desc: "すいか向け" },
+  { id: "peach", icon: "🍑", desc: "もも向け" },
+  { id: "apple", icon: "🍎", desc: "りんご・梨向け" },
+  { id: "citrus", icon: "🍊", desc: "みかん・柑橘・柿向け" },
+  { id: "lemon", icon: "🍋", desc: "レモン・ゆず向け" },
+  { id: "kiwi", icon: "🥝", desc: "キウイ向け" },
+  { id: "pineapple", icon: "🍍", desc: "パイナップル向け" },
+  { id: "avocado", icon: "🥑", desc: "アボカド向け" },
+  { id: "herb", icon: "🌿", desc: "ハーブ・共通作業向け" },
+  { id: "leaf", icon: "🍃", desc: "茶・葉もの全般向け" },
+  { id: "rice", icon: "🌾", desc: "米・稲向け" },
+  { id: "sunflower", icon: "🌻", desc: "ひまわり向け" },
+  { id: "tulip", icon: "🌷", desc: "チューリップ向け" },
+  { id: "flower", icon: "🌸", desc: "花き・ケイトウ・トルコギキョウ・ストック向け" },
+  { id: "potted", icon: "🪴", desc: "鉢物・観葉向け" },
+  { id: "tree", icon: "🌳", desc: "果樹・樹木向け" },
+  { id: "clover", icon: "☘️", desc: "クローバー・牧草向け" },
+  { id: "lucky_clover", icon: "🍀", desc: "四つ葉・緑肥向け" },
+  { id: "bamboo", icon: "🎋", desc: "たけのこ・竹向け" },
+  { id: "blossom", icon: "💮", desc: "花の印・観賞向け" },
+  { id: "blueberry", icon: "🫐", desc: "ブルーベリー向け" },
+  { id: "melon", icon: "🍈", desc: "メロン向け" },
+  { id: "nut", icon: "🥜", desc: "落花生・栗など実・ナッツ向け" },
+];
+
+const CROP_ICON_DECISION_CACHE_TTL_MS = 10 * 60 * 1000;
+const cropIconDecisionCache = new Map<string, { at: number; data: Record<string, unknown> }>();
+
+function resolveCropIconFromDecisionChoice(choice: string): string {
+  const raw = String(choice || "").trim();
+  if (!raw) return "";
+  const byId = CROP_ICON_DECISION_OPTIONS.find((opt) => opt.id === raw);
+  if (byId) return byId.icon;
+  const byIcon = CROP_ICON_DECISION_OPTIONS.find((opt) => opt.icon === raw);
+  if (byIcon) return byIcon.icon;
+  return "";
+}
+
+async function handleDecideCropIcon(
+  apiKey: string,
+  params: Record<string, unknown>,
+) {
+  const cropName = String(params.cropName || "").replace(/[\r\n]+/g, " ").trim().slice(0, 40);
+  if (!cropName) {
+    throw createGeminiError("判定する作物名が空です。", { retryable: false });
+  }
+
+  const cacheKey = cropName.toLowerCase();
+  const cached = cropIconDecisionCache.get(cacheKey);
+  if (cached && (Date.now() - cached.at) < CROP_ICON_DECISION_CACHE_TTL_MS) {
+    return { ...cached.data, cached: true };
+  }
+
+  const criteria: Record<string, string> = {};
+  for (const opt of CROP_ICON_DECISION_OPTIONS) {
+    criteria[opt.id] = `${opt.icon} ${opt.desc}`;
+  }
+
+  const payload = {
+    input: [
+      {
+        type: "text",
+        text: [
+          "日本の農場アプリで、作物名に合う表示アイコンを1つ選んでください。",
+          "作物名の意味・見た目・分類だけを根拠にし、一覧の中から最も近いアイコンを選んでください。",
+          `作物名: ${cropName}`,
+        ].join("\n"),
+      },
+    ],
+    questions: {
+      icon: {
+        type: "choice",
+        instructions: "この作物名に最も合うアイコンはどれですか？候補の説明を見て、作物の種類に最も近いものを1つ選んでください。",
+        criteria,
+      },
+    },
+  };
+
+  const decisionModels = resolveDecisionModels();
+  const primaryModel = decisionModels[0] || "gemini-decision-2";
+  const fallbackModel = decisionModels.find((m) => m !== primaryModel) || "gemini-decision-1";
+  const { result, model: usedModel, fallbackFrom, fallbackReason } = await callDecisionWithFallback(
+    primaryModel,
+    fallbackModel,
+    (m) => fetchGeminiDecision(apiKey, m, payload),
+  );
+
+  const ans = result?.answers && typeof result.answers === "object"
+    ? (result.answers as Record<string, unknown>)
+    : {};
+  const iconAnswer = sanitizeChoiceAnswer(ans.icon);
+  const icon = resolveCropIconFromDecisionChoice(iconAnswer.choice);
+  if (!icon) {
+    throw createGeminiError("作物アイコンの判定結果が不正です。", { retryable: true });
+  }
+
+  const data = {
+    icon,
+    choice: iconAnswer.choice,
+    confidence: iconAnswer.confidence,
+    probabilities: iconAnswer.probabilities,
+    model: usedModel,
+    fallbackFrom: String(fallbackFrom || ""),
+    fallbackReason: String(fallbackReason || ""),
+    judgedAt: new Date().toISOString(),
+    cached: false,
+  };
+  cropIconDecisionCache.set(cacheKey, { at: Date.now(), data });
+  return data;
+}
+
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -2089,6 +2218,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "evaluateCropDecision":
         data = await handleEvaluateCropDecision(apiKey, params);
+        break;
+      case "decideCropIcon":
+        data = await handleDecideCropIcon(apiKey, params);
         break;
       default:
         return jsonResponse(

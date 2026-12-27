@@ -4187,7 +4187,14 @@
       }
       // ログイン画面表示中は待たない（トラッキングボタンがあるページ向け）
       const login = document.getElementById('loginScreen');
-      if (login && login.style.display !== 'none' && login.offsetParent !== null) {
+      const pgLogin = document.getElementById('pgLogin');
+      const pgLoginOpen = !!(
+        pgLogin && (
+          pgLogin.classList.contains('is-open') ||
+          document.documentElement.classList.contains('jg-no-session')
+        )
+      );
+      if ((login && login.style.display !== 'none' && login.offsetParent !== null) || pgLoginOpen) {
         if (!opts.skipRetry) setTimeout(() => run(opts), 1500);
         return;
       }
@@ -4217,6 +4224,13 @@
       window.addEventListener('focus', () => {
         run({ promptForgot: false, skipRetry: true });
       });
+      window.addEventListener('storage', (ev) => {
+        if (ev && (ev.key === 'passionMapClockIn' || ev.key === 'passionMapClockInToday')) {
+          if (isSimpleClockButton_() && typeof refreshTrackingModeUI === 'function') {
+            refreshTrackingModeUI();
+          }
+        }
+      });
       // 両端末を開いたままのとき用の軽いポーリング
       setInterval(() => {
         if (document.visibilityState === 'visible') {
@@ -4226,159 +4240,416 @@
     }
   }
 
-  window.toggleTracking = async function () {
-    if (isSimpleClockButton_()) {
-      if (window._simpleClockToggleBusy) return;
-      window._simpleClockToggleBusy = true;
-      setTimeout(() => { window._simpleClockToggleBusy = false; }, 400);
-      window._simpleClockManualAt = Date.now();
+  function ensureSimpleClockModal_() {
+    let modal = document.getElementById('simpleClockTimeModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'simpleClockTimeModal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.style.cssText =
+      'display:none;position:fixed;inset:0;z-index:11500;' +
+      'background:rgba(15,23,42,0.58);justify-content:center;align-items:center;' +
+      'padding:14px;box-sizing:border-box;color-scheme:light;';
+    modal.innerHTML =
+      '<div id="simpleClockTimeCard" style="background:#fff;color:#1e293b;width:min(96vw,400px);max-height:92dvh;overflow-y:auto;border-radius:14px;padding:16px;box-shadow:0 12px 32px rgba(0,0,0,0.32);box-sizing:border-box;color-scheme:light;" onclick="event.stopPropagation()"></div>';
+    modal.addEventListener('click', function (ev) {
+      if (ev.target === modal) window.closeSimpleClockModal_();
+    });
+    document.body.appendChild(modal);
+    return modal;
+  }
 
+  window.closeSimpleClockModal_ = function () {
+    const modal = document.getElementById('simpleClockTimeModal');
+    if (modal) modal.style.display = 'none';
+  };
+
+  function flashSimpleClockTimeInput_() {
+    const input = document.getElementById('simpleClockTime');
+    if (!input) return;
+    input.style.background = '#e8f5e9';
+    setTimeout(function () {
+      const cur = document.getElementById('simpleClockTime');
+      if (cur) cur.style.background = '#fff';
+    }, 320);
+  }
+
+  window.updateSimpleClockDiffHint_ = function () {
+    const hintEl = document.getElementById('simpleClockDiffHint');
+    const dateEl = document.getElementById('simpleClockDate');
+    const timeEl = document.getElementById('simpleClockTime');
+    if (!hintEl || !dateEl || !timeEl) return;
+    const dStr = String(dateEl.value || '').trim();
+    const tStr = String(timeEl.value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr) || !/^\d{2}:\d{2}$/.test(tStr)) {
+      hintEl.textContent = '日付と時間を設定してください';
+      hintEl.style.color = '#64748b';
+      return;
+    }
+    const target = parseClockDateTime(dStr, tStr);
+    const now = new Date();
+    const targetMin = Math.floor(target.getTime() / 60000);
+    const nowMin = Math.floor(now.getTime() / 60000);
+    const diff = targetMin - nowMin;
+    if (diff === 0) {
+      hintEl.textContent = '現在時刻（いま）';
+      hintEl.style.color = '#2e7d32';
+      return;
+    }
+    const abs = Math.abs(diff);
+    const days = Math.floor(abs / 1440);
+    const hours = Math.floor((abs % 1440) / 60);
+    const mins = abs % 60;
+    const parts = [];
+    if (days > 0) parts.push(days + '日');
+    if (hours > 0) parts.push(hours + '時間');
+    if (mins > 0 || parts.length === 0) parts.push(mins + '分');
+    hintEl.textContent = '現在より ' + parts.join('') + (diff < 0 ? '前' : '後');
+    hintEl.style.color = diff < 0 ? '#e65100' : '#1565c0';
+  };
+
+  window.adjustSimpleClockTime_ = function (deltaMinutes) {
+    const dateEl = document.getElementById('simpleClockDate');
+    const timeEl = document.getElementById('simpleClockTime');
+    if (!dateEl || !timeEl) return;
+    const now = new Date();
+    let dStr = String(dateEl.value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) dStr = toYmd(now);
+    let mins = timeToMins(String(timeEl.value || '').trim());
+    if (mins == null) mins = now.getHours() * 60 + now.getMinutes();
+
+    const [yy, mo, dd] = dStr.split('-').map(Number);
+    const base = new Date(yy, mo - 1, dd, 0, 0, 0, 0);
+    base.setMinutes(mins + parseInt(deltaMinutes, 10));
+
+    dateEl.value = toYmd(base);
+    timeEl.value = padHm_(base.getHours(), base.getMinutes());
+    flashSimpleClockTimeInput_();
+    window.updateSimpleClockDiffHint_();
+  };
+
+  window.snapSimpleClockTime_ = function (stepMinutes) {
+    const dateEl = document.getElementById('simpleClockDate');
+    const timeEl = document.getElementById('simpleClockTime');
+    if (!dateEl || !timeEl) return;
+    const step = parseInt(stepMinutes, 10) || 5;
+    const now = new Date();
+    let dStr = String(dateEl.value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) dStr = toYmd(now);
+    let mins = timeToMins(String(timeEl.value || '').trim());
+    if (mins == null) mins = now.getHours() * 60 + now.getMinutes();
+
+    const snapped = Math.round(mins / step) * step;
+    const [yy, mo, dd] = dStr.split('-').map(Number);
+    const base = new Date(yy, mo - 1, dd, 0, 0, 0, 0);
+    base.setMinutes(snapped);
+
+    dateEl.value = toYmd(base);
+    timeEl.value = padHm_(base.getHours(), base.getMinutes());
+    flashSimpleClockTimeInput_();
+    window.updateSimpleClockDiffHint_();
+  };
+
+  window.setSimpleClockTimeValue_ = function (hmOrNow) {
+    const dateEl = document.getElementById('simpleClockDate');
+    const timeEl = document.getElementById('simpleClockTime');
+    if (!dateEl || !timeEl) return;
+    if (hmOrNow === 'now') {
       const now = new Date();
-      const dateYmd = toYmd(now);
-      const timeStr = padHm_(now.getHours(), now.getMinutes());
-      const dateStr = now.toLocaleDateString();
-      const user = getCurrentUserName();
+      dateEl.value = toYmd(now);
+      timeEl.value = padHm_(now.getHours(), now.getMinutes());
+    } else if (/^\d{2}:\d{2}$/.test(String(hmOrNow || ''))) {
+      timeEl.value = String(hmOrNow);
+    } else {
+      return;
+    }
+    flashSimpleClockTimeInput_();
+    window.updateSimpleClockDiffHint_();
+  };
 
-      if (!isLocallyClockedIn()) {
-        // 退勤中 → 出勤中へ切替
-        clearLunchBreak();
-        clearLastClockOutSnapshot();
-        clearPending();
-        window._cancelableClockOutFromServer = null;
+  window.setSimpleClockDateValue_ = function (ymd) {
+    const dateEl = document.getElementById('simpleClockDate');
+    if (!dateEl || !/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return;
+    dateEl.value = String(ymd);
+    window.updateSimpleClockDiffHint_();
+  };
 
-        const clockInState = { lat: '', lng: '', time: timeStr, active: true, dateYmd: dateYmd, dateLocale: dateStr };
-        const clockInTodayState = { lat: '', lng: '', time: timeStr, date: dateStr, dateYmd: dateYmd };
-        try {
-          localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
-          localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
-        } catch (e) {}
+  function openSimpleClockModal_(action) {
+    const isIn = action !== 'out';
+    const now = new Date();
+    const todayStr = toYmd(now);
+    const nowHm = padHm_(now.getHours(), now.getMinutes());
+    const modal = ensureSimpleClockModal_();
+    const card = document.getElementById('simpleClockTimeCard');
+    if (!card) return;
 
-        if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
-        else refreshTrackingModeUI();
+    const accent = isIn ? '#2E7D32' : '#E65100';
+    const title = isIn ? '🟢 出勤時刻を設定' : '🏠 退勤時刻を設定';
+    const pickerTitle = isIn ? '出勤時刻' : '退勤時刻';
+    const submitLabel = isIn ? '🟢 この時間で出勤する' : '⚪ この時間で退勤する';
 
-        try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
-        try { startMovementTracking_(); } catch (eTrack) {}
+    let refBarHtml = '';
+    if (!isIn) {
+      const inYmd = (typeof getActiveClockInDateYmd === 'function' ? getActiveClockInDateYmd() : '') || '';
+      const inTime = (typeof getClockInTimeStr === 'function' ? getClockInTimeStr() : '') || '';
+      if (inYmd || inTime) {
+        const mdLabel = /^\d{4}-\d{2}-\d{2}$/.test(inYmd)
+          ? (parseInt(inYmd.slice(5, 7), 10) + '/' + parseInt(inYmd.slice(8, 10), 10))
+          : '';
+        const matchBtn = (inYmd && /^\d{4}-\d{2}-\d{2}$/.test(inYmd) && inYmd < todayStr)
+          ? '<button type="button" onclick="setSimpleClockDateValue_(\'' + inYmd + '\')" style="background:#fff;color:#e65100;border:1px solid #ffb74d;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:bold;cursor:pointer;white-space:nowrap;">出勤日(' + mdLabel + ')に合わせる</button>'
+          : '';
+        refBarHtml =
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;padding:8px 10px;margin-bottom:10px;">' +
+            '<span style="font-size:12px;font-weight:bold;color:#1b5e20;">出勤中: ' +
+              (inYmd ? inYmd + ' ' : '') + (inTime || '--:--') + '〜' +
+            '</span>' +
+            matchBtn +
+          '</div>';
+      }
+    }
 
-        showSimpleClockToast_('🟢 出勤中にしました（GPS移動記録ON）', true);
+    const posBtn = 'background:#f1f8e9;color:#2e7d32;border:1px solid #a5d6a7;border-radius:8px;padding:8px 2px;font-weight:bold;font-size:11.5px;cursor:pointer;text-align:center;line-height:1.2;white-space:nowrap;';
+    const negBtn = 'background:#fff3e0;color:#e65100;border:1px solid #ffcc80;border-radius:8px;padding:8px 2px;font-weight:bold;font-size:11.5px;cursor:pointer;text-align:center;line-height:1.2;white-space:nowrap;';
+    const snapBtn = 'background:#f8fafc;color:#334155;border:1px solid #cbd5e1;border-radius:8px;padding:8px 6px;font-weight:bold;font-size:12px;cursor:pointer;text-align:center;';
+    const presetBtn = 'background:#fff;color:' + accent + ';border:1px solid ' + (isIn ? '#81c784' : '#ffb74d') + ';border-radius:8px;padding:8px 4px;font-weight:bold;font-size:12px;cursor:pointer;text-align:center;';
 
-        if (user && typeof callGAS === 'function') {
-          let sent = false;
-          let initMoveSent = false;
-          const sendClockIn_ = (lat, lng, accuracy) => {
-            const numLat = Number(lat);
-            const numLng = Number(lng);
-            const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
-              numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
-            if (!sent) {
-              sent = true;
-              if (validGeo) {
-                clockInState.lat = numLat;
-                clockInState.lng = numLng;
-                clockInTodayState.lat = numLat;
-                clockInTodayState.lng = numLng;
-                try {
-                  localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
-                  localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
-                } catch (e) {}
-                if (typeof window.plotClockInMarker === 'function') {
-                  try { window.plotClockInMarker(clockInState, false); } catch (e) {}
-                }
-              }
-              callGAS('saveTrackingData', {
-                userName: user,
-                lat: validGeo ? numLat : 0,
-                lng: validGeo ? numLng : 0,
-                type: '出勤',
-                time: now.getTime(),
-                dateYmd: dateYmd,
-                timeHm: timeStr,
-                clockInDateYmd: dateYmd,
-                clockInTime: timeStr
-              }).catch((e) => console.warn('シンプル出勤送信エラー:', e));
-            }
-            if (validGeo && !initMoveSent) {
-              initMoveSent = true;
-              const moveAt = Date.now();
-              _lastMovementTime = moveAt;
-              _lastMovementLat = numLat;
-              _lastMovementLng = numLng;
-              const movePayload = {
-                userName: user,
-                lat: numLat,
-                lng: numLng,
-                type: '移動',
-                time: moveAt,
-                mode: 'moving',
-                source: 'clock_in_init'
-              };
-              if (accuracy != null && !isNaN(Number(accuracy))) {
-                movePayload.accuracy = Math.round(Number(accuracy) * 10) / 10;
-              }
-              callGAS('saveTrackingData', movePayload).catch((e) => console.warn('初回移動記録エラー:', e));
-            }
-          };
+    const presets = isIn
+      ? ['07:00', '08:00', '08:30', '13:00']
+      : ['12:00', '17:00', '17:30', '18:00'];
 
-          const quick = getQuickLatLng_();
-          if (quick) {
-            sendClockIn_(quick.lat, quick.lng, null);
-          }
-          getPositionRobust()
-            .then((p) => sendClockIn_(p.coords.latitude, p.coords.longitude, p.coords.accuracy))
-            .catch(() => { if (!sent) sendClockIn_(0, 0, null); });
-        }
-      } else {
-        // 出勤中 → 退勤中へ切替
-        clearWatchers();
-        try { stopNativeBgTracking_(); } catch (eBg) {}
-        try {
-          localStorage.removeItem('passionMapClockIn');
-          localStorage.removeItem('passionMapClockInToday');
-        } catch (e) {}
-        clearLunchBreak();
-        clearPending();
-        window._trackingListOpenClockIn = null;
-        window._forgotClockOutPromptedOnce = false;
-        if (window.clockInMarker) {
-          try { window.clockInMarker.setMap(null); } catch (e) {}
-          window.clockInMarker = null;
-        }
+    const freqHm = isIn ? (window._frequentClockInTime || mostFrequentClockInTimeLocal() || '') : '';
+    const freqRowHtml = (isIn && freqHm && /^\d{2}:\d{2}$/.test(freqHm))
+      ? '<button type="button" onclick="setSimpleClockTimeValue_(\'' + freqHm + '\')" style="width:100%;margin-top:6px;background:#f1f8e9;color:#1b5e20;border:1px solid #a5d6a7;border-radius:8px;padding:8px;font-weight:bold;font-size:12px;cursor:pointer;">⭐ よく使う出勤時間（' + freqHm + '）に合わせる</button>'
+      : '';
 
-        if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
-        else refreshTrackingModeUI();
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">' +
+        '<h3 style="margin:0;color:' + accent + ';font-size:17px;font-weight:800;">' + title + '</h3>' +
+        '<button type="button" onclick="closeSimpleClockModal_()" aria-label="閉じる" style="width:32px;height:32px;border:none;border-radius:50%;background:#f1f5f9;color:#475569;font-size:20px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">×</button>' +
+      '</div>' +
+      refBarHtml +
+      '<div style="margin-bottom:10px;">' +
+        '<label for="simpleClockDate" style="display:block;font-size:11.5px;font-weight:bold;color:#64748b;margin-bottom:4px;">📅 日付</label>' +
+        '<input type="date" id="simpleClockDate" value="' + todayStr + '" onchange="updateSimpleClockDiffHint_()" style="width:100%;box-sizing:border-box;padding:9px 10px;font-size:15px;font-weight:bold;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1e293b;color-scheme:light;">' +
+      '</div>' +
+      '<div style="margin-bottom:10px;">' +
+        '<label for="simpleClockTime" style="display:block;font-size:11.5px;font-weight:bold;color:#64748b;margin-bottom:4px;">🕒 時刻</label>' +
+        '<div style="display:flex;gap:8px;align-items:stretch;">' +
+          '<input type="text" id="simpleClockTime" class="app-time-input" readonly inputmode="none" value="' + nowHm + '" ' +
+            'onclick="if(window.openAppTimePicker) openAppTimePicker(\'simpleClockTime\', \'' + pickerTitle + '\')" ' +
+            'onchange="updateSimpleClockDiffHint_()" ' +
+            'style="flex:1;min-width:0;box-sizing:border-box;padding:10px 8px;font-size:28px;font-weight:800;letter-spacing:0.04em;text-align:center;border:2px solid ' + accent + ';border-radius:10px;background:#fff;color:#0f172a;cursor:pointer;transition:background 0.2s ease;">' +
+          '<button type="button" onclick="setSimpleClockTimeValue_(\'now\')" style="flex-shrink:0;min-width:68px;padding:0 10px;border:1px solid #94a3b8;border-radius:10px;background:#f8fafc;color:#1e293b;font-weight:800;font-size:13px;cursor:pointer;">⏱ 今</button>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;flex-wrap:wrap;">' +
+          '<span id="simpleClockDiffHint" style="font-size:12px;font-weight:bold;color:#2e7d32;">現在時刻（いま）</span>' +
+          '<span style="font-size:10.5px;color:#64748b;">※時刻タップで時・分を直接選べます</span>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:5px;margin-bottom:8px;">' +
+        '<button type="button" onclick="adjustSimpleClockTime_(60)" style="' + posBtn + '">+1時間</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(30)" style="' + posBtn + '">+30分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(15)" style="' + posBtn + '">+15分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(5)" style="' + posBtn + '">+5分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(1)" style="' + posBtn + '">+1分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(-60)" style="' + negBtn + '">-1時間</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(-30)" style="' + negBtn + '">-30分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(-15)" style="' + negBtn + '">-15分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(-5)" style="' + negBtn + '">-5分</button>' +
+        '<button type="button" onclick="adjustSimpleClockTime_(-1)" style="' + negBtn + '">-1分</button>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">' +
+        '<button type="button" onclick="snapSimpleClockTime_(5)" style="' + snapBtn + '">🎯 5分丸め</button>' +
+        '<button type="button" onclick="snapSimpleClockTime_(15)" style="' + snapBtn + '">🎯 15分丸め</button>' +
+      '</div>' +
+      '<div style="margin-bottom:12px;">' +
+        '<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:6px;">' +
+          presets.map(function (hm) {
+            return '<button type="button" onclick="setSimpleClockTimeValue_(\'' + hm + '\')" style="' + presetBtn + '">' + hm + '</button>';
+          }).join('') +
+        '</div>' +
+        freqRowHtml +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px;">' +
+        '<button type="button" onclick="submitSimpleClockAction_(\'' + (isIn ? 'in' : 'out') + '\')" style="width:100%;padding:13px;border:none;border-radius:10px;background:' + accent + ';color:#fff;font-size:15px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,0.16);">' + submitLabel + '</button>' +
+        '<button type="button" onclick="closeSimpleClockModal_()" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#475569;font-size:13.5px;font-weight:bold;cursor:pointer;">キャンセル</button>' +
+      '</div>';
 
-        showSimpleClockToast_('⚪ 退勤中にしました（GPS移動記録OFF）', false);
+    modal.style.display = 'flex';
+    window.updateSimpleClockDiffHint_();
+    if (isIn) {
+      try { loadFrequentClockInTime_(); } catch (e) {}
+    }
+  }
 
-        if (user && typeof callGAS === 'function') {
-          let sent = false;
-          const sendClockOut_ = (lat, lng) => {
-            if (sent) return;
+  window.submitSimpleClockAction_ = function (action) {
+    if (window._simpleClockToggleBusy) return;
+    const dateEl = document.getElementById('simpleClockDate');
+    const timeEl = document.getElementById('simpleClockTime');
+    const dateYmd = String((dateEl && dateEl.value) || '').trim();
+    const timeStr = String((timeEl && timeEl.value) || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateYmd) || !/^\d{2}:\d{2}$/.test(timeStr)) {
+      alertMsg('日付と時間を正しく入力してください');
+      return;
+    }
+
+    window._simpleClockToggleBusy = true;
+    setTimeout(() => { window._simpleClockToggleBusy = false; }, 400);
+    window._simpleClockManualAt = Date.now();
+
+    const clockAt = parseClockDateTime(dateYmd, timeStr);
+    const dateStr = clockAt.toLocaleDateString();
+    const user = getCurrentUserName();
+    window.closeSimpleClockModal_();
+
+    if (action !== 'out') {
+      // 退勤中 → 出勤中へ切替
+      rememberClockInTime(timeStr);
+      clearLunchBreak();
+      clearLastClockOutSnapshot();
+      clearPending();
+      window._cancelableClockOutFromServer = null;
+
+      const clockInState = { lat: '', lng: '', time: timeStr, active: true, dateYmd: dateYmd, dateLocale: dateStr };
+      const clockInTodayState = { lat: '', lng: '', time: timeStr, date: dateStr, dateYmd: dateYmd };
+      try {
+        localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
+        localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
+      } catch (e) {}
+
+      if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
+      else refreshTrackingModeUI();
+
+      try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
+      try { startMovementTracking_(); } catch (eTrack) {}
+
+      showSimpleClockToast_('🟢 ' + timeStr + ' で出勤中にしました（GPS移動記録ON）', true);
+
+      if (user && typeof callGAS === 'function') {
+        let sent = false;
+        let initMoveSent = false;
+        const sendClockIn_ = (lat, lng, accuracy) => {
+          const numLat = Number(lat);
+          const numLng = Number(lng);
+          const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
+            numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
+          if (!sent) {
             sent = true;
-            const numLat = Number(lat);
-            const numLng = Number(lng);
-            const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
-              numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
+            if (validGeo) {
+              clockInState.lat = numLat;
+              clockInState.lng = numLng;
+              clockInTodayState.lat = numLat;
+              clockInTodayState.lng = numLng;
+              try {
+                localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
+                localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
+              } catch (e) {}
+              if (typeof window.plotClockInMarker === 'function') {
+                try { window.plotClockInMarker(clockInState, false); } catch (e) {}
+              }
+            }
             callGAS('saveTrackingData', {
               userName: user,
               lat: validGeo ? numLat : 0,
               lng: validGeo ? numLng : 0,
-              type: '退勤',
-              time: now.getTime(),
+              type: '出勤',
+              time: clockAt.getTime(),
               dateYmd: dateYmd,
               timeHm: timeStr,
-              clockOutDateYmd: dateYmd,
-              clockOutTime: timeStr
-            }).catch((e) => console.warn('シンプル退勤送信エラー:', e));
-          };
-          const quick = getQuickLatLng_();
-          if (quick) {
-            sendClockOut_(quick.lat, quick.lng);
-          } else {
-            getPositionRobust()
-              .then((p) => sendClockOut_(p.coords.latitude, p.coords.longitude))
-              .catch(() => sendClockOut_(0, 0));
+              clockInDateYmd: dateYmd,
+              clockInTime: timeStr
+            }).catch((e) => console.warn('シンプル出勤送信エラー:', e));
           }
+          if (validGeo && !initMoveSent) {
+            initMoveSent = true;
+            const moveAt = Date.now();
+            _lastMovementTime = moveAt;
+            _lastMovementLat = numLat;
+            _lastMovementLng = numLng;
+            const movePayload = {
+              userName: user,
+              lat: numLat,
+              lng: numLng,
+              type: '移動',
+              time: moveAt,
+              mode: 'moving',
+              source: 'clock_in_init'
+            };
+            if (accuracy != null && !isNaN(Number(accuracy))) {
+              movePayload.accuracy = Math.round(Number(accuracy) * 10) / 10;
+            }
+            callGAS('saveTrackingData', movePayload).catch((e) => console.warn('初回移動記録エラー:', e));
+          }
+        };
+
+        const quick = getQuickLatLng_();
+        if (quick) {
+          sendClockIn_(quick.lat, quick.lng, null);
+        }
+        getPositionRobust()
+          .then((p) => sendClockIn_(p.coords.latitude, p.coords.longitude, p.coords.accuracy))
+          .catch(() => { if (!sent) sendClockIn_(0, 0, null); });
+      }
+    } else {
+      // 出勤中 → 退勤中へ切替
+      clearWatchers();
+      try { stopNativeBgTracking_(); } catch (eBg) {}
+      try {
+        localStorage.removeItem('passionMapClockIn');
+        localStorage.removeItem('passionMapClockInToday');
+      } catch (e) {}
+      clearLunchBreak();
+      clearPending();
+      window._trackingListOpenClockIn = null;
+      window._forgotClockOutPromptedOnce = false;
+      if (window.clockInMarker) {
+        try { window.clockInMarker.setMap(null); } catch (e) {}
+        window.clockInMarker = null;
+      }
+
+      if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
+      else refreshTrackingModeUI();
+
+      showSimpleClockToast_('⚪ ' + timeStr + ' で退勤中にしました（GPS移動記録OFF）', false);
+
+      if (user && typeof callGAS === 'function') {
+        let sent = false;
+        const sendClockOut_ = (lat, lng) => {
+          if (sent) return;
+          sent = true;
+          const numLat = Number(lat);
+          const numLng = Number(lng);
+          const validGeo = Number.isFinite(numLat) && Number.isFinite(numLng) &&
+            numLat >= 20 && numLat <= 46 && numLng >= 122 && numLng <= 154;
+          callGAS('saveTrackingData', {
+            userName: user,
+            lat: validGeo ? numLat : 0,
+            lng: validGeo ? numLng : 0,
+            type: '退勤',
+            time: clockAt.getTime(),
+            dateYmd: dateYmd,
+            timeHm: timeStr,
+            clockOutDateYmd: dateYmd,
+            clockOutTime: timeStr
+          }).catch((e) => console.warn('シンプル退勤送信エラー:', e));
+        };
+        const quick = getQuickLatLng_();
+        if (quick) {
+          sendClockOut_(quick.lat, quick.lng);
+        } else {
+          getPositionRobust()
+            .then((p) => sendClockOut_(p.coords.latitude, p.coords.longitude))
+            .catch(() => sendClockOut_(0, 0));
         }
       }
+    }
+  };
+
+  window.toggleTracking = async function () {
+    if (isSimpleClockButton_()) {
+      openSimpleClockModal_(isLocallyClockedIn() ? 'out' : 'in');
       return;
     }
 

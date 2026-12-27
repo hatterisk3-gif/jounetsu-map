@@ -17,30 +17,47 @@ window.CROP_ICON_PRESETS_ = [
 ];
 
 window.CROP_ICON_NAME_RULES_ = [
+    [/ミニトマト|ミニとまと/i, '🍅'],
     [/トマト|とまと|tomato/i, '🍅'],
     [/きゅうり|キュウリ|胡瓜/i, '🥒'],
     [/なす|ナス|茄子/i, '🍆'],
     [/ピーマン|ししとう|唐辛子|とうがらし|パプリカ/i, '🌶️'],
+    [/オクラ|おくら/i, '🫛'],
+    [/かぼちゃ|カボチャ|南瓜|ズッキーニ|ずっきーに|ゴーヤ|ごーや|苦瓜|にがうり/i, '🥒'],
     [/キャベツ|レタス|白菜|はくさい|ほうれん草|ホウレン|小松菜|こまつな|チンゲン|水菜|みずな|春菊/i, '🥬'],
     [/ブロッコリ|カリフラワー/i, '🥦'],
     [/にんじん|ニンジン|人参/i, '🥕'],
-    [/たまねぎ|タマネギ|玉ねぎ|ねぎ|ネギ/i, '🧅'],
+    [/大根|だいこん|ダイコン|かぶ|カブ|蕪|ごぼう|ゴボウ|牛蒡|れんこん|レンコン|蓮根/i, '🥔'],
+    [/たまねぎ|タマネギ|玉ねぎ/i, '🧅'],
+    [/ねぎ|ネギ|長ねぎ|葉ねぎ/i, '🧅'],
+    [/にら|ニラ|韮|アスパラ|アスパラガス|セロリ|セルリー/i, '🥬'],
     [/にんにく|ニンニク/i, '🧄'],
-    [/じゃがいも|ジャガイモ|馬鈴薯|さつまいも|サツマイモ|里芋|さといも/i, '🥔'],
+    [/しょうが|ショウガ|生姜/i, '🌱'],
+    [/じゃがいも|ジャガイモ|馬鈴薯/i, '🥔'],
+    [/さつまいも|サツマイモ|里芋|さといも|やまいも|山芋/i, '🥔'],
     [/とうもろこし|トウモロコシ|コーン/i, '🌽'],
-    [/えだまめ|枝豆|大豆|いんげん|豆/i, '🫘'],
+    [/えだまめ|枝豆|大豆|いんげん|そらまめ|落花生|ピーナッツ/i, '🫘'],
+    [/豆/i, '🫘'],
     [/いちご|イチゴ|苺/i, '🍓'],
     [/ぶどう|ブドウ|葡萄/i, '🍇'],
     [/すいか|スイカ|西瓜/i, '🍉'],
     [/メロン/i, '🍈'],
+    [/さくらんぼ|サクランボ|桜桃/i, '🍓'],
     [/もも|モモ|桃/i, '🍑'],
-    [/りんご|リンゴ|林檎/i, '🍎'],
-    [/みかん|ミカン|柑橘|オレンジ|ゆず|レモン/i, '🍊'],
+    [/りんご|リンゴ|林檎|梨|ナシ/i, '🍎'],
+    [/みかん|ミカン|柑橘|オレンジ|ゆず|レモン|ライム|柿|カキ/i, '🍊'],
+    [/ブルーベリー|ぶるーべりー/i, '🫐'],
     [/キウイ/i, '🥝'],
+    [/パイナップル|パイン/i, '🍍'],
     [/アボカド/i, '🥑'],
-    [/きのこ|シイタケ|しいたけ|マッシュルーム/i, '🍄'],
-    [/米|稲|いね|もみ/i, '🌾'],
-    [/花|バラ|菊|きく/i, '🌸']
+    [/栗|くり/i, '🥜'],
+    [/きのこ|シイタケ|しいたけ|マッシュルーム|えのき|しめじ/i, '🍄'],
+    [/米|稲|いね|もみ|稲作/i, '🌾'],
+    [/ひまわり|ヒマワリ/i, '🌻'],
+    [/ケイトウ|鶏頭|けいとう|トルコギキョウ|ストック|カーネーション/i, '🌸'],
+    [/花|バラ|菊|きく|チューリップ/i, '🌸'],
+    [/ハーブ|バジル|ミント|パセリ/i, '🌿'],
+    [/木|果樹|樹木/i, '🌳']
 ];
 
 window.guessCropIconFromName_ = (cropName) => {
@@ -70,6 +87,13 @@ window.suggestCropIconsFromName_ = (cropName) => {
     (window.CROP_ICON_NAME_RULES_ || []).forEach(rule => {
         if (rule[0].test(n)) push(rule[1]);
     });
+    if (!out.length && n.length >= 2) {
+        const head = n.slice(0, 2);
+        (window.CROP_ICON_NAME_RULES_ || []).forEach(rule => {
+            const src = String(rule[0]);
+            if (src.indexOf(head) >= 0) push(rule[1]);
+        });
+    }
     push('🌱');
     push('🥬');
     push('🌿');
@@ -227,6 +251,10 @@ window.pickCropIconInput_ = (inputId, icon, manual) => {
         input.value = ic;
         if (manual) input.setAttribute('data-manual', '1');
     }
+    if (manual) {
+        if (typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
+        if (typeof window.setCropIconDecisionStatus_ === 'function') window.setCropIconDecisionStatus_(id, false);
+    }
     if (preview) preview.textContent = ic;
     const paint = (box) => {
         if (!box) return;
@@ -240,39 +268,83 @@ window.pickCropIconInput_ = (inputId, icon, manual) => {
     paint(suggest);
 };
 
-window.refreshCropIconSuggestions_ = (inputId, cropName) => {
+window.setCropIconDecisionStatus_ = (inputId, judging) => {
+    const id = String(inputId || '').trim();
+    const statusEl = document.getElementById(id + '_status');
+    if (statusEl) statusEl.textContent = judging ? 'アイコンを判定中' : '';
+};
+
+window.applyDecidedCropIconIfAuto_ = (inputId, icon, judgedName, currentName) => {
+    const id = String(inputId || '').trim();
+    const input = document.getElementById(id);
+    if (!input) return false;
+    if (input.getAttribute('data-manual') === '1') return false;
+    if (String(currentName || '').trim() !== String(judgedName || '').trim()) return false;
+    const ic = String(icon || '').trim();
+    if (!ic) return false;
+    window.pickCropIconInput_(id, ic, false);
+    return true;
+};
+
+window.refreshCropIconSuggestions_ = (inputId, cropName, opts) => {
+    opts = opts || {};
     const id = String(inputId || '').trim();
     const suggestBox = document.getElementById(id + '_suggest');
     const input = document.getElementById(id);
     if (!suggestBox) return;
-    const suggestions = window.suggestCropIconsFromName_(cropName);
+    const name = String(cropName || '').trim();
+    const suggestions = window.suggestCropIconsFromName_(name);
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const cur = String((input && input.value) || '').trim() || '🌱';
     const manual = input && input.getAttribute('data-manual') === '1';
-    if (!String(cropName || '').trim()) {
+    if (opts.skipDecision && cur && suggestions.indexOf(cur) < 0) suggestions.unshift(cur);
+    if (!name) {
         suggestBox.innerHTML = '<div style="font-size:11px; color:#888;">作物名を入れると候補が出ます</div>';
+        if (typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
         return;
     }
-    suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補</div>
+    const selected = (manual || opts.skipDecision) ? cur : (suggestions[0] || cur);
+    suggestBox.innerHTML = `<div style="font-size:11px; font-weight:bold; color:#2E7D32; margin-bottom:4px;">名前からの候補 <span id="${esc(id)}_status" style="font-weight:normal; color:#888;"></span></div>
     <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">${suggestions.map(ic => {
-        const on = ic === cur;
+        const on = ic === selected;
         const safe = String(ic).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const style = window.cropIconBtnStyle_({
             size: 44, fontSize: 22,
             border: on ? '#2E7D32' : '#A5D6A7',
             bg: on ? '#E8F5E9' : '#F1F8E9'
         });
-        return `<button type="button" data-icon="${esc(ic)}" onclick="window.pickCropIconInput_('${esc(id)}','${safe}', true)" style="${style}">${window.cropIconBtnInnerHtml_(ic)}</button>`;
+        return `<button type="button" data-icon="${esc(ic)}" onclick="window.pickCropIconInput_('${esc(id)}','${safe}', true); if(window.cancelCropIconDecision_) window.cancelCropIconDecision_('${esc(id)}');" style="${style}">${window.cropIconBtnInnerHtml_(ic)}</button>`;
     }).join('')}</div>`;
-    if (!manual && suggestions[0]) window.pickCropIconInput_(id, suggestions[0], false);
+    if (!opts.skipDecision && !manual && suggestions[0]) window.pickCropIconInput_(id, suggestions[0], false);
+    if (opts.skipDecision || manual) {
+        if (manual && typeof window.cancelCropIconDecision_ === 'function') window.cancelCropIconDecision_(id);
+        window.setCropIconDecisionStatus_(id, false);
+        return;
+    }
+    if (typeof window.scheduleCropIconDecision_ !== 'function') return;
+    window.setCropIconDecisionStatus_(id, true);
+    window.scheduleCropIconDecision_(id, name, (icon, _res, judgedName) => {
+        const nameEl = document.getElementById(id === 'edit_crop_icon' ? 'edit_crop_name' : 'add_crop_name');
+        const latestName = nameEl ? String(nameEl.value || '').trim() : name;
+        window.setCropIconDecisionStatus_(id, false);
+        if (!icon) return;
+        if (!window.applyDecidedCropIconIfAuto_(id, icon, judgedName, latestName)) return;
+        window.refreshCropIconSuggestions_(id, latestName, { skipDecision: true });
+    });
 };
 
 window.bindCropNameToIconSuggestions_ = (nameInputId, iconInputId) => {
     const nameEl = document.getElementById(nameInputId);
     if (!nameEl) return;
-    const run = () => window.refreshCropIconSuggestions_(iconInputId, nameEl.value);
-    nameEl.addEventListener('input', run);
-    run();
+    let composing = false;
+    const run = (skipDecision) => window.refreshCropIconSuggestions_(iconInputId, nameEl.value, skipDecision ? { skipDecision: true } : {});
+    nameEl.addEventListener('compositionstart', () => { composing = true; });
+    nameEl.addEventListener('compositionend', () => {
+        composing = false;
+        run(false);
+    });
+    nameEl.addEventListener('input', () => run(composing));
+    run(false);
 };
 
 /** 県から産地の初期候補を返す（手動変更可） */
@@ -5450,7 +5522,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 : `<input type="hidden" id="add_crop_icon" value="🌱"><div style="font-size:12px; color:#888;">🌱（既定）</div>`;
             formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
                 <label style="font-size:12px; font-weight:bold; color:#555;">作物名</label>
-                <input type="text" id="add_crop_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: キャベツ" oninput="if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('add_crop_icon', this.value)">
+                <input type="text" id="add_crop_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: キャベツ" oninput="if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('add_crop_icon', this.value, this.dataset.composing==='1' ? {skipDecision:true} : {})" oncompositionstart="this.dataset.composing='1'" oncompositionend="this.dataset.composing='0'; if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('add_crop_icon', this.value)">
                 <label style="font-size:12px; font-weight:bold; color:#555;">アイコン</label>
                 ${iconPicker}
                 <label style="font-size:12px; font-weight:bold; color:#555;">タグ略称</label>
@@ -6414,7 +6486,7 @@ window.openEditCropMaster = (encoded) => {
             <h4 style="margin-top:0; color:#2e7d32; font-size:15px; border-bottom:2px solid #4CAF50; padding-bottom:5px;">✏️ 作物マスタの編集</h4>
             <input type="hidden" id="edit_crop_original_name" value="${name}">
             <label class="form-label">作物名</label>
-            <input type="text" id="edit_crop_name" class="form-input" value="${name}" oninput="if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('edit_crop_icon', this.value)">
+            <input type="text" id="edit_crop_name" class="form-input" value="${name}" oninput="if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('edit_crop_icon', this.value, this.dataset.composing==='1' ? {skipDecision:true} : {})" oncompositionstart="this.dataset.composing='1'" oncompositionend="this.dataset.composing='0'; if(window.refreshCropIconSuggestions_) window.refreshCropIconSuggestions_('edit_crop_icon', this.value)">
             <label class="form-label">アイコン</label>
             ${iconPicker}
             <label class="form-label">タグ略称</label>
@@ -14822,7 +14894,7 @@ window.enterShapeEditFocusMode_ = function (editId) {
     }
     window._shapeEditFocusId = String(editId || '');
     const chromeIds = [
-        'btnCurrentLocation', 'btnToggleViewpoint', 'adminRegPlusWrap', 'btnAdminMaster', 'btnClockBoard', 'adminLegendUI'
+        'btnCurrentLocation', 'btnToggleViewpoint', 'adminRegPlusWrap', 'btnAdminMaster', 'btnTracking', 'btnClockBoard', 'adminLegendUI'
     ];
     chromeIds.forEach(function (id) {
         const el = document.getElementById(id);
@@ -14855,7 +14927,7 @@ window.enterShapeEditFocusMode_ = function (editId) {
 window.exitShapeEditFocusMode_ = function () {
     window._shapeEditFocusId = null;
     const chromeIds = [
-        'btnCurrentLocation', 'btnToggleViewpoint', 'adminRegPlusWrap', 'btnAdminMaster', 'btnClockBoard', 'adminLegendUI'
+        'btnCurrentLocation', 'btnToggleViewpoint', 'adminRegPlusWrap', 'btnAdminMaster', 'btnTracking', 'btnClockBoard', 'adminLegendUI'
     ];
     chromeIds.forEach(function (id) {
         const el = document.getElementById(id);
@@ -17154,21 +17226,18 @@ window.execAdvancedSplit = async (id) => {
         document.getElementById('modal').style.display = 'none'; customAlert("エラーが発生しました: " + e.message);
     }
 };
-// 🌟 新機能：キャッシュを吹き飛ばして最新のシステムを強制取得する
-window.forceUpdateApp = () => {
-    if (confirm("最新のシステムデータに更新（再読込）しますか？\n※Cloudflareの更新を即座に反映します。")) {
-
-        // ① PWAの強力なキャッシュをすべて削除する
-        if ('caches' in window) {
-            caches.keys().then((names) => {
-                names.forEach(name => caches.delete(name));
-            });
+if (typeof window.forceUpdateApp !== 'function') {
+    window.forceUpdateApp = () => {
+        if (confirm("最新のシステムデータに更新（再読込）しますか？\n※Cloudflareの更新を即座に反映します。")) {
+            if ('caches' in window) {
+                caches.keys().then((names) => {
+                    names.forEach(name => caches.delete(name));
+                });
+            }
+            window.location.href = window.location.pathname + '?v=' + new Date().getTime();
         }
-
-        // ② 確実に新しいファイルを取りに行くため、URLの末尾に現在時刻（ランダムな数字）をつけて強制リロード！
-        window.location.href = window.location.pathname + '?v=' + new Date().getTime();
-    }
-};
+    };
+}
 
 // 地図の初期化完了を待つPromiseは上部で定義済み
 
@@ -17861,15 +17930,9 @@ window.openMyPage = function () {
     if (isAdmin) {
         const orgSlugDisp = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : (localStorage.getItem('passionMapOrgId') || 'default');
         const orgNameDisp = (localStorage.getItem('passionMapOrgName') || '').trim();
-        const callerRank = (window.PassionMapInvite && typeof window.PassionMapInvite.getCallerRoleRank === 'function')
-            ? window.PassionMapInvite.getCallerRoleRank()
-            : 1;
-        const inviteRoleOptionsHtml = (window.PassionMapInvite && typeof window.PassionMapInvite.buildRoleSelectOptionsHtml === 'function')
-            ? window.PassionMapInvite.buildRoleSelectOptionsHtml(callerRank, 'worker')
-            : `<option value="worker">役割: 作業者</option><option value="admin">役割: 管理者</option>${callerRank >= 2 ? '<option value="owner">役割: 経営者</option>' : ''}${callerRank >= 3 ? '<option value="developer">役割: 開発者</option>' : ''}`;
         const escTxt = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
         html += `
-        <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待リンク管理</h4>
+        <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待</h4>
         <div id="orgInviteInfoBox" style="background:#f1f8e9; border:1px solid #c5e1a5; border-radius:8px; padding:10px; margin-bottom:10px; font-size:13px;">
             <div><strong>農園名（会社名）:</strong> <span id="orgInviteOrgName">${escTxt(orgNameDisp || orgSlugDisp)}</span></div>
             <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
@@ -17880,30 +17943,10 @@ window.openMyPage = function () {
             <div style="margin-top:6px;"><strong>農園コード:</strong> <code id="orgInviteOrgSlug" style="background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #ddd;">${escTxt(orgSlugDisp)}</code>
                 <button type="button" onclick="copyOrgLoginUrl()" style="margin-left:6px; padding:3px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔗 専用URLをコピー</button>
             </div>
+            <div id="orgUrlCopyMsg" style="margin-top:4px; font-size:12px; font-weight:bold;"></div>
         </div>
-        <div style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:10px; margin-bottom:8px;">
-            <div style="font-size:12px; font-weight:bold; color:#444; margin-bottom:4px;">➕ 新しい招待リンクを発行</div>
-            <div style="font-size:11px; color:#666; margin-bottom:6px;">共有した専用ページから、組織コードの入力なしで登録できます。</div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
-                <select id="inviteRoleSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
-                    ${inviteRoleOptionsHtml}
-                </select>
-                <select id="inviteLocationSelect" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
-                    <option value="">初期拠点: 指定なし</option>
-                </select>
-            </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:8px;">
-                <input type="text" id="inviteLabelInput" placeholder="メモ(例: 春採用)" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
-                <input type="number" id="inviteMaxUsesInput" min="1" placeholder="上限人数(空=無制限)" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
-                <input type="number" id="inviteExpDaysInput" min="1" max="365" value="30" placeholder="有効日数" style="padding:7px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
-            </div>
-            <button type="button" id="createInviteBtn" onclick="createOrgInviteFromMyPage()" style="width:100%; background:#2e7d32; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🎫 招待リンクを発行する</button>
-            <div id="orgInviteManageMsg" style="margin-top:6px; font-size:12px; font-weight:bold;"></div>
-        </div>
-        <div id="orgInviteJustCreatedBox" style="display:none; background:#e8f5e9; border:1px solid #66bb6a; border-radius:8px; padding:10px; margin-bottom:8px; font-size:12px;"></div>
-        <div id="orgInviteListBox" style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:8px; max-height:200px; overflow-y:auto; margin-bottom:8px;">
-            <div style="text-align:center; color:#999; font-size:12px; padding:10px;">読み込み中...</div>
-        </div>
+        <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:14px;">🎫 スタッフを招待する</h4>
+        <div id="adminInviteMount"></div>
 
         <h4 style="color:#555; margin-bottom:8px; margin-top:20px;">👥 ユーザー役割・部署・拠点の変更</h4>
         <p style="font-size:12px; color:#777; margin:0 0 8px 0; line-height:1.4;">管理者はユーザーの役割（管理者／作業員）、所属部署、所属拠点を変更できます。最後の管理者は作業員に変更できません。所属拠点は看板登録時に自動選択されます。</p>
@@ -17922,16 +17965,26 @@ window.openMyPage = function () {
     document.getElementById('modalBody').innerHTML = html;
     document.getElementById('modal').style.display = 'flex';
     if (isAdmin) {
-        loadOrgInvitesPanel();
+        const inviteMount = document.getElementById('adminInviteMount');
+        if (inviteMount && window.PassionMapInvite && typeof window.PassionMapInvite.mountMyPageInvitePanel === 'function') {
+            window.PassionMapInvite.mountMyPageInvitePanel(inviteMount, {
+                theme: 'light',
+                onOrgLoaded: function (org) {
+                    if (!org) return;
+                    const nameEl = document.getElementById('orgInviteOrgName');
+                    const nameInp = document.getElementById('orgNameEditInput');
+                    const slugEl = document.getElementById('orgInviteOrgSlug');
+                    if (nameEl && org.name) nameEl.textContent = org.name;
+                    if (nameInp && org.name) nameInp.value = org.name;
+                    if (slugEl && org.slug) slugEl.textContent = org.slug;
+                    if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
+                        window.PassionMapOrg.setCurrentOrg(org.slug, org.id, org.name, true);
+                    }
+                }
+            });
+        }
         loadUserRoleManageList();
     }
-};
-
-window.setOrgInviteManageMsg = function (text, ok) {
-    const el = document.getElementById('orgInviteManageMsg');
-    if (!el) return;
-    el.textContent = text || '';
-    el.style.color = ok ? '#2e7d32' : '#c62828';
 };
 
 function buildOrgAppUrl_(queryParams) {
@@ -17968,125 +18021,13 @@ window.copyOrgLoginUrl = function () {
     const slugEl = document.getElementById('orgInviteOrgSlug');
     const slug = (slugEl ? slugEl.textContent : '') || ((window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default');
     const url = buildOrgAppUrl_({ org: slug });
-    window.copyTextWithFeedback_(url, window.setOrgInviteManageMsg, '農園専用URL');
-};
-
-window.copyOrgInviteLink = function (code) {
-    const url = (window.PassionMapInvite && typeof window.PassionMapInvite.buildInviteUrl === 'function')
-        ? window.PassionMapInvite.buildInviteUrl(code)
-        : buildOrgAppUrl_({ invite: code });
-    window.copyTextWithFeedback_(url, window.setOrgInviteManageMsg, '招待リンク');
-};
-
-window.shareOrgInviteLink = async function (code, roleLabel) {
-    const orgNameEl = document.getElementById('orgInviteOrgName');
-    const orgName = (orgNameEl ? orgNameEl.textContent : '') || localStorage.getItem('passionMapOrgName') || '';
-    if (window.PassionMapInvite && typeof window.PassionMapInvite.shareInvite === 'function') {
-        const res = await window.PassionMapInvite.shareInvite({ orgName, code, roleLabel });
-        if (res.shared) window.setOrgInviteManageMsg('招待リンクを共有しました', true);
-        else if (!res.cancelled && res.copied) window.setOrgInviteManageMsg('招待リンクをコピーしました（貼り付けて送信できます）', true);
-        return;
-    }
-    window.copyOrgInviteLink(code);
-};
-
-window.lineShareOrgInviteLink = function (code, roleLabel) {
-    const orgNameEl = document.getElementById('orgInviteOrgName');
-    const orgName = (orgNameEl ? orgNameEl.textContent : '') || localStorage.getItem('passionMapOrgName') || '';
-    if (window.PassionMapInvite && typeof window.PassionMapInvite.openLineShare === 'function') {
-        window.PassionMapInvite.openLineShare({ orgName, code, roleLabel });
-        window.setOrgInviteManageMsg('LINEの共有画面を開きました', true);
-        return;
-    }
-    window.copyOrgInviteLink(code);
-};
-
-window.loadOrgInvitesPanel = async function () {
-    const listBox = document.getElementById('orgInviteListBox');
-    if (!listBox) return;
-    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
-    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
-    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
-    try {
-        const res = await callGAS('listOrgInvites', {
-            orgId: orgSlug,
-            adminUserId: adminUserId,
-            adminPassword: adminPassword
-        });
-        if (!res || res.success === false) {
-            listBox.innerHTML = `<div style="text-align:center; color:#c62828; font-size:12px; padding:10px;">${(res && res.message) || '招待一覧の取得に失敗しました'}</div>`;
-            return;
-        }
-        if (res.org) {
-            const nameEl = document.getElementById('orgInviteOrgName');
-            const nameInp = document.getElementById('orgNameEditInput');
-            const slugEl = document.getElementById('orgInviteOrgSlug');
-            if (nameEl && res.org.name) nameEl.textContent = res.org.name;
-            if (nameInp && res.org.name) nameInp.value = res.org.name;
-            if (slugEl && res.org.slug) slugEl.textContent = res.org.slug;
-            if (window.PassionMapOrg && typeof window.PassionMapOrg.setCurrentOrg === 'function') {
-                window.PassionMapOrg.setCurrentOrg(res.org.slug, res.org.id, res.org.name, true);
-            }
-        }
-        let effectiveRank = (window.PassionMapInvite && typeof window.PassionMapInvite.getCallerRoleRank === 'function')
-            ? window.PassionMapInvite.getCallerRoleRank()
-            : 1;
-        if (typeof res.callerRoleRank === 'number' && isFinite(res.callerRoleRank)) {
-            effectiveRank = res.callerRoleRank;
-            const roleSel = document.getElementById('inviteRoleSelect');
-            if (roleSel && window.PassionMapInvite && typeof window.PassionMapInvite.buildRoleSelectOptionsHtml === 'function') {
-                roleSel.innerHTML = window.PassionMapInvite.buildRoleSelectOptionsHtml(effectiveRank, roleSel.value);
-            }
-        }
-        const locSel = document.getElementById('inviteLocationSelect');
-        if (locSel && Array.isArray(res.locations)) {
-            const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-            locSel.innerHTML = '<option value="">初期拠点: 指定なし</option>' + res.locations.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
-        }
-        const invites = (Array.isArray(res.invites) ? res.invites : []).filter(inv => {
-            if (window.PassionMapInvite && typeof window.PassionMapInvite.getRoleRank === 'function') {
-                return window.PassionMapInvite.getRoleRank(inv.rawRole || inv.role, inv.role) <= effectiveRank;
-            }
-            return true;
-        });
-        if (!invites.length) {
-            listBox.innerHTML = '<div style="text-align:center; color:#888; font-size:12px; padding:10px;">発行済みの招待コードはまだありません</div>';
-            return;
-        }
-        const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-        listBox.innerHTML = invites.map(inv => {
-            const expired = inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now();
-            const maxed = inv.maxUses != null && inv.usedCount >= inv.maxUses;
-            const active = inv.isActive && !expired && !maxed;
-            const statusText = !inv.isActive ? '無効' : (expired ? '期限切れ' : (maxed ? '上限到達' : '有効'));
-            const statusBg = active ? '#e8f5e9' : '#ffebee';
-            const statusColor = active ? '#2e7d32' : '#c62828';
-            const expStr = inv.expiresAt ? new Date(inv.expiresAt).toLocaleDateString('ja-JP') : '無期限';
-            const usageStr = inv.maxUses != null ? `${inv.usedCount}/${inv.maxUses}回` : `${inv.usedCount}回`;
-            return `
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 6px; border-bottom:1px solid #eee; font-size:12px;">
-                <div style="flex:1; min-width:0;">
-                  <div>
-                    <code style="font-weight:bold; font-size:13px; background:#fff; padding:1px 5px; border:1px solid #ccc; border-radius:4px;">${esc(inv.code)}</code>
-                    <span style="display:inline-block; margin-left:4px; padding:1px 6px; border-radius:10px; font-size:10px; font-weight:bold; background:${statusBg}; color:${statusColor};">${statusText}</span>
-                    <span style="margin-left:4px; color:#555;">[${esc(inv.roleLabel || inv.role)}]</span>
-                  </div>
-                  <div style="font-size:11px; color:#777; margin-top:2px;">
-                    ${inv.label ? esc(inv.label) + ' ・ ' : ''}${inv.defaultLocation ? '拠点:' + esc(inv.defaultLocation) + ' ・ ' : ''}使用:${usageStr} ・ 期限:${expStr}
-                  </div>
-                </div>
-                <div style="display:flex; gap:4px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
-                  ${active ? `<button type="button" onclick="shareOrgInviteLink('${esc(inv.code)}','${esc(inv.roleLabel || inv.role)}')" style="padding:5px 8px; background:#1565c0; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📤 送る</button>` : ''}
-                  ${active ? `<button type="button" onclick="lineShareOrgInviteLink('${esc(inv.code)}','${esc(inv.roleLabel || inv.role)}')" style="padding:5px 8px; background:#06c755; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">💬 LINE</button>` : ''}
-                  ${active ? `<button type="button" onclick="copyOrgInviteLink('${esc(inv.code)}')" style="padding:5px 8px; background:#0288d1; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">コピー</button>` : ''}
-                  ${inv.isActive ? `<button type="button" onclick="revokeOrgInviteFromMyPage('${esc(inv.id)}','${esc(inv.code)}')" style="padding:5px 8px; background:#e53935; color:#fff; border:none; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">無効化</button>` : ''}
-                </div>
-              </div>
-            `;
-        }).join('');
-    } catch (e) {
-        listBox.innerHTML = `<div style="text-align:center; color:#c62828; font-size:12px; padding:10px;">${String(e.message || e)}</div>`;
-    }
+    const msgSetter = function (text, ok) {
+        const el = document.getElementById('orgUrlCopyMsg');
+        if (!el) return;
+        el.textContent = text || '';
+        el.style.color = ok ? '#2e7d32' : '#c62828';
+    };
+    window.copyTextWithFeedback_(url, msgSetter, '農園専用URL');
 };
 
 window.saveOrgNameFromMyPage = async function () {
@@ -18126,90 +18067,6 @@ window.saveOrgNameFromMyPage = async function () {
         setMsg(String(e && e.message ? e.message : e), false);
     } finally {
         if (btn) { btn.disabled = false; btn.textContent = '変更を保存'; }
-    }
-};
-
-window.createOrgInviteFromMyPage = async function () {
-    const btn = document.getElementById('createInviteBtn');
-    const role = (document.getElementById('inviteRoleSelect') || {}).value || 'worker';
-    const defaultLocation = (document.getElementById('inviteLocationSelect') || {}).value || '';
-    const label = String((document.getElementById('inviteLabelInput') || {}).value || '').trim();
-    const maxUsesRaw = String((document.getElementById('inviteMaxUsesInput') || {}).value || '').trim();
-    const expDaysRaw = String((document.getElementById('inviteExpDaysInput') || {}).value || '').trim();
-    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
-    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
-    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
-
-    if (btn) { btn.disabled = true; btn.textContent = '発行中...'; }
-    window.setOrgInviteManageMsg('', true);
-    try {
-        const res = await callGAS('createOrgInvite', {
-            orgId: orgSlug,
-            adminUserId: adminUserId,
-            adminPassword: adminPassword,
-            rawRole: role,
-            defaultLocation: defaultLocation,
-            label: label,
-            maxUses: maxUsesRaw ? Number(maxUsesRaw) : null,
-            expiresInDays: expDaysRaw ? Number(expDaysRaw) : null
-        });
-        if (!res || res.success === false) {
-            window.setOrgInviteManageMsg((res && res.message) || '発行に失敗しました', false);
-            return;
-        }
-        const code = res.invite && res.invite.code;
-        if (code) {
-            const roleLbl = (res.invite && (res.invite.roleLabel || res.invite.role)) || '作業者';
-            const invUrl = (window.PassionMapInvite && typeof window.PassionMapInvite.buildInviteUrl === 'function')
-                ? window.PassionMapInvite.buildInviteUrl(code)
-                : buildOrgAppUrl_({ invite: code });
-            const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-            const justBox = document.getElementById('orgInviteJustCreatedBox');
-            if (justBox) {
-                justBox.style.display = 'block';
-                justBox.innerHTML = `
-                  <div style="font-weight:bold; color:#1b5e20;">✅ 招待コード発行完了: <code style="background:#fff; padding:1px 6px; border:1px solid #a5d6a7; border-radius:4px;">${esc(code)}</code></div>
-                  <div style="font-size:11px; word-break:break-all; background:#fff; padding:5px 7px; border-radius:4px; border:1px solid #c8e6c9; margin:6px 0; color:#1b5e20;">${esc(invUrl)}</div>
-                  <div style="display:flex; gap:5px; flex-wrap:wrap;">
-                    <button type="button" onclick="shareOrgInviteLink('${esc(code)}','${esc(roleLbl)}')" style="padding:6px 10px; background:#1565c0; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📤 共有して送る</button>
-                    <button type="button" onclick="lineShareOrgInviteLink('${esc(code)}','${esc(roleLbl)}')" style="padding:6px 10px; background:#06c755; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">💬 LINEで送る</button>
-                    <button type="button" onclick="copyOrgInviteLink('${esc(code)}')" style="padding:6px 10px; background:#0288d1; color:#fff; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📋 リンクをコピー</button>
-                  </div>
-                `;
-            }
-            window.copyOrgInviteLink(code);
-        } else {
-            window.setOrgInviteManageMsg('招待リンクを発行しました', true);
-        }
-        if (document.getElementById('inviteLabelInput')) document.getElementById('inviteLabelInput').value = '';
-        await loadOrgInvitesPanel();
-    } catch (e) {
-        window.setOrgInviteManageMsg(String(e.message || e), false);
-    } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '🎫 招待リンクを発行する'; }
-    }
-};
-
-window.revokeOrgInviteFromMyPage = async function (inviteId, code) {
-    if (!confirm(`招待コード「${code}」を無効化しますか？`)) return;
-    const adminUserId = localStorage.getItem('passionMapUserId') || localStorage.getItem('pMapAdminId') || '';
-    const adminPassword = localStorage.getItem('passionMapUserPw') || localStorage.getItem('pMapAdminPw') || '';
-    const orgSlug = (window.PassionMapOrg && window.PassionMapOrg.getCurrentOrgSlug) ? window.PassionMapOrg.getCurrentOrgSlug() : 'default';
-    try {
-        const res = await callGAS('revokeOrgInvite', {
-            orgId: orgSlug,
-            adminUserId: adminUserId,
-            adminPassword: adminPassword,
-            inviteId: inviteId
-        });
-        if (!res || res.success === false) {
-            window.setOrgInviteManageMsg((res && res.message) || '無効化に失敗しました', false);
-            return;
-        }
-        window.setOrgInviteManageMsg(`招待コード「${code}」を無効化しました`, true);
-        await loadOrgInvitesPanel();
-    } catch (e) {
-        window.setOrgInviteManageMsg(String(e.message || e), false);
     }
 };
 
@@ -19389,10 +19246,21 @@ window.syncTrackingUI = function () {
     }
 
     if (isCurrentlyClockedIn) {
-        if (btn) {
-            btn.style.backgroundColor = '#4CAF50';
-            btn.style.color = 'white';
-            btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F<br><span style="font-size:10px; line-height:1;">\u51FA\u52E4\u4E2D</span>';
+        if (typeof window.refreshTrackingModeUI === 'function') {
+            window.refreshTrackingModeUI();
+        } else if (btn) {
+            if (btn.getAttribute('data-simple-clock') === '1') {
+                btn.classList.add('is-clocked-in');
+                btn.style.backgroundColor = '#4CAF50';
+                btn.style.color = '#ffffff';
+                btn.setAttribute('aria-pressed', 'true');
+                btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+                btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+            } else {
+                btn.style.backgroundColor = '#4CAF50';
+                btn.style.color = 'white';
+                btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F<br><span style="font-size:10px; line-height:1;">\u51FA\u52E4\u4E2D</span>';
+            }
         }
         if (typeof window.plotClockInMarker === 'function') {
             window.plotClockInMarker(clockInState, false);
@@ -19421,10 +19289,21 @@ window.syncTrackingUI = function () {
             }, (err) => { }, { enableHighAccuracy: true });
         }
     } else {
-        if (btn) {
-            btn.style.backgroundColor = 'white';
-            btn.style.color = '#4CAF50';
-            btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F';
+        if (typeof window.refreshTrackingModeUI === 'function') {
+            window.refreshTrackingModeUI();
+        } else if (btn) {
+            if (btn.getAttribute('data-simple-clock') === '1') {
+                btn.classList.remove('is-clocked-in', 'clock-out-nudge');
+                btn.style.backgroundColor = '#ffffff';
+                btn.style.color = '#546E7A';
+                btn.setAttribute('aria-pressed', 'false');
+                btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+                btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>';
+            } else {
+                btn.style.backgroundColor = 'white';
+                btn.style.color = '#4CAF50';
+                btn.innerHTML = '\uD83C\uDFC3\u200D\u2642\uFE0F';
+            }
         }
         if (window.passionWatchId !== null) {
             navigator.geolocation.clearWatch(window.passionWatchId);

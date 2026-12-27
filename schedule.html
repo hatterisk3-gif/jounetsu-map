@@ -14,10 +14,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1788600000711"></script>
+  <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000697">
+  <link rel="stylesheet" href="schedule.css?v=1788600000718">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000593">
@@ -126,7 +126,7 @@
       </div>
       <button type="button" id="btnNotifyTop" class="sched-top-btn sched-top-btn-notify" onclick="if (window.openNotificationSettingsModal) openNotificationSettingsModal('org_reminders');"
         title="通知設定・一斉通知" aria-label="通知設定・一斉通知">🔔</button>
-      <button class="btn-reload sched-top-btn" onclick="location.reload()" title="更新" aria-label="更新">🔄</button>
+      <button class="btn-reload sched-top-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新">🔄</button>
       <select id="trackingUserSelect" class="desktop-only" aria-hidden="true">
         <option value="ALL">全員</option>
       </select>
@@ -814,6 +814,11 @@
   </div>
 
   <div class="schedule-side-fabs">
+    <button type="button" id="btnTracking" class="schedule-side-fab schedule-side-fab-clock"
+      data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
+      aria-label="出退勤切替" aria-pressed="false">
+      <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
+    </button>
     <button id="btnMapPrintGuideSide" type="button" class="schedule-side-fab schedule-side-fab-print"
       onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_()" title="地図拡大表示・道案内印刷" aria-label="地図拡大表示・道案内印刷">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1567,7 +1572,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000715';
+    const cacheBust = '1788600000718';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};

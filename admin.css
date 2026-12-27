@@ -118,6 +118,26 @@ body {
   filter: none;
 }
 
+.admin-reload-btn {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  background: #2a2a2a;
+  color: #fff;
+  border: 1px solid #4a4a4a;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
 .admin-dev-wrap {
   position: relative;
   display: inline-block;
@@ -282,10 +302,56 @@ button {
   color: #fff;
 }
 
+.admin-clock-fab {
+  position: fixed;
+  right: 10px;
+  bottom: 368px;
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #546E7A;
+  border: 2px solid #90A4AE;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 1px;
+  line-height: 1;
+  cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.admin-clock-fab .clock-btn-icon {
+  font-size: 18px;
+  line-height: 1;
+  display: block;
+}
+
+.admin-clock-fab .clock-btn-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  display: block;
+  white-space: nowrap;
+}
+
+.admin-clock-fab.is-clocked-in {
+  background: #4CAF50;
+  color: #ffffff;
+  border: 2px solid #2E7D32;
+  box-shadow: 0 3px 10px rgba(46, 125, 50, 0.45);
+}
+
 /* 登録モード中は登録に必要なボタンだけ表示 */
 html.admin-reg-mode .control-panel > .control-row > *:not(.search-container),
 html.admin-reg-mode #adminFieldSearchWrap,
 html.admin-reg-mode #btnAdminMaster,
+html.admin-reg-mode #btnTracking,
 html.admin-reg-mode #btnClockBoard,
 html.admin-reg-mode #mapLayerFilterRoot,
 html.admin-reg-mode #mapPrintGuideFabRoot,
