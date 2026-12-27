@@ -239,7 +239,7 @@ Deno.serve(async (req: Request) => {
         requestedOrgId,
       );
       if (!target) {
-        return jsonResponse(req, { ok: false, error: "対象組織へのアクセス権限がありません" }, 403);
+        return jsonResponse(req, { ok: false, error: "対象組織へアクセスできる役割がありません" }, 403);
       }
 
       const requestedUserName = String(body?.userName || "").trim();

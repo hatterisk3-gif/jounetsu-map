@@ -102,7 +102,22 @@
         window.PassionMapSupabaseBridge.clearSession();
       }
     } catch (e) {}
+    let savedLoginHistory = null;
+    try {
+      savedLoginHistory = localStorage.getItem('passionMapLoginHistory');
+      if (!savedLoginHistory && localStorage.getItem('passionMapUserPw')) {
+        savedLoginHistory = JSON.stringify({
+          v: 1,
+          lastMethod: 'password',
+          lastAt: Date.now(),
+          counts: { google: 0, line: 0, password: 1 }
+        });
+      }
+    } catch (e) {}
     try { localStorage.clear(); } catch (e) {}
+    try {
+      if (savedLoginHistory) localStorage.setItem('passionMapLoginHistory', savedLoginHistory);
+    } catch (e) {}
     try { sessionStorage.clear(); } catch (e) {}
     ['loginId', 'loginPw', 'loginUserId', 'loginPassword'].forEach(function (id) {
       const el = document.getElementById(id);

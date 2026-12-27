@@ -14,7 +14,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <script src="exit-guard.js?v=1788600000562"></script>
+  <script src="exit-guard.js?v=1788600000711"></script>
   <script src="terms.js?v=1786456000000"></script>
 
   <link rel="stylesheet" href="admin.css?v=1788600000708">
@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <script src="swipe-back.js?v=1788600000616" defer></script>
-  <script src="i18n.js?v=1788600000608" defer></script>
+  <script src="i18n.js?v=1788600000711" defer></script>
 </head>
 
 <body>
@@ -40,6 +40,7 @@
         <div style="font-size:12px; font-weight:bold; color:#1565c0; margin-bottom:6px;">ログインする農園を選択してください</div>
         <div id="adminOrgSelectList" style="display:flex; flex-direction:column; gap:6px;"></div>
       </div>
+      <div id="adminLoginHistoryHint" style="width:90%; margin:0 auto;" hidden></div>
       <input type="text" id="loginOrgId" class="login-input" placeholder="農園コード（任意・既存農園は空欄可）" autocomplete="organization">
       <input type="text" id="loginId" class="login-input" placeholder="スタッフID または メールアドレス" autocomplete="username">
       <input type="password" id="loginPw" class="login-input" placeholder="パスワード" autocomplete="current-password">
@@ -1117,6 +1118,7 @@
               <option value="畑">畑</option>
               <option value="田畑両用">田畑両用</option>
               <option value="果樹園">果樹園</option>
+              <option value="農園">農園</option>
               <option value="苗床">苗床</option>
               <option value="施設">施設</option>
               <option value="未使用（返却）">未使用（返却）</option>
@@ -1133,15 +1135,15 @@
           </div>
           <div id="fieldDirectDumpConditions" style="display:flex; flex-direction:column; gap:4px; margin-top:4px; padding:7px 9px; background:#F8FAFC; border:1px solid #CFD8DC; border-radius:6px; font-size:12px;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; color:#333;">
-              <input type="checkbox" class="field-direct-dump-cond" value="４トン車まで可能" style="margin:0;">
+              <input type="checkbox" class="field-direct-dump-cond" value="４トン車まで可能" onchange="handleDirectDumpConditionChange_(this, 'fieldDirectDumpConditions')" style="margin:0;">
               <span>４トン車まで可能</span>
             </label>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; color:#333;">
-              <input type="checkbox" class="field-direct-dump-cond" value="軽のダンプなら可能" style="margin:0;">
-              <span>軽のダンプなら可能</span>
+              <input type="checkbox" class="field-direct-dump-cond" value="軽のダンプまで可能" onchange="handleDirectDumpConditionChange_(this, 'fieldDirectDumpConditions')" style="margin:0;">
+              <span>軽のダンプまで可能</span>
             </label>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; color:#333;">
-              <input type="checkbox" class="field-direct-dump-cond" value="圃場の中に入ってなら可能" style="margin:0;">
+              <input type="checkbox" class="field-direct-dump-cond" value="圃場の中に入ってなら可能" onchange="handleDirectDumpConditionChange_(this, 'fieldDirectDumpConditions')" style="margin:0;">
               <span>圃場の中に入ってなら可能</span>
             </label>
           </div>
@@ -1215,16 +1217,16 @@
     src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=drawing,geometry,places&language=en&v=weekly"
     async defer></script>
 
-  <script src="api-client.js?v=1788600000694" defer></script>
+  <script src="api-client.js?v=1788600000711" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000697" defer></script>
-  <script src="org-invite.js?v=1788600000694" defer></script>
-  <script src="tutorial.js?v=1788600000697" defer></script>
-  <script src="location-pin.js?v=1788600000696" defer></script>
+  <script src="supabase-bridge.js?v=1788600000711" defer></script>
+  <script src="org-invite.js?v=1788600000711" defer></script>
+  <script src="tutorial.js?v=1788600000711" defer></script>
+  <script src="location-pin.js?v=1788600000711" defer></script>
   <script src="map-filter.js?v=1788600000621" defer></script>
   <script src="map-print-guide.js?v=1788600000621" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000708" defer></script>
+  <script src="admin.js?v=1788600000711" defer></script>
   <script src="find-hub.js?v=1788600000694" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1232,9 +1234,9 @@
   <script src="weather-gear-advisor.js?v=1788600000691" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
-  <script src="admin_member.js?v=1788600000574" defer></script>
-  <script src="release-notes.js?v=1788600000708" defer></script>
-  <script src="tracking.js?v=1788600000644" defer></script>
+  <script src="admin_member.js?v=1788600000711" defer></script>
+  <script src="release-notes.js?v=1788600000711" defer></script>
+  <script src="tracking.js?v=1788600000711" defer></script>
   <script src="cad.js?v=1788600000684" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>

@@ -56,7 +56,7 @@
     var sel = String(selectedValue || 'worker');
     if (!opts.some(function (o) { return o.raw === sel; })) sel = opts.length ? opts[0].raw : 'worker';
     return opts.map(function (o) {
-      return '<option value="' + escHtml(o.raw) + '"' + (o.raw === sel ? ' selected' : '') + '>権限: ' + escHtml(o.label) + '</option>';
+      return '<option value="' + escHtml(o.raw) + '"' + (o.raw === sel ? ' selected' : '') + '>役割: ' + escHtml(o.label) + '</option>';
     }).join('');
   }
 
@@ -107,7 +107,7 @@
       '「' + orgName + '」への招待です。',
       '下の専用ページから登録できます（組織コードの入力は不要です）。'
     ];
-    if (roleLabel) lines.push('権限: ' + roleLabel);
+    if (roleLabel) lines.push('役割: ' + roleLabel);
     if (code) lines.push('招待コード: ' + code);
     lines.push(url);
     return lines.join('\n');

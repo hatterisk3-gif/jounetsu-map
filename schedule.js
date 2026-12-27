@@ -16,12 +16,26 @@ function hasScheduleCache_() {
   return !!localStorage.getItem('passionMapScheduleData');
 }
 
+function renderScheduleLoginHistoryHint_() {
+  try {
+    if (window.PassionMapLoginHistory && typeof window.PassionMapLoginHistory.applyToLoginUi === 'function') {
+      window.PassionMapLoginHistory.applyToLoginUi({
+        container: '#scheduleLoginHistoryHint',
+        buttons: { password: '#loginScreen .login-btn' },
+        theme: 'dark',
+        oauthPortalUrl: 'index.html'
+      });
+    }
+  } catch (e) { }
+}
+
 function checkLoginStatus() {
   if (hasValidSpreadsheetId_()) return true;
   // キャッシュ＋資格情報があれば楽観的に通す（裏でログイン確認）
   if (hasScheduleCache_() && hasScheduleSessionCreds_()) return true;
   const ls = document.getElementById('loginScreen');
   if (ls) ls.style.display = 'flex';
+  renderScheduleLoginHistoryHint_();
   return false;
 }
 
@@ -129,6 +143,9 @@ async function executeLogin(options) {
       const errEl = document.getElementById('loginError');
       if (errEl) errEl.innerText = '';
       const resolvedUserId = result.userId || id;
+      if (!isAuto) {
+        try { if (window.PassionMapLoginHistory) window.PassionMapLoginHistory.record('password'); } catch (eHist) { }
+      }
       localStorage.setItem('passionMapUserId', resolvedUserId);
       localStorage.setItem('passionMapUserPw', pw);
       localStorage.setItem('passionMapUserName', result.name);
@@ -178,6 +195,7 @@ async function executeLogin(options) {
         return;
       }
       document.getElementById('loginScreen').style.display = 'flex';
+      renderScheduleLoginHistoryHint_();
       document.getElementById('loginError').innerText = result.message || 'ログインに失敗しました';
       if (btn) { btn.innerText = "ログイン"; btn.disabled = false; }
     }
@@ -189,6 +207,7 @@ async function executeLogin(options) {
       return;
     }
     document.getElementById('loginScreen').style.display = 'flex';
+    renderScheduleLoginHistoryHint_();
     document.getElementById('loginError').innerText = "通信エラー: " + e.message;
     if (btn) { btn.innerText = "ログイン"; btn.disabled = false; }
   }
@@ -201,7 +220,20 @@ function executeLogout() {
     return;
   }
   try { window.__pmSuppressExitGuard = true; } catch (e) {}
+  let savedLoginHistory = null;
+  try {
+    savedLoginHistory = localStorage.getItem('passionMapLoginHistory');
+    if (!savedLoginHistory && localStorage.getItem('passionMapUserPw')) {
+      savedLoginHistory = JSON.stringify({
+        v: 1,
+        lastMethod: 'password',
+        lastAt: Date.now(),
+        counts: { google: 0, line: 0, password: 1 }
+      });
+    }
+  } catch (e) {}
   try { localStorage.clear(); } catch (e) {}
+  try { if (savedLoginHistory) localStorage.setItem('passionMapLoginHistory', savedLoginHistory); } catch (e) {}
   location.reload();
 }
 window.executeLogout = executeLogout;
@@ -211,8 +243,10 @@ if (typeof window.refreshAccountNameButtons === 'function') {
 } else {
   document.addEventListener('DOMContentLoaded', function () {
     if (typeof window.refreshAccountNameButtons === 'function') window.refreshAccountNameButtons();
+    renderScheduleLoginHistoryHint_();
   });
 }
+renderScheduleLoginHistoryHint_();
 
 // ====== 天気予報関連 ======
 let lastWeatherFetchPos = null;
@@ -10372,7 +10406,7 @@ window.openMyPage = function () {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${staffId}</div>
             <div style="font-size:13px; color:#999;">名前</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${userName}</div>
-            <div style="font-size:13px; color:#999;">権限</div>
+            <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold;">${userRole}</div>
         </div>
         

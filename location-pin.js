@@ -1501,7 +1501,7 @@
  * 視野地点の地点名候補ヘルパー（schedule.js / admin.js 共通）
  * - ① 畑ポリゴン内なら圃場名、外周から nearMaxMeters(既定800m) 以内なら圃場名＋付近
  * - ② 住所の町名を抜き出した「○○町エリア」
- * - ③ 住所から番地を抜いた「○○エリア」
+ * - ③ 番地手前の小字・地区（番地エリア）を抜き出した「○○エリア」
  * - ④ 従来の住所＋周辺
  */
 (function (global) {
@@ -1881,6 +1881,125 @@
       .trim();
   }
 
+  function isChomeOnly_(text) {
+    return /^[0-9０-９一二三四五六七八九十]+丁目$/.test(String(text || '').trim());
+  }
+
+  function stripLeadingAza_(text) {
+    var t = String(text || '').trim();
+    if (!t) return '';
+    var m = t.match(/^大字.+?字(.+)$/);
+    if (m && m[1]) return m[1].trim();
+    var stripped = t.replace(/^(?:大字|字)(?=.+)/, '').trim();
+    return stripped || t;
+  }
+
+  function stripJaAdminPrefix_(addr) {
+    var s = String(addr || '').trim();
+    s = s.replace(/^(?:北海道|東京都|(?:京都|大阪)府|[^都道府県]+県)/, '');
+    var gunMatch = s.match(/^[^都道府県郡]+?郡[^都道府県郡市区]+?[町村](.+)$/);
+    if (gunMatch && gunMatch[1]) return gunMatch[1].trim();
+    s = s
+      .replace(/^[^都道府県郡]+?郡/, '')
+      .replace(/^(?:四日市市|廿日市市|野々市市|[^都道府県郡]+?市)(?:[^都道府県郡市]+?区)?/, '')
+      .replace(/^[^都道府県郡市]+?区/, '');
+    return s.trim();
+  }
+
+  function splitAfterMachi_(text) {
+    var s = String(text || '').trim();
+    var m = s.match(/^.+?町(?:大字|字)?(.+)$/);
+    if (!m || !m[1]) return '';
+    var rest = m[1].trim();
+    if (!rest || isChomeOnly_(rest)) return '';
+    if (rest.length === 1 && !/^[東西南北上中下原浜]$/.test(rest)) return '';
+    return stripLeadingAza_(rest);
+  }
+
+  function extractJaBanchiArea_(components, cleanFull, town) {
+    var noBanchi = stripJaBanchi_(cleanFull);
+    var townStr = String(town || '').trim();
+    var subNames = [];
+    var chome = '';
+
+    if (Array.isArray(components) && components.length) {
+      var levels = ['sublocality_level_1', 'sublocality_level_2', 'sublocality_level_3', 'sublocality_level_4', 'sublocality_level_5'];
+      for (var lv = 0; lv < levels.length; lv++) {
+        var tp = levels[lv];
+        for (var i = 0; i < components.length; i++) {
+          var c = components[i];
+          if (!c || !Array.isArray(c.types) || c.types.indexOf(tp) < 0) continue;
+          var label = String(c.long_name || c.short_name || '').trim();
+          if (!label) continue;
+          if (!chome && isChomeOnly_(label)) {
+            chome = label;
+            continue;
+          }
+          if (isNumericOrChome_(label)) continue;
+          if (subNames.indexOf(label) < 0) subNames.push(label);
+        }
+      }
+    }
+
+    if (noBanchi && townStr) {
+      var idx = noBanchi.lastIndexOf(townStr);
+      if (idx >= 0) {
+        var afterTown = noBanchi.slice(idx + townStr.length).trim();
+        if (afterTown) {
+          if (isChomeOnly_(afterTown)) return townStr + afterTown;
+          if (subNames.length) {
+            var deepest = stripLeadingAza_(subNames[subNames.length - 1]);
+            if (deepest && deepest !== townStr && afterTown.indexOf(deepest) >= 0) {
+              return (chome && deepest.indexOf(chome) < 0) ? (deepest + chome) : deepest;
+            }
+          }
+          return stripLeadingAza_(afterTown);
+        }
+      }
+    }
+
+    if (subNames.length) {
+      var deepestComp = subNames[subNames.length - 1];
+      var afterMachiComp = splitAfterMachi_(deepestComp);
+      if (afterMachiComp) {
+        return (chome && afterMachiComp.indexOf(chome) < 0) ? (afterMachiComp + chome) : afterMachiComp;
+      }
+      var cleanDeepest = stripLeadingAza_(deepestComp);
+      if (chome && cleanDeepest.indexOf(chome) < 0) return cleanDeepest + chome;
+      if (cleanDeepest && cleanDeepest !== townStr) return cleanDeepest;
+    }
+
+    if (noBanchi) {
+      var tail = stripJaAdminPrefix_(noBanchi);
+      if (tail) {
+        var afterMachiTail = splitAfterMachi_(tail);
+        return afterMachiTail || stripLeadingAza_(tail);
+      }
+      return noBanchi;
+    }
+    return '';
+  }
+
+  function extractBanchiArea_(components, cleanFull, lang, town) {
+    if (lang === 'ja' || lang === 'zh') {
+      return extractJaBanchiArea_(components, cleanFull, town);
+    }
+    if (Array.isArray(components) && components.length) {
+      var priority = ['sublocality_level_4', 'sublocality_level_3', 'sublocality_level_2', 'sublocality_level_1', 'neighborhood', 'route'];
+      for (var p = 0; p < priority.length; p++) {
+        var tp = priority[p];
+        for (var i = 0; i < components.length; i++) {
+          var c = components[i];
+          if (!c || !Array.isArray(c.types) || c.types.indexOf(tp) < 0) continue;
+          var label = String(c.long_name || c.short_name || '').trim();
+          if (!label || isNumericOrChome_(label) || label === town) continue;
+          return label;
+        }
+      }
+    }
+    return extractNoBanchiAddress_(components, cleanFull, lang);
+  }
+
   function parseAddressCandidates(results, lang) {
     lang = lang || resolveDisplayLang();
     if (!Array.isArray(results) || !results.length) return [];
@@ -1899,16 +2018,19 @@
     var cleanFull = cleanGeocodedAddress(r.formatted_address, lang);
     var out = [];
 
+    var townArea = '';
     var town = extractTownFromComponents_(components, lang) || extractTownFallbackFromText_(cleanFull, lang);
     if (town) {
-      var townArea = formatArea(town, lang);
+      townArea = formatArea(town, lang);
       if (townArea) out.push({ key: 'town', badge: '🏘️ 町エリア', value: townArea });
     }
 
-    var noBanchi = extractNoBanchiAddress_(components, cleanFull, lang);
-    if (noBanchi) {
-      var noBanchiArea = formatArea(noBanchi, lang);
-      if (noBanchiArea) out.push({ key: 'no_banchi', badge: '🗺️ 番地なし', value: noBanchiArea });
+    var banchi = extractBanchiArea_(components, cleanFull, lang, town);
+    if (banchi) {
+      var banchiArea = formatArea(banchi, lang);
+      if (banchiArea && banchiArea !== townArea) {
+        out.push({ key: 'banchi_area', badge: '🗺️ 番地エリア', value: banchiArea });
+      }
     }
 
     if (cleanFull) {

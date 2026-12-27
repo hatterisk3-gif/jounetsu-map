@@ -295,7 +295,7 @@ async function executeLogin(isAuto = false, options = {}) {
             if (window.__pmLoggingOut) return;
             if (res.role !== "管理者") {
                 document.getElementById('loginScreen').style.display = 'flex';
-                if (err) err.innerText = "⛔ 管理者権限がありません";
+                if (err) err.innerText = "⛔ 管理者の役割がありません";
                 if (btn) { btn.disabled = false; btn.innerText = "管理者としてログイン"; }
                 return;
             }
@@ -875,7 +875,7 @@ function actionEditShape(id) {
 }
 async function actionDelete(id) {
     if ((localStorage.getItem('passionMapUserRole') || '作業員') !== '管理者') {
-        customAlert('管理者権限がないため、圃場の削除はできません。');
+        customAlert('管理者の役割がないため、圃場の削除はできません。');
         return;
     }
 
@@ -3499,7 +3499,7 @@ window.openMyPage = function() {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${staffId}</div>
             <div style="font-size:13px; color:#999;">名前</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${userName}</div>
-            <div style="font-size:13px; color:#999;">権限</div>
+            <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold;">${userRole}</div>
         </div>
         
@@ -3588,7 +3588,7 @@ window.doChangePassword = async function() {
 
 window.openBatchDeleteModal = () => {
     if ((localStorage.getItem('passionMapUserRole') || '作業員') !== '管理者') {
-        customAlert('管理者権限がないため、圃場の削除はできません。');
+        customAlert('管理者の役割がないため、圃場の削除はできません。');
         return;
     }
 

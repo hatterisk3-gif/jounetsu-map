@@ -478,7 +478,7 @@
 
     var msg = '';
     if (state.bundle.needsOwnerSetup) {
-      msg += '<div><strong>初期設定のご案内：</strong> メンバー表に「owner」権限者が未設定のため、管理者アカウントで表示しています。「経営者設定」タブで閲覧許可IDやパスコードを設定するとセキュリティが強化されます。</div>';
+      msg += '<div><strong>初期設定のご案内：</strong> メンバー表に「owner」役割のメンバーが未設定のため、管理者アカウントで表示しています。「経営者設定」タブで閲覧許可IDやパスコードを設定するとセキュリティが強化されます。</div>';
     }
     if (missing.length) {
       msg += '<div><strong>未入力項目：</strong> ' + missing.join('・') + ' を登録すると組織全体の命式バランス診断がより精密になります。</div>';

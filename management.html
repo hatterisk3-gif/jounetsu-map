@@ -7,10 +7,10 @@
   <link rel="icon" href="icon_admin.png">
   <link rel="apple-touch-icon" href="icon_admin.png">
   <meta name="theme-color" content="#0f172a">
-  <script src="exit-guard.js?v=1788600000562"></script>
+  <script src="exit-guard.js?v=1788600000711"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <link rel="stylesheet" href="management.css?v=1788600000562">
-  <script src="i18n.js?v=1788600000608" defer></script>
+  <script src="i18n.js?v=1788600000711" defer></script>
 </head>
 <body>
   <!-- 0. 読み込み中・エラー表示ゲート -->
@@ -69,11 +69,11 @@
     </div>
   </section>
 
-  <!-- 3. 権限拒否画面 -->
+  <!-- 3. アクセス拒否画面 -->
   <section id="mgmtDeniedGate" class="mgmt-gate" style="display:none;">
     <div class="mgmt-gate-card">
       <span class="mgmt-gate-badge" style="background:#fee2e2; color:#991b1b;">ACCESS DENIED</span>
-      <h1>アクセス権限がありません</h1>
+      <h1>この役割ではアクセスできません</h1>
       <p id="mgmtDeniedReason" class="mgmt-gate-desc">この画面は経営者専用です。</p>
       <div id="mgmtDeniedUser" class="mgmt-muted" style="margin-bottom:16px;"></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -125,10 +125,10 @@
     <div class="mgmt-modal-card" id="mgmtPairModalBody"></div>
   </div>
 
-  <script src="api-client.js?v=1788600000694"></script>
+  <script src="api-client.js?v=1788600000711"></script>
   <script src="supabase-config.js?v=1788600000561"></script>
-  <script src="supabase-bridge.js?v=1788600000697"></script>
+  <script src="supabase-bridge.js?v=1788600000711"></script>
   <script src="management-meishiki.js?v=1788600000562"></script>
-  <script src="management.js?v=1788600000697"></script>
+  <script src="management.js?v=1788600000711"></script>
 </body>
 </html>

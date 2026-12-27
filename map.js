@@ -2252,7 +2252,7 @@ function openMyPage() {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${currentStaffId}</div>
             <div style="font-size:13px; color:#999;">名前</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${currentUserName}</div>
-            <div style="font-size:13px; color:#999;">権限</div>
+            <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold;">${currentUserRole}</div>
         </div>
         

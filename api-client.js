@@ -1140,6 +1140,257 @@
     } catch (e) {}
   }
 
+  var LOGIN_HISTORY_KEY_ = 'passionMapLoginHistory';
+  var LOGIN_HISTORY_LABELS_ = {
+    google: 'Google',
+    line: 'LINE',
+    password: 'スタッフID / メール'
+  };
+  var LOGIN_HISTORY_METHODS_ = {
+    google: true,
+    line: true,
+    password: true
+  };
+
+  function readLoginHistory_() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      var raw = localStorage.getItem(LOGIN_HISTORY_KEY_);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      var lastMethod = String(parsed.lastMethod || '').trim();
+      if (!LOGIN_HISTORY_METHODS_[lastMethod]) return null;
+      var counts = parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {};
+      var normCounts = {
+        google: Math.max(0, Number(counts.google) || 0),
+        line: Math.max(0, Number(counts.line) || 0),
+        password: Math.max(0, Number(counts.password) || 0)
+      };
+      if (normCounts[lastMethod] < 1) normCounts[lastMethod] = 1;
+      return {
+        v: 1,
+        lastMethod: lastMethod,
+        lastAt: Math.max(0, Number(parsed.lastAt) || 0),
+        counts: normCounts
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function recordLoginHistory_(method) {
+    var m = String(method || '').trim();
+    if (!LOGIN_HISTORY_METHODS_[m]) return null;
+    var cur = readLoginHistory_() || {
+      v: 1,
+      lastMethod: '',
+      lastAt: 0,
+      counts: { google: 0, line: 0, password: 0 }
+    };
+    var now = Date.now();
+    if (cur.lastMethod === m && cur.lastAt > 0 && (now - cur.lastAt) < 3000) {
+      return cur;
+    }
+    var next = {
+      v: 1,
+      lastMethod: m,
+      lastAt: now,
+      counts: {
+        google: (cur.counts.google || 0) + (m === 'google' ? 1 : 0),
+        line: (cur.counts.line || 0) + (m === 'line' ? 1 : 0),
+        password: (cur.counts.password || 0) + (m === 'password' ? 1 : 0)
+      }
+    };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LOGIN_HISTORY_KEY_, JSON.stringify(next));
+      }
+    } catch (e) {}
+    return next;
+  }
+
+  function clearLoginHistory_() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(LOGIN_HISTORY_KEY_);
+      }
+    } catch (e) {}
+  }
+
+  function getLoginRecommendation_() {
+    var data = readLoginHistory_();
+    if (!data) return null;
+    var method = data.lastMethod;
+    var label = LOGIN_HISTORY_LABELS_[method] || method;
+    var count = Number(data.counts[method] || 1);
+    var isFrequent = count >= 2;
+    return {
+      method: method,
+      label: label,
+      count: count,
+      totalCount: (data.counts.google || 0) + (data.counts.line || 0) + (data.counts.password || 0),
+      lastAt: data.lastAt || 0,
+      isFrequent: isFrequent,
+      badgeText: isFrequent ? 'よく利用' : '前回ログイン',
+      bannerText: isFrequent
+        ? ('よく「' + label + '」でログインしています')
+        : ('前回は「' + label + '」でログインしています')
+    };
+  }
+
+  function ensureLoginHistoryStyle_() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('pmLoginHistoryHintStyle')) return;
+    var style = document.createElement('style');
+    style.id = 'pmLoginHistoryHintStyle';
+    style.textContent = [
+      '.pm-lh-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:11px;font-size:12px;line-height:1.45;text-align:left;margin:0 0 12px;box-sizing:border-box;}',
+      '.pm-lh-banner.pm-lh-theme-dark{background:rgba(61,220,132,0.12);border:1px solid rgba(61,220,132,0.36);color:#d7f9e6;}',
+      '.pm-lh-banner.pm-lh-theme-dark .pm-lh-method{color:#6df2a7;font-weight:800;}',
+      '.pm-lh-banner.pm-lh-theme-dark .pm-lh-portal-link{color:#8be4b4;}',
+      '.pm-lh-banner.pm-lh-theme-dark .pm-lh-clear{color:rgba(215,249,230,0.68);}',
+      '.pm-lh-banner.pm-lh-theme-dark .pm-lh-clear:hover{color:#fff;background:rgba(255,255,255,0.12);}',
+      '.pm-lh-banner.pm-lh-theme-light{background:#e8f5e9;border:1px solid #81c784;color:#1b5e20;}',
+      '.pm-lh-banner.pm-lh-theme-light .pm-lh-method{color:#1b5e20;font-weight:800;}',
+      '.pm-lh-banner.pm-lh-theme-light .pm-lh-portal-link{color:#1565c0;}',
+      '.pm-lh-banner.pm-lh-theme-light .pm-lh-clear{color:rgba(27,94,32,0.62);}',
+      '.pm-lh-banner.pm-lh-theme-light .pm-lh-clear:hover{color:#1b5e20;background:rgba(27,94,32,0.1);}',
+      '.pm-lh-banner.pm-lh-theme-jmguide{background:var(--accent-soft,rgba(61,220,132,0.14));border:1px solid var(--accent-line,rgba(61,220,132,0.36));color:var(--text,#f1f6f3);}',
+      '.pm-lh-banner.pm-lh-theme-jmguide .pm-lh-method{color:var(--accent,#3ddc84);font-weight:800;}',
+      '.pm-lh-banner.pm-lh-theme-jmguide .pm-lh-portal-link{color:var(--accent,#3ddc84);}',
+      '.pm-lh-banner.pm-lh-theme-jmguide .pm-lh-clear{color:var(--muted,#8ea095);}',
+      '.pm-lh-banner.pm-lh-theme-jmguide .pm-lh-clear:hover{color:var(--text,#f1f6f3);background:var(--wash,rgba(255,255,255,0.08));}',
+      '.pm-lh-banner-body{flex:1;min-width:0;word-break:break-word;}',
+      '.pm-lh-portal-link{display:inline-block;margin-top:3px;font-weight:700;text-decoration:underline;font-size:11.5px;}',
+      '.pm-lh-clear{flex-shrink:0;width:24px;height:24px;border:none;border-radius:50%;background:transparent;font-size:15px;line-height:1;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background 0.15s,color 0.15s;}',
+      '.pm-lh-target{position:relative !important;overflow:visible !important;}',
+      '.pm-lh-target-spaced{margin-top:6px !important;}',
+      '.pm-lh-target.pm-lh-theme-dark{box-shadow:0 0 0 2px rgba(61,220,132,0.72),0 4px 14px rgba(61,220,132,0.18) !important;}',
+      '.pm-lh-target.pm-lh-theme-light{box-shadow:0 0 0 2px #43a047,0 2px 8px rgba(67,160,71,0.22) !important;}',
+      '.pm-lh-target.pm-lh-theme-jmguide{box-shadow:0 0 0 2px var(--accent,#3ddc84),0 0 0 5px var(--accent-glow,rgba(61,220,132,0.16)) !important;}',
+      '.pm-lh-badge{position:absolute;top:-9px;right:10px;pointer-events:none;z-index:2;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800;line-height:1.3;white-space:nowrap;letter-spacing:0.01em;}',
+      '.pm-lh-badge.pm-lh-theme-dark{background:#3ddc84;color:#082012;box-shadow:0 2px 6px rgba(0,0,0,0.35);}',
+      '.pm-lh-badge.pm-lh-theme-light{background:#2e7d32;color:#ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.22);}',
+      '.pm-lh-badge.pm-lh-theme-jmguide{background:var(--accent,#3ddc84);color:var(--on-accent,#082012);box-shadow:0 2px 6px rgba(0,0,0,0.28);}',
+      '.pm-lh-guest-pill{margin:0 auto 12px;padding:6px 12px;border-radius:999px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;max-width:100%;box-sizing:border-box;line-height:1.35;}',
+      '.pm-lh-guest-pill.pm-lh-theme-dark{background:rgba(61,220,132,0.12);border:1px solid rgba(61,220,132,0.36);color:#d7f9e6;}',
+      '.pm-lh-guest-pill.pm-lh-theme-light{background:#e8f5e9;border:1px solid #81c784;color:#1b5e20;}',
+      '.pm-lh-guest-pill.pm-lh-theme-jmguide{background:var(--accent-soft,rgba(61,220,132,0.14));border:1px solid var(--accent-line,rgba(61,220,132,0.36));color:var(--text,#f1f6f3);}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  function resolveLhEl_(ref) {
+    if (!ref || typeof document === 'undefined') return null;
+    if (typeof ref === 'string') return document.querySelector(ref);
+    if (ref.nodeType === 1) return ref;
+    return null;
+  }
+
+  function escLhHtml_(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function applyLoginHistoryToUi_(opts) {
+    if (typeof document === 'undefined') return;
+    opts = opts || {};
+    ensureLoginHistoryStyle_();
+    var theme = (opts.theme === 'light' || opts.theme === 'jmguide') ? opts.theme : 'dark';
+    var themeCls = 'pm-lh-theme-' + theme;
+    var container = resolveLhEl_(opts.container);
+    var guestContainer = resolveLhEl_(opts.guestContainer);
+    var buttonsMap = (opts.buttons && typeof opts.buttons === 'object') ? opts.buttons : {};
+    var allMethodKeys = ['google', 'line', 'password'];
+
+    // Reset all candidate buttons idempotently
+    allMethodKeys.forEach(function (k) {
+      var btn = resolveLhEl_(buttonsMap[k]);
+      if (!btn) return;
+      btn.classList.remove('pm-lh-target', 'pm-lh-target-spaced', 'pm-lh-theme-dark', 'pm-lh-theme-light', 'pm-lh-theme-jmguide');
+      var oldBadges = btn.querySelectorAll('[data-pm-lh-badge="1"]');
+      for (var i = 0; i < oldBadges.length; i++) {
+        if (oldBadges[i].parentNode) oldBadges[i].parentNode.removeChild(oldBadges[i]);
+      }
+    });
+
+    if (container) {
+      container.innerHTML = '';
+      container.hidden = true;
+      container.style.display = 'none';
+    }
+    if (guestContainer) {
+      guestContainer.innerHTML = '';
+      guestContainer.hidden = true;
+      guestContainer.style.display = 'none';
+    }
+
+    var rec = getLoginRecommendation_();
+    if (!rec) return;
+
+    var targetBtn = resolveLhEl_(buttonsMap[rec.method]);
+
+    if (container) {
+      var prefixText = rec.isFrequent ? 'よく' : '前回は';
+      var methodStrong = '<span class="pm-lh-method">「' + escLhHtml_(rec.label) + '」</span>';
+      var portalLinkHtml = '';
+      if (!targetBtn && opts.oauthPortalUrl && (rec.method === 'google' || rec.method === 'line')) {
+        portalLinkHtml = '<br><a class="pm-lh-portal-link" href="' + escLhHtml_(opts.oauthPortalUrl) + '">総合案内所からログイン →</a>';
+      }
+      var banner = document.createElement('div');
+      banner.className = 'pm-lh-banner ' + themeCls;
+      banner.innerHTML =
+        '<div class="pm-lh-banner-body">💡 ' + prefixText + methodStrong + 'でログインしています' + portalLinkHtml + '</div>' +
+        '<button type="button" class="pm-lh-clear" aria-label="この端末のログイン履歴を消す" title="履歴を消す">×</button>';
+      var clearBtn = banner.querySelector('.pm-lh-clear');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearLoginHistory_();
+          applyLoginHistoryToUi_(opts);
+        });
+      }
+      container.appendChild(banner);
+      container.hidden = false;
+      container.style.display = '';
+    }
+
+    if (guestContainer) {
+      var pill = document.createElement('div');
+      pill.className = 'pm-lh-guest-pill ' + themeCls;
+      pill.textContent = '💡 ' + rec.bannerText;
+      guestContainer.appendChild(pill);
+      guestContainer.hidden = false;
+      guestContainer.style.display = '';
+    }
+
+    if (targetBtn) {
+      targetBtn.classList.add('pm-lh-target', themeCls);
+      if (rec.method === 'line' || rec.method === 'password') {
+        targetBtn.classList.add('pm-lh-target-spaced');
+      }
+      var badge = document.createElement('span');
+      badge.className = 'pm-lh-badge ' + themeCls;
+      badge.setAttribute('data-pm-lh-badge', '1');
+      badge.textContent = rec.badgeText;
+      targetBtn.appendChild(badge);
+    }
+  }
+
+  global.PassionMapLoginHistory = {
+    KEY: LOGIN_HISTORY_KEY_,
+    read: readLoginHistory_,
+    record: recordLoginHistory_,
+    clear: clearLoginHistory_,
+    getRecommendation: getLoginRecommendation_,
+    applyToLoginUi: applyLoginHistoryToUi_
+  };
+
   global.PassionMapOrg = {
     getUrlOrgSlug: getUrlOrgSlug_,
     getUrlInviteCode: getUrlInviteCode_,

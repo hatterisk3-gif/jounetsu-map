@@ -966,7 +966,7 @@ async function verifyAdminCaller(
       if (targetMember && isAdminDbRole(targetMember.role)) {
         return { success: true, admin: targetMember, org };
       }
-      return { success: false, message: "指定された農園の管理者権限がありません" };
+      return { success: false, message: "指定された農園の管理者の役割がありません" };
     }
     if (isAdminDbRole(bearerCtx.member.role)) {
       return { success: true, admin: bearerCtx.member, org: bearerCtx.org };
@@ -995,7 +995,7 @@ async function verifyAdminCaller(
 
   if (found && (await verifyMemberPassword(supabaseAdmin, found.id, adminPw))) {
     if (!isAdminDbRole(found.role)) {
-      return { success: false, message: "管理者権限がありません" };
+      return { success: false, message: "管理者の役割がありません" };
     }
     return { success: true, admin: found as MemberRow, org };
   }
@@ -1614,7 +1614,7 @@ Deno.serve(async (req: Request) => {
         ) {
           data = {
             success: false,
-            message: "自分の権限より上位の役職は招待できません",
+            message: "自分の役割より上位の役割は招待できません",
           };
           break;
         }
@@ -1702,7 +1702,7 @@ Deno.serve(async (req: Request) => {
           authRes.admin.display_name,
           "招待発行",
           insertedInv.code,
-          `権限:${toRoleLabel(requestedDbRole)} / 拠点:${insertedInv.default_location || "未指定"}`,
+          `役割:${toRoleLabel(requestedDbRole)} / 拠点:${insertedInv.default_location || "未指定"}`,
         );
 
         data = {
@@ -1763,7 +1763,7 @@ Deno.serve(async (req: Request) => {
         if (roleRank(normalizeDbRole(targetInv.role)) > roleRank(authRes.admin.role)) {
           data = {
             success: false,
-            message: "自分の権限より上位の招待コードは操作できません",
+            message: "自分の役割より上位の招待コードは操作できません",
           };
           break;
         }
@@ -3339,7 +3339,7 @@ Deno.serve(async (req: Request) => {
         if (roleRank(requestedDbRole) > roleRank(authRes.admin.role)) {
           data = {
             success: false,
-            message: "自分の権限より上位の役職は付与できません",
+            message: "自分の役割より上位の役割は付与できません",
           };
           break;
         }
@@ -3413,7 +3413,7 @@ Deno.serve(async (req: Request) => {
         if (!validRoleInputs.includes(rawInput) && !validRoleInputs.includes(rawLow)) {
           data = {
             success: false,
-            message: "権限は「作業者」「管理者」「経営者」「開発者」のいずれかを指定してください",
+            message: "役割は「作業者」「管理者」「経営者」「開発者」のいずれかを指定してください",
           };
           break;
         }
@@ -3436,21 +3436,21 @@ Deno.serve(async (req: Request) => {
         if (roleRank(currentDbRole) > actorRank) {
           data = {
             success: false,
-            message: "上位役職の権限は変更できません",
+            message: "上位の役割は変更できません",
           };
           break;
         }
         if (roleRank(nextDbRole) > actorRank) {
           data = {
             success: false,
-            message: "自分の権限より上位の役職には変更できません",
+            message: "自分の役割より上位の役割には変更できません",
           };
           break;
         }
         if (currentDbRole === nextDbRole) {
           data = {
             success: true,
-            message: "権限は変更されていません",
+            message: "役割は変更されていません",
             userId: targetUserId,
             userName: target.display_name,
             role: toUiRole(nextDbRole),
@@ -3477,13 +3477,13 @@ Deno.serve(async (req: Request) => {
           targetOrg.id,
           authRes.admin.id,
           authRes.admin.display_name,
-          "権限変更",
+          "役割変更",
           targetUserId,
           `${target.display_name}: ${toRoleLabel(currentDbRole)} → ${toRoleLabel(nextDbRole)}`,
         );
         data = {
           success: true,
-          message: "権限を変更しました",
+          message: "役割を変更しました",
           userId: targetUserId,
           userName: target.display_name,
           role: toUiRole(nextDbRole),
@@ -3621,7 +3621,7 @@ Deno.serve(async (req: Request) => {
         if (!devMember && !directMember) {
           data = {
             success: false,
-            message: "このカンパニーへ切り替える権限がありません",
+            message: "このカンパニーへ切り替えられる役割がありません",
           };
           break;
         }
@@ -3677,7 +3677,7 @@ Deno.serve(async (req: Request) => {
           (m) => normalizeDbRole(m.role) === "developer",
         );
         if (!devMember) {
-          data = { success: false, message: "開発者権限が必要です" };
+          data = { success: false, message: "開発者の役割が必要です" };
           break;
         }
 
@@ -3856,7 +3856,7 @@ Deno.serve(async (req: Request) => {
             if (!devMember && !directMember) {
               data = {
                 success: false,
-                message: "この農園へのログイン引き継ぎ権限がありません",
+                message: "この農園へログイン引き継ぎできる役割がありません",
               };
               break;
             }
@@ -3927,7 +3927,7 @@ Deno.serve(async (req: Request) => {
         if (member.org_id !== targetOrg.id && !isDev) {
           data = {
             success: false,
-            message: "この農園へのアクセス権限がありません",
+            message: "この農園へアクセスできる役割がありません",
           };
           break;
         }

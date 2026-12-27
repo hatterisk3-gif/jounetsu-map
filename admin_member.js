@@ -535,7 +535,7 @@
       : '';
     var roleOptionsHtml = ROLE_DEFINITIONS.map(function (def) {
       var disabledOpt = (def.rank > actorRank && def.raw !== currentRawRole) ? ' disabled' : '';
-      return '<option value="' + def.raw + '"' + (currentRawRole === def.raw ? ' selected' : '') + disabledOpt + '>' + def.icon + ' ' + def.label + (disabledOpt ? '（変更権限なし）' : '') + '</option>';
+      return '<option value="' + def.raw + '"' + (currentRawRole === def.raw ? ' selected' : '') + disabledOpt + '>' + def.icon + ' ' + def.label + (disabledOpt ? '（変更不可）' : '') + '</option>';
     }).join('');
 
     var linkBadgesHtml = '';
@@ -575,11 +575,11 @@
           '<input type="text" id="mm_userId" class="form-input" autocomplete="off" style="margin-bottom:0; padding:8px;" value="' + esc(f.userId) + '" placeholder="' + (isEdit ? '例: yamada' : '例: yamada（名簿のみなら空欄で自動採番）') + '">' +
           passwordSection +
           '<div>' +
-            '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">役職・権限' + roleBadgeHtml + '</label>' +
+            '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">役割' + roleBadgeHtml + '</label>' +
             '<select id="mm_role" class="form-input" style="margin-bottom:0; padding:8px;"' + (isRoleLocked ? ' disabled' : '') + '>' +
               roleOptionsHtml +
             '</select>' +
-            (isRoleLocked ? '<div style="font-size:11px; color:#e65100; margin-top:3px;">※ 自分より上位役職の権限は変更できません</div>' : '') +
+            (isRoleLocked ? '<div style="font-size:11px; color:#e65100; margin-top:3px;">※ 自分より上位の役割は変更できません</div>' : '') +
           '</div>' +
           '<div>' +
             '<label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">📍 所属拠点（複数選択可）</label>' +

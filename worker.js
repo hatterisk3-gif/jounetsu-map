@@ -490,6 +490,22 @@ function setupWorkerMapSearch() {
 }
 
 // 🌟 1. ログイン処理（完全版） 🌟
+function renderWorkerLoginHistoryHint_() {
+  try {
+    if (window.PassionMapLoginHistory && typeof window.PassionMapLoginHistory.applyToLoginUi === 'function') {
+      window.PassionMapLoginHistory.applyToLoginUi({
+        container: '#workerLoginHistoryHint',
+        buttons: {
+          google: '#workerGoogleLoginBtn',
+          line: '#workerLineLoginBtn',
+          password: '#loginBtn'
+        },
+        theme: 'light'
+      });
+    }
+  } catch (e) {}
+}
+
 function setWorkerLoginScreenVisible_(visible) {
   const loginScreen = document.getElementById('loginScreen');
   if (!loginScreen) return;
@@ -497,6 +513,7 @@ function setWorkerLoginScreenVisible_(visible) {
     try { document.documentElement.classList.remove('worker-has-session'); } catch (e) { }
     loginScreen.style.display = 'flex';
     loginScreen.setAttribute('aria-hidden', 'false');
+    renderWorkerLoginHistoryHint_();
   } else {
     loginScreen.style.display = 'none';
     loginScreen.setAttribute('aria-hidden', 'true');
@@ -767,6 +784,9 @@ async function executeLogin(isAuto = false, options = {}) {
       localStorage.setItem('passionMapUserPw', pw);
       localStorage.setItem('passionMapUserName', result.name);
       localStorage.setItem('passionMapUserRole', result.role || '作業員');
+      if (!isAuto) {
+        try { if (window.PassionMapLoginHistory) window.PassionMapLoginHistory.record('password'); } catch (eHist) {}
+      }
       if (result.rawRole) localStorage.setItem('passionMapUserRawRole', result.rawRole);
       if (typeof window.syncDeveloperOnlyUi_ === 'function') window.syncDeveloperOnlyUi_();
       if (result.dept != null) localStorage.setItem('passionMapUserDept', result.dept || '');
@@ -888,7 +908,20 @@ function executeLogout() {
   }
   try { window.__pmSuppressExitGuard = true; } catch (e) {}
   if (typeof clearPhotoGrowthDraft_ === 'function') clearPhotoGrowthDraft_();
+  let savedLoginHistory = null;
+  try {
+    savedLoginHistory = localStorage.getItem('passionMapLoginHistory');
+    if (!savedLoginHistory && localStorage.getItem('passionMapUserPw')) {
+      savedLoginHistory = JSON.stringify({
+        v: 1,
+        lastMethod: 'password',
+        lastAt: Date.now(),
+        counts: { google: 0, line: 0, password: 1 }
+      });
+    }
+  } catch (e) {}
   try { localStorage.clear(); } catch (e) {}
+  try { if (savedLoginHistory) localStorage.setItem('passionMapLoginHistory', savedLoginHistory); } catch (e) {}
   location.reload();
 }
 window.executeLogin = executeLogin;
@@ -935,6 +968,7 @@ window.switchWorkerAuthTab = function (mode) {
     }
     const first = document.getElementById('loginId');
     if (first) setTimeout(function () { first.focus(); }, 40);
+    renderWorkerLoginHistoryHint_();
   }
 };
 
@@ -994,7 +1028,7 @@ window.validateWorkerInviteCode = async function (overrideCode) {
     _workerValidatedInvite = res;
     if (banner) {
       banner.style.display = 'block';
-      banner.innerHTML = '✅ 参加先: <strong>' + String(res.orgName || res.orgSlug).replace(/</g, '&lt;') + '</strong>（権限: ' + String(res.roleLabel || res.role || '作業者').replace(/</g, '&lt;') + '）';
+      banner.innerHTML = '✅ 参加先: <strong>' + String(res.orgName || res.orgSlug).replace(/</g, '&lt;') + '</strong>（役割: ' + String(res.roleLabel || res.role || '作業者').replace(/</g, '&lt;') + '）';
     }
     await loadWorkerSignupLocations_(res.locations || [], res.defaultLocation || '');
     if (err) {
@@ -1052,11 +1086,14 @@ async function loadWorkerSignupLocations_(prefetchedLocations, defaultLoc) {
   }
 }
 
-function applyWorkerOAuthSuccess_(res, fallbackLoc, fallbackPw) {
+function applyWorkerOAuthSuccess_(res, fallbackLoc, fallbackPw, authMethod) {
   const loginId = document.getElementById('loginId');
   const loginPw = document.getElementById('loginPw');
   const loginOrg = document.getElementById('loginOrgId');
   const resolvedPw = (res && res.password) ? String(res.password) : String(fallbackPw || '');
+  if (authMethod) {
+    try { if (window.PassionMapLoginHistory) window.PassionMapLoginHistory.record(authMethod); } catch (eHist) {}
+  }
   if (loginOrg && res.orgSlug) loginOrg.value = res.orgSlug;
   if (loginId) loginId.value = res.userId || res.name || '';
   if (loginPw) loginPw.value = resolvedPw;
@@ -1146,7 +1183,7 @@ window.startWorkerGoogleAuth = async function (fromMode) {
           if (err) { err.style.color = 'red'; err.innerText = (res2 && res2.message) || 'Googleログインに失敗しました'; }
           return;
         }
-        applyWorkerOAuthSuccess_(res2, '');
+        applyWorkerOAuthSuccess_(res2, '', '', 'google');
       });
       if (err) {
         err.style.color = '#1565c0';
@@ -1206,7 +1243,7 @@ window.startWorkerGoogleAuth = async function (fromMode) {
       return;
     }
 
-    applyWorkerOAuthSuccess_(res, locVal);
+    applyWorkerOAuthSuccess_(res, locVal, '', 'google');
   } catch (e) {
     if (err) {
       err.style.color = 'red';
@@ -1307,7 +1344,7 @@ async function handleWorkerLineCallback_() {
           if (err) { err.style.color = 'red'; err.innerText = (res2 && res2.message) || 'LINEログインに失敗しました'; }
           return;
         }
-        applyWorkerOAuthSuccess_(res2, '');
+        applyWorkerOAuthSuccess_(res2, '', '', 'line');
       });
       if (err) {
         err.style.color = '#1565c0';
@@ -1367,7 +1404,7 @@ async function handleWorkerLineCallback_() {
       return;
     }
 
-    applyWorkerOAuthSuccess_(res, cb.location);
+    applyWorkerOAuthSuccess_(res, cb.location, '', 'line');
   } catch (e) {
     if (err) {
       err.style.color = 'red';
@@ -1378,6 +1415,7 @@ async function handleWorkerLineCallback_() {
 
 setTimeout(function () {
   handleWorkerLineCallback_();
+  renderWorkerLoginHistoryHint_();
 }, 120);
 
 window.submitWorkerSignup = async function () {
@@ -1443,13 +1481,14 @@ window.submitWorkerSignup = async function () {
       if (err) { err.style.color = 'red'; err.innerText = (res && res.message) || '登録に失敗しました'; }
       return;
     }
+    const signupMethod = isGoogleLinked ? 'google' : (isLineLinked ? 'line' : 'password');
     _workerGoogleAccessToken = '';
     _workerLineAccessToken = '';
     if (err) {
       err.style.color = '#2e7d32';
       err.innerText = '登録完了。ログインしています…';
     }
-    applyWorkerOAuthSuccess_(res, location, password);
+    applyWorkerOAuthSuccess_(res, location, password, signupMethod);
   } catch (e) {
     if (err) {
       err.style.color = 'red';
@@ -19299,7 +19338,7 @@ window.clearFieldPolysWhenFieldSelectHidden_ = () => {
 /** 圃場選択の表示設定画面（カテゴリ／作業名ごと） */
 window.openFieldSelectSettingsModal_ = () => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeFieldSelectSettingsModal_();
@@ -20899,8 +20938,8 @@ window.closeAdminCadModal = async () => {
 
 window.openNewMachineFromIrrigationPump = () => {
   if (!(typeof window.isWorkerAdmin === 'function' && window.isWorkerAdmin())) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
-    else alert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
+    else alert('管理者の役割が必要です。');
     return;
   }
   // 定位置用の看板を探す（なければ未設定看板でも可）
@@ -22779,7 +22818,7 @@ window.resolveUsedVehiclePickerItem_ = (vehicleId) => {
 
 window.editUsedVehicleFromPicker_ = (source, uid, vehicleId) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('編集は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('編集は管理者の役割のみ実行できます。');
     return;
   }
   const src = source === 'work' ? 'work' : 'bulk';
@@ -22827,7 +22866,7 @@ window.editUsedVehicleFromPicker_ = (source, uid, vehicleId) => {
 
 window.deleteUsedVehicleFromPicker_ = async (source, uid, vehicleId) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('削除は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('削除は管理者の役割のみ実行できます。');
     return;
   }
   const src = source === 'work' ? 'work' : 'bulk';
@@ -22864,7 +22903,7 @@ window.deleteUsedVehicleFromPicker_ = async (source, uid, vehicleId) => {
 
 window.addUsedVehicleFromPicker_ = (source, uid) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('追加は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('追加は管理者の役割のみ実行できます。');
     return;
   }
   const src = source === 'work' ? 'work' : 'bulk';
@@ -25767,7 +25806,7 @@ window.openMaintenanceSymptomManagerModal = (action) => {
     return;
   }
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const items = window.getMachineMaintenanceOptions_(machine, 'symptoms');
@@ -25884,7 +25923,7 @@ window.openMaintenanceContentManagerModal = (action) => {
     return;
   }
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const items = window.getMachineMaintenanceOptions_(machine, 'maintenanceContents');
@@ -26020,7 +26059,7 @@ window.openMachinePartManagerModal = (action) => {
     return;
   }
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const items = window.getMachineMaintenanceOptions_(machine, 'parts', '', { content: content });
@@ -28793,7 +28832,7 @@ window.closeCategoryMasterManager = () => {
 
 window.openCategoryMasterManager = () => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeCategoryMasterManager();
@@ -28847,7 +28886,7 @@ window.renderCategoryMasterManagerList = () => {
 
 window.adminAddWorkCategory = async () => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const n = await customPrompt('新しいカテゴリ名:');
@@ -28878,7 +28917,7 @@ window.adminAddWorkCategory = async () => {
 
 window.adminEditWorkCategory = async (catName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   // 引数あり＝マスタ一覧から指定。なし＝作業記録の現行選択を使う
@@ -28947,7 +28986,7 @@ window.adminEditWorkCategory = async (catName) => {
 
 window.adminDeleteWorkCategory = async (catName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const fromArg = catName != null ? String(catName).trim() : '';
@@ -29009,7 +29048,7 @@ window.closeCropMasterManager = () => {
 
 window.openCropMasterManager = () => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeCropMasterManager();
@@ -29067,7 +29106,7 @@ window.renderCropMasterManagerList = () => {
 
 window.adminAddCropMaster = async () => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const picked = (typeof window.openCropAddEditor_ === 'function')
@@ -29102,7 +29141,7 @@ window.adminAddCropMaster = async () => {
 
 window.adminEditCropMaster = async (cropName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const original = String(cropName || '').trim();
@@ -29164,7 +29203,7 @@ window.adminEditCropMaster = async (cropName) => {
 
 window.adminDeleteCropMaster = async (cropName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const name = String(cropName || '').trim();
@@ -29446,7 +29485,7 @@ window.closeWorkMasterManager = () => {
 
 window.openWorkMasterManager = () => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeWorkMasterManager();
@@ -29607,7 +29646,7 @@ window.selectWorkNameEditorCategory_ = (cat) => {
 
 window.openWorkNameEditorModal = (mode, originalName, presetCat, presetCrop, opts) => {
   if (mode !== 'add' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeWorkNameEditorModal();
@@ -29861,7 +29900,7 @@ window.applyLocalWorkMasterPayload_ = (mode, originalName, payload, manageAction
 
 window.submitWorkNameEditor = async (mode, originalName, btnEl) => {
   if (mode === 'edit' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const name = String(document.getElementById('wn_edit_name')?.value || '').trim();
@@ -30192,7 +30231,7 @@ window.adminDeleteWorkNameFromBulkConcurrent_ = (uid, wName) => {
 
 window.adminEditWorkName = (wName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const name = String(wName || '').trim();
@@ -30202,7 +30241,7 @@ window.adminEditWorkName = (wName) => {
 
 window.adminDeleteWorkName = async (wName) => {
   if (!window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const name = String(wName || '').trim();
@@ -37331,7 +37370,7 @@ window.resolveDetailWorkCropKey_ = (cropKey) => {
 window.openDetailWorkEditorModal = (mode, wName, index = -1, cropKey = '') => {
   const userRole = localStorage.getItem('passionMapUserRole') || '作業員';
   if (userRole !== '管理者') {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.closeDetailWorkEditorModal();
@@ -37494,7 +37533,7 @@ window.submitDetailWorkEditor = async (mode, wName, index, cropKey) => {
 window.adminAddDetailWork = async function (wName, cropKey) {
   const userRole = localStorage.getItem('passionMapUserRole') || '作業員';
   if (userRole !== '管理者') {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.openDetailWorkEditorModal('add', wName, -1, cropKey);
@@ -37507,7 +37546,7 @@ window.adminEditDetailWork = async function (wName, index, cropKey) {
 window.adminDeleteDetailWork = async function (wName, index, cropKey) {
   const userRole = localStorage.getItem('passionMapUserRole') || '作業員';
   if (userRole !== '管理者') {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
 
@@ -40825,7 +40864,7 @@ window.saveMachineItemEditorModal = async () => {
 
 window.deleteMachineItemEditorModal = async () => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('削除は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('削除は管理者の役割のみ実行できます。');
     return;
   }
   const st = window._machineItemEditorState || {};
@@ -40918,7 +40957,7 @@ window.deleteMachineItemEditorModal = async () => {
 /** 作業記録画面から直接、農業機械を機械マスタに登録（管理者用） */
 window.addNewMachineFromWorker = async () => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   window.openMachineItemEditorModal({ mode: 'add', kind: 'machine' });
@@ -41461,7 +41500,7 @@ window.editFuelPickerTarget_ = (uid, targetId, kind, scope) => {
 /** 給油ピッカーから車両・農機を削除 */
 window.deleteFuelPickerTarget_ = async (uid, targetId, kind, scope) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('削除は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('削除は管理者の役割のみ実行できます。');
     return;
   }
   const k = kind === 'vehicle' ? 'vehicle' : 'machine';
@@ -60304,7 +60343,7 @@ window.backfillMissingMachineMaintenanceRecords_ = async (serverRecords, candida
 
 window.openWorkerMaintMachineEdit_ = (machineId) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const id = String(machineId || '');
@@ -60927,7 +60966,7 @@ window.editBulkWorkMemoMaintTarget_ = async (uid, targetId) => {
 
 window.deleteBulkWorkMemoMaintTarget_ = async (uid, targetId) => {
   if (typeof window.isWorkerAdmin === 'function' && !window.isWorkerAdmin()) {
-    if (typeof customAlert === 'function') customAlert('削除は管理者権限のみ実行できます。');
+    if (typeof customAlert === 'function') customAlert('削除は管理者の役割のみ実行できます。');
     return;
   }
   const id = String(uid || '').trim();
@@ -61395,7 +61434,7 @@ window.openBulkWorkMemoDetailEditor_ = (uid, workName) => {
 window.openBulkWorkMemoDetailManageModal_ = (uid, workName, cropKey) => {
   const userRole = localStorage.getItem('passionMapUserRole') || '作業員';
   if (userRole !== '管理者') {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const wName = String(workName || '').trim();
@@ -64274,7 +64313,7 @@ window.readWorkerInspSetupForm_ = () => {
 window.openWorkerInspectionItemSetup_ = (opts) => {
   opts = opts || {};
   if (!window.workerInspSetupIsAdmin_()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const machineType = String(opts.machineType || '').trim();
@@ -64295,7 +64334,7 @@ window.openWorkerInspectionItemSetup_ = (opts) => {
 
 window.openBulkInspItemSetup_ = (uid, inspType) => {
   if (!window.workerInspSetupIsAdmin_()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const d = window.findBulkWorkMemoDraftForInsp_(uid);
@@ -64317,7 +64356,7 @@ window.openBulkInspItemSetup_ = (uid, inspType) => {
 
 window.openRecordInspItemSetup_ = () => {
   if (!window.workerInspSetupIsAdmin_()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const macEl = document.getElementById('insp_machine');
@@ -64524,7 +64563,7 @@ window.saveWorkerInspectionItemSetup_ = async () => {
   const ctx = window._workerInspSetup;
   if (!ctx || ctx.saving) return;
   if (!window.workerInspSetupIsAdmin_()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const form = window.readWorkerInspSetupForm_();
@@ -64625,7 +64664,7 @@ window.deleteWorkerInspectionItemSetup_ = async (id) => {
   const ctx = window._workerInspSetup;
   if (!ctx || ctx.saving) return;
   if (!window.workerInspSetupIsAdmin_()) {
-    if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
+    if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
     return;
   }
   const item = window.workerInspSetupItems_().find(x => x && String(x.id) === String(id));
@@ -74963,7 +75002,7 @@ window.openMyPage = function () {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${escMy(staffId)}</div>
             <div style="font-size:13px; color:#999;">名前</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${escMy(userName)}</div>
-            <div style="font-size:13px; color:#999;">権限</div>
+            <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${escMy(userRole)}</div>
             <div style="font-size:13px; color:#999;">所属拠点</div>
             <div style="font-size:16px; font-weight:bold;${userLocationRaw ? '' : ' color:#999;'}">${userLocationRaw ? '📍 ' : ''}${escMy(userLocation)}</div>

@@ -82,6 +82,7 @@ const DEFAULT_GEMINI_MODELS = [
   "gemini-helium",
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
+  "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
 ] as const;
 
@@ -135,7 +136,7 @@ function adaptPayloadForModel(
   if (!thinkingCfg || typeof thinkingCfg !== "object") return payload;
   const thinkingCfgObj = thinkingCfg as Record<string, unknown>;
   const level = String(thinkingCfgObj.thinkingLevel || "").trim().toLowerCase();
-  if (level === "minimal" && /^gemini-4(?:\b|[-.])/i.test(model)) {
+  if (level === "minimal" && /^gemini-(?:4|3\.8)(?:\b|[-.])/i.test(model)) {
     return {
       ...payload,
       generationConfig: {
@@ -154,7 +155,7 @@ function isRetryableHttpError(status: number, bodyText: string): boolean {
   if (status === 401 || status === 403) return false;
   if (status === 404 || status === 408 || status === 429 || status >= 500) return true;
   if (status === 400) {
-    return /unsupported|not supported|thinking|not enabled|invalid.*model|tool/i.test(bodyText);
+    return /unsupported|not supported|thinking|not enabled|invalid.*model|tool|overload|unavailable|resource_exhausted|capacity/i.test(bodyText);
   }
   return false;
 }
@@ -1495,6 +1496,528 @@ async function handleTranslateBatch(
   };
 }
 
+// ---- Gemini Decisions API（gemini-decision-2）: 農作物・品質自動判定 ----
+const DEFAULT_DECISION_MODELS = [
+  "gemini-decision-2",
+  "gemini-decision-1",
+] as const;
+
+const DECISION_ALLOWED_IMAGE_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "image/gif",
+]);
+
+const DECISION_ALLOWED_RESOLUTIONS = new Set([
+  "low",
+  "medium",
+  "high",
+  "ultra_high",
+]);
+
+const DEFAULT_CROP_CANDIDATES = [
+  "トマト",
+  "ミニトマト",
+  "キュウリ",
+  "ナス",
+  "ピーマン",
+  "パプリカ",
+  "キャベツ",
+  "ブロッコリー",
+  "レタス",
+  "ハクサイ",
+  "ホウレンソウ",
+  "コマツナ",
+  "ネギ",
+  "タマネギ",
+  "ダイコン",
+  "ニンジン",
+  "ジャガイモ",
+  "サツマイモ",
+  "カボチャ",
+  "トウモロコシ",
+  "エダマメ",
+  "イチゴ",
+  "メロン",
+  "スイカ",
+  "ブドウ",
+  "リンゴ",
+  "ミカン",
+  "モモ",
+  "ナシ",
+  "カキ",
+  "アスパラガス",
+  "ズッキーニ",
+  "オクラ",
+  "ニンニク",
+  "ショウガ",
+  "ゴボウ",
+  "レンコン",
+  "サトイモ",
+] as const;
+
+const DECISION_OTHER_CROP_KEY = "その他・判別不能";
+const DECISION_OTHER_CROP_DESC = "上記一覧に該当しない作物、または作物が写っていない・判別できない写真";
+
+function resolveDecisionModels(): string[] {
+  const custom = Deno.env.get("GEMINI_DECISION_MODEL")?.trim();
+  if (custom) {
+    return Array.from(new Set([custom, ...DEFAULT_DECISION_MODELS]));
+  }
+  return [...DEFAULT_DECISION_MODELS];
+}
+
+function sanitizeOptionId(raw: unknown): string {
+  return String(raw || "")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+}
+
+function roundTo(val: number, digits: number): number {
+  const factor = Math.pow(10, digits);
+  return Math.round(val * factor) / factor;
+}
+
+function adaptDecisionPayloadForModel(
+  model: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const input = Array.isArray(payload.input) ? payload.input : null;
+  if (!input || model !== "gemini-decision-1") {
+    return { ...payload, model };
+  }
+  // ultra_high is supported on gemini-decision-2 (images only)
+  const adaptedInput = input.map((block) => {
+    if (
+      block &&
+      typeof block === "object" &&
+      (block as Record<string, unknown>).type === "image" &&
+      (block as Record<string, unknown>).resolution === "ultra_high"
+    ) {
+      return { ...(block as Record<string, unknown>), resolution: "high" };
+    }
+    return block;
+  });
+  return { ...payload, model, input: adaptedInput };
+}
+
+function isDecisionFallbackError(status: number, bodyText: string): boolean {
+  if (status === 401) return false;
+  if (status === 403 && /API_KEY_INVALID|API key not valid/i.test(bodyText)) return false;
+  return true;
+}
+
+async function callDecisionWithFallback<T>(
+  primaryModel: string,
+  fallbackModel: string,
+  callFn: (model: string) => Promise<T>,
+  onFallback?: (failedModel: string, nextModel: string, reason: string) => void,
+): Promise<{ result: T; model: string; fallbackFrom: string; fallbackReason: string }> {
+  try {
+    const result = await callFn(primaryModel);
+    return { result, model: primaryModel, fallbackFrom: "", fallbackReason: "" };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const canFallback = fallbackModel && fallbackModel !== primaryModel && shouldFallbackToNextModel(err);
+    if (!canFallback) {
+      throw err;
+    }
+    console.warn(
+      `[gemini-proxy decision fallback] failedModel=${primaryModel} nextModel=${fallbackModel} reason=${reason}`,
+    );
+    if (onFallback) {
+      onFallback(primaryModel, fallbackModel, reason);
+    }
+    try {
+      const result = await callFn(fallbackModel);
+      console.info(
+        `[gemini-proxy decision fallback succeeded] from=${primaryModel} to=${fallbackModel}`,
+      );
+      return {
+        result,
+        model: fallbackModel,
+        fallbackFrom: primaryModel,
+        fallbackReason: reason.slice(0, 300),
+      };
+    } catch (fbErr) {
+      const fbReason = fbErr instanceof Error ? fbErr.message : String(fbErr);
+      throw new Error(
+        `Gemini Decisionモデルの呼び出しに失敗しました (${primaryModel}: ${reason} / ${fallbackModel}: ${fbReason})`,
+      );
+    }
+  }
+}
+
+async function fetchGeminiDecision(
+  apiKey: string,
+  model: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, any>> {
+  const url = "https://generativelanguage.googleapis.com/v1beta/decisions";
+  const bodyObj = adaptDecisionPayloadForModel(model, payload);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GEMINI_REQUEST_TIMEOUT_MS);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify(bodyObj),
+      signal: ctrl.signal,
+    });
+  } catch (err) {
+    const isAbort = (err instanceof DOMException && err.name === "AbortError") ||
+      (err instanceof Error && err.name === "AbortError");
+    if (isAbort) {
+      throw createGeminiError(`Gemini Decision API Timeout (${model})`, {
+        status: 504,
+        retryable: true,
+        model,
+      });
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    throw createGeminiError(`Gemini Decision API Network Error (${model}): ${msg}`, {
+      retryable: true,
+      model,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw createGeminiError(
+      `Gemini Decision API Error (${model}): ${res.status} - ${bodyText.slice(0, 500)}`,
+      {
+        status: res.status,
+        retryable: isDecisionFallbackError(res.status, bodyText),
+        model,
+      },
+    );
+  }
+
+  let parsed: Record<string, any>;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    throw createGeminiError(`Gemini Decision API Invalid JSON (${model})`, {
+      status: res.status,
+      retryable: true,
+      model,
+    });
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !parsed.answers ||
+    typeof parsed.answers !== "object" ||
+    Object.keys(parsed.answers).length === 0
+  ) {
+    throw createGeminiError(`Gemini Decision API Empty Answers (${model})`, {
+      status: res.status,
+      retryable: true,
+      model,
+    });
+  }
+
+  return parsed;
+}
+
+function clampUnitInterval(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  if (n < 0) return 0;
+  if (n > 1) return 1;
+  return n;
+}
+
+function sanitizeNoulAnswer(raw: unknown) {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  // gemini-decision-2 spans full [0, 1]; do NOT clamp to [0.01, 0.99]
+  const noul = roundTo(clampUnitInterval(obj.noul, 0.5), 4);
+  const rawConf = obj.confidence != null
+    ? clampUnitInterval(obj.confidence, Math.max(noul, 1 - noul))
+    : Math.max(noul, 1 - noul);
+  return {
+    type: "noul" as const,
+    noul,
+    yes: noul >= 0.5,
+    confidence: roundTo(rawConf, 4),
+  };
+}
+
+function sanitizeChoiceAnswer(raw: unknown) {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const probsRaw = obj.probabilities && typeof obj.probabilities === "object"
+    ? (obj.probabilities as Record<string, unknown>)
+    : {};
+  const probabilities: Record<string, number> = {};
+  const entries: Array<{ option: string; probability: number }> = [];
+  for (const [k, v] of Object.entries(probsRaw)) {
+    const p = roundTo(clampUnitInterval(v, 0), 4);
+    probabilities[k] = p;
+    entries.push({ option: k, probability: p });
+  }
+  entries.sort((a, b) => b.probability - a.probability);
+  const choice = String(obj.choice || (entries[0] ? entries[0].option : "")).trim();
+  const rawConf = obj.confidence != null
+    ? clampUnitInterval(obj.confidence, entries[0]?.probability ?? 0)
+    : (probabilities[choice] ?? entries[0]?.probability ?? 0);
+  return {
+    type: "choice" as const,
+    choice,
+    confidence: roundTo(rawConf, 4),
+    probabilities,
+    topChoices: entries.slice(0, 5),
+  };
+}
+
+function sanitizeScoreAnswer(raw: unknown) {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rawScore = Number.isFinite(Number(obj.score)) ? Number(obj.score) : 2;
+  const probsRaw = obj.probabilities && typeof obj.probabilities === "object"
+    ? (obj.probabilities as Record<string, unknown>)
+    : {};
+  const legendRaw = obj.legend && typeof obj.legend === "object"
+    ? (obj.legend as Record<string, unknown>)
+    : {};
+
+  const probabilities1to5: Record<string, number> = {};
+  const legend1to5: Record<string, string> = {};
+  let bestIdx0 = 0;
+  let topLevelProbability = -1;
+
+  for (const [k, v] of Object.entries(probsRaw)) {
+    const idx = Number(k);
+    const p = roundTo(clampUnitInterval(v, 0), 4);
+    if (Number.isInteger(idx) && idx >= 0 && idx <= 4) {
+      probabilities1to5[String(idx + 1)] = p;
+      if (p > topLevelProbability) {
+        topLevelProbability = p;
+        bestIdx0 = idx;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(legendRaw)) {
+    const idx = Number(k);
+    if (Number.isInteger(idx) && idx >= 0 && idx <= 4) {
+      legend1to5[String(idx + 1)] = String(v || "").trim();
+    }
+  }
+  if (topLevelProbability < 0) topLevelProbability = 0;
+
+  const clampedRaw = Math.max(0, Math.min(4, rawScore));
+  const rawConf = obj.confidence != null
+    ? clampUnitInterval(obj.confidence, topLevelProbability)
+    : topLevelProbability;
+
+  return {
+    type: "score" as const,
+    rawScore: roundTo(clampedRaw, 4),
+    score1to5: roundTo(clampedRaw + 1, 2),
+    bestLevel1to5: bestIdx0 + 1,
+    topLevelProbability: roundTo(topLevelProbability, 4),
+    confidence: roundTo(rawConf, 4),
+    probabilities1to5,
+    legend1to5,
+  };
+}
+
+function sanitizeCropDecisionResult(
+  raw: Record<string, any>,
+  usedModel: string,
+  fallbackMeta: { fallbackFrom?: string; fallbackReason?: string } = {},
+) {
+  const ans = raw?.answers && typeof raw.answers === "object"
+    ? (raw.answers as Record<string, unknown>)
+    : {};
+
+  const has_pest_or_disease = sanitizeNoulAnswer(ans.has_pest_or_disease);
+  const is_harvest_ready = sanitizeNoulAnswer(ans.is_harvest_ready);
+  const is_packaging_ok = sanitizeNoulAnswer(ans.is_packaging_ok);
+  const is_packaged = sanitizeNoulAnswer(ans.is_packaged);
+  const grade = sanitizeChoiceAnswer(ans.grade);
+  const crop_type = sanitizeChoiceAnswer(ans.crop_type);
+  const growth_score = sanitizeScoreAnswer(ans.growth_score);
+
+  const primaryConfidences = [
+    has_pest_or_disease.confidence,
+    is_harvest_ready.confidence,
+    is_packaging_ok.confidence,
+    grade.confidence,
+    crop_type.confidence,
+    growth_score.confidence,
+  ];
+  const overallConfidence = roundTo(
+    primaryConfidences.reduce((sum, v) => sum + v, 0) / primaryConfidences.length,
+    4,
+  );
+
+  const nowIso = new Date().toISOString();
+  const judgedDate = formatJstTimestamp().slice(0, 10).replace(/\//g, "-");
+
+  return {
+    answers: {
+      has_pest_or_disease,
+      is_harvest_ready,
+      is_packaging_ok,
+      is_packaged,
+      grade,
+      crop_type,
+      growth_score,
+    },
+    overallConfidence,
+    model: usedModel,
+    fallbackFrom: String(fallbackMeta.fallbackFrom || ""),
+    fallbackReason: String(fallbackMeta.fallbackReason || ""),
+    judgedAt: nowIso,
+    judgedDate,
+    usage: raw?.usage && typeof raw.usage === "object" ? raw.usage : {},
+  };
+}
+
+async function handleEvaluateCropDecision(
+  apiKey: string,
+  params: Record<string, unknown>,
+) {
+  let base64Data = String(params.base64Data || "").trim();
+  let mimeType = String(params.mimeType || "").trim().toLowerCase();
+
+  const dataUrlMatch = base64Data.match(/^data:([^;]+);base64,([\s\S]+)$/i);
+  if (dataUrlMatch) {
+    if (!mimeType) mimeType = dataUrlMatch[1].trim().toLowerCase();
+    base64Data = dataUrlMatch[2];
+  }
+  base64Data = base64Data.replace(/\s+/g, "");
+  if (!base64Data) {
+    throw createGeminiError("判定する写真データが空です。", { retryable: false });
+  }
+  if (base64Data.length > 10_000_000) {
+    throw createGeminiError("画像サイズが大きすぎます（約7.5MB以下にしてください）。", { retryable: false });
+  }
+  if (mimeType === "image/jpg") mimeType = "image/jpeg";
+  if (!DECISION_ALLOWED_IMAGE_MIMES.has(mimeType)) {
+    mimeType = "image/jpeg";
+  }
+
+  const reqRes = String(params.resolution || "high").trim().toLowerCase();
+  const resolution = DECISION_ALLOWED_RESOLUTIONS.has(reqRes) ? reqRes : "high";
+
+  // 農園登録作物 + 標準作物候補をマージ（重複排除・最大80品目）
+  const cropCriteria: Record<string, string> = {};
+  const addedCount = () => Object.keys(cropCriteria).length;
+  const userCandidates = Array.isArray(params.cropCandidates) ? params.cropCandidates : [];
+  for (const raw of [...userCandidates, ...DEFAULT_CROP_CANDIDATES]) {
+    if (addedCount() >= 80) break;
+    const cleaned = sanitizeOptionId(raw);
+    if (!cleaned || cleaned === DECISION_OTHER_CROP_KEY) continue;
+    if (!(cleaned in cropCriteria)) {
+      cropCriteria[cleaned] = "";
+    }
+  }
+  cropCriteria[DECISION_OTHER_CROP_KEY] = DECISION_OTHER_CROP_DESC;
+
+  const fieldName = String(params.fieldName || "").replace(/[\r\n]+/g, " ").trim().slice(0, 80);
+  const memo = String(params.memo || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+  const contextLines = [
+    "日本の農業現場・出荷選果場で撮影された作物または農産物の写真です。視覚的特徴のみに基づいて各項目を客観的に判定してください。",
+  ];
+  if (fieldName) contextLines.push(`撮影圃場: ${fieldName}`);
+  if (memo) contextLines.push(`撮影メモ: ${memo}`);
+
+  const payload = {
+    input: [
+      { type: "text", text: contextLines.join("\n") + "\n" },
+      {
+        type: "image",
+        data: base64Data,
+        mime_type: mimeType,
+        resolution,
+      },
+    ],
+    questions: {
+      has_pest_or_disease: {
+        type: "noul",
+        instructions: "この写真の作物・果実・葉に、虫食い、害虫の付着、病斑、カビ、腐敗などの明確な病害虫被害が見られますか？",
+        criteria: {
+          true_description: "食害痕、穴あき、害虫、黒点・白粉・モザイク・変色などの病斑、カビや腐敗が確認できる。",
+          false_description: "明確な虫食い・病斑・カビは見られず、外観は健全である（または泥汚れ・自然な擦れ・撮影影のみ）。",
+        },
+      },
+      is_harvest_ready: {
+        type: "noul",
+        instructions: "この写真の作物は、色づき・大きさ・形状・張りなどの外観から収穫適期に達していますか？",
+        criteria: {
+          true_description: "品種に応じた十分な着色・肥大・充実が見られ、収穫・出荷して問題ない状態である。",
+          false_description: "未熟（着色不足・小ぶり・生育途中）、過熟・劣化、または生育初期の段階である。",
+        },
+      },
+      is_packaging_ok: {
+        type: "noul",
+        instructions: "この写真に写っている出荷用の梱包・袋詰め・箱詰め状態に不備（破れ、漏れ、潰れ、ズレ、封の甘さ、汚れ等）はありませんか？梱包されていない場合は、荷姿上の不備がなければはいとみなさず、保護・整列の状態も含めて慎重に判定してください。",
+        criteria: {
+          true_description: "袋・箱・トレイ・テープ・ラベルが破損なく清潔で、内容物が適切に収まり不備がない。",
+          false_description: "破れ・潰れ・水漏れ・汚れ・封の開き・配置の乱れなどの不備がある、または未梱包のまま裸で置かれている。",
+        },
+      },
+      is_packaged: {
+        type: "noul",
+        instructions: "この写真の作物は、袋・箱・パック・トレイ・ダンボールなどの梱包資材に収められていますか？",
+        criteria: {
+          true_description: "袋詰め、パック詰め、トレイ、箱、ダンボール、コンテナ等の梱包・包装資材に入った状態である。",
+          false_description: "圃場の株に付いたまま、または梱包資材に入っていない裸の状態で写っている。",
+        },
+      },
+      grade: {
+        type: "choice",
+        instructions: "この写真の農産物の外観品質（着色、形状の整い、傷・病害虫の有無、大きさの揃い）から、日本の青果物等級に当てはめるならどれが最も適切ですか？",
+        criteria: {
+          "秀": "最高等級。色づき・形状・ツヤが非常に整い、傷・汚れ・病害虫被害がほとんど見られない極上品。",
+          "優": "上級品。外観・着色・形状ともに良好で、ごく軽微な擦れやわずかな形状のばらつきはあるが市場価値が高い。",
+          "良": "標準品。食味・品質に問題はないが、やや色むら・軽微な傷・形の不揃いなどが見られる一般出荷品。",
+          "規格外": "明確な虫食い・病斑・割れ・腐敗・強い変形・著しい着色不良などがあり、通常等級の出荷に適さない状態。",
+        },
+      },
+      crop_type: {
+        type: "choice",
+        instructions: "この写真に主に写っている農作物（野菜・果物）はどれですか？",
+        criteria: cropCriteria,
+      },
+      growth_score: {
+        type: "score",
+        instructions: "この写真の作物の色づき・ツヤ・張り・生育状態を1〜5の5段階で評価してください。",
+        criteria: [
+          "1（非常に悪い）: 枯れ・腐敗・深刻な病害虫被害・著しい生育不良がある。",
+          "2（やや悪い）: 色づきや肥大が不十分、萎れ・変色・目立つ傷やばらつきがある。",
+          "3（普通）: 標準的な生育状態だが、着色・張り・形状の揃いにもう一息の余地がある。",
+          "4（良好）: 色づき・ツヤ・張りが良く、健全で品質の高い生育状態。",
+          "5（非常に良好）: 発色・形状・ツヤ・張りすべてが最高水準で、理想的かつ均一な状態。",
+        ],
+      },
+    },
+  };
+
+  const decisionModels = resolveDecisionModels();
+  const primaryModel = decisionModels[0] || "gemini-decision-2";
+  const fallbackModel = decisionModels.find((m) => m !== primaryModel) || "gemini-decision-1";
+  const { result, model: usedModel, fallbackFrom, fallbackReason } = await callDecisionWithFallback(
+    primaryModel,
+    fallbackModel,
+    (m) => fetchGeminiDecision(apiKey, m, payload),
+  );
+  return sanitizeCropDecisionResult(result, usedModel, { fallbackFrom, fallbackReason });
+}
+
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -1563,6 +2086,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "translateBatch":
         data = await handleTranslateBatch(apiKey, models, params, auth);
+        break;
+      case "evaluateCropDecision":
+        data = await handleEvaluateCropDecision(apiKey, params);
         break;
       default:
         return jsonResponse(

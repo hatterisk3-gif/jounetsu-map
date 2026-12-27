@@ -2703,6 +2703,7 @@
     var out = [];
     list.forEach(function (item) {
       var s = String(item == null ? '' : item).trim();
+      if (s === '軽のダンプなら可能') s = '軽のダンプまで可能';
       if (s && out.indexOf(s) < 0) out.push(s);
     });
     return out;
@@ -4481,7 +4482,7 @@
         };
       });
       var DEFAULT_FIELD_CONDITIONS_ = ['露地', 'ハウス'];
-      var DEFAULT_FIELD_STATUSES_ = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+      var DEFAULT_FIELD_STATUSES_ = ['田', '畑', '田畑両用', '果樹園', '農園', '苗床', '施設', '未使用（返却）'];
       var DEFAULT_FIELD_SOIL_TYPES_ = ['粘土質', '砂質', '壌質'];
       var conditions = [];
       var statuses = [];
@@ -7596,7 +7597,7 @@
       var target = findMemberInList_(members, params.targetUserId || reqId, params.targetUserName);
       if (!target) return { success: false, message: '対象ユーザーが見つかりません' };
       if (req && req.id !== target.id && !isAdminRole_(req.role)) {
-        return { success: false, message: '他のスタッフのカレンダーを見る権限がありません' };
+        return { success: false, message: 'この役割では他のスタッフのカレンダーを見られません' };
       }
       var year = parseInt(params.year, 10) || new Date().getFullYear();
       var month = parseInt(params.month, 10) || (new Date().getMonth() + 1);
@@ -7672,7 +7673,7 @@
       var target = findMemberInList_(members, params.targetUserId || params.requesterId, params.targetUserName);
       if (!target) return { success: false, message: '対象ユーザーが見つかりません' };
       if (!req || (req.id !== target.id && !isAdminRole_(req.role))) {
-        return { success: false, message: '休みを設定する権限がありません' };
+        return { success: false, message: 'この役割では休みを設定できません' };
       }
 
       var allLeaveRaw = await restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave');
@@ -7757,7 +7758,7 @@
       var target = findMemberInList_(members, params.targetUserId || params.requesterId, params.targetUserName);
       if (!target) return { success: false, message: '対象ユーザーが見つかりません' };
       if (!req || (req.id !== target.id && !isAdminRole_(req.role))) {
-        return { success: false, message: '休みを削除する権限がありません' };
+        return { success: false, message: 'この役割では休みを削除できません' };
       }
       var allLeaveRaw = await restSelectAll_('attendance_records', 'org_id=eq.' + encodeURIComponent(orgId) + '&record_kind=eq.leave&work_date=eq.' + encodeURIComponent(dateYmd));
       for (var i = 0; i < allLeaveRaw.length; i++) {
@@ -7777,7 +7778,7 @@
       var target = findMemberInList_(members, params.targetUserId || params.requesterId, params.targetUserName);
       if (!target) return { success: false, message: '対象ユーザーが見つかりません' };
       if (!req || (req.id !== target.id && !isAdminRole_(req.role))) {
-        return { success: false, message: '設定する権限がありません' };
+        return { success: false, message: 'この役割では設定できません' };
       }
       var src = Array.isArray(params.weeklyOffDays) ? params.weeklyOffDays : String(params.weeklyOffDays || '').split(/[,、\s]+/);
       var days = [];
@@ -7810,7 +7811,7 @@
       var target = findMemberInList_(members, params.targetUserId || params.requesterId, params.targetUserName);
       if (!target) return { success: false, message: '対象ユーザーが見つかりません' };
       if (!req || (req.id !== target.id && !isAdminRole_(req.role))) {
-        return { success: false, message: '設定する権限がありません' };
+        return { success: false, message: 'この役割では設定できません' };
       }
       var days = Array.isArray(target.weekly_off_days) ? target.weekly_off_days : [];
       var pts = dateYmd.split('-');
@@ -7991,7 +7992,7 @@
       var orgId = await resolveCurrentOrgId_();
       var members = await loadMembers_(orgId);
       var req = findMemberInList_(members, params.requesterId || params.userId, '');
-      if (!req) return { success: false, message: 'アクセス権限がありません' };
+      if (!req) return { success: false, message: 'この役割ではアクセスできません' };
 
       var year = parseInt(params.year, 10) || new Date().getFullYear();
       var month = parseInt(params.month, 10) || (new Date().getMonth() + 1);
@@ -8285,7 +8286,7 @@
       var orgId = await resolveCurrentOrgId_();
       var members = await loadMembers_(orgId);
       var req = findMemberInList_(members, params.requesterId || params.userId, '');
-      if (!req) return { success: false, message: 'アクセス権限がありません' };
+      if (!req) return { success: false, message: 'この役割ではアクセスできません' };
 
       var dateYmd = normYmdStr_(params.date) || formatJstNowParts_().ymd;
       var rangeDays = Math.max(1, Math.min(31, parseInt(params.rangeDays, 10) || 7));
@@ -16241,7 +16242,7 @@
     }
 
     async function ensureStatusColListP5_(orgId) {
-      var defaults = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+      var defaults = ['田', '畑', '田畑両用', '果樹園', '農園', '苗床', '施設', '未使用（返却）'];
       var rows = await readFieldSettingsP5_(orgId);
       var list = readColListFromSettings_(rows, 'status');
       if (!list.length) {
@@ -16724,7 +16725,7 @@
       params = params || {};
       var uname = String(params.userName || '').trim();
       var orgId = await resolveCurrentOrgId_();
-      if (!(await isAdminRoleP5_(orgId, uname))) throw new Error('管理者権限が必要です');
+      if (!(await isAdminRoleP5_(orgId, uname))) throw new Error('管理者の役割が必要です');
       var cats = Array.isArray(params.categories) ? params.categories : [];
       if (!cats.length) throw new Error('カテゴリが空です');
       var seen = {}, toInsert = [];
@@ -16753,7 +16754,7 @@
     registerAction('resetAllManureStatus', async function (params) {
       var uname = String((params && params.userName) || '').trim();
       var orgId = await resolveCurrentOrgId_();
-      if (!(await isAdminRoleP5_(orgId, uname))) throw new Error('管理者権限が必要です');
+      if (!(await isAdminRoleP5_(orgId, uname))) throw new Error('管理者の役割が必要です');
       var cats = await readProdMgmtCategoriesP5_(orgId);
       var fieldRows = await restSelectAll_('fields', 'org_id=eq.' + encodeURIComponent(orgId) + '&entity_type=eq.field');
       var count = 0;
@@ -17287,7 +17288,7 @@
         }
       );
       if (!Array.isArray(rows) || !rows.length) {
-        return { success: false, message: '農園名を変更する権限がありません（管理者以上が必要です）' };
+        return { success: false, message: 'この役割では農園名を変更できません（管理者以上が必要です）' };
       }
       var updated = rows[0];
       var resolvedName = String(updated.name || nextName).trim();
@@ -17389,7 +17390,7 @@
       var existingMembers = await restSelectAll_('org_members', 'org_id=eq.' + encOrg);
       var actorMember = resolveActorMemberP5_(existingMembers, p);
       if (actorMember && roleRankP5_(dbRole) > roleRankP5_(actorMember.role)) {
-        return { success: false, message: '自分の権限より上位の役職は付与できません' };
+        return { success: false, message: '自分の役割より上位の役割は付与できません' };
       }
       var existingIds = {};
       existingMembers.forEach(function (m) {
@@ -17473,7 +17474,7 @@
           actorName,
           'メンバー追加',
           loginId,
-          '名前:' + userName + ' / 権限:' + roleLabelP5_(dbRole) + ' / 拠点:' + (locStr || '未設定')
+          '名前:' + userName + ' / 役割:' + roleLabelP5_(dbRole) + ' / 拠点:' + (locStr || '未設定')
         );
       }
 
@@ -17556,10 +17557,10 @@
       if (actorMember && nextDbRole !== currentDbRole) {
         var actorRank = roleRankP5_(actorMember.role);
         if (roleRankP5_(currentDbRole) > actorRank) {
-          return { success: false, message: '上位役職の権限は変更できません' };
+          return { success: false, message: '上位の役割は変更できません' };
         }
         if (roleRankP5_(nextDbRole) > actorRank) {
-          return { success: false, message: '自分の権限より上位の役職には変更できません' };
+          return { success: false, message: '自分の役割より上位の役割には変更できません' };
         }
       }
       var uiRole = isAdminMemberRoleP5_(nextDbRole) ? '管理者' : '作業員';
@@ -17615,7 +17616,7 @@
         actorName,
         'メンバー更新',
         nextUserId,
-        nextUserName + ' / 権限:' + roleLabelP5_(nextDbRole) + ' / 拠点:' + (locStr || '未設定') + ' / 部署:' + (deptStr || '未設定')
+        nextUserName + ' / 役割:' + roleLabelP5_(nextDbRole) + ' / 拠点:' + (locStr || '未設定') + ' / 部署:' + (deptStr || '未設定')
       );
 
       var prefSnapshot = {};
@@ -24738,7 +24739,7 @@
       return {
         allowed: false,
         needsOwnerSetup: false,
-        reason: '経営者権限がありません（作業員アカウントでは閲覧できません）'
+        reason: '経営者の役割がありません（作業員アカウントでは閲覧できません）'
       };
     }
     if (role === 'developer') {
@@ -24791,7 +24792,7 @@
     return {
       allowed: false,
       needsOwnerSetup: false,
-      reason: '経営者権限がありません。'
+      reason: '経営者の役割がありません。'
     };
   }
 
@@ -24948,7 +24949,7 @@
       var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
       var access = mgmtCheckExecutiveAccess_(rawMembers, existing, currentMember);
       if (!access.allowed) {
-        throw new Error(access.reason || '経営者権限が必要です');
+        throw new Error(access.reason || '経営者の役割が必要です');
       }
 
       var actor = resolveCurrentActorName_(params) || (currentMember && (currentMember.display_name || currentMember.login_id)) || '経営者';
@@ -24998,7 +24999,7 @@
       var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
       var access = mgmtCheckExecutiveAccess_(rawMembers, existingConfig, currentMember);
       if (!access.allowed) {
-        throw new Error(access.reason || '経営者権限が必要です');
+        throw new Error(access.reason || '経営者の役割が必要です');
       }
 
       var candInput = (params.candidate && typeof params.candidate === 'object') ? params.candidate : params;
@@ -25043,7 +25044,7 @@
       var currentMember = mgmtResolveCurrentMember_(rawMembers, params);
       var access = mgmtCheckExecutiveAccess_(rawMembers, existingConfig, currentMember);
       if (!access.allowed) {
-        throw new Error(access.reason || '経営者権限が必要です');
+        throw new Error(access.reason || '経営者の役割が必要です');
       }
 
       var candRow = (Array.isArray(fetched[2]) && fetched[2].length && fetched[2][0].value) ? fetched[2][0].value : {};
@@ -28528,8 +28529,308 @@
     });
   }
 
+  // ========================================================================
+  // AI自動判定（Gemini Decision 2）＆ 判定履歴
+  // ========================================================================
+  function registerCropDecisionHandlers_() {
+    var CD_UUID_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    var CD_FALLBACK_PREFIX_ = 'crop_decision.hist.';
+
+    function cdUuidOrNull_(v) {
+      var s = String(v == null ? '' : v).trim();
+      return CD_UUID_RE_.test(s) ? s : null;
+    }
+
+    function cdIsMissingTableErr_(err) {
+      var msg = String((err && err.message) || err || '');
+      return /404|42P01|PGRST205|crop_decision_history/i.test(msg);
+    }
+
+    function cdTodayJstYmd_() {
+      var d = new Date(Date.now() + 9 * 3600 * 1000);
+      var z = function (n) { return n < 10 ? '0' + n : String(n); };
+      return d.getUTCFullYear() + '-' + z(d.getUTCMonth() + 1) + '-' + z(d.getUTCDate());
+    }
+
+    function cdNormalizeRow_(r, isFallback) {
+      r = r || {};
+      var ans = (r.answers && typeof r.answers === 'object') ? r.answers : {};
+      var usage = (r.usage && typeof r.usage === 'object') ? r.usage : {};
+      return {
+        id: String(r.id || ''),
+        judgedAt: String(r.judged_at || r.judgedAt || ''),
+        judgedDate: String(r.judged_date || r.judgedDate || ''),
+        photoUrl: String(r.photo_url || r.photoUrl || ''),
+        photoR2Key: String(r.photo_r2_key || r.photoR2Key || ''),
+        photoAssetId: String(r.photo_asset_id || r.photoAssetId || ''),
+        fieldId: String(r.field_id || r.fieldId || ''),
+        fieldName: String(r.field_name || r.fieldName || ''),
+        cropName: String(r.crop_name || r.cropName || ''),
+        grade: String(r.grade || ''),
+        growthScore: (r.growth_score != null || r.growthScore != null)
+          ? Number(r.growth_score != null ? r.growth_score : r.growthScore)
+          : null,
+        hasPestOrDisease: (typeof r.has_pest_or_disease === 'boolean')
+          ? r.has_pest_or_disease
+          : (typeof r.hasPestOrDisease === 'boolean' ? r.hasPestOrDisease : null),
+        isHarvestReady: (typeof r.is_harvest_ready === 'boolean')
+          ? r.is_harvest_ready
+          : (typeof r.isHarvestReady === 'boolean' ? r.isHarvestReady : null),
+        isPackagingOk: (typeof r.is_packaging_ok === 'boolean')
+          ? r.is_packaging_ok
+          : (typeof r.isPackagingOk === 'boolean' ? r.isPackagingOk : null),
+        overallConfidence: (r.overall_confidence != null || r.overallConfidence != null)
+          ? Number(r.overall_confidence != null ? r.overall_confidence : r.overallConfidence)
+          : null,
+        model: String(r.model || 'gemini-decision-2'),
+        memo: String(r.memo || ''),
+        judgedBy: String(r.judged_by || r.judgedBy || ''),
+        answers: ans,
+        usage: usage,
+        createdAt: String(r.created_at || r.createdAt || ''),
+        storageMode: isFallback ? 'org_settings_fallback' : 'table'
+      };
+    }
+
+    function cdFilterFallbackItems_(items, filters) {
+      return items.filter(function (it) {
+        if (filters.cropName && String(it.cropName || '').indexOf(filters.cropName) < 0) return false;
+        if (filters.grade && String(it.grade || '') !== filters.grade) return false;
+        if (filters.dateFrom && String(it.judgedDate || '') < filters.dateFrom) return false;
+        if (filters.dateTo && String(it.judgedDate || '') > filters.dateTo) return false;
+        return true;
+      });
+    }
+
+    registerAction('evaluateCropDecision', async function (params) {
+      params = params || {};
+      var base64Data = String(params.base64Data || '').trim();
+      var mimeType = String(params.mimeType || 'image/jpeg').trim();
+      if (!base64Data) throw new Error('判定する写真が指定されていません');
+      return await callEdgeFunction_('gemini-proxy', {
+        action: 'evaluateCropDecision',
+        params: {
+          base64Data: base64Data,
+          mimeType: mimeType,
+          resolution: String(params.resolution || 'high').trim(),
+          cropCandidates: Array.isArray(params.cropCandidates) ? params.cropCandidates.slice(0, 60) : [],
+          fieldName: String(params.fieldName || '').trim().slice(0, 80),
+          memo: String(params.memo || '').trim().slice(0, 200)
+        }
+      });
+    });
+
+    registerAction('listCropDecisionHistory', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var limit = Math.max(1, Math.min(100, Math.round(Number(params.limit) || 30)));
+      var offset = Math.max(0, Math.round(Number(params.offset) || 0));
+      var cropName = String(params.cropName || '').trim();
+      var grade = String(params.grade || '').trim();
+      var dateFrom = String(params.dateFrom || '').trim().replace(/\//g, '-');
+      var dateTo = String(params.dateTo || '').trim().replace(/\//g, '-');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) dateFrom = '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) dateTo = '';
+
+      var q = 'org_id=eq.' + encodeURIComponent(orgId);
+      if (cropName) q += '&crop_name=ilike.' + encodeURIComponent('*' + cropName + '*');
+      if (grade) q += '&grade=eq.' + encodeURIComponent(grade);
+      if (dateFrom) q += '&judged_date=gte.' + encodeURIComponent(dateFrom);
+      if (dateTo) q += '&judged_date=lte.' + encodeURIComponent(dateTo);
+      q += '&select=id,judged_at,judged_date,photo_url,photo_r2_key,photo_asset_id,field_id,field_name,crop_name,grade,growth_score,has_pest_or_disease,is_harvest_ready,is_packaging_ok,overall_confidence,model,memo,judged_by,answers,usage,created_at';
+      q += '&order=judged_at.desc&limit=' + (limit + 1) + '&offset=' + offset;
+
+      try {
+        var rows = await restFetch('rest/v1/crop_decision_history?' + q);
+        var arr = Array.isArray(rows) ? rows : [];
+        var hasMore = arr.length > limit;
+        var sliced = hasMore ? arr.slice(0, limit) : arr;
+        return {
+          items: sliced.map(function (r) { return cdNormalizeRow_(r, false); }),
+          hasMore: hasMore,
+          storageMode: 'table'
+        };
+      } catch (err) {
+        if (!cdIsMissingTableErr_(err)) throw err;
+        var fbRows = await restSelectAll_(
+          'org_settings',
+          'org_id=eq.' + encodeURIComponent(orgId) +
+          '&setting_key=like.' + encodeURIComponent(CD_FALLBACK_PREFIX_ + '*') +
+          '&select=setting_key,value,updated_at'
+        ).catch(function () { return []; });
+        var fbItems = (Array.isArray(fbRows) ? fbRows : [])
+          .map(function (r) {
+            var val = (r && r.value && typeof r.value === 'object') ? r.value : {};
+            var idFromKey = String((r && r.setting_key) || '').slice(CD_FALLBACK_PREFIX_.length);
+            return cdNormalizeRow_(Object.assign({}, val, { id: val.id || idFromKey }), true);
+          })
+          .filter(function (it) { return !!it.id; });
+        fbItems = cdFilterFallbackItems_(fbItems, { cropName: cropName, grade: grade, dateFrom: dateFrom, dateTo: dateTo });
+        fbItems.sort(function (a, b) {
+          return String(b.judgedAt || b.createdAt || '').localeCompare(String(a.judgedAt || a.createdAt || ''));
+        });
+        var page = fbItems.slice(offset, offset + limit);
+        return {
+          items: page,
+          hasMore: fbItems.length > offset + limit,
+          storageMode: 'org_settings_fallback'
+        };
+      }
+    });
+
+    registerAction('saveCropDecisionHistory', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var answers = (params.answers && typeof params.answers === 'object') ? params.answers : {};
+      var usage = (params.usage && typeof params.usage === 'object') ? params.usage : {};
+      var nowIso = String(params.judgedAt || '').trim() || new Date().toISOString();
+      var rawDate = String(params.judgedDate || '').trim().replace(/\//g, '-');
+      var judgedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : cdTodayJstYmd_();
+
+      var gradeAns = answers.grade || {};
+      var cropAns = answers.crop_type || {};
+      var scoreAns = answers.growth_score || {};
+      var pestAns = answers.has_pest_or_disease || {};
+      var harvestAns = answers.is_harvest_ready || {};
+      var packAns = answers.is_packaging_ok || {};
+
+      var growthScoreVal = (params.growthScore != null && isFinite(Number(params.growthScore)))
+        ? Number(params.growthScore)
+        : (scoreAns.score1to5 != null && isFinite(Number(scoreAns.score1to5)) ? Number(scoreAns.score1to5) : null);
+
+      var overallConfVal = (params.overallConfidence != null && isFinite(Number(params.overallConfidence)))
+        ? Number(params.overallConfidence)
+        : null;
+
+      var rowPayload = {
+        org_id: orgId,
+        judged_at: nowIso,
+        judged_date: judgedDate,
+        photo_url: String(params.photoUrl || '').trim(),
+        photo_r2_key: String(params.photoR2Key || '').trim(),
+        photo_asset_id: cdUuidOrNull_(params.photoAssetId),
+        field_id: cdUuidOrNull_(params.fieldId),
+        field_name: String(params.fieldName || '').trim().slice(0, 120),
+        crop_name: String(params.cropName || cropAns.choice || '').trim().slice(0, 80),
+        grade: String(params.grade || gradeAns.choice || '').trim().slice(0, 20),
+        growth_score: growthScoreVal,
+        has_pest_or_disease: typeof params.hasPestOrDisease === 'boolean'
+          ? params.hasPestOrDisease
+          : (typeof pestAns.yes === 'boolean' ? pestAns.yes : null),
+        is_harvest_ready: typeof params.isHarvestReady === 'boolean'
+          ? params.isHarvestReady
+          : (typeof harvestAns.yes === 'boolean' ? harvestAns.yes : null),
+        is_packaging_ok: typeof params.isPackagingOk === 'boolean'
+          ? params.isPackagingOk
+          : (typeof packAns.yes === 'boolean' ? packAns.yes : null),
+        overall_confidence: overallConfVal,
+        model: String(params.model || 'gemini-decision-2').trim().slice(0, 80),
+        memo: String(params.memo || '').trim().slice(0, 500),
+        judged_by: String(params.judgedBy || '').trim().slice(0, 80),
+        answers: answers,
+        usage: usage
+      };
+
+      try {
+        var inserted = await restFetch('rest/v1/crop_decision_history', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation'
+          },
+          body: JSON.stringify(rowPayload)
+        });
+        var saved = Array.isArray(inserted) ? inserted[0] : inserted;
+        return {
+          success: true,
+          item: cdNormalizeRow_(saved || rowPayload, false),
+          storageMode: 'table'
+        };
+      } catch (err) {
+        if (!cdIsMissingTableErr_(err)) throw err;
+        var fbId = 'fallback_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        var fbValue = Object.assign({}, rowPayload, {
+          id: fbId,
+          created_at: new Date().toISOString()
+        });
+        await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            org_id: orgId,
+            setting_key: CD_FALLBACK_PREFIX_ + fbId,
+            value: fbValue,
+            updated_by: rowPayload.judged_by || ''
+          })
+        });
+        return {
+          success: true,
+          item: cdNormalizeRow_(fbValue, true),
+          storageMode: 'org_settings_fallback'
+        };
+      }
+    });
+
+    registerAction('deleteCropDecisionHistory', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('削除する履歴IDが指定されていません');
+      var orgId = await resolveCurrentOrgId_();
+      var photoR2Key = String(params.photoR2Key || '').trim();
+      var photoAssetId = String(params.photoAssetId || '').trim();
+
+      var deletedFromFallback = false;
+      if (id.indexOf('fallback_') === 0) {
+        await restFetch(
+          'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+          '&setting_key=eq.' + encodeURIComponent(CD_FALLBACK_PREFIX_ + id),
+          { method: 'DELETE' }
+        );
+        deletedFromFallback = true;
+      } else {
+        try {
+          await restFetch(
+            'rest/v1/crop_decision_history?org_id=eq.' + encodeURIComponent(orgId) +
+            '&id=eq.' + encodeURIComponent(id),
+            { method: 'DELETE' }
+          );
+        } catch (err) {
+          if (!cdIsMissingTableErr_(err)) throw err;
+          await restFetch(
+            'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+            '&setting_key=eq.' + encodeURIComponent(CD_FALLBACK_PREFIX_ + id),
+            { method: 'DELETE' }
+          );
+          deletedFromFallback = true;
+        }
+      }
+
+      if (photoR2Key || photoAssetId) {
+        try {
+          await deleteFromR2({
+            orgId: orgId,
+            r2Key: photoR2Key || undefined,
+            assetId: photoAssetId || undefined
+          });
+        } catch (eR2) {
+          console.warn('[crop-decision R2 delete warning]', eR2);
+        }
+      }
+
+      return {
+        success: true,
+        id: id,
+        storageMode: deletedFromFallback ? 'org_settings_fallback' : 'table'
+      };
+    });
+  }
+
   registerFindHubHandlers_();
   registerSheetImportHandlers_();
+  registerCropDecisionHandlers_();
 
   if (config_.enableAllActions) {
     Object.keys(registeredHandlers_).forEach(function (k) {

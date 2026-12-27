@@ -335,9 +335,9 @@
     </div>
   </div>
 
-  <script src="api-client.js?v=1788600000694"></script>
+  <script src="api-client.js?v=1788600000711"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000697"></script>
+  <script src="supabase-bridge.js?v=1788600000711"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script>
     (function () {
@@ -417,7 +417,7 @@
         banner.innerHTML =
           '<div>参加先カンパニー: <strong>' + esc(orgName) + '</strong></div>' +
           '<div class="inv-banner-meta">' +
-            '<span class="inv-pill">権限: ' + esc(roleLabel) + '</span>' +
+            '<span class="inv-pill">役割: ' + esc(roleLabel) + '</span>' +
             '<span class="inv-pill">コード: ' + esc(data.inviteCode || '') + '</span>' +
             (memo ? '<span>' + esc(memo) + '</span>' : '') +
           '</div>';
@@ -476,6 +476,12 @@
       }
 
       async function finishRegistration(data, fallbackUser, fallbackPw, fallbackLoc) {
+        var regMethod = googleAccessToken ? 'google' : (lineAccessToken ? 'line' : 'password');
+        try {
+          if (window.PassionMapLoginHistory && typeof window.PassionMapLoginHistory.record === 'function') {
+            window.PassionMapLoginHistory.record(regMethod);
+          }
+        } catch (eHist) {}
         var info = saveAccountSession(data, fallbackUser, fallbackPw, fallbackLoc);
         googleAccessToken = '';
         lineAccessToken = '';

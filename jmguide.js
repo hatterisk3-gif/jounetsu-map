@@ -264,6 +264,9 @@
     if (global.JMGuideWorkLog && typeof JMGuideWorkLog.clearDraft === 'function') {
       JMGuideWorkLog.clearDraft();
     }
+    if (global.JMGuideDecision && typeof JMGuideDecision.clearState === 'function') {
+      JMGuideDecision.clearState();
+    }
     state.sheetMode = '';
     $('pgSheet').classList.remove('is-open');
     document.body.classList.remove('jg-sheet-open');
@@ -276,6 +279,9 @@
   }
 
   function requestCloseSheet() {
+    if (global.JMGuideDecision && typeof JMGuideDecision.handleBack === 'function' && JMGuideDecision.handleBack()) {
+      return;
+    }
     if (global.JMGuideWorkLog && typeof JMGuideWorkLog.handleBack === 'function' && JMGuideWorkLog.handleBack()) {
       return;
     }
@@ -679,6 +685,7 @@
               return;
             }
             applyAuthResult_(res2, res2.userId || res2.name || '', '');
+            try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('google'); } catch (eHist) {}
             setLoginStatus_('', false);
             await enterApp();
             refreshPortalProfile_();
@@ -700,6 +707,7 @@
         return;
       }
       applyAuthResult_(data, data.userId || data.name || '', '');
+      try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('google'); } catch (eHist) {}
       setLoginStatus_('', false);
       await enterApp();
       refreshPortalProfile_();
@@ -741,6 +749,7 @@
               return;
             }
             applyAuthResult_(res2, res2.userId || res2.name || '', '');
+            try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('line'); } catch (eHist) {}
             setLoginStatus_('', false);
             await enterApp();
             refreshPortalProfile_();
@@ -762,6 +771,7 @@
         return;
       }
       applyAuthResult_(data, data.userId || data.name || '', '');
+      try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('line'); } catch (eHist) {}
       setLoginStatus_('', false);
       await enterApp();
       refreshPortalProfile_();
@@ -1134,6 +1144,16 @@
     html += '<button type="button" class="pg-quick-btn" data-qa="garage"><span class="pg-quick-ico is-blue">' + SVG.wrench + '</span>農機点検</button>';
     html += '<button type="button" class="pg-quick-btn" data-qa="cal"><span class="pg-quick-ico is-purple">' + SVG.cal + '</span>予定追加</button>';
     html += '</section>';
+
+    // AI Decision (Gemini Decision 2)
+    html += '<section class="pg-cp-card pg-dec-home-card">';
+    html += '<div class="pg-cp-card-head">';
+    html += '<span class="pg-une3d-ico pg-dec-home-ico" aria-hidden="true">🤖</span>';
+    html += '<span><b>AI 自動判定</b><small>写真から病害虫・収穫適期・等級・生育を判定</small></span></div>';
+    html += '<div class="pg-cp-card-actions">';
+    html += '<button type="button" class="pg-btn" data-home="decision-judge">📷 自動判定</button>';
+    html += '<button type="button" class="pg-btn ghost" data-home="decision-history">履歴を見る</button>';
+    html += '</div></section>';
 
     // Low Stock Alert
     if (lows.length) {
@@ -2529,7 +2549,7 @@
     global.isAdminAuthenticatedForCad_ = function () { return isAdmin(); };
     global.requireAdminLoginForCad_ = function () {
       if (isAdmin()) return true;
-      toast('管理者権限が必要です', true);
+      toast('管理者の役割が必要です', true);
       return false;
     };
   }
@@ -2636,7 +2656,7 @@
   function openNativeCadModal(field, callbacks) {
     if (!field || !field.id) return;
     if (!isAdmin()) {
-      toast('管理者権限が必要です', true);
+      toast('管理者の役割が必要です', true);
       return;
     }
     if (typeof global.openCadRegistry !== 'function' && typeof global.openCADMode !== 'function') {
@@ -4603,7 +4623,29 @@
     }
   }
 
+  function renderLoginHistoryHint_() {
+    try {
+      if (global.PassionMapLoginHistory && typeof global.PassionMapLoginHistory.applyToLoginUi === 'function') {
+        global.PassionMapLoginHistory.applyToLoginUi({
+          container: '#pgLoginHistoryHint',
+          buttons: {
+            google: '#pgGoogleLoginBtn',
+            line: '#pgLineLoginBtn',
+            password: '#pgLoginBtn'
+          },
+          theme: 'jmguide'
+        });
+      }
+    } catch (e) {}
+  }
+
   function logout() {
+    try {
+      if (!localStorage.getItem('passionMapLoginHistory') && localStorage.getItem('passionMapUserPw') &&
+          global.PassionMapLoginHistory && typeof global.PassionMapLoginHistory.record === 'function') {
+        global.PassionMapLoginHistory.record('password');
+      }
+    } catch (eHist) {}
     [
       'passionMapUserId', 'passionMapUserPw', 'passionMapUserName', 'passionMapUserRole',
       'passionMapUserRawRole', 'passionMapSupabaseSession',
@@ -4623,6 +4665,7 @@
       var res = await call('deleteMyAccount', { userName: state.userName });
       if (!res || !res.success) throw new Error((res && res.message) || '削除できませんでした');
       toast('アカウントを削除しました');
+      try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.clear(); } catch (eHist) {}
       logout();
     } catch (e) {
       toast((e && e.message) || 'アカウント削除に失敗しました', true);
@@ -4684,6 +4727,7 @@
             try {
               var res2 = await loginWith(id, pw, picked.orgSlug);
               if (res2 && res2.success) {
+                try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('password'); } catch (eHist) {}
                 setLoginStatus_('', false);
                 await enterApp();
               }
@@ -4697,6 +4741,7 @@
           setLoginStatus_(res.message || 'ログインする農園を選択してください', true);
           return;
         }
+        try { if (global.PassionMapLoginHistory) global.PassionMapLoginHistory.record('password'); } catch (eHist) {}
         await enterApp();
       } catch (e) {
         setLoginStatus_((e && e.message) || 'ログインできませんでした', false);
@@ -4720,6 +4765,7 @@
     $('pgLoginInstallBtn').onclick = function () {
       openInstallGuideSheet();
     };
+    renderLoginHistoryHint_();
 
     // Sheet & Keyboard
     $('pgSheetClose').onclick = requestCloseSheet;
@@ -4905,6 +4951,8 @@
         if (h === 'une3d') openUne3dSetup();
         if (h === 'cp-plan') openCultivation('plan');
         if (h === 'cp-list') openCultivation('list');
+        if (h === 'decision-judge' && global.JMGuideDecision) JMGuideDecision.open('judge');
+        if (h === 'decision-history' && global.JMGuideDecision) JMGuideDecision.open('history');
         return;
       }
 
@@ -5011,6 +5059,7 @@
     // Sheet delegated click
     $('pgSheetBody').onclick = function (ev) {
       var el = ev.target;
+      if (global.JMGuideDecision && JMGuideDecision.handleClick(ev)) return;
       if (global.JMGuideWorkLog && JMGuideWorkLog.handleClick(ev)) return;
       if (el.closest('#pgSaveLogBtn')) { saveLog(); return; }
       if (el.closest('#pgSaveSowBtn')) { saveSow(); return; }
@@ -5195,9 +5244,11 @@
     };
 
     $('pgSheetBody').onchange = function (ev) {
+      if (global.JMGuideDecision && JMGuideDecision.handleChange(ev)) return;
       if (global.JMGuideWorkLog && JMGuideWorkLog.handleChange(ev)) return;
     };
     $('pgSheetBody').oninput = function (ev) {
+      if (global.JMGuideDecision && JMGuideDecision.handleInput(ev)) return;
       if (global.JMGuideWorkLog && JMGuideWorkLog.handleInput(ev)) return;
       var id = ev.target && ev.target.id;
       if (id === 'pgMoveQty') {
@@ -5256,6 +5307,7 @@
       loginEl.style.display = '';
       loginEl.classList.add('is-open');
     }
+    renderLoginHistoryHint_();
     syncLoginInstallButton();
     if (global.PassionMapGoogleAuth && typeof global.PassionMapGoogleAuth.ensureGsiScript === 'function') {
       global.PassionMapGoogleAuth.ensureGsiScript().catch(function () {});
@@ -5361,6 +5413,24 @@
     openSheet('画面設定', html, 'skin');
   }
 
+  function attachDecisionHost() {
+    if (!global.JMGuideDecision || typeof JMGuideDecision.attach !== 'function') return;
+    JMGuideDecision.attach({
+      state: state,
+      call: call,
+      toast: toast,
+      esc: esc,
+      fields: fields,
+      workRecords: workRecords,
+      openSheet: openSheet,
+      closeSheet: closeSheet,
+      todayYmd: todayYmd,
+      isSheetOpen: isSheetOpen,
+      sheetMode: function () { return state.sheetMode; },
+      nativeHaptic: nativeHaptic
+    });
+  }
+
   function attachWorkLogHost() {
     if (!global.JMGuideWorkLog || typeof JMGuideWorkLog.attach !== 'function') return;
     JMGuideWorkLog.attach({
@@ -5422,6 +5492,7 @@
   async function boot() {
     applySkin(readSkinId(), false);
     attachWorkLogHost();
+    attachDecisionHost();
     bind();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js?v=portal-share5-push1', { scope: '/' }).catch(function () {});

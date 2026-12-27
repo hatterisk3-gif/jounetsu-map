@@ -306,8 +306,8 @@
       ? window.isWorkerAdmin()
       : ((localStorage.getItem('passionMapUserRole') || '作業員') === '管理者');
     if (!isAdmin) {
-      if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
-      else alert('管理者権限が必要です。');
+      if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
+      else alert('管理者の役割が必要です。');
       return;
     }
     if (/admin(?:2)?\.html/i.test(location.pathname || '') || /admin(?:2)?\.html/i.test(location.href || '')) {
@@ -322,8 +322,8 @@
       ? window.isWorkerAdmin()
       : ((localStorage.getItem('passionMapUserRole') || '作業員') === '管理者');
     if (!isAdmin) {
-      if (typeof customAlert === 'function') customAlert('管理者権限が必要です。');
-      else alert('管理者権限が必要です。');
+      if (typeof customAlert === 'function') customAlert('管理者の役割が必要です。');
+      else alert('管理者の役割が必要です。');
       return;
     }
     if (/schedule\.html/i.test(location.pathname || '') || /schedule\.html/i.test(location.href || '')) {
@@ -4556,7 +4556,7 @@
       <div id="assignScheduleModal" style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); z-index:10008; display:flex; align-items:center; justify-content:center;">
         <div style="background:white; width:90%; max-width:420px; border-radius:12px; padding:16px; box-shadow:0 10px 25px rgba(0,0,0,0.4);">
           <h3 style="margin-top:0; color:#2e7d32; font-size:16px;">👤 作業担当メンバーの割り当て</h3>
-          <div style="font-size:12px; color:#666; margin-bottom:10px;">管理者権限：この作業予定を担当するメンバーを指定・割り当てられます。</div>
+          <div style="font-size:12px; color:#666; margin-bottom:10px;">管理者役割：この作業予定を担当するメンバーを指定・割り当てられます。</div>
           <input type="text" id="assignedUsersInput" value="${assignedVal}" placeholder="例: 山田太郎, 佐藤花子" style="width:100%; padding:8px; box-sizing:border-box; border:1px solid #ccc; border-radius:4px; font-size:14px; margin-bottom:12px;">
           <div style="display:flex; gap:10px;">
             <button type="button" onclick="submitScheduleAssignment(${rowIndex || 0}, '${scheduleKey || ''}')" style="flex:2; background:#2e7d32; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">割り当てを更新</button>

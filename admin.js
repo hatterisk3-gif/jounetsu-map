@@ -1,5 +1,5 @@
 
-let currentUser = "", loadedPolygons = {}, editingId = null, originalCoordsForEdit = [], pdlLocations = [], pdlLocationDetails = [], pdlConditions = ['露地', 'ハウス'], pdlStatuses = ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'], pdlSoilTypes = ['粘土質', '砂質', '壌質'], toukiList = [], map, drawingManager, infoWindow, currentPolygon = null, currentMarker = null, isMergeMode = false, mergeBaseId = null, userLocationMarker = null, isBatchDeleteMode = false, selectedForDelete = [];
+let currentUser = "", loadedPolygons = {}, editingId = null, originalCoordsForEdit = [], pdlLocations = [], pdlLocationDetails = [], pdlConditions = ['露地', 'ハウス'], pdlStatuses = ['田', '畑', '田畑両用', '果樹園', '農園', '苗床', '施設', '未使用（返却）'], pdlSoilTypes = ['粘土質', '砂質', '壌質'], toukiList = [], map, drawingManager, infoWindow, currentPolygon = null, currentMarker = null, isMergeMode = false, mergeBaseId = null, userLocationMarker = null, isBatchDeleteMode = false, selectedForDelete = [];
 window.loadedPolygons = loadedPolygons;
 
 const JP_PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県', '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県', '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県'];
@@ -505,10 +505,24 @@ window.isAdminAuthenticatedForCad_ = () => {
     return false;
 };
 
+function renderAdminLoginHistoryHint_() {
+    try {
+        if (window.PassionMapLoginHistory && typeof window.PassionMapLoginHistory.applyToLoginUi === 'function') {
+            window.PassionMapLoginHistory.applyToLoginUi({
+                container: '#adminLoginHistoryHint',
+                buttons: { password: '#loginBtn' },
+                theme: 'light',
+                oauthPortalUrl: 'index.html'
+            });
+        }
+    } catch (e) { }
+}
+
 window.showAdminLoginForCad_ = (msg) => {
     try {
         const loginScreen = document.getElementById('loginScreen');
         if (loginScreen) loginScreen.style.display = 'flex';
+        renderAdminLoginHistoryHint_();
         const err = document.getElementById('loginError');
         if (err) err.innerText = msg || '⛔ 畝CADを開くには管理者ログインが必要です';
         // 作業員資格情報が入っていても、管理者PWを優先してフォームを戻す
@@ -1995,6 +2009,7 @@ async function restoreAdminSupabaseSession_(options = {}) {
             if (typeof restoreAdminLoginForm === 'function') restoreAdminLoginForm();
         } catch (ePrefill) { }
         if (loginScreen) loginScreen.style.display = 'flex';
+        renderAdminLoginHistoryHint_();
         if (err) {
             err.style.color = 'red';
             err.innerText = msg || '';
@@ -2065,7 +2080,7 @@ async function restoreAdminSupabaseSession_(options = {}) {
             }
 
             if (role !== '管理者') {
-                showLogin_("⛔ 管理者権限がありません");
+                showLogin_("⛔ 管理者の役割がありません");
                 try {
                     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
                     if (typeof window.closeCADMode === 'function') window.closeCADMode({ force: true });
@@ -2188,7 +2203,7 @@ async function executeLogin(isAuto = false, options = {}) {
                 window._adminLoginConfirmed = false;
                 window._adminCacheSessionActive = false;
                 document.getElementById('loginScreen').style.display = 'flex';
-                if (err) { err.style.color = 'red'; err.innerText = "⛔ 管理者権限がありません"; }
+                if (err) { err.style.color = 'red'; err.innerText = "⛔ 管理者の役割がありません"; }
                 if (btn) { btn.disabled = false; btn.innerText = "管理者としてログイン"; }
                 try {
                     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
@@ -2206,6 +2221,9 @@ async function executeLogin(isAuto = false, options = {}) {
 
             const resolvedUserId = res.userId || id;
             const resolvedOrgSlug = res.orgSlug || explicitOrg || 'default';
+            if (!isAuto) {
+                try { if (window.PassionMapLoginHistory) window.PassionMapLoginHistory.record('password'); } catch (eHist) { }
+            }
             localStorage.setItem('passionMapUserId', resolvedUserId);
             localStorage.setItem('passionMapUserPw', pw);
             localStorage.setItem('passionMapUserName', res.name);
@@ -2267,6 +2285,7 @@ async function executeLogin(isAuto = false, options = {}) {
                 return;
             }
             document.getElementById('loginScreen').style.display = 'flex';
+            renderAdminLoginHistoryHint_();
             if (err) err.innerText = "❌ ID/PWが違います";
             if (btn) { btn.disabled = false; btn.innerText = "管理者としてログイン"; }
         }
@@ -2294,6 +2313,7 @@ async function executeLogin(isAuto = false, options = {}) {
             }
         } else {
             document.getElementById('loginScreen').style.display = 'flex';
+            renderAdminLoginHistoryHint_();
             if (err) err.innerText = "⚠️ 通信エラー: " + e.message;
             if (btn) { btn.disabled = false; btn.innerText = "管理者としてログイン"; }
         }
@@ -2312,7 +2332,20 @@ function executeLogout() {
         return;
     }
     try { window.__pmSuppressExitGuard = true; } catch (e) {}
+    let savedLoginHistory = null;
+    try {
+        savedLoginHistory = localStorage.getItem('passionMapLoginHistory');
+        if (!savedLoginHistory && localStorage.getItem('passionMapUserPw')) {
+            savedLoginHistory = JSON.stringify({
+                v: 1,
+                lastMethod: 'password',
+                lastAt: Date.now(),
+                counts: { google: 0, line: 0, password: 1 }
+            });
+        }
+    } catch (e) {}
     try { localStorage.clear(); } catch (e) {}
+    try { if (savedLoginHistory) localStorage.setItem('passionMapLoginHistory', savedLoginHistory); } catch (e) {}
     location.reload();
 }
 
@@ -2840,7 +2873,7 @@ function renderInitData(data, opts) {
             } catch (e) { }
         }
         pdlConditions = (Array.isArray(data.pdl.conditions) && data.pdl.conditions.length) ? data.pdl.conditions.slice() : ['露地', 'ハウス'];
-        pdlStatuses = (Array.isArray(data.pdl.statuses) && data.pdl.statuses.length) ? data.pdl.statuses.slice() : ['田', '畑', '田畑両用', '果樹園', '苗床', '施設', '未使用（返却）'];
+        pdlStatuses = (Array.isArray(data.pdl.statuses) && data.pdl.statuses.length) ? data.pdl.statuses.slice() : ['田', '畑', '田畑両用', '果樹園', '農園', '苗床', '施設', '未使用（返却）'];
         pdlSoilTypes = (Array.isArray(data.pdl.soilTypes) && data.pdl.soilTypes.length) ? data.pdl.soilTypes.slice() : ['粘土質', '砂質', '壌質'];
         toukiList = data.toukiList || [];
         pdlCrops = data.pdl.crops || [];
@@ -5235,7 +5268,7 @@ window.getMasterTypeInfo = (type) => {
         viewpoint: { title: '🔭 視野地点', desc: 'よく見る地図の位置と拡大率を登録（拠点ごと・切替ボタン用）', list: window.pdlViewpoints || [] },
         member: {
             title: '👥 メンバーマスタ',
-            desc: 'メンバー一覧・新規登録・所属拠点・部署・権限などの設定',
+            desc: 'メンバー一覧・新規登録・所属拠点・部署・役割などの設定',
             list: (Array.isArray(window.pdlMembers) && window.pdlMembers.length)
                 ? window.pdlMembers.filter(m => m && m.isActive !== false)
                 : (Array.isArray(window.pdlUserLocations) ? window.pdlUserLocations : [])
@@ -10043,6 +10076,7 @@ function signKeepsMaterials_(p) {
 }
 
 function openAttr(id) {
+    window._openAttrPolyId = id;
     const p = loadedPolygons[id];
     if (p.isMarker && isAdminLocationPin_(p)) {
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -10129,8 +10163,8 @@ function openAttr(id) {
         const helpBtn = (key, label) => `<button type="button" onclick="openFieldFormHelp_('${key}')" aria-label="${label}の説明" title="${label}の説明" style="width:16px;height:16px;border-radius:50%;border:1.5px solid #1976d2;background:#E3F2FD;color:#1565C0;font-size:10px;font-weight:bold;line-height:1;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">?</button>`;
         const simpleLblRow = (label, key) => `<div style="display:flex;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(key, label)}</div>`;
         const lblRow = (label, kind, selectId) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:4px;margin-bottom:2px;"><span style="display:inline-flex;align-items:center;gap:4px;min-width:0;"><label class="form-label" style="margin:0;">${label}</label>${helpBtn(kind, label)}</span><button type="button" onclick="openFieldOptionManager_('${kind}', false, '${selectId}')" style="background:none;border:none;color:#1976d2;font-size:11px;cursor:pointer;padding:0;font-weight:bold;white-space:nowrap;">＋追加・編集</button></div>`;
-        const curDumpConds = Array.isArray(p.directDumpConditions) ? p.directDumpConditions : [];
-        const dumpCondsHtml = `<div id="edDirectDumpConditions" style="display:flex;flex-direction:column;gap:3px;margin:0 0 8px;padding:6px 8px;background:#F8FAFC;border:1px solid #CFD8DC;border-radius:6px;font-size:11px;">${DIRECT_DUMP_CONDITION_OPTIONS_.map(opt => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;color:#333;"><input type="checkbox" value="${escapeAdminLogHtml_(opt)}" ${curDumpConds.includes(opt) ? 'checked' : ''} style="margin:0;"><span>${escapeAdminLogHtml_(opt)}</span></label>`).join('')}</div>`;
+        const curDumpConds = normalizeDirectDumpCondList_(p.directDumpConditions);
+        const dumpCondsHtml = `<div id="edDirectDumpConditions" style="display:flex;flex-direction:column;gap:3px;margin:0 0 8px;padding:6px 8px;background:#F8FAFC;border:1px solid #CFD8DC;border-radius:6px;font-size:11px;">${DIRECT_DUMP_CONDITION_OPTIONS_.map(opt => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;color:#333;"><input type="checkbox" value="${escapeAdminLogHtml_(opt)}" ${curDumpConds.includes(opt) ? 'checked' : ''} onchange="handleDirectDumpConditionChange_(this, 'edDirectDumpConditions')" style="margin:0;"><span>${escapeAdminLogHtml_(opt)}</span></label>`).join('')}</div>`;
         infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location')"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('車両・ダンプ条件', 'directDump')}${dumpCondsHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
     }
 }
@@ -10664,7 +10698,7 @@ function actionEditShape(id) {
 }
 async function actionDelete(id) {
     if ((localStorage.getItem('passionMapUserRole') || '作業員') !== '管理者') {
-        customAlert('管理者権限がないため、圃場の削除はできません。');
+        customAlert('管理者の役割がないため、圃場の削除はできません。');
         return;
     }
 
@@ -11966,6 +12000,11 @@ window.cancelMarkerForm_ = () => {
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
     scheduleAdminViewportRecovery_();
+    if (window._locationPinReturnCtx) {
+        const ctx = window._locationPinReturnCtx;
+        window._locationPinReturnCtx = null;
+        if (typeof restoreLocationPinReturnCtx_ === 'function') restoreLocationPinReturnCtx_(ctx, null);
+    }
 };
 
 window._signRegQuickPresets_ = {
@@ -12664,6 +12703,7 @@ function clearCustomDrawing() {
 
 // 🌟閲覧ボタン
 document.getElementById('btnViewMode').onclick = () => {
+    window._locationPinReturnCtx = null;
     if (window.sharedLocationMarker) { window.sharedLocationMarker.setMap(null); window.sharedLocationMarker = null; }
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     document.getElementById('btnViewMode').classList.add('active');
@@ -12807,12 +12847,19 @@ window.startMarkerKindMode_ = (kind) => {
     if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('marker');
 };
 
-window.startLocationPinMode_ = () => {
+window.startLocationPinMode_ = (opts) => {
+    const preserveDrawing = !!(opts && opts.preserveDrawing);
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     const drawArea = document.getElementById('drawArea');
     if (drawArea) drawArea.style.display = 'none';
     customDrawingMode = 'location';
-    clearCustomDrawing();
+    if (!preserveDrawing) {
+        window._locationPinReturnCtx = null;
+        clearCustomDrawing();
+    } else if (currentMarker) {
+        currentMarker.setMap(null);
+        currentMarker = null;
+    }
     setFudeVisibility(false);
     map.setOptions({ draggable: true, draggableCursor: pinCursor });
     if (typeof updateMarkerLabels === 'function') updateMarkerLabels();
@@ -12919,6 +12966,12 @@ window.pickAdminRegPlus_ = (kind) => {
 };
 
 window.exitAdminPinRegMode_ = () => {
+    if (window._locationPinReturnCtx) {
+        const ctx = window._locationPinReturnCtx;
+        window._locationPinReturnCtx = null;
+        if (typeof restoreLocationPinReturnCtx_ === 'function') restoreLocationPinReturnCtx_(ctx, null);
+        return;
+    }
     const viewBtn = document.getElementById('btnViewMode');
     if (viewBtn) viewBtn.click();
 };
@@ -15893,8 +15946,14 @@ window.saveLocationPin_ = async () => {
         signFunction: window.LOCATION_PIN_SIGN_FUNCTION || '拠点',
         isMarker: true
     });
-    const viewBtn = document.getElementById('btnViewMode');
-    if (viewBtn) viewBtn.click();
+    const returnCtx = window._locationPinReturnCtx;
+    window._locationPinReturnCtx = null;
+    if (returnCtx && typeof restoreLocationPinReturnCtx_ === 'function') {
+        restoreLocationPinReturnCtx_(returnCtx, name);
+    } else {
+        const viewBtn = document.getElementById('btnViewMode');
+        if (viewBtn) viewBtn.click();
+    }
     persistAdminInitCache_();
     showAdminSyncToast(already ? '✅ 地図に拠点ピンを置きました（同期中…）' : '✅ 拠点を追加しました（同期中…）', 'ok');
 
@@ -17246,6 +17305,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (ePrefill) { }
         const loginScreen = document.getElementById('loginScreen');
         if (loginScreen) loginScreen.style.display = 'flex';
+        renderAdminLoginHistoryHint_();
         // openCad ディープリンクはログイン後に flush
         if (pendingMapDeepLink && pendingMapDeepLink.openCad && pendingMapDeepLink.cadFieldId) {
             window.queueCadOpenAfterAdminLogin_(
@@ -17775,7 +17835,7 @@ window.openMyPage = function () {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${staffId}</div>
             <div style="font-size:13px; color:#999;">名前</div>
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${userName}</div>
-            <div style="font-size:13px; color:#999;">権限</div>
+            <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold;">${userRole}</div>
         </div>
         
@@ -17806,7 +17866,7 @@ window.openMyPage = function () {
             : 1;
         const inviteRoleOptionsHtml = (window.PassionMapInvite && typeof window.PassionMapInvite.buildRoleSelectOptionsHtml === 'function')
             ? window.PassionMapInvite.buildRoleSelectOptionsHtml(callerRank, 'worker')
-            : `<option value="worker">権限: 作業者</option><option value="admin">権限: 管理者</option>${callerRank >= 2 ? '<option value="owner">権限: 経営者</option>' : ''}${callerRank >= 3 ? '<option value="developer">権限: 開発者</option>' : ''}`;
+            : `<option value="worker">役割: 作業者</option><option value="admin">役割: 管理者</option>${callerRank >= 2 ? '<option value="owner">役割: 経営者</option>' : ''}${callerRank >= 3 ? '<option value="developer">役割: 開発者</option>' : ''}`;
         const escTxt = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
         html += `
         <h4 style="color:#2e7d32; margin-bottom:8px; margin-top:20px;">🌱 農園情報・スタッフ招待リンク管理</h4>
@@ -17845,8 +17905,8 @@ window.openMyPage = function () {
             <div style="text-align:center; color:#999; font-size:12px; padding:10px;">読み込み中...</div>
         </div>
 
-        <h4 style="color:#555; margin-bottom:8px; margin-top:20px;">👥 ユーザー権限・部署・拠点の変更</h4>
-        <p style="font-size:12px; color:#777; margin:0 0 8px 0; line-height:1.4;">管理者はユーザーの権限（管理者／作業員）、所属部署、所属拠点を変更できます。最後の管理者は作業員に変更できません。所属拠点は看板登録時に自動選択されます。</p>
+        <h4 style="color:#555; margin-bottom:8px; margin-top:20px;">👥 ユーザー役割・部署・拠点の変更</h4>
+        <p style="font-size:12px; color:#777; margin:0 0 8px 0; line-height:1.4;">管理者はユーザーの役割（管理者／作業員）、所属部署、所属拠点を変更できます。最後の管理者は作業員に変更できません。所属拠点は看板登録時に自動選択されます。</p>
         <div id="userRoleManageMsg" style="min-height:18px; margin-bottom:8px; font-size:13px; font-weight:bold;"></div>
         <div id="userRoleManageList" style="background:#fafafa; border:1px solid #e0e0e0; border-radius:8px; padding:8px; max-height:240px; overflow-y:auto; margin-bottom:8px;">
             <div style="text-align:center; color:#999; font-size:13px; padding:12px;">読み込み中...</div>
@@ -18251,7 +18311,7 @@ window.loadUserRoleManageList = async function () {
                 <select class="user-location-select" data-idx="${idx}" style="padding:6px 8px; font-size:13px; border:1px solid #ccc; border-radius:4px; min-width:110px;" title="所属拠点">
                   ${locationOptions}
                 </select>
-                <button type="button" class="user-role-change-btn" data-idx="${idx}" ${isLocked ? 'disabled style="padding:6px 10px; background:#bdbdbd; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:not-allowed; white-space:nowrap;"' : 'style="padding:6px 10px; background:#7B1FA2; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;"'}>権限</button>
+                <button type="button" class="user-role-change-btn" data-idx="${idx}" ${isLocked ? 'disabled style="padding:6px 10px; background:#bdbdbd; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:not-allowed; white-space:nowrap;"' : 'style="padding:6px 10px; background:#7B1FA2; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;"'}>役割</button>
                 <button type="button" class="user-dept-change-btn" data-idx="${idx}" style="padding:6px 10px; background:#455a64; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">部署</button>
                 <button type="button" class="user-location-change-btn" data-idx="${idx}" style="padding:6px 10px; background:#2e7d32; color:#fff; border:none; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">拠点</button>
               </div>
@@ -18381,7 +18441,7 @@ window.changeUserRoleFromAdmin = async function (targetUserId, selectedRole) {
         window.setUserRoleManageMsg('ログイン情報が不足しています', false);
         return;
     }
-    if (!confirm(`「${targetUserId}」の権限を「${newRoleLabel}」に変更しますか？`)) return;
+    if (!confirm(`「${targetUserId}」の役割を「${newRoleLabel}」に変更しますか？`)) return;
     window.setUserRoleManageMsg('変更中...', true);
     try {
         const res = await callGAS('updateUserRole', {
@@ -18470,7 +18530,7 @@ window.doChangePassword = async function () {
 
 window.openBatchDeleteModal = () => {
     if ((localStorage.getItem('passionMapUserRole') || '作業員') !== '管理者') {
-        customAlert('管理者権限がないため、圃場の削除はできません。');
+        customAlert('管理者の役割がないため、圃場の削除はできません。');
         return;
     }
 
@@ -18600,6 +18660,156 @@ window.closeFieldOptionManager_ = () => {
     if (window._fieldOptMgrState) window._fieldOptMgrState.editingIdx = -1;
 };
 
+window.startLocationAddFromOptionManager_ = () => {
+    const st = window._fieldOptMgrState || {};
+    const targetSelectId = st.targetSelectId || 'fieldLocation';
+    const drawArea = document.getElementById('drawArea');
+    const drawStep1 = document.getElementById('drawStep1');
+    const drawStep2 = document.getElementById('drawStep2');
+
+    if (targetSelectId === 'edL' && window._openAttrPolyId && loadedPolygons && loadedPolygons[window._openAttrPolyId]) {
+        const polyId = window._openAttrPolyId;
+        const dumpChecks = Array.from(document.querySelectorAll('#edDirectDumpConditions input[type="checkbox"]:checked')).map(el => el.value);
+        const editDraft = {
+            edN: document.getElementById('edN') ? document.getElementById('edN').value : undefined,
+            edL: document.getElementById('edL') ? document.getElementById('edL').value : undefined,
+            edC: document.getElementById('edC') ? document.getElementById('edC').value : undefined,
+            edSoil: document.getElementById('edSoil') ? document.getElementById('edSoil').value : undefined,
+            edS: document.getElementById('edS') ? document.getElementById('edS').value : undefined,
+            dumpChecks
+        };
+        let infoWindowPos = null;
+        try {
+            if (typeof infoWindow !== 'undefined' && infoWindow && typeof infoWindow.getPosition === 'function') {
+                infoWindowPos = infoWindow.getPosition();
+            }
+        } catch (e) { }
+        if (!infoWindowPos && typeof getFieldCenterForBatch_ === 'function') {
+            infoWindowPos = getFieldCenterForBatch_(loadedPolygons[polyId]);
+        }
+        try { if (typeof infoWindow !== 'undefined' && infoWindow) infoWindow.close(); } catch (e) { }
+        window._locationPinReturnCtx = {
+            source: 'editInfoWindow',
+            targetSelectId: 'edL',
+            editPolyId: polyId,
+            infoWindowPos,
+            editDraft
+        };
+    } else if (drawArea && drawArea.style.display !== 'none') {
+        window._locationPinReturnCtx = {
+            source: 'drawStep2',
+            targetSelectId,
+            prevDrawingMode: customDrawingMode || 'polygon',
+            drawAreaDisplay: drawArea.style.display || 'block',
+            drawStep1Display: drawStep1 ? drawStep1.style.display : '',
+            drawStep2Display: drawStep2 ? drawStep2.style.display : ''
+        };
+    } else {
+        window._locationPinReturnCtx = {
+            source: 'other',
+            targetSelectId
+        };
+    }
+
+    window.closeFieldOptionManager_();
+    if (typeof window.startLocationPinMode_ === 'function') {
+        window.startLocationPinMode_({ preserveDrawing: true });
+    }
+};
+
+function restoreLocationPinReturnCtx_(ctx, addedLocationName) {
+    if (!ctx) return;
+    if (ctx.source === 'drawStep2') {
+        customDrawingMode = ctx.prevDrawingMode || 'polygon';
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        const drawBtn = document.getElementById('btnDrawMode');
+        if (drawBtn) drawBtn.classList.add('active');
+        const drawArea = document.getElementById('drawArea');
+        const drawStep1 = document.getElementById('drawStep1');
+        const drawStep2 = document.getElementById('drawStep2');
+        if (drawArea) drawArea.style.display = ctx.drawAreaDisplay || 'block';
+        if (drawStep1) drawStep1.style.display = ctx.drawStep1Display;
+        if (drawStep2) drawStep2.style.display = ctx.drawStep2Display;
+        const legendDiv = document.getElementById('adminLegendUI');
+        if (legendDiv) legendDiv.style.display = 'none';
+        if (map) {
+            const cursor = (ctx.drawStep2Display === 'block' || !window._adminDrawManualMode) ? null : pinCursor;
+            map.setOptions({ draggable: true, draggableCursor: cursor });
+        }
+        if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('draw');
+        if (typeof updateMarkerLabels === 'function') updateMarkerLabels();
+        if (addedLocationName && typeof window.refreshFieldOptionSelects_ === 'function') {
+            window.refreshFieldOptionSelects_('location', addedLocationName, ctx.targetSelectId || 'fieldLocation');
+        }
+    } else if (ctx.source === 'editInfoWindow') {
+        customDrawingMode = null;
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        const viewBtn = document.getElementById('btnViewMode');
+        if (viewBtn) viewBtn.classList.add('active');
+        if (map) map.setOptions({ draggable: true, draggableCursor: null });
+        const legendDiv = document.getElementById('adminLegendUI');
+        if (legendDiv) legendDiv.style.display = 'block';
+        if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('view');
+        if (typeof updateMarkerLabels === 'function') updateMarkerLabels();
+        const poly = (ctx.editPolyId && loadedPolygons) ? loadedPolygons[ctx.editPolyId] : null;
+        if (poly && typeof infoWindow !== 'undefined' && infoWindow) {
+            openAttr(ctx.editPolyId);
+            const pos = ctx.infoWindowPos || (typeof getFieldCenterForBatch_ === 'function' ? getFieldCenterForBatch_(poly) : null);
+            if (pos) infoWindow.setPosition(pos);
+            infoWindow.open(map);
+            let applied = false;
+            const applyDraft = () => {
+                if (applied) return;
+                const edL = document.getElementById('edL');
+                if (!edL) return;
+                applied = true;
+                const draft = ctx.editDraft || {};
+                if (draft.edN !== undefined && document.getElementById('edN')) document.getElementById('edN').value = draft.edN;
+                if (draft.edC !== undefined && document.getElementById('edC')) document.getElementById('edC').value = draft.edC;
+                if (draft.edSoil !== undefined && document.getElementById('edSoil')) document.getElementById('edSoil').value = draft.edSoil;
+                if (draft.edS !== undefined && document.getElementById('edS')) document.getElementById('edS').value = draft.edS;
+                if (Array.isArray(draft.dumpChecks)) {
+                    const restoredDumpChecks = normalizeDirectDumpCondList_(draft.dumpChecks);
+                    document.querySelectorAll('#edDirectDumpConditions input[type="checkbox"]').forEach(el => {
+                        el.checked = restoredDumpChecks.includes(el.value);
+                    });
+                }
+                const nextLoc = addedLocationName || (draft.edL !== undefined ? draft.edL : '');
+                if (nextLoc) {
+                    const hasOpt = Array.from(edL.options || []).some(o => o.value === nextLoc);
+                    if (!hasOpt) {
+                        const opt = document.createElement('option');
+                        opt.value = nextLoc;
+                        opt.textContent = nextLoc;
+                        const firstSpecial = Array.from(edL.options || []).find(o => o.value === '__ADD_NEW__' || o.value === '__MANAGE__');
+                        if (firstSpecial) edL.insertBefore(opt, firstSpecial);
+                        else edL.appendChild(opt);
+                    }
+                    edL.value = nextLoc;
+                    edL.dataset.prevValue = nextLoc;
+                }
+            };
+            if (window.google && google.maps && google.maps.event) {
+                google.maps.event.addListenerOnce(infoWindow, 'domready', applyDraft);
+            }
+            setTimeout(applyDraft, 80);
+        }
+    } else {
+        customDrawingMode = null;
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        const viewBtn = document.getElementById('btnViewMode');
+        if (viewBtn) viewBtn.classList.add('active');
+        if (map) map.setOptions({ draggable: true, draggableCursor: null });
+        const legendDiv = document.getElementById('adminLegendUI');
+        if (legendDiv) legendDiv.style.display = 'block';
+        if (typeof window.syncAdminRegPlusBtnState_ === 'function') window.syncAdminRegPlusBtnState_('view');
+        if (typeof updateMarkerLabels === 'function') updateMarkerLabels();
+        if (addedLocationName && typeof window.refreshFieldOptionSelects_ === 'function') {
+            window.refreshFieldOptionSelects_('location', addedLocationName, ctx.targetSelectId);
+        }
+    }
+}
+
 function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
     const modal = document.getElementById('modal');
     const modalBody = document.getElementById('modalBody');
@@ -18633,9 +18843,22 @@ function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
         }).join('');
     }
 
-    const locNote = st.kind === 'location'
-        ? '<div style="font-size:11px; color:#546E7A; margin-top:4px;">※ 都道府県・産地などの詳細設定は「マスタ管理 ＞ 拠点マスタ」からも編集できます。</div>'
-        : '';
+    const addSectionHtml = st.kind === 'location'
+        ? `
+            <div style="margin-bottom:15px; background:#FFF8E1; border:1px solid #FFE082; padding:10px; border-radius:6px;">
+                <label style="font-size:12px; font-weight:bold; color:#E65100; display:block; margin-bottom:6px;">➕ 新規拠点の追加</label>
+                <button type="button" id="btnAddLocationFromMap" onclick="startLocationAddFromOptionManager_()" style="width:100%; background:#F9A825; color:#3E2723; border:none; padding:10px 12px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px; box-shadow:0 1px 3px rgba(0,0,0,0.12);">🗺️ 地図から選んで拠点を追加</button>
+                <div style="font-size:11px; color:#6D4C41; margin-top:6px; line-height:1.45;">登録メニューの「拠点を登録」と同じように、地図上の場所をタップして拠点ピン・都道府県・産地などを登録します。</div>
+                <div style="font-size:11px; color:#546E7A; margin-top:4px;">※ 都道府県・産地などの詳細設定は「マスタ管理 ＞ 拠点マスタ」からも編集できます。</div>
+            </div>`
+        : `
+            <div style="margin-bottom:15px; background:#f0f4c3; padding:10px; border-radius:6px;">
+                <label style="font-size:12px; font-weight:bold; color:#33691E; display:block; margin-bottom:4px;">➕ 新規${escapeAdminLogHtml_(meta.label)}の追加</label>
+                <div style="display:flex; gap:6px;">
+                    <input type="text" id="newFieldOptionInput" placeholder="${escapeAdminLogHtml_(meta.placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminAddNewFieldOptionItem_();}" style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
+                    <button type="button" onclick="adminAddNewFieldOptionItem_()" style="background:#4CAF50; color:white; border:none; padding:6px 12px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:13px;">追加</button>
+                </div>
+            </div>`;
 
     modalBody.innerHTML = `
         <div style="width:340px; max-width:100%; box-sizing:border-box; text-align:left; font-family:sans-serif;">
@@ -18644,14 +18867,7 @@ function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
                 <span onclick="closeFieldOptionManager_()" style="cursor:pointer; font-size:20px; color:#888; font-weight:bold;">&times;</span>
             </div>
 
-            <div style="margin-bottom:15px; background:#f0f4c3; padding:10px; border-radius:6px;">
-                <label style="font-size:12px; font-weight:bold; color:#33691E; display:block; margin-bottom:4px;">➕ 新規${escapeAdminLogHtml_(meta.label)}の追加</label>
-                <div style="display:flex; gap:6px;">
-                    <input type="text" id="newFieldOptionInput" placeholder="${escapeAdminLogHtml_(meta.placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminAddNewFieldOptionItem_();}" style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
-                    <button type="button" onclick="adminAddNewFieldOptionItem_()" style="background:#4CAF50; color:white; border:none; padding:6px 12px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:13px;">追加</button>
-                </div>
-                ${locNote}
-            </div>
+            ${addSectionHtml}
 
             <div style="margin-bottom:15px;">
                 <div style="font-size:12px; font-weight:bold; color:#555; margin-bottom:6px;">📋 登録中の項目一覧 (${list.length}件)</div>
@@ -18676,8 +18892,8 @@ function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
         }, 60);
     } else if (autoFocusAdd) {
         setTimeout(() => {
-            const input = document.getElementById('newFieldOptionInput');
-            if (input) input.focus();
+            const focusEl = document.getElementById(st.kind === 'location' ? 'btnAddLocationFromMap' : 'newFieldOptionInput');
+            if (focusEl) focusEl.focus();
         }, 100);
     }
 }
@@ -18941,7 +19157,32 @@ window.handleStatusSelect = (sel) => {
     window.handleFieldOptionSelect_(sel, 'status');
 };
 
-const DIRECT_DUMP_CONDITION_OPTIONS_ = ['４トン車まで可能', '軽のダンプなら可能', '圃場の中に入ってなら可能'];
+const DIRECT_DUMP_FOUR_TON_OPT_ = '４トン車まで可能';
+const DIRECT_DUMP_KEI_OPT_ = '軽のダンプまで可能';
+const DIRECT_DUMP_CONDITION_OPTIONS_ = [DIRECT_DUMP_FOUR_TON_OPT_, DIRECT_DUMP_KEI_OPT_, '圃場の中に入ってなら可能'];
+
+function normalizeDirectDumpCondList_(conds) {
+    if (!Array.isArray(conds)) return [];
+    const out = [];
+    conds.forEach((v) => {
+        let s = String(v == null ? '' : v).trim();
+        if (s === '軽のダンプなら可能') s = DIRECT_DUMP_KEI_OPT_;
+        if (s && !out.includes(s)) out.push(s);
+    });
+    return out;
+}
+
+window.handleDirectDumpConditionChange_ = (checkbox, containerId) => {
+    if (!checkbox || !checkbox.checked) return;
+    if (String(checkbox.value || '').trim() !== DIRECT_DUMP_FOUR_TON_OPT_) return;
+    const box = containerId ? document.getElementById(containerId) : checkbox.closest('div');
+    if (!box) return;
+    box.querySelectorAll('input[type="checkbox"]').forEach((el) => {
+        if (String(el.value || '').trim() === DIRECT_DUMP_KEI_OPT_) {
+            el.checked = true;
+        }
+    });
+};
 
 function readDirectDumpConditions_(containerId) {
     const box = document.getElementById(containerId);
@@ -19005,7 +19246,7 @@ const FIELD_FORM_HELP_CONTENT_ = {
         icon: '🚜',
         title: '稼働状況について',
         paragraphs: [
-            '圃場の区分や稼働状態（田・畑・田畑両用・果樹園・苗床・施設・未使用（返却）など）を設定します。',
+            '圃場の区分や稼働状態（田・畑・田畑両用・果樹園・農園・苗床・施設・未使用（返却）など）を設定します。',
             '地図上の色分けや凡例に反映されます。項目の追加・編集は「＋追加・編集」から行えます。'
         ]
     },
@@ -19015,7 +19256,7 @@ const FIELD_FORM_HELP_CONTENT_ = {
         paragraphs: [
             '圃場へ搬入できる車両の条件を複数選択できます。',
             '<b>「４トン車まで可能」</b> にチェックが入っていない圃場は、豚糞散布依頼の際に確認メッセージが表示されます。',
-            '「軽のダンプなら可能」「圃場の中に入ってなら可能」などの条件もあわせて記録しておくと、作業・依頼時に確認しやすくなります。'
+            '「軽のダンプまで可能」「圃場の中に入ってなら可能」などの条件もあわせて記録しておくと、作業・依頼時に確認しやすくなります。'
         ]
     },
     googleMapsUrl: {

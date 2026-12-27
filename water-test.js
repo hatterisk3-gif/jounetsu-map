@@ -371,7 +371,7 @@ function applyWaterCadModeUI() {
     } else {
         if (editTools) editTools.style.display = 'none';
         if (viewTools) viewTools.style.display = 'block';
-        // 作業者権限では編集ボタンを隠す
+        // 作業者役割では編集ボタンを隠す
         if (editBtn) editBtn.style.display = isWaterAdmin() ? '' : 'none';
     }
 
@@ -482,7 +482,7 @@ window.clearWaterCadPinsConfirm = function() {
 
 window.enterWaterCadEditMode = function() {
     if (!isWaterAdmin()) {
-        alert('管理者権限がないため編集できません。');
+        alert('管理者の役割がないため編集できません。');
         return;
     }
     waterCadEditMode = true;
@@ -688,7 +688,7 @@ window.waterStopGpsPinPlace = function(opts) {
 
 window.saveWaterCadPins = async function() {
     if (!waterCadEditMode || !isWaterAdmin()) {
-        alert('管理者権限がないため保存できません。');
+        alert('管理者の役割がないため保存できません。');
         return;
     }
     if (!waterCadTarget) return;
