@@ -6315,6 +6315,7 @@ function clearFieldPhotoPendingFiles_() {
     });
   }
   window.fieldPhotoPendingFiles = [];
+  if (typeof clearFieldPhotoBatchTextPreset_ === 'function') clearFieldPhotoBatchTextPreset_();
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -10548,10 +10549,6 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
 
       <div id="field_photo_dedup_notice"></div>
 
-      <div style="font-size:11px; color:#1565C0; background:#E3F2FD; border:1px solid #BBDEFB; border-radius:6px; padding:6px 10px; margin-bottom:8px; line-height:1.4;">
-        💡 追加した写真の<b>「✏️ 編集」</b>をタップすると、<b>ペン・丸枠・矢印・直線・文字・回転・切り抜き</b>ができます。文字はタップした場所に入力し、ドラッグで移動できます。写真があるときは<b>「🔤 全写真に同じ文字」</b>で同じ文言をまとめて入れられます
-      </div>
-
       <!-- プレビュー表示 -->
       <div id="field_photos_preview_box" style="display:flex; gap:12px; overflow-x:auto; padding:10px 8px; min-height:55px; margin-bottom:8px; border:2px dashed #C8E6C9; border-radius:8px; background:#FAFAFA; align-items:center;">
         <span style="color:#999; font-size:12px; width:100%; text-align:center;">ここに撮影または選択した写真が表示されます</span>
@@ -10616,6 +10613,9 @@ window.renderFieldPhotoAddForm = (id, editRecordId) => {
   if (typeof window.initFieldPhotoRidgeLocator_ === 'function') window.initFieldPhotoRidgeLocator_(polyId);
   if (typeof captureFieldPhotoFormBaseline_ === 'function') captureFieldPhotoFormBaseline_();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true });
+  if (typeof window.consumeAndroidPendingCapturedPhoto_ === 'function') {
+    window.consumeAndroidPendingCapturedPhoto_();
+  }
 
   const sowingFetchGen = window._fieldPhotoFormGen;
   if (shouldShowFieldPhotoSowingSection_(polyId)) {
@@ -11798,6 +11798,9 @@ window.renderFieldPhotoPreviews = () => {
 window.removeFieldPhotoKeptUrl = (idx) => {
   if (!Array.isArray(window.fieldPhotoKeptUrls)) return;
   window.fieldPhotoKeptUrls.splice(idx, 1);
+  if (countFieldPhotoBatchTargets_() === 0 && typeof clearFieldPhotoBatchTextPreset_ === 'function') {
+    clearFieldPhotoBatchTextPreset_();
+  }
   renderFieldPhotoPreviews();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_();
 };
@@ -11807,6 +11810,9 @@ window.removeFieldPhotoPreview = (idx) => {
   const removed = window.fieldPhotoPendingFiles.splice(idx, 1)[0];
   if (removed && removed.previewUrl) {
     try { URL.revokeObjectURL(removed.previewUrl); } catch (e) { }
+  }
+  if (countFieldPhotoBatchTargets_() === 0 && typeof clearFieldPhotoBatchTextPreset_ === 'function') {
+    clearFieldPhotoBatchTextPreset_();
   }
   renderFieldPhotoPreviews();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
@@ -11820,6 +11826,15 @@ const FIELD_PHOTO_BATCH_TEXT_DEFAULTS_ = {
   color: '#FFFFFF',
   size: 'medium'
 };
+
+function clearFieldPhotoBatchTextPreset_() {
+  if (window._fieldPhotoBatchTextLast && typeof window._fieldPhotoBatchTextLast === 'object') {
+    window._fieldPhotoBatchTextLast = Object.assign({}, window._fieldPhotoBatchTextLast, {
+      text: '',
+      formGen: null
+    });
+  }
+}
 
 function escapeFieldPhotoBatchText_(str) {
   return String(str == null ? '' : str)
@@ -11937,21 +11952,39 @@ function drawFieldPhotoBatchText_(ctx, text, opts, width, height) {
   if (!ctx || !text) return;
   const fontSize = computeFieldPhotoBatchFontSize_(ctx, text, width, height, opts.size);
   const pad = Math.max(10, Math.round(Math.min(width, height) * 0.04));
+
+  ctx.save();
+  ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  const textWidth = ctx.measureText(text).width;
+  const halfTextW = textWidth / 2;
+  const minCenterX = Math.min(width / 2, pad + halfTextW);
+  const maxCenterX = Math.max(width / 2, width - pad - halfTextW);
+
   let x = width / 2;
   let align = 'center';
   if (opts.hAlign === 'left') {
     x = pad;
     align = 'left';
+  } else if (opts.hAlign === 'left_mid') {
+    x = (minCenterX + width / 2) / 2;
+    align = 'center';
+  } else if (opts.hAlign === 'right_mid') {
+    x = (width / 2 + maxCenterX) / 2;
+    align = 'center';
   } else if (opts.hAlign === 'right') {
     x = width - pad;
     align = 'right';
   }
-  let y = height / 2;
-  if (opts.vAlign === 'top') y = pad + fontSize / 2;
-  else if (opts.vAlign === 'bottom') y = height - pad - fontSize / 2;
 
-  ctx.save();
-  ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  const topY = Math.min(height / 2, pad + fontSize / 2);
+  const midY = height / 2;
+  const botY = Math.max(height / 2, height - pad - fontSize / 2);
+  let y = midY;
+  if (opts.vAlign === 'top') y = topY;
+  else if (opts.vAlign === 'upper') y = (topY + midY) / 2;
+  else if (opts.vAlign === 'lower') y = (midY + botY) / 2;
+  else if (opts.vAlign === 'bottom') y = botY;
+
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
   ctx.lineJoin = 'round';
@@ -12088,23 +12121,67 @@ function updateFieldPhotoBatchTextPreview_() {
   const previewText = document.getElementById('fp_batch_text_preview_label');
   if (!previewText) return;
   const opts = readFieldPhotoBatchTextForm_();
-  const sizeMap = { small: '15px', medium: '20px', large: '26px' };
+  const sizeMap = { small: 15, medium: 20, large: 26 };
+  let fontPx = sizeMap[opts.size] || sizeMap.medium;
   previewText.textContent = opts.text || '文字プレビュー';
   previewText.style.color = opts.color;
   previewText.style.webkitTextStroke = '0';
   previewText.style.textShadow = opts.color === '#212121'
     ? '0 0 2px #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff'
     : '0 0 2px rgba(0,0,0,0.85), 1px 1px 0 rgba(0,0,0,0.8), -1px -1px 0 rgba(0,0,0,0.8), 1px -1px 0 rgba(0,0,0,0.8), -1px 1px 0 rgba(0,0,0,0.8)';
-  previewText.style.fontSize = sizeMap[opts.size] || sizeMap.medium;
+  previewText.style.fontSize = fontPx + 'px';
   previewText.style.opacity = opts.text ? '1' : '0.55';
-  previewText.style.top = opts.vAlign === 'top' ? '10px' : (opts.vAlign === 'bottom' ? 'auto' : '50%');
-  previewText.style.bottom = opts.vAlign === 'bottom' ? '10px' : 'auto';
-  previewText.style.left = opts.hAlign === 'left' ? '10px' : (opts.hAlign === 'right' ? 'auto' : '50%');
-  previewText.style.right = opts.hAlign === 'right' ? '10px' : 'auto';
-  previewText.style.transform = (opts.vAlign === 'middle' && opts.hAlign === 'center')
-    ? 'translate(-50%, -50%)'
-    : (opts.vAlign === 'middle' ? 'translateY(-50%)' : (opts.hAlign === 'center' ? 'translateX(-50%)' : 'none'));
-  previewText.style.textAlign = opts.hAlign === 'left' ? 'left' : (opts.hAlign === 'right' ? 'right' : 'center');
+  previewText.style.whiteSpace = 'nowrap';
+  previewText.style.left = '0px';
+  previewText.style.right = 'auto';
+  previewText.style.bottom = 'auto';
+
+  const stage = document.getElementById('fp_batch_text_preview_stage');
+  const stageW = stage ? stage.clientWidth : 0;
+  const stageH = stage ? stage.clientHeight : 0;
+
+  if (stageW >= 40 && stageH >= 40) {
+    const maxW = Math.max(24, stageW * 0.90);
+    while (fontPx > 9 && previewText.scrollWidth > maxW) {
+      fontPx -= 1;
+      previewText.style.fontSize = fontPx + 'px';
+    }
+    const pad = Math.max(6, Math.round(Math.min(stageW, stageH) * 0.04));
+    const labelW = previewText.offsetWidth;
+    const labelH = previewText.offsetHeight;
+    const minCenterX = Math.min(stageW / 2, pad + labelW / 2);
+    const maxCenterX = Math.max(stageW / 2, stageW - pad - labelW / 2);
+    let cx = stageW / 2;
+    if (opts.hAlign === 'left') cx = minCenterX;
+    else if (opts.hAlign === 'left_mid') cx = (minCenterX + stageW / 2) / 2;
+    else if (opts.hAlign === 'right_mid') cx = (stageW / 2 + maxCenterX) / 2;
+    else if (opts.hAlign === 'right') cx = maxCenterX;
+
+    const topY = Math.min(stageH / 2, pad + labelH / 2);
+    const midY = stageH / 2;
+    const botY = Math.max(stageH / 2, stageH - pad - labelH / 2);
+    let cy = midY;
+    if (opts.vAlign === 'top') cy = topY;
+    else if (opts.vAlign === 'upper') cy = (topY + midY) / 2;
+    else if (opts.vAlign === 'lower') cy = (midY + botY) / 2;
+    else if (opts.vAlign === 'bottom') cy = botY;
+
+    previewText.style.left = Math.round(cx) + 'px';
+    previewText.style.top = Math.round(cy) + 'px';
+    previewText.style.right = 'auto';
+    previewText.style.bottom = 'auto';
+    previewText.style.transform = 'translate(-50%, -50%)';
+    previewText.style.textAlign = 'center';
+  } else {
+    const vPctMap = { top: '8%', upper: '28%', middle: '50%', lower: '72%', bottom: '92%' };
+    const hPctMap = { left: '10%', left_mid: '30%', center: '50%', right_mid: '70%', right: '90%' };
+    previewText.style.top = vPctMap[opts.vAlign] || '50%';
+    previewText.style.left = hPctMap[opts.hAlign] || '50%';
+    previewText.style.right = 'auto';
+    previewText.style.bottom = 'auto';
+    previewText.style.transform = 'translate(-50%, -50%)';
+    previewText.style.textAlign = 'center';
+  }
 }
 
 function setFieldPhotoBatchChoiceActive_(selector, activeEl) {
@@ -12139,6 +12216,12 @@ window.openFieldPhotoBatchTextModal = () => {
   }
   window.closeFieldPhotoBatchTextModal();
   const last = window._fieldPhotoBatchTextLast || FIELD_PHOTO_BATCH_TEXT_DEFAULTS_;
+  const currentFormGen = window._fieldPhotoFormGen || 0;
+  const hasBatchStamped = Array.isArray(window.fieldPhotoPendingFiles)
+    && window.fieldPhotoPendingFiles.some(item => item && item.batchStamped);
+  const initialText = (last.formGen === currentFormGen && hasBatchStamped) ? (last.text || '') : '';
+  const curVAlign = ['top', 'upper', 'middle', 'lower', 'bottom'].includes(last.vAlign) ? last.vAlign : 'bottom';
+  const curHAlign = ['left', 'left_mid', 'center', 'right_mid', 'right'].includes(last.hAlign) ? last.hAlign : 'center';
   const previewInfo = getFieldPhotoBatchPreviewSrc_();
   const previewSrc = previewInfo.src;
   if (previewInfo.revoke) window._fieldPhotoBatchPreviewUrl = previewSrc;
@@ -12160,23 +12243,29 @@ window.openFieldPhotoBatchTextModal = () => {
       </div>
       <div style="padding:12px 14px 14px;">
         <div style="font-size:12px; color:#546E7A; margin-bottom:10px; line-height:1.45;">いま追加されている写真 <b>${total}枚</b> に、同じ文字を同じ位置で入れます。</div>
-        <div style="position:relative; width:100%; background:#111; border-radius:10px; overflow:hidden; margin-bottom:12px; min-height:160px; display:flex; align-items:center; justify-content:center;">
-          ${previewSrc ? `<img id="fp_batch_text_preview_img" src="${escapeFieldPhotoBatchText_(previewSrc)}" alt="プレビュー" style="display:block; width:100%; max-height:220px; object-fit:contain; background:#111;">` : `<div style="color:#bbb; font-size:12px; padding:40px 12px;">プレビューを表示できません</div>`}
-          <div id="fp_batch_text_preview_label" style="position:absolute; font-weight:bold; font-family:sans-serif; line-height:1.2; max-width:90%; word-break:break-all; pointer-events:none;">文字プレビュー</div>
+        <div style="width:100%; background:#111; border-radius:10px; overflow:hidden; margin-bottom:12px; min-height:160px; display:flex; align-items:center; justify-content:center;">
+          <div id="fp_batch_text_preview_stage" style="position:relative; display:inline-flex; align-items:center; justify-content:center; max-width:100%;${previewSrc ? '' : ' width:100%; min-height:160px;'}">
+            ${previewSrc ? `<img id="fp_batch_text_preview_img" src="${escapeFieldPhotoBatchText_(previewSrc)}" alt="プレビュー" style="display:block; max-width:100%; max-height:220px; width:auto; height:auto;">` : `<div style="color:#bbb; font-size:12px; padding:40px 12px;">プレビューを表示できません</div>`}
+            <div id="fp_batch_text_preview_label" style="position:absolute; font-weight:bold; font-family:sans-serif; line-height:1.2; white-space:nowrap; pointer-events:none;">文字プレビュー</div>
+          </div>
         </div>
         <label style="display:block; font-size:12px; font-weight:bold; color:#333; margin-bottom:5px;">入れる文字</label>
-        <input type="text" id="fp_batch_text_input" maxlength="40" value="${escapeFieldPhotoBatchText_(last.text || '')}" placeholder="例：東側畝、定植後、害虫注意" style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #CFD8DC; border-radius:8px; font-size:15px; font-weight:bold; margin-bottom:12px;">
+        <input type="text" id="fp_batch_text_input" maxlength="40" value="${escapeFieldPhotoBatchText_(initialText)}" placeholder="例：東側畝、定植後、害虫注意" style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #CFD8DC; border-radius:8px; font-size:15px; font-weight:bold; margin-bottom:12px;">
         <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">縦位置</div>
-        <div style="display:flex; gap:6px; margin-bottom:10px;">
-          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'top' ? ' is-active' : ''}" data-val="top" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">上</button>
-          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'middle' ? ' is-active' : ''}" data-val="middle" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">中央</button>
-          <button type="button" class="fp-batch-valign${(last.vAlign || 'bottom') === 'bottom' ? ' is-active' : ''}" data-val="bottom" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">下</button>
+        <div style="display:flex; gap:4px; margin-bottom:10px;">
+          <button type="button" class="fp-batch-valign${curVAlign === 'top' ? ' is-active' : ''}" data-val="top" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">上</button>
+          <button type="button" class="fp-batch-valign${curVAlign === 'upper' ? ' is-active' : ''}" data-val="upper" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">やや上</button>
+          <button type="button" class="fp-batch-valign${curVAlign === 'middle' ? ' is-active' : ''}" data-val="middle" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">中央</button>
+          <button type="button" class="fp-batch-valign${curVAlign === 'lower' ? ' is-active' : ''}" data-val="lower" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">やや下</button>
+          <button type="button" class="fp-batch-valign${curVAlign === 'bottom' ? ' is-active' : ''}" data-val="bottom" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">下</button>
         </div>
         <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:6px;">横位置</div>
-        <div style="display:flex; gap:6px; margin-bottom:10px;">
-          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'left' ? ' is-active' : ''}" data-val="left" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">左</button>
-          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'center' ? ' is-active' : ''}" data-val="center" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">中央</button>
-          <button type="button" class="fp-batch-halign${(last.hAlign || 'center') === 'right' ? ' is-active' : ''}" data-val="right" style="flex:1; border:1px solid #CFD8DC; border-radius:8px; padding:8px 0; font-size:12px; font-weight:bold; cursor:pointer;">右</button>
+        <div style="display:flex; gap:4px; margin-bottom:10px;">
+          <button type="button" class="fp-batch-halign${curHAlign === 'left' ? ' is-active' : ''}" data-val="left" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">左</button>
+          <button type="button" class="fp-batch-halign${curHAlign === 'left_mid' ? ' is-active' : ''}" data-val="left_mid" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">やや左</button>
+          <button type="button" class="fp-batch-halign${curHAlign === 'center' ? ' is-active' : ''}" data-val="center" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">中央</button>
+          <button type="button" class="fp-batch-halign${curHAlign === 'right_mid' ? ' is-active' : ''}" data-val="right_mid" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">やや右</button>
+          <button type="button" class="fp-batch-halign${curHAlign === 'right' ? ' is-active' : ''}" data-val="right" style="flex:1; min-width:0; border:1px solid #CFD8DC; border-radius:8px; padding:8px 2px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">右</button>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
           <div>
@@ -12231,7 +12320,10 @@ window.openFieldPhotoBatchTextModal = () => {
   modal.addEventListener('click', (ev) => {
     if (ev.target === modal && !window._fieldPhotoBatchTextBusy) window.closeFieldPhotoBatchTextModal();
   });
+  const previewImg = document.getElementById('fp_batch_text_preview_img');
+  if (previewImg) previewImg.onload = refreshPreview;
   refreshPreview();
+  requestAnimationFrame(refreshPreview);
 };
 
 window.applyFieldPhotoBatchText = async () => {
@@ -12311,7 +12403,16 @@ window.applyFieldPhotoBatchText = async () => {
     return;
   }
 
-  window._fieldPhotoBatchTextLast = opts;
+  window._fieldPhotoBatchTextLast = Object.assign({}, opts, { formGen: formGen });
+  const titleEl = document.getElementById('field_photo_title_input');
+  if (titleEl && opts.text) {
+    const curTitle = String(titleEl.value || '').trim();
+    const prevAuto = String(titleEl.dataset.autoFilledBatchText || '').trim();
+    if (!curTitle || (prevAuto && curTitle === prevAuto)) {
+      titleEl.value = opts.text;
+      titleEl.dataset.autoFilledBatchText = opts.text;
+    }
+  }
   if (typeof renderFieldPhotoPreviews === 'function') renderFieldPhotoPreviews();
   if (typeof savePhotoGrowthDraftNow_ === 'function') savePhotoGrowthDraftNow_({ syncBlobs: true });
   window.closeFieldPhotoBatchTextModal();
@@ -13328,6 +13429,9 @@ window.tryRestorePhotoGrowthDraft_ = async (opts) => {
       }
       if (typeof window.renderFieldPhotoPreviews === 'function') {
         window.renderFieldPhotoPreviews();
+      }
+      if (typeof window.consumeAndroidPendingCapturedPhoto_ === 'function') {
+        window.consumeAndroidPendingCapturedPhoto_();
       }
       restoreScroll();
 
@@ -14657,6 +14761,36 @@ window.openFieldPhotoImageEditor = async (sourceType, idx) => {
   }
 };
 
+window._fieldPhotoActiveUploads = window._fieldPhotoActiveUploads || 0;
+
+function setFieldPhotoUploadBusy_(delta, label) {
+  window._fieldPhotoActiveUploads = Math.max(0, (window._fieldPhotoActiveUploads || 0) + (Number(delta) || 0));
+  if (!window._fieldPhotoUploadUnloadBound && typeof window.addEventListener === 'function') {
+    window._fieldPhotoUploadUnloadBound = true;
+    window.addEventListener('beforeunload', (ev) => {
+      if ((window._fieldPhotoActiveUploads || 0) > 0) {
+        ev.preventDefault();
+        ev.returnValue = '';
+      }
+    });
+  }
+  let banner = document.getElementById('fieldPhotoUploadBanner');
+  if (window._fieldPhotoActiveUploads > 0) {
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'fieldPhotoUploadBanner';
+      banner.style.cssText = 'position:fixed; left:50%; bottom:74px; transform:translateX(-50%); z-index:2999990; max-width:92%; padding:10px 16px; border-radius:10px; background:#E65100; color:#fff; font-size:12.5px; font-weight:bold; box-shadow:0 4px 14px rgba(0,0,0,0.3); text-align:center; line-height:1.4; pointer-events:none;';
+      document.body.appendChild(banner);
+    }
+    const baseText = label || '⏳ 写真を保存中… 完了するまで画面を閉じないでください';
+    const countSuffix = window._fieldPhotoActiveUploads > 1 ? `（${window._fieldPhotoActiveUploads}件）` : '';
+    banner.textContent = baseText + countSuffix;
+    banner.style.display = 'block';
+  } else if (banner) {
+    banner.style.display = 'none';
+  }
+}
+
 window.submitFieldPhotoRecord = async (id) => {
   const polyId = id || activePolyId;
   const p = loadedPolygons[polyId];
@@ -14783,6 +14917,7 @@ window.submitFieldPhotoRecord = async (id) => {
 
   window.fieldPhotoPendingFiles = [];
   window.fieldPhotoKeptUrls = [];
+  if (typeof clearFieldPhotoBatchTextPreset_ === 'function') clearFieldPhotoBatchTextPreset_();
   window.fieldPhotoEditingRecordId = null;
   window.fieldPhotoSelectedTags = [];
   window.fieldPhotoSelectedSowing = null;
@@ -14798,6 +14933,11 @@ window.submitFieldPhotoRecord = async (id) => {
       "info"
     );
   }
+
+  const uploadCountLabel = editingId
+    ? '⏳ 写真の編集を保存中… 完了するまで画面を閉じないでください'
+    : `⏳ 写真を保存中（${pendingItems.length || keptUrls.length || 1}枚）… 完了するまで画面を閉じないでください`;
+  setFieldPhotoUploadBusy_(1, uploadCountLabel);
 
   (async () => {
     try {
@@ -14901,7 +15041,18 @@ window.submitFieldPhotoRecord = async (id) => {
       if (activePolyId === polyId && document.getElementById('rightPanel')?.classList.contains('open') && !isAnalysisOpen && !isPhotoFormOpen) {
         renderFieldPhotosTable(polyId);
       }
-      customAlert("写真の保存に失敗しました: " + (e.message || e));
+      const errText = String((e && e.message) || e || '');
+      const isInterrupted = /failed to fetch|load failed|networkerror|aborterror|network request failed/i.test(errText);
+      if (isInterrupted) {
+        if (typeof window.refreshPolygonPhotos === 'function') {
+          try { window.refreshPolygonPhotos(polyId).catch(() => { }); } catch (errRef) { }
+        }
+        customAlert(`写真の保存完了前に通信が中断されました。\n一覧に保存されているか確認し、未保存の場合は再度お試しください。\n（${errText}）`);
+      } else {
+        customAlert("写真の保存に失敗しました: " + (e.message || e));
+      }
+    } finally {
+      setFieldPhotoUploadBusy_(-1);
     }
   })();
 };

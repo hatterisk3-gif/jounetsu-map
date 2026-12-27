@@ -515,6 +515,234 @@
     );
   }
 
+  function formatTempCLabel(temp) {
+    if (temp === '' || temp === null || temp === undefined) return '-';
+    var n = Number(temp);
+    if (!isFinite(n)) return '-';
+    var r = Math.round(n * 10) / 10;
+    if (Math.abs(r) < 0.05) r = 0;
+    return (Math.abs(r - Math.round(r)) < 0.05 ? String(Math.round(r)) : r.toFixed(1)) + '℃';
+  }
+
+  function extractHourlyTempTodayTomorrow(weatherData) {
+    if (!weatherData || !weatherData.hourly || !Array.isArray(weatherData.hourly.time)) return null;
+    var times = weatherData.hourly.time;
+    var temps = Array.isArray(weatherData.hourly.temperature_2m) ? weatherData.hourly.temperature_2m : [];
+    var today = getJstYmd(0);
+    var tomorrow = getJstYmd(1);
+    var nowHour = getJstHour();
+    var points = [];
+    for (var i = 0; i < times.length; i++) {
+      var stamp = String(times[i] || '');
+      var datePart = stamp.slice(0, 10);
+      var hour = parseInt(stamp.slice(11, 13), 10);
+      if (!datePart || !isFinite(hour)) continue;
+      if (datePart === today && hour < nowHour) continue;
+      if (datePart !== today && datePart !== tomorrow) continue;
+      points.push({
+        date: datePart,
+        hour: hour,
+        temp: numOrNull(temps[i]),
+        isToday: datePart === today,
+        isTomorrow: datePart === tomorrow,
+        isNow: datePart === today && hour === nowHour
+      });
+    }
+    return points;
+  }
+
+  function buildBannerTempGraphHtml(weatherData, settings) {
+    var points = extractHourlyTempTodayTomorrow(weatherData);
+    if (points === null) {
+      return '<div class="wga-temp-graph is-loading">気温を読み込み中</div>';
+    }
+    var validPoints = points.filter(function (p) { return p.temp !== null; });
+    if (!validPoints.length) {
+      return '<div class="wga-temp-graph is-empty">時間別気温はありません</div>';
+    }
+    var minTemp = Infinity;
+    var maxTemp = -Infinity;
+    validPoints.forEach(function (p) {
+      if (p.temp < minTemp) minTemp = p.temp;
+      if (p.temp > maxTemp) maxTemp = p.temp;
+    });
+
+    var st = normalizeSettings(settings || state.settings);
+    var COL_W = 20;
+    var PAD_LEFT = 16;
+    var PAD_RIGHT = 16;
+    var DAY_GAP = 14;
+    var yTop = 28;
+    var yBottom = 58;
+    var plotH = yBottom - yTop;
+    var areaBaseY = 63;
+    var svgH = 82;
+
+    var curX = PAD_LEFT;
+    var todayStartX = null;
+    var tomorrowStartX = null;
+    var dividerX = null;
+    var lastDate = '';
+    var laidOut = points.map(function (p, idx) {
+      var isFirstOfDay = p.date !== lastDate;
+      if (idx > 0) {
+        if (isFirstOfDay) {
+          dividerX = Math.round((curX + (COL_W + DAY_GAP) / 2) * 10) / 10;
+          curX += DAY_GAP;
+        }
+        curX += COL_W;
+      }
+      if (isFirstOfDay) {
+        if (p.isToday && todayStartX === null) todayStartX = curX;
+        if (p.isTomorrow && tomorrowStartX === null) tomorrowStartX = curX;
+      }
+      lastDate = p.date;
+      return {
+        date: p.date,
+        hour: p.hour,
+        temp: p.temp,
+        isToday: p.isToday,
+        isTomorrow: p.isTomorrow,
+        isNow: p.isNow,
+        x: curX,
+        y: null,
+        isFirstOfDay: isFirstOfDay,
+        isGlobalMin: false,
+        isGlobalMax: false
+      };
+    });
+
+    var minMarked = false;
+    var maxMarked = false;
+    laidOut.forEach(function (p) {
+      if (p.temp === null) return;
+      if (!minMarked && p.temp === minTemp) {
+        p.isGlobalMin = true;
+        minMarked = true;
+      }
+      if (!maxMarked && p.temp === maxTemp) {
+        p.isGlobalMax = true;
+        maxMarked = true;
+      }
+    });
+
+    var lastX = laidOut.length ? laidOut[laidOut.length - 1].x : PAD_LEFT;
+    var svgW = Math.max(220, lastX + PAD_RIGHT);
+    var tempToY = function (t) {
+      if (maxTemp === minTemp) return Math.round(((yTop + yBottom) / 2) * 10) / 10;
+      return Math.round((yBottom - ((t - minTemp) / (maxTemp - minTemp)) * plotH) * 10) / 10;
+    };
+    var tempColor = function (t) {
+      if (t <= st.coldTempMaxC) return '#1d4ed8';
+      if (t >= st.coolingVestTempMinC) return '#dc2626';
+      return '#ea580c';
+    };
+
+    var segments = [];
+    var curSeg = [];
+    laidOut.forEach(function (p) {
+      if (p.temp === null) {
+        if (curSeg.length) {
+          segments.push(curSeg);
+          curSeg = [];
+        }
+        return;
+      }
+      p.y = tempToY(p.temp);
+      curSeg.push(p);
+    });
+    if (curSeg.length) segments.push(curSeg);
+
+    var svgParts = [];
+    svgParts.push(
+      '<defs><linearGradient id="wgaTempAreaGrad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#fb923c" stop-opacity="0.26"/>' +
+      '<stop offset="100%" stop-color="#fb923c" stop-opacity="0.02"/>' +
+      '</linearGradient></defs>'
+    );
+
+    if (todayStartX !== null) {
+      svgParts.push('<text x="' + todayStartX + '" y="11" font-size="9.5" font-weight="800" fill="#c2410c" text-anchor="start">今日</text>');
+    }
+    if (tomorrowStartX !== null) {
+      svgParts.push('<text x="' + tomorrowStartX + '" y="11" font-size="9.5" font-weight="800" fill="#c2410c" text-anchor="start">明日</text>');
+    }
+    if (dividerX !== null) {
+      svgParts.push('<line x1="' + dividerX + '" y1="3" x2="' + dividerX + '" y2="68" stroke="#fed7aa" stroke-width="1" stroke-dasharray="2,2"/>');
+    }
+
+    if (minTemp <= 0 && maxTemp >= 0 && maxTemp > minTemp) {
+      var y0 = tempToY(0);
+      svgParts.push('<line x1="0" y1="' + y0 + '" x2="' + svgW + '" y2="' + y0 + '" stroke="#60a5fa" stroke-width="1" stroke-dasharray="3,2" opacity="0.7"/>');
+      svgParts.push('<text x="2" y="' + Math.max(19, Math.round((y0 - 2) * 10) / 10) + '" font-size="8" font-weight="700" fill="#2563eb">0℃</text>');
+    }
+
+    segments.forEach(function (seg) {
+      if (seg.length >= 2) {
+        var areaPath = 'M' + seg[0].x + ',' + areaBaseY + ' ' +
+          seg.map(function (p) { return 'L' + p.x + ',' + p.y; }).join(' ') +
+          ' L' + seg[seg.length - 1].x + ',' + areaBaseY + ' Z';
+        svgParts.push('<path d="' + areaPath + '" fill="url(#wgaTempAreaGrad)"/>');
+        var linePts = seg.map(function (p) { return p.x + ',' + p.y; }).join(' ');
+        svgParts.push('<polyline points="' + linePts + '" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>');
+      }
+    });
+
+    var lastValLabelX = -999;
+    var lastHourLabelX = -999;
+    laidOut.forEach(function (p) {
+      var showHour = (p.isNow || p.isFirstOfDay || (p.hour % 3 === 0)) && (p.x - lastHourLabelX >= 18);
+      if (showHour) {
+        svgParts.push(
+          '<text x="' + p.x + '" y="76" font-size="9" font-weight="' + (p.isNow ? '800' : '700') +
+          '" fill="' + (p.isNow ? '#0f172a' : '#64748b') + '" text-anchor="middle">' + esc(String(p.hour)) + '</text>'
+        );
+        lastHourLabelX = p.x;
+      }
+
+      if (p.temp === null || p.y === null) return;
+
+      var wantVal = p.isNow || p.isFirstOfDay || (p.hour % 3 === 0) || p.isGlobalMin || p.isGlobalMax;
+      var showVal = wantVal && (p.x - lastValLabelX >= 26);
+      var dayLabel = p.isToday ? '今日' : '明日';
+      var dotColor = tempColor(p.temp);
+      var r = p.isNow ? 3.2 : ((showVal || p.isGlobalMin || p.isGlobalMax) ? 2.4 : 1.6);
+      var stroke = p.isNow ? '#0f172a' : '#ffffff';
+      var strokeW = p.isNow ? 1.4 : 0.9;
+
+      if (showVal) {
+        var roundedVal = Math.round(p.temp);
+        if (roundedVal === 0) roundedVal = 0;
+        var valY = Math.max(20, Math.round((p.y - 6) * 10) / 10);
+        svgParts.push(
+          '<text x="' + p.x + '" y="' + valY + '" font-size="9" font-weight="' + (p.isNow ? '800' : '700') +
+          '" fill="' + dotColor + '" text-anchor="middle">' + esc(roundedVal + '°') + '</text>'
+        );
+        lastValLabelX = p.x;
+      }
+
+      svgParts.push(
+        '<g><title>' + esc(dayLabel + ' ' + p.hour + '時 ' + formatTempCLabel(p.temp)) + '</title>' +
+        '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + r + '" fill="' + dotColor + '" stroke="' + stroke + '" stroke-width="' + strokeW + '"/>' +
+        '</g>'
+      );
+    });
+
+    return (
+      '<div class="wga-temp-graph">' +
+      '  <div class="wga-temp-graph-head">' +
+      '    <span>気温（時間別）</span>' +
+      '    <span class="wga-temp-graph-range"><span class="is-min">最低 ' + esc(formatTempCLabel(minTemp)) + '</span> / <span class="is-max">最高 ' + esc(formatTempCLabel(maxTemp)) + '</span></span>' +
+      '  </div>' +
+      '  <div class="wga-temp-graph-scroll">' +
+      '    <svg class="wga-temp-graph-svg" width="' + svgW + '" height="' + svgH + '" viewBox="0 0 ' + svgW + ' ' + svgH + '" role="img" aria-label="時間別気温グラフ">' +
+      svgParts.join('') +
+      '    </svg>' +
+      '  </div>' +
+      '</div>'
+    );
+  }
+
   // ========================================================================
   // 判定エンジン（純粋関数・単体テスト可能）
   // ========================================================================
@@ -1086,6 +1314,7 @@
 
     var wxData = weatherData || ((global.weatherSunshineState && global.weatherSunshineState.data) || null);
     var rainGraphHtml = buildBannerRainGraphHtml(wxData);
+    var tempGraphHtml = buildBannerTempGraphHtml(wxData, state.settings);
 
     var banner = document.createElement('div');
     banner.id = bannerId;
@@ -1098,6 +1327,7 @@
       '    <div class="wga-banner-title">' + esc(titleText) + '</div>' +
       '    <div class="wga-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' +
       rainGraphHtml +
+      tempGraphHtml +
       (chipsHtml ? ('    <div class="wga-banner-chips">' + chipsHtml + '</div>') : '') +
       '    <div class="wga-banner-actions">' +
       '      <button type="button" class="wga-banner-btn is-primary" data-wga-open-worker>🎒 明日の準備・装備を見る</button>' +
@@ -1880,6 +2110,10 @@
     normalizeGearList: normalizeGearList,
     normalizeSettings: normalizeSettings,
     extractDaysForecast: extractDaysForecast,
+    extractHourlyPrecipTodayTomorrow: extractHourlyPrecipTodayTomorrow,
+    extractHourlyTempTodayTomorrow: extractHourlyTempTodayTomorrow,
+    buildBannerRainGraphHtml: buildBannerRainGraphHtml,
+    buildBannerTempGraphHtml: buildBannerTempGraphHtml,
     evaluateWorkerDayAlerts: evaluateWorkerDayAlerts,
     findMatchingWorkMaster: findMatchingWorkMaster,
     resolveTasksGear: resolveTasksGear,

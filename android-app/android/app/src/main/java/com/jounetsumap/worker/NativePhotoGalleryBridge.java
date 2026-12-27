@@ -2,15 +2,21 @@ package com.jounetsumap.worker;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Size;
@@ -18,6 +24,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -25,9 +32,12 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -39,10 +49,18 @@ import org.json.JSONObject;
 public class NativePhotoGalleryBridge {
 
     public static final int REQ_GALLERY_PERMISSION = 9101;
+    public static final int REQ_CAMERA_PERMISSION = 9102;
+    public static final int REQ_NATIVE_CAMERA = 9103;
     private static final int MAX_CACHE_ENTRIES = 1500;
     private static final int MAX_SCAN_PER_CALL = 400;
     private static final int MAX_FULL_DIM = 1600;
     private static final String CACHE_FILE_NAME = "photo_sha256_cache.json";
+    private static final String CAMERA_PREFS = "pm_camera_capture_prefs";
+    private static final String KEY_PENDING_CAPTURE_PATH = "pending_capture_path";
+    private static final String KEY_PENDING_CAPTURE_TS = "pending_capture_ts";
+    private static final String KEY_PENDING_CAPTURE_READY = "pending_capture_ready";
+    private static final long PENDING_CAPTURE_MAX_AGE_MS = 15L * 60L * 1000L;
+    private static final long PENDING_CAPTURE_CLEANUP_AGE_MS = 30L * 60L * 1000L;
 
     private final Activity activity;
     private final WebView webView;
@@ -51,6 +69,9 @@ public class NativePhotoGalleryBridge {
     private final LinkedHashMap<String, String> shaCache = new LinkedHashMap<>(256, 0.75f, true);
     private boolean cacheLoaded = false;
     private volatile String pendingPermCallbackId = null;
+    private volatile String pendingCameraPermCallbackId = null;
+    private volatile String pendingCameraCallbackId = null;
+    private volatile String pendingCameraFilePath = null;
 
     public NativePhotoGalleryBridge(Activity activity, WebView webView, BooleanSupplier trustedOriginCheck) {
         this.activity = activity;
@@ -117,14 +138,336 @@ public class NativePhotoGalleryBridge {
     }
 
     public boolean handlePermissionResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (requestCode != REQ_GALLERY_PERMISSION) return false;
-        String cbId = pendingPermCallbackId;
-        pendingPermCallbackId = null;
-        boolean granted = hasGalleryPermission();
-        if (cbId != null) {
-            deliverCallback(cbId, "{\"granted\":" + (granted ? "true" : "false") + "}");
+        if (requestCode == REQ_GALLERY_PERMISSION) {
+            String cbId = pendingPermCallbackId;
+            pendingPermCallbackId = null;
+            boolean granted = hasGalleryPermission();
+            if (cbId != null) {
+                deliverCallback(cbId, "{\"granted\":" + (granted ? "true" : "false") + "}");
+            }
+            return true;
         }
+        if (requestCode == REQ_CAMERA_PERMISSION) {
+            String cbId = pendingCameraPermCallbackId;
+            pendingCameraPermCallbackId = null;
+            if (cbId == null) return true;
+            if (hasCameraPermission()) {
+                launchCameraCapture(cbId);
+            } else {
+                deliverCallback(cbId, "{\"ok\":false,\"error\":\"カメラの許可がありません\"}");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean hasCameraPermission() {
+        return ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private SharedPreferences getCameraPrefs() {
+        return activity.getSharedPreferences(CAMERA_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private void savePendingCapturePref(String path, long ts, boolean ready) {
+        try {
+            getCameraPrefs()
+                .edit()
+                .putString(KEY_PENDING_CAPTURE_PATH, path != null ? path : "")
+                .putLong(KEY_PENDING_CAPTURE_TS, ts)
+                .putBoolean(KEY_PENDING_CAPTURE_READY, ready)
+                .commit();
+        } catch (Exception ignored) { }
+    }
+
+    private void clearPendingCapturePref() {
+        try {
+            getCameraPrefs()
+                .edit()
+                .remove(KEY_PENDING_CAPTURE_PATH)
+                .remove(KEY_PENDING_CAPTURE_TS)
+                .remove(KEY_PENDING_CAPTURE_READY)
+                .commit();
+        } catch (Exception ignored) { }
+    }
+
+    private void deleteFileQuietly(String path) {
+        if (path == null || path.isEmpty()) return;
+        try {
+            File f = new File(path);
+            if (f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private int readExifRotationDegrees(File file) {
+        if (file == null || !file.exists()) return 0;
+        try {
+            ExifInterface exif = new ExifInterface(file.getAbsolutePath());
+            int orient = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            if (orient == ExifInterface.ORIENTATION_ROTATE_90) return 90;
+            if (orient == ExifInterface.ORIENTATION_ROTATE_180) return 180;
+            if (orient == ExifInterface.ORIENTATION_ROTATE_270) return 270;
+        } catch (Exception ignored) { }
+        return 0;
+    }
+
+    private String computeSha256ShortForFile(File file) {
+        if (file == null || !file.exists()) return "";
+        try (InputStream is = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(32);
+            int len = Math.min(16, digest.length);
+            for (int i = 0; i < len; i++) {
+                sb.append(String.format("%02x", digest[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private JSONObject encodeCapturedFileToJson(File file) throws Exception {
+        if (file == null || !file.exists() || file.length() <= 1024L) {
+            return null;
+        }
+        String sha256 = computeSha256ShortForFile(file);
+        int rotation = readExifRotationDegrees(file);
+
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+        int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+        if (maxSide <= 0) {
+            return null;
+        }
+        int sample = 1;
+        while (maxSide / (sample * 2) >= MAX_FULL_DIM) {
+            sample *= 2;
+        }
+
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+        if (bmp == null) {
+            return null;
+        }
+        bmp = rotateBitmapIfNeeded(bmp, rotation);
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        if (Math.max(w, h) > MAX_FULL_DIM) {
+            float scale = (float) MAX_FULL_DIM / (float) Math.max(w, h);
+            int nw = Math.max(1, Math.round(w * scale));
+            int nh = Math.max(1, Math.round(h * scale));
+            Bitmap scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+            if (scaled != bmp) bmp.recycle();
+            bmp = scaled;
+        }
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos);
+        bmp.recycle();
+
+        String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+        JSONObject fileObj = new JSONObject();
+        fileObj.put("id", "cap_" + file.lastModified());
+        fileObj.put("name", file.getName());
+        fileObj.put("mimeType", "image/jpeg");
+        fileObj.put("lastModified", file.lastModified() > 0 ? file.lastModified() : System.currentTimeMillis());
+        fileObj.put("sha256", sha256);
+        fileObj.put("dataBase64", b64);
+        return fileObj;
+    }
+
+    private void launchCameraCapture(final String callbackId) {
+        activity.runOnUiThread(() -> {
+            File outFile = null;
+            try {
+                File baseDir = activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+                if (baseDir == null) {
+                    baseDir = activity.getCacheDir();
+                }
+                File captureDir = new File(baseDir, "pm_pending_capture");
+                if (!captureDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    captureDir.mkdirs();
+                }
+                long now = System.currentTimeMillis();
+                File[] existing = captureDir.listFiles();
+                if (existing != null) {
+                    for (File old : existing) {
+                        if (old != null && old.isFile() && (now - old.lastModified() > PENDING_CAPTURE_CLEANUP_AGE_MS)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            old.delete();
+                        }
+                    }
+                }
+                String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date(now));
+                outFile = new File(captureDir, "CAP_" + stamp + ".jpg");
+                if (!outFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.createNewFile();
+                }
+                Uri imageUri = FileProvider.getUriForFile(
+                    activity,
+                    activity.getPackageName() + ".fileprovider",
+                    outFile
+                );
+                Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                if (intent.resolveActivity(activity.getPackageManager()) == null) {
+                    deleteFileQuietly(outFile.getAbsolutePath());
+                    clearPendingCapturePref();
+                    deliverCallback(callbackId, "{\"ok\":false,\"fallback\":true,\"error\":\"標準カメラを起動できませんでした\"}");
+                    return;
+                }
+                intent.putExtra(MediaStore.EXTRA_OUTPUT, imageUri);
+                intent.setClipData(ClipData.newRawUri("photo", imageUri));
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                savePendingCapturePref(outFile.getAbsolutePath(), now, false);
+                pendingCameraCallbackId = callbackId;
+                pendingCameraFilePath = outFile.getAbsolutePath();
+                activity.startActivityForResult(intent, REQ_NATIVE_CAMERA);
+            } catch (Exception e) {
+                if (outFile != null) {
+                    deleteFileQuietly(outFile.getAbsolutePath());
+                }
+                pendingCameraCallbackId = null;
+                pendingCameraFilePath = null;
+                clearPendingCapturePref();
+                deliverCallback(callbackId, "{\"ok\":false,\"fallback\":true,\"error\":\"標準カメラを起動できませんでした\"}");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void capturePhoto(final String callbackId) {
+        if (!isTrustedOrigin()) {
+            deliverCallback(callbackId, "{\"ok\":false,\"error\":\"許可されていないオリジンです\"}");
+            return;
+        }
+        if (hasCameraPermission()) {
+            launchCameraCapture(callbackId);
+            return;
+        }
+        pendingCameraPermCallbackId = callbackId;
+        activity.runOnUiThread(() -> ActivityCompat.requestPermissions(
+            activity,
+            new String[] { Manifest.permission.CAMERA },
+            REQ_CAMERA_PERMISSION
+        ));
+    }
+
+    public boolean handleCameraActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_NATIVE_CAMERA) return false;
+        final String cbId = pendingCameraCallbackId;
+        pendingCameraCallbackId = null;
+        String path = pendingCameraFilePath;
+        pendingCameraFilePath = null;
+        if (path == null || path.isEmpty()) {
+            path = getCameraPrefs().getString(KEY_PENDING_CAPTURE_PATH, "");
+        }
+        if (resultCode != Activity.RESULT_OK) {
+            deleteFileQuietly(path);
+            clearPendingCapturePref();
+            if (cbId != null) {
+                deliverCallback(cbId, "{\"ok\":false,\"canceled\":true}");
+            }
+            return true;
+        }
+        if (cbId == null) {
+            if (path != null && !path.isEmpty()) {
+                savePendingCapturePref(path, System.currentTimeMillis(), true);
+            }
+            return true;
+        }
+        final String finalPath = path;
+        executor.execute(() -> {
+            try {
+                File f = (finalPath != null && !finalPath.isEmpty()) ? new File(finalPath) : null;
+                JSONObject fileObj = encodeCapturedFileToJson(f);
+                deleteFileQuietly(finalPath);
+                clearPendingCapturePref();
+                if (fileObj == null) {
+                    deliverCallback(cbId, "{\"ok\":false,\"error\":\"撮影した写真の読み込みに失敗しました\"}");
+                    return;
+                }
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("file", fileObj);
+                deliverCallback(cbId, out.toString());
+            } catch (Exception e) {
+                deleteFileQuietly(finalPath);
+                clearPendingCapturePref();
+                try {
+                    JSONObject err = new JSONObject();
+                    err.put("ok", false);
+                    err.put("error", e.getMessage() != null ? e.getMessage() : "撮影した写真の読み込みに失敗しました");
+                    deliverCallback(cbId, err.toString());
+                } catch (Exception ignored) { }
+            }
+        });
         return true;
+    }
+
+    @JavascriptInterface
+    public void consumePendingCapturedPhoto(final String callbackId) {
+        if (!isTrustedOrigin()) {
+            deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+            return;
+        }
+        executor.execute(() -> {
+            if (pendingCameraCallbackId != null) {
+                deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+                return;
+            }
+            SharedPreferences prefs = getCameraPrefs();
+            String path = prefs.getString(KEY_PENDING_CAPTURE_PATH, "");
+            long ts = prefs.getLong(KEY_PENDING_CAPTURE_TS, 0L);
+            if (path == null || path.isEmpty()) {
+                deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+                return;
+            }
+            if (ts <= 0L || (System.currentTimeMillis() - ts > PENDING_CAPTURE_MAX_AGE_MS)) {
+                deleteFileQuietly(path);
+                clearPendingCapturePref();
+                deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+                return;
+            }
+            File f = new File(path);
+            if (!f.exists() || f.length() <= 1024L) {
+                deleteFileQuietly(path);
+                clearPendingCapturePref();
+                deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+                return;
+            }
+            try {
+                JSONObject fileObj = encodeCapturedFileToJson(f);
+                deleteFileQuietly(path);
+                clearPendingCapturePref();
+                if (fileObj == null) {
+                    deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+                    return;
+                }
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("hasPhoto", true);
+                out.put("file", fileObj);
+                deliverCallback(callbackId, out.toString());
+            } catch (Exception e) {
+                deleteFileQuietly(path);
+                clearPendingCapturePref();
+                deliverCallback(callbackId, "{\"ok\":true,\"hasPhoto\":false}");
+            }
+        });
     }
 
     private synchronized void ensureCacheLoaded() {

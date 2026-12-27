@@ -282,6 +282,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (galleryBridge != null && galleryBridge.handleCameraActivityResult(requestCode, resultCode, data)) {
+            return;
+        }
         if (requestCode == REQ_INSTALL_PERMISSION) {
             long id = pendingInstallDownloadId;
             pendingInstallDownloadId = -1L;

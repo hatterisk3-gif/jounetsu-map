@@ -8,7 +8,8 @@
   top: max(148px, calc(env(safe-area-inset-top, 0px) + 140px));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 5150;
+  /* 地図コントロール(10..2200)より上、記録画面・モーダル(#rightPanel:3000, #personalSchedulePanel:3200, #scheduleModal:4000, #mapSelectUI:5000, #modal:9999, #recordTypeSelectModal:10000, #inspectionRecordModal:10050)より下 */
+  z-index: 2500;
   width: min(94vw, 560px);
   display: flex;
   flex-direction: column;
@@ -290,6 +291,56 @@
   color: #0f172a;
 }
 
+.wga-temp-graph {
+  margin-top: 6px;
+  padding: 7px 8px 6px;
+  border: 1px solid #fed7aa;
+  border-radius: 10px;
+  background: #fffbf5;
+}
+
+.wga-temp-graph.is-loading,
+.wga-temp-graph.is-empty {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.wga-temp-graph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  margin-bottom: 4px;
+}
+
+.wga-temp-graph-range {
+  font-weight: 700;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.wga-temp-graph-range .is-min {
+  color: #1565c0;
+}
+
+.wga-temp-graph-range .is-max {
+  color: #c2410c;
+}
+
+.wga-temp-graph-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.wga-temp-graph-svg {
+  display: block;
+}
+
 .wga-banner-hide-today {
   display: flex;
   align-items: center;
@@ -313,7 +364,10 @@
 body.ridge-measuring-mode .wga-banner-stack,
 body.bulk-work-memo-map-picking .wga-banner-stack,
 html.in-app-gmap-open .wga-banner-stack,
-html.mp-studio-open .wga-banner-stack {
+html.mp-studio-open .wga-banner-stack,
+body:has(#rightPanel.open) #wgaWorkerBannerStack,
+body:has(#personalSchedulePanel.open) #wgaWorkerBannerStack,
+body:has(#mapActionBar.map-selecting-mode) #wgaWorkerBannerStack {
   display: none !important;
 }
 

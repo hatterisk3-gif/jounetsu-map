@@ -8,6 +8,8 @@
   var cbSeq = 0;
   var pendingCallbacks = {};
   var bypassNativePicker = false;
+  var cameraCaptureBusy = false;
+  var consumingPendingCapture = false;
 
   window.__pmAndroidGalleryCallback = function (callbackId, payload) {
     var fn = pendingCallbacks[callbackId];
@@ -69,6 +71,95 @@
     }
     return bytes;
   }
+
+  async function appendNativePhotoMeta_(fMeta) {
+    if (!fMeta || !fMeta.dataBase64) return false;
+    var bytes = base64ToUint8Array(fMeta.dataBase64);
+    var file = new File([bytes], fMeta.name || ('photo_' + Date.now() + '.jpg'), {
+      type: fMeta.mimeType || 'image/jpeg',
+      lastModified: Number(fMeta.lastModified) || Date.now()
+    });
+
+    var vis = null;
+    try {
+      if (typeof computeVisualFpFromBlob_ === 'function') {
+        vis = await computeVisualFpFromBlob_(file);
+      }
+    } catch (eVis) { }
+
+    var fp = {
+      sha256: String(fMeta.sha256 || '').trim(),
+      dhash: (vis && vis.dhash) || '',
+      ahash: (vis && vis.ahash) || '',
+      rgb4: (vis && vis.rgb4) || '',
+      aspect: (vis && vis.aspect) || 0,
+      gphotoId: '',
+      size: Number(file.size) || 0
+    };
+    if (!fp.sha256 && !fp.dhash && !fp.ahash) fp = null;
+
+    if (typeof appendFieldPhotoPendingItem_ === 'function') {
+      appendFieldPhotoPendingItem_(file, fp);
+      return true;
+    }
+    return false;
+  }
+
+  async function launchAndroidNativeCamera_(origInput) {
+    if (cameraCaptureBusy) return;
+    cameraCaptureBusy = true;
+    try {
+      if (typeof window.savePhotoGrowthDraftNow_ === 'function') {
+        try { window.savePhotoGrowthDraftNow_({ syncBlobs: true, allowPendingOpen: true }); } catch (eD) { }
+      }
+      var res = await callGallery('capturePhoto');
+      if (res && res.ok && res.file) {
+        var added = await appendNativePhotoMeta_(res.file);
+        if (added) {
+          if (typeof window.renderFieldPhotoPreviews === 'function') {
+            window.renderFieldPhotoPreviews();
+          }
+          if (typeof window.savePhotoGrowthDraftNow_ === 'function') {
+            try { window.savePhotoGrowthDraftNow_({ syncBlobs: true }); } catch (eDraft2) { }
+          }
+          showToastMsg('📷 撮影した写真を追加しました', 'ok');
+        }
+      } else if (res && res.fallback) {
+        triggerStandardPicker(origInput);
+      } else if (res && !res.canceled && res.error) {
+        showAlertMsg(String(res.error));
+      }
+    } catch (err) {
+      triggerStandardPicker(origInput);
+    } finally {
+      cameraCaptureBusy = false;
+    }
+  }
+
+  window.consumeAndroidPendingCapturedPhoto_ = async function () {
+    if (consumingPendingCapture || cameraCaptureBusy) return;
+    if (!window.PassionMapAndroidGallery || typeof window.PassionMapAndroidGallery.consumePendingCapturedPhoto !== 'function') return;
+    if (!document.getElementById('field_photos_preview_box')) return;
+    consumingPendingCapture = true;
+    try {
+      var res = await callGallery('consumePendingCapturedPhoto');
+      if (res && res.ok && res.hasPhoto && res.file && document.getElementById('field_photos_preview_box')) {
+        var added = await appendNativePhotoMeta_(res.file);
+        if (added) {
+          if (typeof window.renderFieldPhotoPreviews === 'function') {
+            window.renderFieldPhotoPreviews();
+          }
+          if (typeof window.savePhotoGrowthDraftNow_ === 'function') {
+            try { window.savePhotoGrowthDraftNow_({ syncBlobs: true }); } catch (eDraft3) { }
+          }
+          showToastMsg('📷 撮影した写真を復元して追加しました', 'ok');
+        }
+      }
+    } catch (err) {
+    } finally {
+      consumingPendingCapture = false;
+    }
+  };
 
   function resolveCurrentPolyId() {
     var formEl = document.querySelector('[data-pg-screen="field_photo_form"]');
@@ -407,34 +498,7 @@
 
         var addedCount = 0;
         for (var i = 0; i < res.files.length; i++) {
-          var fMeta = res.files[i];
-          if (!fMeta || !fMeta.dataBase64) continue;
-          var bytes = base64ToUint8Array(fMeta.dataBase64);
-          var file = new File([bytes], fMeta.name || ('photo_' + Date.now() + '.jpg'), {
-            type: fMeta.mimeType || 'image/jpeg',
-            lastModified: Number(fMeta.lastModified) || Date.now()
-          });
-
-          var vis = null;
-          try {
-            if (typeof computeVisualFpFromBlob_ === 'function') {
-              vis = await computeVisualFpFromBlob_(file);
-            }
-          } catch (eVis) { }
-
-          var fp = {
-            sha256: String(fMeta.sha256 || '').trim(),
-            dhash: (vis && vis.dhash) || '',
-            ahash: (vis && vis.ahash) || '',
-            rgb4: (vis && vis.rgb4) || '',
-            aspect: (vis && vis.aspect) || 0,
-            gphotoId: '',
-            size: Number(file.size) || 0
-          };
-          if (!fp.sha256 && !fp.dhash && !fp.ahash) fp = null;
-
-          if (typeof appendFieldPhotoPendingItem_ === 'function') {
-            appendFieldPhotoPendingItem_(file, fp);
+          if (await appendNativePhotoMeta_(res.files[i])) {
             addedCount++;
           }
         }
@@ -482,6 +546,13 @@
       }
     }
     if (!inp) return;
+    if (inp.hasAttribute('capture') && inp.id === 'field_photo_native_camera_input'
+        && window.PassionMapAndroidGallery && typeof window.PassionMapAndroidGallery.capturePhoto === 'function') {
+      e.preventDefault();
+      e.stopPropagation();
+      launchAndroidNativeCamera_(inp);
+      return;
+    }
     if (!inp.multiple || inp.hasAttribute('capture')) return;
     var onchangeAttr = String(inp.getAttribute('onchange') || '');
     if (onchangeAttr.indexOf('handleFieldPhotoInput') < 0) return;
@@ -490,4 +561,8 @@
     e.stopPropagation();
     openAndroidPhotoPicker(inp);
   }, true);
+
+  if (document.getElementById('field_photos_preview_box')) {
+    window.consumeAndroidPendingCapturedPhoto_();
+  }
 })();
