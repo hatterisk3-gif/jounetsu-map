@@ -1145,16 +1145,6 @@
     html += '<button type="button" class="pg-quick-btn" data-qa="cal"><span class="pg-quick-ico is-purple">' + SVG.cal + '</span>予定追加</button>';
     html += '</section>';
 
-    // AI Decision (Gemini Decision 2)
-    html += '<section class="pg-cp-card pg-dec-home-card">';
-    html += '<div class="pg-cp-card-head">';
-    html += '<span class="pg-une3d-ico pg-dec-home-ico" aria-hidden="true">🤖</span>';
-    html += '<span><b>AI 自動判定</b><small>写真から病害虫・収穫適期・等級・生育を判定</small></span></div>';
-    html += '<div class="pg-cp-card-actions">';
-    html += '<button type="button" class="pg-btn" data-home="decision-judge">📷 自動判定</button>';
-    html += '<button type="button" class="pg-btn ghost" data-home="decision-history">履歴を見る</button>';
-    html += '</div></section>';
-
     // Low Stock Alert
     if (lows.length) {
       html += '<button type="button" class="pg-alert-strip" data-goto-low="1">';
@@ -1206,6 +1196,16 @@
     html += '<button type="button" class="pg-home-tile" data-home="calendar"><div class="pg-ht-top"><span class="pg-ht-title">📅 カレンダー</span><span class="pg-ht-count">' + allList.length + '</span></div><small>予定の確認・追加</small></button>';
     html += '<button type="button" class="pg-home-tile" data-home="log"><div class="pg-ht-top"><span class="pg-ht-title">📝 作業ログ</span><span class="pg-ht-count">' + recent7 + '</span></div><small>直近7日の記録数</small></button>';
     html += '</section>';
+
+    // AI Decision (Gemini Decision 2)
+    html += '<section class="pg-cp-card pg-dec-home-card">';
+    html += '<div class="pg-cp-card-head">';
+    html += '<span class="pg-une3d-ico pg-dec-home-ico" aria-hidden="true">🤖</span>';
+    html += '<span><b>AI 自動判定</b><small>写真から病害虫・収穫適期・等級・生育を判定</small></span></div>';
+    html += '<div class="pg-cp-card-actions">';
+    html += '<button type="button" class="pg-btn" data-home="decision-judge">📷 自動判定</button>';
+    html += '<button type="button" class="pg-btn ghost" data-home="decision-history">履歴を見る</button>';
+    html += '</div></section>';
     html += '</div>';
 
     $('pgMain').innerHTML = html;

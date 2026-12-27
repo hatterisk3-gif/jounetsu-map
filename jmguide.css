@@ -3039,6 +3039,7 @@ html[data-jg-skin="field-photo"] .pg-main:not(.is-map) {
 
 /* ---------- AI 自動判定（Gemini Decision 2） ---------- */
 .pg-dec-home-card {
+  margin-top: 12px;
   border-color: var(--info-line);
 }
 .pg-dec-home-ico {
