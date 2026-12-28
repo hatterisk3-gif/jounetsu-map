@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,11 +60,13 @@ public class BackgroundLocationService extends Service {
     public static final String ACTION_SAMPLE_TICK = "com.jounetsumap.worker.action.BG_LOC_TICK";
     public static final String ACTION_UPDATE_TOKEN = "com.jounetsumap.worker.action.BG_LOC_UPDATE_TOKEN";
     public static final String ACTION_FLUSH_NOW = "com.jounetsumap.worker.action.BG_LOC_FLUSH";
+    public static final String ACTION_SET_STOP_AT = "com.jounetsumap.worker.action.BG_LOC_SET_STOP_AT";
 
     public static final String EXTRA_CONFIG_JSON = "config_json";
     public static final String EXTRA_TRACKING_TOKEN = "tracking_token";
     public static final String EXTRA_TOKEN_EXPIRES_AT = "token_expires_at";
     public static final String EXTRA_FLUSH_FIRST = "flush_first";
+    public static final String EXTRA_STOP_AT = "stop_at";
 
     public static final String KEY_RUNNING = "running";
     public static final String KEY_STARTED_AT = "startedAt";
@@ -80,6 +83,7 @@ public class BackgroundLocationService extends Service {
     public static final String KEY_MODE = "mode";
     public static final String KEY_LAST_SAMPLE_AT = "lastSampleAt";
     public static final String KEY_LAST_FLUSH_AT = "lastFlushAt";
+    public static final String KEY_STOP_AT = "stopAt";
 
     private static final String CHANNEL_ID = "jounetsumap_bg_location";
     private static final int NOTIFICATION_ID = 4101;
@@ -94,6 +98,7 @@ public class BackgroundLocationService extends Service {
     private static final int STAY_STREAK_TO_SLOW = 2;
     private static final long SAMPLE_TIMEOUT_MS = 15_000L;
     private static final long WAKE_LOCK_TIMEOUT_MS = 25_000L;
+    private static final long STOP_FLUSH_WAKE_LOCK_TIMEOUT_MS = 120_000L;
     private static final float GOOD_ACCURACY_METERS = 35.0f;
     private static final float MAX_ACCEPTABLE_ACCURACY_METERS = 120.0f;
     public static final long MAX_RUN_DURATION_MS = 24L * 60L * 60L * 1000L; // 24時間
@@ -114,6 +119,14 @@ public class BackgroundLocationService extends Service {
     private Location bestCandidateLocation = null;
     private PowerManager.WakeLock activeWakeLock = null;
 
+    // 以下はメインスレッドからのみ参照する
+    private final Runnable stopAtRunnable = this::onStopAtTimer;
+    private int lastStartId = 0;
+    private int stopGeneration = 0;
+    private boolean stopFlushPending = false;
+    private boolean inForeground = false;
+    private long nextTickElapsedMs = 0L;
+
     @Nullable
     @Override
     public IBinder onBind(Intent intent) {
@@ -129,6 +142,7 @@ public class BackgroundLocationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         String action = intent != null ? intent.getAction() : ACTION_SAMPLE_TICK;
         if (action == null || action.isEmpty()) {
             action = ACTION_SAMPLE_TICK;
@@ -142,6 +156,9 @@ public class BackgroundLocationService extends Service {
 
         if (ACTION_START.equals(action)) {
             stopping.set(false);
+            // 直前の停止処理（送信待ち）が残っていても、新しい記録を終了させない
+            stopGeneration++;
+            stopFlushPending = false;
             String configJson = intent != null ? intent.getStringExtra(EXTRA_CONFIG_JSON) : null;
             if (!saveStartConfig(configJson)) {
                 stopSelf();
@@ -164,40 +181,61 @@ public class BackgroundLocationService extends Service {
                 .putString(KEY_TRACKING_TOKEN, token != null ? token : "")
                 .putLong(KEY_TOKEN_EXPIRES_AT, expiresAt)
                 .apply();
-            if (isRunning(this) && !promoteToForeground()) {
+            boolean promoted = promoteToForeground();
+            if (endIfNotRecording()) {
+                return START_NOT_STICKY;
+            }
+            if (!promoted) {
                 markStopped();
                 stopSelf();
                 return START_NOT_STICKY;
             }
             if (getQueueSize(this) > 0) {
-                flushQueueAsync(false);
+                flushQueueAsync();
             }
-            return isRunning(this) ? START_STICKY : START_NOT_STICKY;
+            return START_STICKY;
         }
 
         if (ACTION_FLUSH_NOW.equals(action)) {
-            if (isRunning(this)) {
-                promoteToForeground();
+            promoteToForeground();
+            if (endIfNotRecording()) {
+                return START_NOT_STICKY;
             }
-            flushQueueAsync(false);
-            return isRunning(this) ? START_STICKY : START_NOT_STICKY;
+            flushQueueAsync();
+            return START_STICKY;
+        }
+
+        if (ACTION_SET_STOP_AT.equals(action)) {
+            saveStopAt(this, intent.getLongExtra(EXTRA_STOP_AT, TrackingStopTime.NONE));
+            if (!isMarkedRunning(this)) {
+                if (!stopFlushPending) finishStop();
+                return START_NOT_STICKY;
+            }
+            if (endIfNotRecording()) {
+                return START_NOT_STICKY;
+            }
+            if (inForeground) {
+                updateNotification();
+            } else if (!promoteToForeground()) {
+                markStopped();
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            applyStopAtChange();
+            return START_STICKY;
         }
 
         // ACTION_SAMPLE_TICK or null (system restart / boot)
-        if (!isRunning(this)) {
-            cancelScheduledAlarm();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        if (isExpiredRunDuration()) {
-            handleStop(true);
+        // startForegroundService() で起動されるため、停止する場合も先に startForeground() を呼ぶ
+        boolean promoted = promoteToForeground();
+        if (endIfNotRecording()) {
             return START_NOT_STICKY;
         }
         if (!hasFineLocationPermission(this)) {
             handleStop(false);
             return START_NOT_STICKY;
         }
-        if (!promoteToForeground()) {
+        if (!promoted) {
             markStopped();
             stopSelf();
             return START_NOT_STICKY;
@@ -208,6 +246,7 @@ public class BackgroundLocationService extends Service {
 
     @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(stopAtRunnable);
         cancelActiveSample();
         releaseWakeLock();
         networkExecutor.shutdownNow();
@@ -218,6 +257,7 @@ public class BackgroundLocationService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
         long now = System.currentTimeMillis();
+        long stopAt = TrackingStopTime.NONE;
         if (configJson != null && !configJson.trim().isEmpty()) {
             try {
                 JSONObject obj = new JSONObject(configJson);
@@ -227,6 +267,7 @@ public class BackgroundLocationService extends Service {
                 String userName = obj.optString("userName", "").trim();
                 String trackingToken = obj.optString("trackingToken", "").trim();
                 long tokenExpiresAt = obj.optLong("tokenExpiresAt", 0L);
+                stopAt = TrackingStopTime.normalize(obj.optDouble("stopAt", 0.0));
 
                 if (!supabaseUrl.isEmpty() && !isAllowedSupabaseUrl(supabaseUrl)) {
                     return false;
@@ -243,6 +284,7 @@ public class BackgroundLocationService extends Service {
         }
         editor.putBoolean(KEY_RUNNING, true);
         editor.putLong(KEY_STARTED_AT, now);
+        editor.putLong(KEY_STOP_AT, stopAt);
         editor.putString(KEY_MODE, "moving");
         editor.putInt(KEY_STATIONARY_STREAK, 0);
         editor.putBoolean(KEY_HAS_LAST_POS, false);
@@ -254,39 +296,93 @@ public class BackgroundLocationService extends Service {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_RUNNING, false)
+            .putLong(KEY_STOP_AT, TrackingStopTime.NONE)
             .apply();
     }
 
-    private boolean isExpiredRunDuration() {
-        long startedAt = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getLong(KEY_STARTED_AT, 0L);
-        if (startedAt <= 0L) return false;
-        return (System.currentTimeMillis() - startedAt) > MAX_RUN_DURATION_MS;
+    private static boolean isExpiredRunDuration(Context context) {
+        long startedAt = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getLong(KEY_STARTED_AT, 0L);
+        return startedAt > 0L && (System.currentTimeMillis() - startedAt) > MAX_RUN_DURATION_MS;
+    }
+
+    private static boolean isStopAtReached(Context context) {
+        return TrackingStopTime.isReached(getStopAt(context), System.currentTimeMillis());
+    }
+
+    /** 記録中でない、または停止時刻・最長記録時間を過ぎていれば、未送信分を送って終了する。 */
+    private boolean endIfNotRecording() {
+        if (stopFlushPending) return true;
+        if (isRunning(this)) return false;
+        handleStop(true);
+        return true;
+    }
+
+    private void onStopAtTimer() {
+        if (!isMarkedRunning(this)) return;
+        if (!endIfNotRecording()) {
+            armStopAtTimer();
+        }
+    }
+
+    /** 端末が起きている間は時刻ちょうどに止める。スリープ中は次回アラームの上限（scheduleNextAlarm）で止める。 */
+    private void armStopAtTimer() {
+        mainHandler.removeCallbacks(stopAtRunnable);
+        long stopAt = getStopAt(this);
+        if (stopAt > TrackingStopTime.NONE) {
+            mainHandler.postDelayed(stopAtRunnable, Math.max(0L, stopAt - System.currentTimeMillis()));
+        }
+    }
+
+    private void applyStopAtChange() {
+        armStopAtTimer();
+        if (sampling.get()) return; // finishSample() が新しい停止時刻で次回を予約する
+        if (nextTickElapsedMs > 0L) {
+            setTickAlarm();
+        } else {
+            performOneShotSample();
+        }
     }
 
     private void handleStop(final boolean flushFirst) {
         stopping.set(true);
+        mainHandler.removeCallbacks(stopAtRunnable);
         cancelScheduledAlarm();
         cancelActiveSample();
         markStopped();
+        final int generation = ++stopGeneration;
 
         if (flushFirst && getQueueSize(this) > 0) {
+            stopFlushPending = true;
+            acquireWakeLock(STOP_FLUSH_WAKE_LOCK_TIMEOUT_MS);
+            if (inForeground) {
+                updateNotification();
+            }
             networkExecutor.execute(() -> {
                 try {
-                    flushQueueInternal();
+                    flushWholeQueue();
                 } catch (Exception ignored) {
                 }
                 mainHandler.post(() -> {
-                    stopForegroundCompat();
-                    stopSelf();
+                    if (generation == stopGeneration) {
+                        finishStop();
+                    }
                 });
             });
         } else {
-            stopForegroundCompat();
-            stopSelf();
+            finishStop();
         }
     }
 
+    private void finishStop() {
+        stopFlushPending = false;
+        releaseWakeLock();
+        stopForegroundCompat();
+        // 後続の起動要求が届いている場合は終了しない
+        stopSelf(lastStartId);
+    }
+
     private void stopForegroundCompat() {
+        inForeground = false;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -317,12 +413,19 @@ public class BackgroundLocationService extends Service {
 
     private Notification buildNotification() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String mode = prefs.getString(KEY_MODE, "moving");
-        int streak = prefs.getInt(KEY_STATIONARY_STREAK, 0);
-        boolean slowStay = "stay".equals(mode) && streak >= STAY_STREAK_TO_SLOW;
-        String text = slowStay
-            ? "位置情報を記録中（滞在中：10分間隔）"
-            : "位置情報を記録中（移動中：2分間隔）";
+        String text;
+        if (isRunning(this)) {
+            String mode = prefs.getString(KEY_MODE, "moving");
+            int streak = prefs.getInt(KEY_STATIONARY_STREAK, 0);
+            boolean slowStay = "stay".equals(mode) && streak >= STAY_STREAK_TO_SLOW;
+            long stopAt = getStopAt(this);
+            String lead = stopAt > TrackingStopTime.NONE
+                ? TrackingStopTime.label(stopAt, System.currentTimeMillis(), TimeZone.getDefault())
+                : "位置情報を記録中";
+            text = lead + (slowStay ? "（滞在中：10分間隔）" : "（移動中：2分間隔）");
+        } else {
+            text = "位置情報の記録を終了しています";
+        }
 
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -356,6 +459,7 @@ public class BackgroundLocationService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notif);
             }
+            inForeground = true;
             return true;
         } catch (SecurityException se) {
             return false;
@@ -374,7 +478,7 @@ public class BackgroundLocationService extends Service {
         }
     }
 
-    private void acquireWakeLock() {
+    private void acquireWakeLock(long timeoutMs) {
         try {
             if (activeWakeLock != null && activeWakeLock.isHeld()) {
                 return;
@@ -383,7 +487,7 @@ public class BackgroundLocationService extends Service {
             if (pm != null) {
                 activeWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jounetsumap:bg_location");
                 activeWakeLock.setReferenceCounted(false);
-                activeWakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
+                activeWakeLock.acquire(timeoutMs);
             }
         } catch (Exception ignored) {
         }
@@ -400,11 +504,8 @@ public class BackgroundLocationService extends Service {
     }
 
     private void performOneShotSample() {
-        if (stopping.get() || !isRunning(this)) return;
-        if (isExpiredRunDuration()) {
-            handleStop(true);
-            return;
-        }
+        if (stopping.get() || endIfNotRecording()) return;
+        armStopAtTimer();
         if (!hasFineLocationPermission(this)) {
             handleStop(false);
             return;
@@ -418,7 +519,7 @@ public class BackgroundLocationService extends Service {
         }
 
         bestCandidateLocation = null;
-        acquireWakeLock();
+        acquireWakeLock(WAKE_LOCK_TIMEOUT_MS);
 
         List<String> providers = new ArrayList<>();
         try {
@@ -579,7 +680,7 @@ public class BackgroundLocationService extends Service {
         bestCandidateLocation = null;
         releaseWakeLock();
 
-        if (stopping.get() || !isRunning(this)) {
+        if (stopping.get() || endIfNotRecording()) {
             return;
         }
 
@@ -587,7 +688,10 @@ public class BackgroundLocationService extends Service {
         long nowMs = System.currentTimeMillis();
         long nextIntervalMs = MOVING_INTERVAL_MS;
 
-        if (chosen != null && isAcceptableLocation(chosen)) {
+        long stopAt = getStopAt(this);
+        if (chosen != null && isAcceptableLocation(chosen)
+            && TrackingStopTime.isRecordable(stopAt, nowMs)
+            && TrackingStopTime.isRecordable(stopAt, chosen.getTime())) {
             double lat = chosen.getLatitude();
             double lng = chosen.getLongitude();
             double accuracy = chosen.hasAccuracy() ? Math.round(chosen.getAccuracy() * 10.0) / 10.0 : -1.0;
@@ -644,7 +748,7 @@ public class BackgroundLocationService extends Service {
             long lastFlushAt = prefs.getLong(KEY_LAST_FLUSH_AT, 0L);
             int queueSize = getQueueSize(this);
             if ((nowMs - lastFlushAt) >= FLUSH_INTERVAL_MS || queueSize >= FLUSH_BATCH_THRESHOLD) {
-                flushQueueAsync(false);
+                flushQueueAsync();
             }
         } else {
             String curMode = prefs.getString(KEY_MODE, "moving");
@@ -671,10 +775,21 @@ public class BackgroundLocationService extends Service {
     }
 
     private void scheduleNextAlarm(long delayMs) {
-        if (stopping.get() || !isRunning(this)) return;
+        if (stopping.get() || !isMarkedRunning(this)) return;
+        nextTickElapsedMs = SystemClock.elapsedRealtime() + Math.max(30_000L, delayMs);
+        setTickAlarm();
+    }
+
+    /** 次回の記録予定を予約する。停止時刻の方が早ければ、その時刻に起動して終了処理を行う。 */
+    private void setTickAlarm() {
         AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        long triggerAt = SystemClock.elapsedRealtime() + Math.max(30_000L, delayMs);
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long triggerAt = nowElapsed + TrackingStopTime.capDelay(
+            Math.max(0L, nextTickElapsedMs - nowElapsed),
+            getStopAt(this),
+            System.currentTimeMillis()
+        );
         PendingIntent pi = getTickPendingIntent();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -687,6 +802,7 @@ public class BackgroundLocationService extends Service {
     }
 
     private void cancelScheduledAlarm() {
+        nextTickElapsedMs = 0L;
         AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         try {
@@ -695,19 +811,24 @@ public class BackgroundLocationService extends Service {
         }
     }
 
-    private void flushQueueAsync(final boolean stopAfter) {
+    private void flushQueueAsync() {
         networkExecutor.execute(() -> {
             try {
                 flushQueueInternal();
             } catch (Exception ignored) {
             }
-            if (stopAfter) {
-                mainHandler.post(() -> {
-                    stopForegroundCompat();
-                    stopSelf();
-                });
-            }
         });
+    }
+
+    /** 1回の送信上限を超えて溜まっている分も送る。送信に失敗したら残りはキューに残す。 */
+    private void flushWholeQueue() {
+        int remaining = getQueueSize(this);
+        while (remaining > 0) {
+            flushQueueInternal();
+            int after = getQueueSize(this);
+            if (after >= remaining) return;
+            remaining = after;
+        }
     }
 
     private void flushQueueInternal() {
@@ -819,15 +940,23 @@ public class BackgroundLocationService extends Service {
         return ALLOWED_SUPABASE_URL.equalsIgnoreCase(normalized);
     }
 
+    /** 記録中かどうか。停止時刻または最長記録時間を過ぎていれば、終了処理の前でも false。 */
     public static boolean isRunning(Context context) {
-        if (context == null) return false;
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (!prefs.getBoolean(KEY_RUNNING, false)) return false;
-        long startedAt = prefs.getLong(KEY_STARTED_AT, 0L);
-        if (startedAt > 0L && (System.currentTimeMillis() - startedAt) > MAX_RUN_DURATION_MS) {
-            return false;
-        }
-        return true;
+        return isMarkedRunning(context) && !isExpiredRunDuration(context) && !isStopAtReached(context);
+    }
+
+    /** 開始されたまま、まだ終了処理が済んでいないかどうか。 */
+    static boolean isMarkedRunning(Context context) {
+        return context != null
+            && context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_RUNNING, false);
+    }
+
+    static long getStopAt(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getLong(KEY_STOP_AT, TrackingStopTime.NONE);
+    }
+
+    static void saveStopAt(Context context, long stopAt) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(KEY_STOP_AT, stopAt).apply();
     }
 
     public static boolean hasFineLocationPermission(Context context) {

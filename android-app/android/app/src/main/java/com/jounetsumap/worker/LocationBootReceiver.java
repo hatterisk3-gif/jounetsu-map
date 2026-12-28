@@ -10,7 +10,8 @@ public class LocationBootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
-        if (!BackgroundLocationService.isRunning(context)) return;
+        // 停止時刻を過ぎていても、未送信分の送信と終了処理のためにサービスを起動する
+        if (!BackgroundLocationService.isMarkedRunning(context)) return;
         if (!BackgroundLocationService.hasFineLocationPermission(context)) return;
 
         try {
