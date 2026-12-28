@@ -524,6 +524,15 @@
 
   // ---- 未来の時刻で退勤したとき、その時刻まで GPS を続ける ----
   let _gpsUntilTimer = null;
+  let _webGeoDenied = false; // 位置情報が拒否されていると記録できないので、延長もしない
+
+  try {
+    navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+      const update = () => { _webGeoDenied = perm.state === 'denied'; };
+      update();
+      perm.onchange = update;
+    }).catch(() => {});
+  } catch (e) {}
 
   function normGpsUser_(name) {
     return String(name || '').replace(/\s+/g, '');
@@ -562,7 +571,9 @@
 
   /** v1.11 以前の APK は時刻指定で止められず記録が続くおそれがあるため、延長しない */
   function canExtendGps_() {
-    return hasNativeBgTrackingBridge_() ? hasNativeStopAt_() : !!navigator.geolocation;
+    if (!hasNativeBgTrackingBridge_()) return !!navigator.geolocation && !_webGeoDenied;
+    const st = getNativeBgStatus_();
+    return hasNativeStopAt_() && !(st && st.hasFineLocation === false);
   }
 
   /** 記録中の APK の停止時刻を画面側の状態に合わせる。失敗時は false */
@@ -647,6 +658,9 @@
     return toYmd(d) === todayYmd() ? hm : ((d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm);
   }
 
+  window.applyGpsAfterClockOut_ = applyGpsAfterClockOut_;
+  window.formatGpsUntil_ = formatGpsUntil_;
+
   function clockOutMsFrom_(dateYmd, timeHm) {
     const ymd = normalizeDateKey(dateYmd);
     const hm = normalizeTimeHm(timeHm);
@@ -670,16 +684,22 @@
     } catch (e) {}
   }
 
-  function isVoidedClockOutResponse_(res, serverClockOutMs) {
+  /** 「退勤済み」という応答が、取り消した退勤だけによるものか */
+  async function isVoidedClockOutResponse_(serverClockOutMs) {
     if (!localStorage.getItem('passionMapClockIn')) return false;
+    let rec = null;
+    try { rec = JSON.parse(localStorage.getItem(VOIDED_CLOCKOUT_KEY) || 'null'); } catch (e) {}
+    const user = getCurrentUserName();
+    if (!rec || normGpsUser_(rec.userName) !== normGpsUser_(user)) return false;
+    const outMs = Number(rec.outMs);
+    if (serverClockOutMs) return serverClockOutMs === outMs;
+    // 退勤日が今日でないと、応答に退勤時刻が入らない。最後の打刻が取り消した退勤のままかを確かめる
     try {
-      const rec = JSON.parse(localStorage.getItem(VOIDED_CLOCKOUT_KEY) || 'null');
-      if (!rec || normGpsUser_(rec.userName) !== normGpsUser_(getCurrentUserName())) return false;
-      if (serverClockOutMs) return serverClockOutMs === Number(rec.outMs);
-      // 退勤日が明日以降の間、サーバーは退勤時刻を返さない
-      return toYmd(new Date(Number(rec.outMs))) > (res.todayYmd || todayYmd());
+      const res = await callGAS('getTrackingData', { userName: user, attendanceOnly: true });
+      const last = ((res && res.trackingData) || []).slice(-1)[0];
+      return !!last && String(last.type).indexOf('退勤') === 0 && Date.parse(last.time) === outMs;
     } catch (e) {
-      return false;
+      return true; // 確かめられないうちは勤務を閉じない（次の確認で決まる）
     }
   }
 
@@ -1358,7 +1378,7 @@
         const serverClockOutMs = res.cancelableClockOut
           ? clockOutMsFrom_(res.clockOutDateYmd, res.clockOutTime)
           : 0;
-        if (isVoidedClockOutResponse_(res, serverClockOutMs)) {
+        if (await isVoidedClockOutResponse_(serverClockOutMs)) {
           return getForgotClockOutInfo();
         }
         // マイページの打刻一覧で直近に「出勤中」と出ている場合は消さない
@@ -1802,6 +1822,12 @@
   }
   window.getNativeBgStatus_ = getNativeBgStatus_;
 
+  /** APK が今のログイン中の人として記録しているか（記録者が不明なら同じとみなす） */
+  function isNativeRecorderCurrentUser_(st) {
+    const recorder = normGpsUser_(st && st.userName);
+    return !recorder || recorder === normGpsUser_(getCurrentUserName());
+  }
+
   function isNativeBgTrackingRunning_() {
     const st = getNativeBgStatus_();
     return !!(st && st.running);
@@ -1861,35 +1887,104 @@
     } catch (e) {}
   }
 
+  // ---- 前の利用者の未送信の位置 ----
+  // v1.12 より前の APK の位置には記録者名がなく、次の人の記録を始めると、その人の移動として送られてしまう。
+  // 始める前に記録者名を付けて端末へ移す（ログアウトの localStorage.clear() で消えないよう IndexedDB に置く）。
+  function withHeldPoints_(mode, fn) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('passionMapGpsHeldPoints', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('points', { keyPath: 'id' });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction('points', mode);
+        const req = fn(tx.objectStore('points'));
+        tx.oncomplete = () => { db.close(); resolve(req && req.result); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }
+
+  function peekNativeQueue_() {
+    const raw = window.PassionMapAndroidLocation.drainQueueJson(NATIVE_QUEUE_BATCH);
+    const points = raw ? JSON.parse(raw) : [];
+    return Array.isArray(points) ? points : [];
+  }
+
+  /** @returns {Promise<boolean>} 記録者名の項目がない位置が APK のキューに残っていなければ true */
+  async function holdUnnamedPoints_(recorder) {
+    if (_nativeBgSyncPromise) await _nativeBgSyncPromise;
+    const held = new Set();
+    try {
+      for (;;) {
+        const unnamed = peekNativeQueue_().filter((p) => p && p.id && !('userName' in p));
+        if (unnamed.length === 0) return true;
+        if (unnamed.some((p) => held.has(p.id))) return false; // キューから消せていない
+        await withHeldPoints_('readwrite', (store) => {
+          unnamed.forEach((p) => store.put(Object.assign({}, p, { userName: recorder })));
+        });
+        window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(unnamed.map((p) => p.id)));
+        unnamed.forEach((p) => held.add(p.id));
+      }
+    } catch (e) {
+      console.warn('前の利用者の位置情報を退避できませんでした:', e);
+      return false;
+    }
+  }
+
+  /** 記録者ごとに本人の移動として保存し、保存できた位置の ID を返す。失敗した人は failedUsers に加える */
+  async function sendPointsByUser_(points, failedUsers) {
+    const sentIds = [];
+    for (const user of new Set(points.map((p) => p.userName))) {
+      const own = points.filter((p) => p.userName === user);
+      try {
+        const res = await callGAS('saveTrackingDataBatch', { userName: user, points: own });
+        if (!res || res.ok === false) throw new Error((res && res.error) || 'save_failed');
+        own.forEach((p) => sentIds.push(p.id));
+      } catch (e) {
+        failedUsers.add(user);
+        console.warn('未送信の位置情報を保存できませんでした:', e);
+      }
+    }
+    return sentIds;
+  }
+
+  async function sendHeldPoints_() {
+    const held = (await withHeldPoints_('readonly', (store) => store.getAll())) || [];
+    const failedUsers = new Set();
+    for (let i = 0; i < held.length; i += NATIVE_QUEUE_BATCH) {
+      const batch = held.slice(i, i + NATIVE_QUEUE_BATCH).filter((p) => !failedUsers.has(p.userName));
+      const sentIds = await sendPointsByUser_(batch, failedUsers);
+      await withHeldPoints_('readwrite', (store) => { sentIds.forEach((id) => store.delete(id)); });
+    }
+  }
+
   function syncNativeBgTrackingQueue_() {
     if (!hasNativeBgTrackingBridge_()) return Promise.resolve(0);
     if (_nativeBgSyncPromise) return _nativeBgSyncPromise;
+    if (typeof callGAS !== 'function') return Promise.resolve(0);
     _nativeBgSyncPromise = (async () => {
-      let sent = 0;
+      const done = new Set();
+      const failedUsers = new Set();
       try {
-        // APK のキューは最大 2000 件
-        for (let i = 0; i < 2000 / NATIVE_QUEUE_BATCH; i++) {
-          const raw = window.PassionMapAndroidLocation.drainQueueJson(NATIVE_QUEUE_BATCH);
-          const points = raw ? JSON.parse(raw) : [];
-          if (!Array.isArray(points) || points.length === 0) break;
-          // 共用端末で次の人がログインしていても、記録した本人の移動として送る
-          const user = (getNativeBgStatus_() || {}).userName || getCurrentUserName();
-          if (typeof callGAS !== 'function') break;
-          const res = await callGAS('saveTrackingDataBatch', {
-            userName: user,
-            points: points
-          });
-          if (!res || res.ok === false) break;
-          sent += points.length;
-          const ids = points.map((p) => p && p.id).filter(Boolean);
-          if (ids.length === 0 || typeof window.PassionMapAndroidLocation.ackQueueIds !== 'function') break;
-          window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(ids));
-          if (points.length < NATIVE_QUEUE_BATCH) break;
+        for (;;) {
+          // 記録者名の項目がない旧 APK の位置は、最後に記録を始めた人のもの。名前が空なら持ち主が不明なので送らない
+          const recorder = (getNativeBgStatus_() || {}).userName || '';
+          const points = peekNativeQueue_()
+            .filter((p) => p && p.id && !done.has(p.id))
+            .map((p) => ('userName' in p ? p : Object.assign({}, p, { userName: recorder })))
+            .filter((p) => p.userName && !failedUsers.has(p.userName));
+          if (points.length === 0) break;
+          const sentIds = await sendPointsByUser_(points, failedUsers);
+          if (sentIds.length === 0) continue;
+          sentIds.forEach((id) => done.add(id));
+          window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(sentIds));
         }
+        await sendHeldPoints_();
       } catch (e) {
         console.warn('ネイティブ位置情報キュー同期エラー:', e);
       }
-      return sent;
+      return done.size;
     })().finally(() => {
       _nativeBgSyncPromise = null;
     });
@@ -1900,7 +1995,7 @@
   async function refreshNativeBgTokenIfNeeded_(force) {
     if (!hasNativeBgTrackingBridge_()) return;
     const st = getNativeBgStatus_();
-    if (!st || !st.running) return;
+    if (!st || !st.running || !isNativeRecorderCurrentUser_(st)) return;
     const now = Date.now();
     const exp = Number(st.tokenExpiresAt) || 0;
     const neededUntil = Math.max(now, getActiveGpsUntil_(now));
@@ -1933,7 +2028,7 @@
         if (!st || !st.hasFineLocation) return false;
       }
 
-      if (st.running && !opts.forceRestart) {
+      if (st.running && !opts.forceRestart && isNativeRecorderCurrentUser_(getNativeBgStatus_())) {
         clearWebMovementWatchersOnly_();
         syncNativeStopAt_();
         await refreshNativeBgTokenIfNeeded_(false);
@@ -1960,7 +2055,12 @@
         }
       }
 
-      // トークン待ちの間に退勤・期限切れ・ログアウトしていたら開始しない
+      const prev = getNativeBgStatus_();
+      const recorderChanged = !isNativeRecorderCurrentUser_(prev);
+      // 退避できない間は開始しない（画面の定期確認で再試行される）
+      if (recorderChanged && !(await holdUnnamedPoints_(prev.userName))) return false;
+
+      // 待っている間に退勤・期限切れ・ログアウトしていたら開始しない
       if (!isGpsTrackingAllowed_()) return false;
       const startConfig = {
         supabaseUrl: String(cfg.supabaseUrl || ''),
@@ -1975,6 +2075,7 @@
       const started = window.PassionMapAndroidLocation.startTracking(JSON.stringify(startConfig));
       if (started) {
         clearWebMovementWatchersOnly_();
+        if (recorderChanged) syncNativeBgTrackingQueue_();
         return true;
       }
       return false;
@@ -2016,7 +2117,8 @@
     if (!user) return;
     if (hasNativeBgTrackingBridge_()) {
       clearWebMovementWatchersOnly_();
-      if (isNativeBgTrackingRunning_()) {
+      const st = getNativeBgStatus_();
+      if (st && st.running && isNativeRecorderCurrentUser_(st)) {
         syncNativeStopAt_();
         refreshNativeBgTokenIfNeeded_(false);
       } else {
@@ -2030,6 +2132,7 @@
     try {
       _movementWatchId = navigator.geolocation.watchPosition(
         function (pos) {
+          _webGeoDenied = false;
           const now = Date.now();
           if (!isGpsTrackingAllowed_(now)) {
             checkGpsUntil_();
@@ -2089,6 +2192,10 @@
         },
         function (err) {
           console.warn("移動トラッキング位置測位エラー:", err);
+          if (err && err.code === 1) {
+            _webGeoDenied = true;
+            checkGpsUntil_();
+          }
         },
         {
           enableHighAccuracy: true,
@@ -4987,6 +5094,7 @@
 
   // 圏外のまま停止時刻を迎えた APK の未送信分は、次にアプリを開いたときに送る（記録中は APK 自身が送る）
   if (getCurrentUserName() && !isNativeBgTrackingRunning_()) syncNativeBgTrackingQueue_();
+  window.addEventListener('online', () => { if (getCurrentUserName()) syncNativeBgTrackingQueue_(); });
 })();
 
 // ==========================================
