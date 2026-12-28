@@ -89,6 +89,7 @@ public class NativeLocationBridge {
             obj.put("lastSampleAt", prefs.getLong(BackgroundLocationService.KEY_LAST_SAMPLE_AT, 0L));
             obj.put("lastFlushAt", prefs.getLong(BackgroundLocationService.KEY_LAST_FLUSH_AT, 0L));
             obj.put("tokenExpiresAt", prefs.getLong(BackgroundLocationService.KEY_TOKEN_EXPIRES_AT, 0L));
+            obj.put("stopAt", BackgroundLocationService.getStopAt(activity));
             obj.put("userName", prefs.getString(BackgroundLocationService.KEY_USER_NAME, ""));
         } catch (Exception ignored) {
         }
@@ -216,11 +217,24 @@ public class NativeLocationBridge {
             intent.putExtra(BackgroundLocationService.EXTRA_TOKEN_EXPIRES_AT, (long) expiresAtMs);
             ContextCompat.startForegroundService(activity, intent);
         } catch (Exception ignored) {
-            SharedPreferences prefs = activity.getSharedPreferences(BackgroundLocationService.PREFS_NAME, Activity.MODE_PRIVATE);
-            prefs.edit()
-                .putString(BackgroundLocationService.KEY_TRACKING_TOKEN, token != null ? token : "")
-                .putLong(BackgroundLocationService.KEY_TOKEN_EXPIRES_AT, (long) expiresAtMs)
-                .apply();
+            BackgroundLocationService.saveCurrentUserToken(activity, token, (long) expiresAtMs);
+        }
+    }
+
+    @JavascriptInterface
+    public void setStopAt(final double epochMs) {
+        if (!isTrustedOrigin()) {
+            return;
+        }
+        long stopAt = TrackingStopTime.normalize(epochMs);
+        BackgroundLocationService.saveStopAt(activity, stopAt);
+        try {
+            // Always go through the service so this stays ordered after a startTracking() that is still being delivered.
+            Intent intent = new Intent(activity, BackgroundLocationService.class);
+            intent.setAction(BackgroundLocationService.ACTION_SET_STOP_AT);
+            intent.putExtra(BackgroundLocationService.EXTRA_STOP_AT, stopAt);
+            activity.startService(intent);
+        } catch (Exception ignored) {
         }
     }
 
