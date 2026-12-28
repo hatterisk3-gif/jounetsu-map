@@ -68563,6 +68563,7 @@ window.confirmBulkWorkMemoClockOut_ = (ymd, timeHm, opts) => {
     : (localStorage.getItem('passionMapUserName') || '');
   const clockAt = window.buildBulkWorkMemoYmdTimeMs_(dateYmd, timeStr);
 
+  let gpsNote = '';
   const applyLocalBulkClockOutDone_ = () => {
     if (isToday) {
       if (window.passionWatchId != null) {
@@ -68576,6 +68577,10 @@ window.confirmBulkWorkMemoClockOut_ = (ymd, timeHm, opts) => {
         }
       } catch (e) { }
       try { localStorage.removeItem('passionMapClockIn'); } catch (e) { }
+      if (typeof window.applyGpsAfterClockOut_ === 'function') {
+        const gpsUntil = window.applyGpsAfterClockOut_(clockAt);
+        if (gpsUntil) gpsNote = `（GPSは${window.formatGpsUntil_(gpsUntil)}までON）`;
+      }
       if (window.clockInMarker) {
         try { window.clockInMarker.setMap(null); } catch (e) { }
         window.clockInMarker = null;
@@ -68595,12 +68600,12 @@ window.confirmBulkWorkMemoClockOut_ = (ymd, timeHm, opts) => {
     window._bulkWorkMemoClockOutSending = false;
     applyLocalBulkClockOutDone_();
     if (typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast(`✅ 退勤 ${timeStr} を登録しました`, 'ok');
+      window.showRecordSyncToast(`✅ 退勤 ${timeStr} を登録しました${gpsNote}`, 'ok');
     } else if (typeof customAlert === 'function') {
-      customAlert(`退勤 ${timeStr} を登録しました。`);
+      customAlert(`退勤 ${timeStr} を登録しました${gpsNote}。`);
     }
     const doneLine = document.getElementById('bulk_work_memo_clockout_status');
-    if (doneLine) doneLine.textContent = `🏃 退勤 ${timeStr} を登録しました`;
+    if (doneLine) doneLine.textContent = `🏃 退勤 ${timeStr} を登録しました${gpsNote}`;
     if (!opts.keepOpen) window.closeBulkWorkMemoModal_({ force: true });
   };
 
@@ -75321,6 +75326,18 @@ window.saveMyAttendanceEdit_ = async function () {
         const n = new Date();
         return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
       })();
+    let gpsNote = '';
+    if (newYmd === today && outHm && typeof window.applyGpsAfterClockOut_ === 'function') {
+      let active = null;
+      try { active = JSON.parse(localStorage.getItem('passionMapClockIn') || 'null'); } catch (e) { }
+      // 前日からの勤務など、別の出勤が続いていれば GPS は変えない
+      if (!active || [newYmd, origYmd].includes(String(active.dateYmd || ''))) {
+        // 下の消去は画面更新で GPS を止めるため、その前に延長を決める
+        localStorage.removeItem('passionMapClockIn');
+        const gpsUntil = window.applyGpsAfterClockOut_(window.buildBulkWorkMemoYmdTimeMs_(newYmd, outHm));
+        if (gpsUntil) gpsNote = `（GPSは${window.formatGpsUntil_(gpsUntil)}までON）`;
+      }
+    }
     if (newYmd === today && !outHm) {
       try {
         localStorage.setItem('passionMapClockIn', JSON.stringify({
@@ -75348,9 +75365,9 @@ window.saveMyAttendanceEdit_ = async function () {
       try { await window.loadMyAttendance(); } catch (e) { }
     }
     if (typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast('⏱ 出退勤を保存しました', 'ok');
+      window.showRecordSyncToast(`⏱ 出退勤を保存しました${gpsNote}`, 'ok');
     } else if (typeof customAlert === 'function') {
-      customAlert('出退勤を保存しました。');
+      customAlert(`出退勤を保存しました${gpsNote}。`);
     }
   } catch (e) {
     if (typeof customAlert === 'function') customAlert(e.message || '出退勤の保存に失敗しました。');

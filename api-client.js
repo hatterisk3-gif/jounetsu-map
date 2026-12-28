@@ -1098,6 +1098,8 @@
       'passionMapViewpointsCache',
       'passionMapClockIn',
       'passionMapClockInToday',
+      'passionMapGpsUntil',
+      'passionMapVoidedClockOut',
       'passionMapFuelChecks',
       'passionMapWorkDurationEst',
       'jmap_temp_work_record',
@@ -1392,6 +1394,32 @@
     getRecommendation: getLoginRecommendation_,
     applyToLoginUi: applyLoginHistoryToUi_
   };
+
+  /**
+   * ログアウト時に GPS の延長を解除し、APK のバックグラウンド記録も止める。
+   * tracking.js を読まないページ（ポータル・地図）からのログアウトでも効くよう、
+   * 全ログアウト処理が通る clearSession() のイベントで受ける。
+   * セッション切れ（ユーザー名は残る）では止めない。
+   */
+  function stopGpsOnLogout_(ev) {
+    if (ev && ev.detail) return;
+    try {
+      if (!global.__pmLoggingOut && localStorage.getItem('passionMapUserName')) return;
+      localStorage.removeItem('passionMapGpsUntil');
+      localStorage.removeItem('passionMapVoidedClockOut');
+    } catch (e) {}
+    try {
+      var bridge = global.PassionMapAndroidLocation;
+      if (!bridge || typeof bridge.stopTracking !== 'function') return;
+      var st = JSON.parse(bridge.getStatus() || '{}');
+      if (st.running) bridge.stopTracking(true);
+    } catch (e2) {
+      console.warn('ログアウト時のGPS停止に失敗:', e2);
+    }
+  }
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('passionmap:session-changed', stopGpsOnLogout_);
+  }
 
   global.PassionMapOrg = {
     getUrlOrgSlug: getUrlOrgSlug_,
