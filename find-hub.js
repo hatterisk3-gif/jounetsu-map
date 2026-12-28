@@ -72,6 +72,7 @@
   ];
   var ICON_MAX_LEN = 16;
   var FIT_MAX_ZOOM = 16;
+  var LIST_FOCUS_MIN_ZOOM = 18;
   var HISTORY_FIT_MAX_ZOOM = 17;
   var COARSE_ACCURACY_M = 100;
   var ACCURACY_CIRCLE_MAX_M = 2000;
@@ -90,6 +91,9 @@
     loadedOnce: false,
     filterType: 'all',
     filterMenuOpen: false,
+    listMenuOpen: false,
+    fitZoomSeq: 0,
+    listFocusActive: false,
     trackers: [],
     categories: [],
     catEditingKey: '',
@@ -803,6 +807,67 @@
     setTimeout(updateBarPosition_, 1000);
   }
 
+  function getBarListTrackers_() {
+    var items = [];
+    state_.trackers.forEach(function (t) {
+      if (!t || isArchived_(t) || t.enabled === false) return;
+      if (state_.filterType !== 'all' && t.assetType !== state_.filterType) return;
+      items.push(t);
+    });
+    items.sort(function (a, b) {
+      var aPos = isValidCoords_(a.lat, a.lng);
+      var bPos = isValidCoords_(b.lat, b.lng);
+      if (aPos !== bPos) return aPos ? -1 : 1;
+      var aMs = Date.parse(a.lastSeenAt || a.lastSyncedAt || '') || 0;
+      var bMs = Date.parse(b.lastSeenAt || b.lastSyncedAt || '') || 0;
+      if (aMs !== bMs) return bMs - aMs;
+      return String(getDisplayTitle_(a)).localeCompare(String(getDisplayTitle_(b)), 'ja');
+    });
+    return items;
+  }
+
+  function buildBarListBatteryHtml_(battery) {
+    var meta = getBatteryMeta_(battery);
+    if (!meta.hasValue) return '';
+    return '<span class="fh-bar-list-batt fh-batt-' + meta.level + '">' +
+      '<span class="fh-batt-bar" aria-hidden="true"><span class="fh-batt-fill" style="width:' + meta.pct + '%;background:' + meta.barColor + ';"></span></span>' +
+      meta.pct + '%</span>';
+  }
+
+  function buildBarListHtml_() {
+    var items = getBarListTrackers_();
+    if (!items.length) {
+      return '<div class="fh-bar-list-empty">表示できるタグがありません</div>';
+    }
+    return items.map(function (t) {
+      var hasPos = isValidCoords_(t.lat, t.lng);
+      var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
+      var title = getDisplayTitle_(t);
+      var timeLabel = hasPos ? timeInfo.rel : '位置なし';
+      return '<button type="button" class="fh-bar-list-row' + (hasPos ? '' : ' is-disabled') + '"' +
+        (hasPos ? ' data-fh-list-id="' + escHtml_(t.id) + '"' : ' disabled') +
+        ' title="' + escHtml_(title) + '">' +
+        '<span class="fh-bar-list-icon">' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + '</span>' +
+        '<span class="fh-bar-list-name">' + escHtml_(title) + '</span>' +
+        '<span class="fh-bar-list-time">' + escHtml_(timeLabel) + '</span>' +
+        buildBarListBatteryHtml_(t.battery) +
+      '</button>';
+    }).join('');
+  }
+
+  function closeBarMenus_() {
+    var changed = false;
+    if (state_.filterMenuOpen) {
+      state_.filterMenuOpen = false;
+      changed = true;
+    }
+    if (state_.listMenuOpen) {
+      state_.listMenuOpen = false;
+      changed = true;
+    }
+    return changed;
+  }
+
   function ensureMapBar_() {
     var bar = document.getElementById('findHubMapBar');
     if (!bar) {
@@ -811,9 +876,10 @@
       bar.onclick = function (ev) { ev.stopPropagation(); };
       bar.ontouchstart = function (ev) { ev.stopPropagation(); };
       document.body.appendChild(bar);
-      document.addEventListener('click', function () {
-        if (!state_.filterMenuOpen) return;
-        state_.filterMenuOpen = false;
+      document.addEventListener('click', function (ev) {
+        var target = ev && ev.target;
+        if (target && bar.contains(target)) return;
+        if (!closeBarMenus_()) return;
         ensureMapBar_();
       });
       bindBarPositionObservers_();
@@ -859,6 +925,9 @@
     var lowBattHtml = lowBatteryCount > 0
       ? '<button type="button" class="fh-bar-lowbatt-pill" id="fhBarLowBattBtn" title="バッテリー残量が20%以下のタグを確認">🪫 低残量 ' + lowBatteryCount + '</button>'
       : '';
+    var listItems = getBarListTrackers_();
+    var prevList = document.getElementById('fhBarTagList');
+    var prevScroll = prevList ? prevList.scrollTop : 0;
 
     bar.innerHTML =
       '<div class="fh-bar-inner">' +
@@ -870,6 +939,9 @@
           '</button>' +
           (state_.filterMenuOpen ? '<div class="fh-filter-menu" role="menu">' + chipsHtml + '</div>' : '') +
         '</div>' +
+        '<button type="button" class="fh-bar-btn fh-bar-list-btn' + (state_.listMenuOpen ? ' is-open' : '') +
+          '" id="fhBarListBtn" aria-haspopup="true" aria-expanded="' + (state_.listMenuOpen ? 'true' : 'false') +
+          '" title="タグ一覧から個別にズーム">📋 リスト <span>(' + listItems.length + ')</span></button>' +
         lowBattHtml +
         '<span class="fh-bar-sync-pill" title="最終自動同期">' + escHtml_(syncLabel) + '</span>' +
         '<div class="fh-bar-actions">' +
@@ -880,19 +952,45 @@
             '<button type="button" class="fh-bar-btn fh-bar-btn-primary" id="fhBarManageBtn">' + manageBtnLabel + '</button>') +
           '<button type="button" class="fh-bar-btn fh-bar-btn-close" id="fhBarCloseBtn" title="Findレイヤーをオフにする">✕</button>' +
         '</div>' +
-      '</div>';
+      '</div>' +
+      (state_.listMenuOpen
+        ? '<div class="fh-bar-list-menu" id="fhBarTagList" role="listbox">' + buildBarListHtml_() + '</div>'
+        : '');
+
+    var nextList = document.getElementById('fhBarTagList');
+    if (nextList) nextList.scrollTop = prevScroll;
 
     var filterBtn = document.getElementById('fhBarFilterBtn');
     if (filterBtn) {
       filterBtn.onclick = function () {
-        state_.filterMenuOpen = !state_.filterMenuOpen;
+        var nextOpen = !state_.filterMenuOpen;
+        state_.filterMenuOpen = nextOpen;
+        if (nextOpen) state_.listMenuOpen = false;
         ensureMapBar_();
       };
     }
+    var listBtn = document.getElementById('fhBarListBtn');
+    if (listBtn) {
+      listBtn.onclick = function () {
+        var nextOpen = !state_.listMenuOpen;
+        state_.listMenuOpen = nextOpen;
+        if (nextOpen) state_.filterMenuOpen = false;
+        ensureMapBar_();
+      };
+    }
+    bar.querySelectorAll('[data-fh-list-id]').forEach(function (btn) {
+      btn.onclick = function () {
+        var id = btn.getAttribute('data-fh-list-id') || '';
+        state_.listMenuOpen = false;
+        ensureMapBar_();
+        focusTrackerOnMap_(id, { minZoom: LIST_FOCUS_MIN_ZOOM, fromList: true });
+      };
+    });
     bar.querySelectorAll('[data-fh-filter]').forEach(function (btn) {
       btn.onclick = function () {
         state_.filterType = btn.getAttribute('data-fh-filter') || 'all';
         state_.filterMenuOpen = false;
+        state_.listMenuOpen = false;
         ensureMapBar_();
         renderMarkers_();
       };
@@ -962,10 +1060,73 @@
       if (pos) bounds.extend(pos);
     });
     map.fitBounds(bounds, 90);
+    var seq = (state_.fitZoomSeq || 0) + 1;
+    state_.fitZoomSeq = seq;
     global.google.maps.event.addListenerOnce(map, 'idle', function () {
+      if (seq !== state_.fitZoomSeq) return;
       var z = map.getZoom();
       if (typeof z === 'number') map.setZoom(Math.min(z - 1, FIT_MAX_ZOOM));
     });
+  }
+
+  function cancelPendingFitZoom_() {
+    state_.fitZoomSeq = (state_.fitZoomSeq || 0) + 1;
+  }
+
+  function getFindOverlayBottom_() {
+    var bottom = 8;
+    ['findHubMapBar', 'findHubHistoryBar', 'findHubPickBanner'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el || el.style.display === 'none') return;
+      var rect = el.getBoundingClientRect();
+      if (rect && rect.height > 0 && rect.bottom > bottom) bottom = rect.bottom;
+    });
+    return bottom;
+  }
+
+  function applyListFocusInfoWindowLayout_() {
+    var card = document.querySelector('.fh-iw-card');
+    if (!card) return;
+    card.classList.toggle('is-list-focus', !!state_.listFocusActive);
+    if (!state_.listFocusActive) {
+      card.style.maxHeight = '';
+      return;
+    }
+    var overlayBottom = getFindOverlayBottom_();
+    var avail = Math.max(132, Math.floor((global.innerHeight || 800) - overlayBottom - 28));
+    card.style.maxHeight = avail + 'px';
+  }
+
+  function placeListFocusPopup_(id) {
+    if (!state_.listFocusActive) return;
+    var map = resolveMainGoogleMap_();
+    var tracker = state_.trackers.find(function (t) { return t.id === id; });
+    if (!map || !tracker || !isValidCoords_(tracker.lat, tracker.lng)) return;
+    applyListFocusInfoWindowLayout_();
+    var iw = document.querySelector('.gm-style-iw-c') || document.querySelector('.fh-iw-card');
+    if (!iw) return;
+    var overlayBottom = getFindOverlayBottom_();
+    var iwRect = iw.getBoundingClientRect();
+    var mapDiv = map.getDiv && map.getDiv();
+    var mapRect = mapDiv ? mapDiv.getBoundingClientRect() : { top: 0, left: 0, width: global.innerWidth, height: global.innerHeight };
+    var shiftY = 0;
+    var shiftX = 0;
+    var needTop = overlayBottom + 10;
+    if (iwRect.top < needTop) shiftY = Math.ceil(needTop - iwRect.top);
+    var bottomLimit = (global.innerHeight || 800) - 12;
+    if (iwRect.bottom + shiftY > bottomLimit && iwRect.top + shiftY > needTop) {
+      shiftY -= Math.ceil((iwRect.bottom + shiftY) - bottomLimit);
+      if (iwRect.top + shiftY < needTop) shiftY = Math.ceil(needTop - iwRect.top);
+    }
+    if ((global.innerWidth || 1024) <= 768) {
+      var rightSafe = (global.innerWidth || 390) - 68;
+      if (iwRect.right > rightSafe) shiftX = Math.ceil(iwRect.right - rightSafe);
+      var leftSafe = 10;
+      if (iwRect.left - shiftX < leftSafe) shiftX = Math.max(0, Math.ceil(iwRect.left - leftSafe));
+    }
+    if (shiftX || shiftY) {
+      map.panBy(shiftX, -shiftY);
+    }
   }
 
   function showAccuracyCircle_(map, tracker) {
@@ -1096,6 +1257,7 @@
       global.google.maps.event.addListener(state_.infoWindow, 'domready', bindInfoWindowDomEvents_);
       global.google.maps.event.addListener(state_.infoWindow, 'closeclick', function () {
         state_.selectedId = '';
+        state_.listFocusActive = false;
         syncMarkerSelection_();
         if (state_.accuracyCircle) {
           try { state_.accuracyCircle.setMap(null); } catch (e) {}
@@ -1103,9 +1265,21 @@
         }
       });
     }
+    state_.infoWindow.setOptions({ disableAutoPan: !!state_.listFocusActive });
     showAccuracyCircle_(map, tracker);
     state_.infoWindow.setContent(buildInfoWindowHtml_(tracker));
     state_.infoWindow.open(map, marker);
+    if (state_.listFocusActive) {
+      global.google.maps.event.addListenerOnce(state_.infoWindow, 'domready', function () {
+        applyListFocusInfoWindowLayout_();
+        setTimeout(function () { placeListFocusPopup_(id); }, 40);
+        global.google.maps.event.addListenerOnce(map, 'idle', function () {
+          setTimeout(function () { placeListFocusPopup_(id); }, 80);
+        });
+      });
+    } else {
+      applyListFocusInfoWindowLayout_();
+    }
   }
 
   function renderMarkers_() {
@@ -1135,6 +1309,7 @@
       marker._fhTracker = t;
 
       marker.addListener('click', function () {
+        state_.listFocusActive = false;
         openTrackerInfoWindow_(t.id);
       });
 
@@ -1316,6 +1491,8 @@
 
     if (!next) {
       state_.filterMenuOpen = false;
+      state_.listMenuOpen = false;
+      state_.listFocusActive = false;
       stopPolling_();
       cancelMapPick_();
       closeFindHubHistory_();
@@ -1483,7 +1660,8 @@
     );
   }
 
-  function focusTrackerOnMap_(id) {
+  function focusTrackerOnMap_(id, opts) {
+    opts = opts || {};
     var tracker = state_.trackers.find(function (t) { return t.id === id; });
     if (!tracker || !isValidCoords_(tracker.lat, tracker.lng)) {
       showToast_('このタグにはまだ有効な位置座標がありません', 'error');
@@ -1498,12 +1676,25 @@
       ensureMapBar_();
     }
     state_.selectedId = id;
+    state_.listMenuOpen = false;
+    state_.listFocusActive = !!opts.fromList;
+    if (opts.fromList) cancelPendingFitZoom_();
     renderMarkers_();
     var map = resolveMainGoogleMap_();
     if (map) {
       map.panTo({ lat: Number(tracker.lat), lng: Number(tracker.lng) });
-      if ((map.getZoom() || 0) < 16) map.setZoom(17);
+      var minZoom = Number(opts.minZoom);
+      if (isFinite(minZoom) && minZoom > 0) {
+        if ((map.getZoom() || 0) < minZoom) map.setZoom(minZoom);
+      } else if ((map.getZoom() || 0) < 16) {
+        map.setZoom(17);
+      }
       openTrackerInfoWindow_(id);
+      if (opts.fromList) {
+        global.google.maps.event.addListenerOnce(map, 'idle', function () {
+          setTimeout(function () { placeListFocusPopup_(id); }, 60);
+        });
+      }
     }
   }
 
