@@ -13,6 +13,11 @@
   const LUNCH_KEY = 'passionMapLunchBreak';
   const LAST_CLOCKOUT_KEY = 'passionMapLastClockOut';
   const CLOCKIN_HIST_KEY = 'passionMapClockInTimeHistory';
+  const GPS_UNTIL_KEY = 'passionMapGpsUntil';
+  const VOIDED_CLOCKOUT_KEY = 'passionMapVoidedClockOut';
+  const GPS_UNTIL_MAX_MS = 12 * 60 * 60 * 1000; // これより先の退勤時刻は日付の入力ミスとみなす
+  const GPS_UNTIL_CHECK_MS = 60 * 1000;
+  const NATIVE_QUEUE_BATCH = 200;
 
   function ensureClockModal() {
     let modal = document.getElementById('modal');
@@ -488,7 +493,9 @@
     return localStorage.getItem('passionMapUserName') || '';
   }
 
-  function clearStaleLocalClockInState() {
+  function clearStaleLocalClockInState(serverClockOutMs) {
+    const wasClockedIn = isLocallyClockedIn();
+    const gpsUntil = getActiveGpsUntil_();
     try {
       localStorage.removeItem('passionMapClockIn');
       localStorage.removeItem('passionMapClockInToday');
@@ -496,8 +503,7 @@
     } catch (e) {}
     try { window._trackingListOpenClockIn = null; } catch (e2) {}
     clearPending();
-    clearWatchers();
-    try { stopNativeBgTracking_(); } catch (e3) {}
+    applyGpsAfterClockOut_(wasClockedIn ? serverClockOutMs : (gpsUntil && (serverClockOutMs || gpsUntil)));
     if (window.clockInMarker) {
       try { window.clockInMarker.setMap(null); } catch (e) {}
       window.clockInMarker = null;
@@ -515,6 +521,174 @@
       localStorage.getItem('passionMapClockIn')
     );
   }
+
+  // ---- 未来の時刻で退勤したとき、その時刻まで GPS を続ける ----
+  let _gpsUntilTimer = null;
+
+  function normGpsUser_(name) {
+    return String(name || '').replace(/\s+/g, '');
+  }
+
+  function readGpsUntil_() {
+    try {
+      const rec = JSON.parse(localStorage.getItem(GPS_UNTIL_KEY) || 'null');
+      const until = Number(rec && rec.until);
+      return until > 0 ? { until: until, userName: rec.userName } : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 有効な延長の終了時刻（なければ 0）。出勤中は勤務が優先で、延長は無効 */
+  function getActiveGpsUntil_(nowMs) {
+    const rec = readGpsUntil_();
+    if (!rec) return 0;
+    const now = nowMs || Date.now();
+    if (now >= rec.until || rec.until - now > GPS_UNTIL_MAX_MS) return 0;
+    const user = normGpsUser_(getCurrentUserName());
+    if (!user || user !== normGpsUser_(rec.userName)) return 0;
+    if (localStorage.getItem('passionMapClockIn')) return 0;
+    return canExtendGps_() ? rec.until : 0;
+  }
+
+  function isGpsTrackingAllowed_(nowMs) {
+    return isLocallyClockedIn() || getActiveGpsUntil_(nowMs) > 0;
+  }
+
+  function hasNativeStopAt_() {
+    return hasNativeBgTrackingBridge_() &&
+      typeof window.PassionMapAndroidLocation.setStopAt === 'function';
+  }
+
+  /** v1.11 以前の APK は時刻指定で止められず記録が続くおそれがあるため、延長しない */
+  function canExtendGps_() {
+    return hasNativeBgTrackingBridge_() ? hasNativeStopAt_() : !!navigator.geolocation;
+  }
+
+  /** 記録中の APK の停止時刻を画面側の状態に合わせる。失敗時は false */
+  function syncNativeStopAt_() {
+    if (!hasNativeStopAt_()) return true;
+    const st = getNativeBgStatus_();
+    if (!st || !st.running) return true;
+    const want = getActiveGpsUntil_();
+    if (!want && !isLocallyClockedIn()) return true;
+    if ((Number(st.stopAt) || 0) === want) return true;
+    try {
+      window.PassionMapAndroidLocation.setStopAt(want);
+      return true;
+    } catch (e) {
+      console.warn('GPS停止時刻の設定に失敗:', e);
+      return false;
+    }
+  }
+
+  function stopGpsTracking_() {
+    clearWatchers();
+    try {
+      if (isNativeBgTrackingRunning_()) stopNativeBgTracking_();
+    } catch (e) {}
+  }
+
+  function clearGpsUntil_() {
+    if (_gpsUntilTimer) clearTimeout(_gpsUntilTimer);
+    _gpsUntilTimer = null;
+    try { localStorage.removeItem(GPS_UNTIL_KEY); } catch (e) {}
+  }
+
+  /**
+   * 延長の期限を確認し、終わっていれば片付けて GPS を止める。
+   * 毎回 localStorage から判定し直すので、古いタイマーが次の勤務の GPS を止めることはない。
+   */
+  function checkGpsUntil_() {
+    if (_gpsUntilTimer) clearTimeout(_gpsUntilTimer);
+    _gpsUntilTimer = null;
+    const until = getActiveGpsUntil_();
+    if (until) {
+      // 端末のスリープなどで長いタイマーは遅れるため、短い間隔で確認し直す
+      _gpsUntilTimer = setTimeout(checkGpsUntil_, Math.min(until - Date.now(), GPS_UNTIL_CHECK_MS));
+      return;
+    }
+    if (localStorage.getItem(GPS_UNTIL_KEY) === null) return;
+    clearGpsUntil_();
+    if (!isGpsTrackingAllowed_()) stopGpsTracking_();
+  }
+
+  /**
+   * 退勤後の GPS を決める（端末の出勤状態を消したあとに呼ぶ）。
+   * 退勤時刻が 12 時間以内の未来ならその時刻まで続け、それ以外はすぐ止める。
+   * @returns {number} 延長の終了時刻。止めた場合は 0
+   */
+  function applyGpsAfterClockOut_(clockOutMs) {
+    const until = Number(clockOutMs) || 0;
+    const now = Date.now();
+    const user = getCurrentUserName();
+    clearGpsUntil_();
+    try { localStorage.removeItem(VOIDED_CLOCKOUT_KEY); } catch (e) {}
+    if (user && until > now && until - now <= GPS_UNTIL_MAX_MS) {
+      clearLegacyWatchers_();
+      try {
+        localStorage.setItem(GPS_UNTIL_KEY, JSON.stringify({ until: until, userName: user }));
+      } catch (e) {}
+      if (getActiveGpsUntil_() === until && syncNativeStopAt_()) {
+        checkGpsUntil_();
+        startMovementTracking_();
+        return until;
+      }
+      clearGpsUntil_();
+    }
+    clearWatchers();
+    try { stopNativeBgTracking_(); } catch (e) {}
+    return 0;
+  }
+
+  function formatGpsUntil_(until) {
+    const d = new Date(until);
+    const hm = padHm_(d.getHours(), d.getMinutes());
+    return toYmd(d) === todayYmd() ? hm : ((d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm);
+  }
+
+  function clockOutMsFrom_(dateYmd, timeHm) {
+    const ymd = normalizeDateKey(dateYmd);
+    const hm = normalizeTimeHm(timeHm);
+    if (!ymd || !hm) return 0;
+    return parseClockDateTime(ymd, hm).getTime() || 0;
+  }
+
+  /**
+   * 再出勤・退勤取消で延長を解除する（出勤状態を保存する前に呼ぶ）。
+   * サーバーは打刻を時刻順に並べるため、取り消した未来の退勤がその後も「退勤済み」と返る。
+   * その応答で新しい勤務を閉じないよう、無効にした退勤時刻を覚えておく。
+   */
+  function voidFutureClockOut_() {
+    const snap = loadLastClockOutSnapshot() || window._cancelableClockOutFromServer;
+    const outMs = getActiveGpsUntil_() || (snap ? clockOutMsFrom_(snap.clockOutDate, snap.clockOutTime) : 0);
+    clearGpsUntil_();
+    try {
+      if (outMs > Date.now()) {
+        localStorage.setItem(VOIDED_CLOCKOUT_KEY, JSON.stringify({ outMs: outMs, userName: getCurrentUserName() }));
+      }
+    } catch (e) {}
+  }
+
+  function isVoidedClockOutResponse_(res, serverClockOutMs) {
+    if (!localStorage.getItem('passionMapClockIn')) return false;
+    try {
+      const rec = JSON.parse(localStorage.getItem(VOIDED_CLOCKOUT_KEY) || 'null');
+      if (!rec || normGpsUser_(rec.userName) !== normGpsUser_(getCurrentUserName())) return false;
+      if (serverClockOutMs) return serverClockOutMs === Number(rec.outMs);
+      // 退勤日が明日以降の間、サーバーは退勤時刻を返さない
+      return toYmd(new Date(Number(rec.outMs))) > (res.todayYmd || todayYmd());
+    } catch (e) {
+      return false;
+    }
+  }
+
+  window.addEventListener('storage', function (ev) {
+    if (!ev || (ev.key !== GPS_UNTIL_KEY && ev.key !== null)) return;
+    checkGpsUntil_();
+    if (isGpsTrackingAllowed_()) startMovementTracking_();
+    else stopGpsTracking_();
+  });
 
   function getActiveClockInDateYmd() {
     try {
@@ -907,6 +1081,7 @@
       }
     } catch (e) {}
 
+    voidFutureClockOut_();
     localStorage.setItem('passionMapClockIn', JSON.stringify(clockInState));
     localStorage.setItem('passionMapClockInToday', JSON.stringify(clockInTodayState));
 
@@ -987,10 +1162,10 @@
       el.style.cssText =
         'position:fixed;left:50%;bottom:max(22px, calc(env(safe-area-inset-bottom, 0px) + 22px));' +
         'transform:translateX(-50%) translateY(0);z-index:12500;pointer-events:none;' +
-        'background:' + bg + ';color:#fff;padding:10px 16px;border-radius:999px;' +
-        'font-size:13px;font-weight:bold;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.3);' +
-        'opacity:1;transition:opacity 0.25s ease, transform 0.25s ease;max-width:calc(100vw - 24px);' +
-        'overflow:hidden;text-overflow:ellipsis;';
+        'background:' + bg + ';color:#fff;padding:10px 16px;border-radius:22px;' +
+        'font-size:13px;font-weight:bold;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,0.3);' +
+        'opacity:1;transition:opacity 0.25s ease, transform 0.25s ease;' +
+        'box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);';
       el.textContent = String(message || '');
       if (_simpleClockToastTimer) {
         clearTimeout(_simpleClockToastTimer);
@@ -1073,7 +1248,8 @@
       try { window.refreshClockOutNudgeUI_(); } catch (e) {}
     }
     try {
-      if (isLocallyClockedIn()) {
+      checkGpsUntil_();
+      if (isGpsTrackingAllowed_()) {
         startMovementTracking_();
       } else {
         stopMovementTracking_();
@@ -1179,6 +1355,12 @@
         if (window._clockOutUndoUntil && Date.now() < window._clockOutUndoUntil) {
           return null;
         }
+        const serverClockOutMs = res.cancelableClockOut
+          ? clockOutMsFrom_(res.clockOutDateYmd, res.clockOutTime)
+          : 0;
+        if (isVoidedClockOutResponse_(res, serverClockOutMs)) {
+          return getForgotClockOutInfo();
+        }
         // マイページの打刻一覧で直近に「出勤中」と出ている場合は消さない
         // （getOpenClockInStatus と一覧の一時的な不一致で退勤できなくなるのを防ぐ）
         const listGuard = window._trackingListOpenClockIn;
@@ -1217,9 +1399,14 @@
           window._cancelableClockOutFromServer = null;
         }
         if (localInfo || localStorage.getItem('passionMapClockIn') || loadPending()) {
-          clearStaleLocalClockInState();
-        } else if (typeof window.refreshTrackingModeUI === 'function') {
-          refreshTrackingModeUI();
+          clearStaleLocalClockInState(serverClockOutMs);
+        } else {
+          // 延長中に別の端末で退勤時刻が直されたら、その時刻に合わせる
+          const gpsUntil = getActiveGpsUntil_();
+          if (gpsUntil && serverClockOutMs && serverClockOutMs !== gpsUntil) {
+            applyGpsAfterClockOut_(serverClockOutMs);
+          }
+          if (typeof window.refreshTrackingModeUI === 'function') refreshTrackingModeUI();
         }
         return null;
       }
@@ -1678,27 +1865,31 @@
     if (!hasNativeBgTrackingBridge_()) return Promise.resolve(0);
     if (_nativeBgSyncPromise) return _nativeBgSyncPromise;
     _nativeBgSyncPromise = (async () => {
+      let sent = 0;
       try {
-        const raw = window.PassionMapAndroidLocation.drainQueueJson(200);
-        const points = raw ? JSON.parse(raw) : [];
-        if (!Array.isArray(points) || points.length === 0) return 0;
-        const user = getCurrentUserName() || ((getNativeBgStatus_() || {}).userName || '');
-        if (typeof callGAS !== 'function') return 0;
-        const res = await callGAS('saveTrackingDataBatch', {
-          userName: user,
-          points: points
-        });
-        if (res && res.ok !== false) {
+        // APK のキューは最大 2000 件
+        for (let i = 0; i < 2000 / NATIVE_QUEUE_BATCH; i++) {
+          const raw = window.PassionMapAndroidLocation.drainQueueJson(NATIVE_QUEUE_BATCH);
+          const points = raw ? JSON.parse(raw) : [];
+          if (!Array.isArray(points) || points.length === 0) break;
+          // 共用端末で次の人がログインしていても、記録した本人の移動として送る
+          const user = (getNativeBgStatus_() || {}).userName || getCurrentUserName();
+          if (typeof callGAS !== 'function') break;
+          const res = await callGAS('saveTrackingDataBatch', {
+            userName: user,
+            points: points
+          });
+          if (!res || res.ok === false) break;
+          sent += points.length;
           const ids = points.map((p) => p && p.id).filter(Boolean);
-          if (ids.length > 0 && typeof window.PassionMapAndroidLocation.ackQueueIds === 'function') {
-            window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(ids));
-          }
-          return points.length;
+          if (ids.length === 0 || typeof window.PassionMapAndroidLocation.ackQueueIds !== 'function') break;
+          window.PassionMapAndroidLocation.ackQueueIds(JSON.stringify(ids));
+          if (points.length < NATIVE_QUEUE_BATCH) break;
         }
       } catch (e) {
         console.warn('ネイティブ位置情報キュー同期エラー:', e);
       }
-      return 0;
+      return sent;
     })().finally(() => {
       _nativeBgSyncPromise = null;
     });
@@ -1712,7 +1903,8 @@
     if (!st || !st.running) return;
     const now = Date.now();
     const exp = Number(st.tokenExpiresAt) || 0;
-    if (!force && exp > now + BG_TOKEN_REFRESH_MARGIN_MS) return;
+    const neededUntil = Math.max(now, getActiveGpsUntil_(now));
+    if (!force && exp > neededUntil + BG_TOKEN_REFRESH_MARGIN_MS) return;
     if (!force && now - _nativeBgLastTokenTryAt < 60000) return;
     _nativeBgLastTokenTryAt = now;
     if (typeof callGAS !== 'function') return;
@@ -1743,6 +1935,7 @@
 
       if (st.running && !opts.forceRestart) {
         clearWebMovementWatchersOnly_();
+        syncNativeStopAt_();
         await refreshNativeBgTokenIfNeeded_(false);
         return true;
       }
@@ -1767,14 +1960,19 @@
         }
       }
 
-      const started = window.PassionMapAndroidLocation.startTracking(JSON.stringify({
+      // トークン待ちの間に退勤・期限切れ・ログアウトしていたら開始しない
+      if (!isGpsTrackingAllowed_()) return false;
+      const startConfig = {
         supabaseUrl: String(cfg.supabaseUrl || ''),
         anonKey: String(cfg.supabaseAnonKey || ''),
         orgId: orgId,
         userName: String(user || ''),
         trackingToken: trackingToken,
         tokenExpiresAt: tokenExpiresAt
-      }));
+      };
+      const stopAt = getActiveGpsUntil_();
+      if (stopAt) startConfig.stopAt = stopAt;
+      const started = window.PassionMapAndroidLocation.startTracking(JSON.stringify(startConfig));
       if (started) {
         clearWebMovementWatchersOnly_();
         return true;
@@ -1813,10 +2011,13 @@
   }
 
   function startMovementTracking_() {
-    if (!isLocallyClockedIn()) return;
+    if (!isGpsTrackingAllowed_()) return;
+    const user = getCurrentUserName();
+    if (!user) return;
     if (hasNativeBgTrackingBridge_()) {
       clearWebMovementWatchersOnly_();
       if (isNativeBgTrackingRunning_()) {
+        syncNativeStopAt_();
         refreshNativeBgTokenIfNeeded_(false);
       } else {
         startNativeBgTracking_({ promptPermission: false });
@@ -1826,13 +2027,12 @@
     if (_movementWatchId !== null) return;
     if (!navigator.geolocation) return;
 
-    const user = getCurrentUserName();
-    if (!user) return;
-
     try {
       _movementWatchId = navigator.geolocation.watchPosition(
         function (pos) {
-          if (!isLocallyClockedIn()) {
+          const now = Date.now();
+          if (!isGpsTrackingAllowed_(now)) {
+            checkGpsUntil_();
             stopMovementTracking_();
             return;
           }
@@ -1840,7 +2040,6 @@
             stopMovementTracking_();
             return;
           }
-          const now = Date.now();
           const minInterval = (_movementMode === 'stay' && _stationaryStreak >= MOVEMENT_STAY_STREAK_SLOW)
             ? MOVEMENT_STAY_INTERVAL_MS
             : MOVEMENT_MOVING_INTERVAL_MS;
@@ -2024,10 +2223,12 @@
   };
 
   document.addEventListener('visibilitychange', function () {
+    checkGpsUntil_();
     if (document.visibilityState !== 'visible') return;
     if (!hasNativeBgTrackingBridge_()) return;
     try { syncNativeBgTrackingQueue_(); } catch (e) {}
-    if (isLocallyClockedIn()) {
+    if (isGpsTrackingAllowed_()) {
+      syncNativeStopAt_();
       try { refreshNativeBgTokenIfNeeded_(false); } catch (e2) {}
     } else if (isNativeBgTrackingRunning_()) {
       try { stopNativeBgTracking_(); } catch (e3) {}
@@ -2036,6 +2237,10 @@
 
   function clearWatchers() {
     stopMovementTracking_();
+    clearLegacyWatchers_();
+  }
+
+  function clearLegacyWatchers_() {
     if (window.passionWatchId !== null && window.passionWatchId !== undefined) {
       navigator.geolocation.clearWatch(window.passionWatchId);
       window.passionWatchId = null;
@@ -3172,6 +3377,7 @@
       `,休${pending.midBreakMins || 0}分`;
     const typeLabel = '退勤(' + breakNote + ')';
 
+    let gpsUntil = 0;
     const applyLocalClockOutDone_ = () => {
       // 同日の退勤取り消し用にスナップショットを残す
       saveLastClockOutSnapshot(pending);
@@ -3181,10 +3387,9 @@
       try { localStorage.removeItem('passionMapClockOutNudgeSnoozeUntil'); } catch (e) {}
 
       hideClockModal();
-      clearWatchers();
-      try { stopNativeBgTracking_(); } catch (eBg) {}
       localStorage.removeItem('passionMapClockIn');
       localStorage.removeItem('passionMapClockInToday');
+      gpsUntil = applyGpsAfterClockOut_(clockAt.getTime());
       clearLunchBreak();
       try { window._trackingListOpenClockIn = null; } catch (e) {}
       if (window.clockInMarker) {
@@ -3196,6 +3401,15 @@
 
       clearPending();
       window._forgotClockOutPromptedOnce = false;
+    };
+
+    const alertClockOutDone_ = () => {
+      let msg = '退勤を記録しました。';
+      if (gpsUntil) {
+        msg += '\nGPSは ' + formatGpsUntil_(gpsUntil) + ' までONです。時刻になると自動でOFFになります。';
+        if (!hasNativeBgTrackingBridge_()) msg += '（ブラウザでは、この画面を開いている間だけ記録します）';
+      }
+      alertMsg(msg + '\n※同じ日のうちなら、もう一度ボタンを押して退勤を取り消せます。');
     };
 
     const afterClockOutSaved = () => {
@@ -3225,7 +3439,7 @@
 
     if (!user || typeof callGAS !== 'function') {
       applyLocalClockOutDone_();
-      alertMsg('退勤を記録しました。\n※同じ日のうちなら、もう一度ボタンを押して退勤を取り消せます。');
+      alertClockOutDone_();
       afterClockOutSaved();
       return;
     }
@@ -3261,7 +3475,7 @@
           }
         }
         applyLocalClockOutDone_();
-        alertMsg('退勤を記録しました。\n※同じ日のうちなら、もう一度ボタンを押して退勤を取り消せます。');
+        alertClockOutDone_();
         afterClockOutSaved();
       })
       .catch((e) => {
@@ -3500,10 +3714,9 @@
 
     hideClockModal();
     clearPending();
-    clearWatchers();
-    try { stopNativeBgTracking_(); } catch (eBg) {}
     localStorage.removeItem('passionMapClockIn');
     localStorage.removeItem('passionMapClockInToday');
+    applyGpsAfterClockOut_(0);
     clearLunchBreak();
     window._forgotClockOutPromptedOnce = false;
     if (window.clockInMarker) {
@@ -3537,6 +3750,7 @@
     const dateYmd = normalizeDateKey(dateInput) || toYmd(clockAt);
 
     clearLunchBreak();
+    voidFutureClockOut_();
     clearLastClockOutSnapshot();
     window._cancelableClockOutFromServer = null;
     const clockInState = { lat: '', lng: '', time: timeStr, active: true, dateYmd: dateYmd, dateLocale: dateStr };
@@ -4518,6 +4732,7 @@
       // 退勤中 → 出勤中へ切替
       rememberClockInTime(timeStr);
       clearLunchBreak();
+      voidFutureClockOut_();
       clearLastClockOutSnapshot();
       clearPending();
       window._cancelableClockOutFromServer = null;
@@ -4604,12 +4819,11 @@
       }
     } else {
       // 出勤中 → 退勤中へ切替
-      clearWatchers();
-      try { stopNativeBgTracking_(); } catch (eBg) {}
       try {
         localStorage.removeItem('passionMapClockIn');
         localStorage.removeItem('passionMapClockInToday');
       } catch (e) {}
+      const gpsUntil = applyGpsAfterClockOut_(clockAt.getTime());
       clearLunchBreak();
       clearPending();
       window._trackingListOpenClockIn = null;
@@ -4622,7 +4836,12 @@
       if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
       else refreshTrackingModeUI();
 
-      showSimpleClockToast_('⚪ ' + timeStr + ' で退勤中にしました（GPS移動記録OFF）', false);
+      showSimpleClockToast_(
+        gpsUntil
+          ? '⚪ ' + timeStr + ' で退勤にしました（GPSは' + formatGpsUntil_(gpsUntil) + 'までON）'
+          : '⚪ ' + timeStr + ' で退勤中にしました（GPS移動記録OFF）',
+        false
+      );
 
       if (user && typeof callGAS === 'function') {
         let sent = false;
@@ -4765,6 +4984,9 @@
   } else {
     scheduleForgotClockOutCheck();
   }
+
+  // 圏外のまま停止時刻を迎えた APK の未送信分は、次にアプリを開いたときに送る（記録中は APK 自身が送る）
+  if (getCurrentUserName() && !isNativeBgTrackingRunning_()) syncNativeBgTrackingQueue_();
 })();
 
 // ==========================================
