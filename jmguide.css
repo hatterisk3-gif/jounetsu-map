@@ -625,11 +625,189 @@ html.jg-no-session #pgLogin {
   flex-shrink: 0;
 }
 
+/* ---------- Notification & Weather Alert Banners (JMGuide Native Theme) ---------- */
+#pgApp #pgBannerHost:empty { display: none; }
+#pgApp #pgBannerHost .pm-weather-banner-stack {
+  position: static;
+  top: auto;
+  left: auto;
+  transform: none;
+  z-index: auto;
+  width: calc(100% - 24px);
+  max-width: 720px;
+  margin: 10px auto 0;
+  gap: 8px;
+  pointer-events: auto;
+}
+#pgApp.is-map-tab #pgBannerHost .pm-weather-banner-stack {
+  position: fixed;
+  top: calc(var(--top) + var(--safe-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(calc(100% - 24px), 520px);
+  margin: 0;
+  pointer-events: none;
+}
+#pgApp #pgBannerHost .pm-weather-banner {
+  --pg-b-accent: var(--info);
+  --pg-b-soft: var(--info-soft);
+  --pg-b-line: var(--info-line);
+  --pg-b-title: var(--info-text);
+  background: linear-gradient(135deg, var(--pg-b-soft) 0%, transparent 62%), var(--card);
+  border: 1px solid var(--pg-b-line);
+  border-left: 3px solid var(--pg-b-accent);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 11px 12px;
+  color: var(--text);
+  font-family: inherit;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: pgRiseIn 0.2s ease-out;
+}
+#pgApp #pgBannerHost .pm-weather-banner.is-vent-open,
+#pgApp #pgBannerHost .pm-weather-banner.is-vent-pre-open,
+#pgApp #pgBannerHost .pm-weather-banner.is-reminder-shipping,
+#pgApp #pgBannerHost .pm-weather-banner.is-growth-alert,
+#pgApp #pgBannerHost .pm-weather-banner.is-photo-anomaly,
+#pgApp #pgBannerHost .pm-weather-banner.is-daily-evening {
+  --pg-b-accent: var(--warn);
+  --pg-b-soft: var(--warn-soft);
+  --pg-b-line: var(--warn-line);
+  --pg-b-title: var(--warn-text);
+}
+#pgApp #pgBannerHost .pm-weather-banner.is-vent-pre-close,
+#pgApp #pgBannerHost .pm-weather-banner.is-reminder-general,
+#pgApp #pgBannerHost .pm-weather-banner.is-daily-morning,
+#pgApp #pgBannerHost .pm-weather-banner.is-find-move {
+  --pg-b-accent: var(--accent);
+  --pg-b-soft: var(--accent-soft);
+  --pg-b-line: var(--accent-line);
+  --pg-b-title: var(--accent);
+}
+#pgApp #pgBannerHost .pm-weather-banner.is-broadcast {
+  --pg-b-accent: var(--purple);
+  --pg-b-soft: var(--purple-soft);
+  --pg-b-line: var(--purple-line);
+  --pg-b-title: var(--purple);
+}
+#pgApp #pgBannerHost .pm-weather-banner.is-market-surge,
+#pgApp #pgBannerHost .pm-weather-banner.is-urgent,
+#pgApp #pgBannerHost .pm-weather-banner.is-growth-alert.is-urgent,
+#pgApp #pgBannerHost .pm-weather-banner.is-photo-anomaly.is-urgent {
+  --pg-b-accent: var(--danger);
+  --pg-b-soft: var(--danger-soft);
+  --pg-b-line: var(--danger-line);
+  --pg-b-title: var(--danger-text);
+}
+#pgApp #pgBannerHost .pm-weather-banner-row {
+  align-items: flex-start;
+  gap: 10px;
+}
+#pgApp #pgBannerHost .pm-weather-banner-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--pg-b-soft);
+  border: 1px solid var(--pg-b-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+#pgApp #pgBannerHost .pm-weather-banner-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--pg-b-title);
+  line-height: 1.38;
+}
+#pgApp #pgBannerHost .pm-weather-banner-detail {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+#pgApp #pgBannerHost .pm-weather-banner-actions {
+  gap: 6px;
+  margin-top: 9px;
+}
+#pgApp #pgBannerHost .pm-weather-banner-btn {
+  background: var(--wash);
+  border: 1px solid var(--line-strong);
+  color: var(--text-sub);
+  border-radius: 9px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: background 0.14s, transform 0.12s;
+}
+#pgApp #pgBannerHost .pm-weather-banner-btn:active {
+  transform: scale(0.96);
+}
+#pgApp #pgBannerHost .pm-weather-banner-btn.is-primary {
+  background: var(--pg-b-soft);
+  border-color: var(--pg-b-accent);
+  color: var(--pg-b-title);
+  font-weight: 800;
+}
+#pgApp #pgBannerHost .pm-weather-banner-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  transition: background 0.14s, color 0.14s;
+}
+#pgApp #pgBannerHost .pm-weather-banner-close:active {
+  background: var(--wash-2);
+  color: var(--text);
+}
+#pgApp #pgBannerHost .pm-hv-houses {
+  margin-top: 6px;
+  gap: 5px;
+}
+#pgApp #pgBannerHost .pm-hv-house-chip {
+  background: var(--card-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+#pgApp #pgBannerHost button.pm-hv-house-chip:active {
+  background: var(--card-hover);
+  transform: scale(0.97);
+}
+#pgApp #pgBannerHost .pm-hv-house-crop {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+}
+#pgApp #pgBannerHost .pm-hv-house-crop.is-empty {
+  background: var(--wash);
+  border-color: var(--line);
+  color: var(--muted);
+}
+#pgApp #pgBannerHost .pm-hv-house-more {
+  color: var(--muted);
+}
+
 /* ---------- Main Area ---------- */
 .pg-main {
   max-width: 720px;
   margin: 0 auto;
-  padding: 12px 12px calc(var(--bottom) + var(--safe-bottom) + 22px);
+  padding: 12px 12px calc(var(--bottom) + var(--safe-bottom) + 64px);
 }
 .pg-main.is-map {
   max-width: none;
@@ -2037,46 +2215,76 @@ html.jg-kb-open .pg-bottom {
   pointer-events: none;
 }
 
+@keyframes pgClockPulse {
+  0% { transform: scale(1); opacity: 0.72; }
+  70% { transform: scale(2.2); opacity: 0; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
 .pg-clock-fab {
   position: fixed;
-  right: 10px;
-  bottom: calc(var(--bottom, 66px) + var(--safe-bottom, 0px) + 18px);
+  right: 12px;
+  bottom: calc(var(--bottom, 66px) + var(--safe-bottom, 0px) + 12px);
   z-index: 25;
-  width: 50px;
-  height: 50px;
-  padding: 0;
-  border-radius: 50%;
-  background: #ffffff;
-  color: #546E7A;
-  border: 2px solid #90A4AE;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
-  display: flex;
-  flex-direction: column;
+  width: auto;
+  height: 38px;
+  padding: 0 13px 0 11px;
+  border-radius: 999px;
+  background: var(--chrome-bottom);
+  color: var(--text-sub);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: inline-flex;
+  flex-direction: row;
   justify-content: center;
   align-items: center;
-  gap: 1px;
+  gap: 7px;
   line-height: 1;
   cursor: pointer;
-  transition: all 0.25s ease;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.14s ease;
+}
+.pg-clock-fab:active {
+  transform: scale(0.95);
 }
 .pg-clock-fab .clock-btn-icon {
-  font-size: 18px;
-  line-height: 1;
-  display: block;
+  display: none;
+}
+.pg-clock-fab .pg-clock-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1.8px solid var(--muted);
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease;
 }
 .pg-clock-fab .clock-btn-label {
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
+  line-height: 1;
+  letter-spacing: 0.02em;
   display: block;
   white-space: nowrap;
 }
 .pg-clock-fab.is-clocked-in {
-  background: #4CAF50;
-  color: #ffffff;
-  border: 2px solid #2E7D32;
-  box-shadow: 0 3px 10px rgba(46, 125, 50, 0.45);
+  background: linear-gradient(145deg, var(--nav-on-a) 0%, var(--nav-on-b) 100%);
+  color: var(--accent);
+  border: 1.5px solid var(--accent-line-strong);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36), 0 0 0 3px var(--accent-glow);
+}
+.pg-clock-fab.is-clocked-in .pg-clock-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.pg-clock-fab.is-clocked-in .pg-clock-dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pgClockPulse 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 #pgApp.is-map-tab .pg-clock-fab {
   bottom: calc(var(--bottom, 66px) + var(--safe-bottom, 0px) + 268px);

@@ -13,10 +13,10 @@
   <link rel="manifest" href="manifest_jmguide.json">
   <link rel="icon" href="icon_jmguide.png?v=2">
   <link rel="apple-touch-icon" href="icon_jmguide.png?v=2">
-  <link rel="stylesheet" href="jmguide.css?v=1788600000718">
+  <link rel="stylesheet" href="jmguide.css?v=1788600000725">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
-  <link rel="stylesheet" href="notifications.css?v=1788600000715">
+  <link rel="stylesheet" href="notifications.css?v=1788600000725">
   <link rel="stylesheet" href="find-hub.css?v=1788600000684">
   <link rel="stylesheet" href="cad.css?v=1788600000679">
   <script>
@@ -180,6 +180,8 @@
       <button type="button" class="pg-ib-close" id="pgInstallBannerClose" aria-label="閉じる">×</button>
     </div>
 
+    <div id="pgBannerHost" class="pg-banner-host"></div>
+
     <main class="pg-main" id="pgMain"></main>
 
     <nav class="pg-bottom" aria-label="メインメニュー">
@@ -205,9 +207,9 @@
       </button>
     </nav>
     <button type="button" id="btnTracking" class="pg-clock-fab"
-      data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
+      data-simple-clock="1" data-clock-ui="jmguide" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
       aria-label="出退勤切替" aria-pressed="false">
-      <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
+      <span class="pg-clock-dot" aria-hidden="true"></span><span class="clock-btn-label">退勤中</span>
     </button>
   </div>
 
@@ -856,13 +858,13 @@
   <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCjTdBJUXSQOk3fxGk0ESoKErCwdPg0MQ8&libraries=geometry&language=ja"></script>
   <script src="api-client.js?v=1788600000718"></script>
   <script src="supabase-config.js?v=1"></script>
-  <script src="supabase-bridge.js?v=1788600000718"></script>
+  <script src="supabase-bridge.js?v=1788600000725"></script>
   <script src="org-invite.js?v=1788600000718"></script>
   <script src="tutorial.js?v=1788600000711"></script>
   <script src="inventory.js?v=1788600000659"></script>
-  <script src="notifications.js?v=1788600000715"></script>
+  <script src="notifications.js?v=1788600000725"></script>
   <script src="find-hub.js?v=1788600000694"></script>
-  <script src="release-notes.js?v=1788600000718"></script>
+  <script src="release-notes.js?v=1788600000725"></script>
   <script src="jmguide-apk.js?v=1788600000676"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="location-pin.js?v=1788600000711"></script>
@@ -870,8 +872,8 @@
   <script src="jmguide-ridge-cad.js?v=1788600000679"></script>
   <script src="jmguide-cultivation.js?v=1788600000684"></script>
   <script src="jmguide-decision.js?v=1788600000711"></script>
-  <script src="jmguide.js?v=1788600000718"></script>
-  <script src="tracking.js?v=1788600000718"></script>
+  <script src="jmguide.js?v=1788600000725"></script>
+  <script src="tracking.js?v=1788600000725"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js" defer></script>
   <script src="cad.js?v=1788600000718" defer></script>
   <script src="cad-planting.js?v=1788600000679" defer></script>

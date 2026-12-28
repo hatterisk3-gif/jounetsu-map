@@ -83,6 +83,9 @@ public class MainActivity extends BridgeActivity {
     private boolean overlayDismissed = false;
     private long lastBackPressMs = 0L;
     private String pendingShortcut = null;
+    private String pendingPushUrl = null;
+    private String pendingPushRuleKey = null;
+    private NativePushBridge pushBridge = null;
     private View loadingOverlay = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable overlayTimeoutRunnable = this::hideLoadingOverlay;
@@ -241,6 +244,7 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.RECEIVER_EXPORTED
         );
         downloadReceiverRegistered = true;
+        PassionMapFirebaseMessagingService.ensureNotificationChannel(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -284,6 +288,7 @@ public class MainActivity extends BridgeActivity {
                     pageLoadedOnce = true;
                     hideLoadingOverlay();
                     flushPendingShortcut();
+                    flushPendingPushTap();
                 }
             });
         }
@@ -297,6 +302,8 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(new AndroidAuthBridge(), "PassionMapAndroidAuth");
             webView.addJavascriptInterface(new AndroidDownloadBridge(), "PassionMapAndroidDownload");
             webView.addJavascriptInterface(new JMGuideNativeBridge(), "JMGuideNative");
+            pushBridge = new NativePushBridge(this, webView, this::isTrustedOrigin);
+            webView.addJavascriptInterface(pushBridge, "PassionMapAndroidPush");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
                 if (url == null) {
                     return;
@@ -329,6 +336,7 @@ public class MainActivity extends BridgeActivity {
         handleInstallResult(launch);
         handleGoogleAuthIntent(launch);
         handleShortcutIntent(launch);
+        handlePushNotificationIntent(launch);
     }
 
     private int dp(int value) {
@@ -466,6 +474,57 @@ public class MainActivity extends BridgeActivity {
         ));
     }
 
+    private void handlePushNotificationIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String rawUrl = intent.getStringExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_URL);
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            rawUrl = intent.getStringExtra("url");
+        }
+        String ruleKey = intent.getStringExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_RULE_KEY);
+        if (ruleKey == null || ruleKey.trim().isEmpty()) {
+            ruleKey = intent.getStringExtra("ruleKey");
+        }
+        boolean hasUrl = rawUrl != null && !rawUrl.trim().isEmpty();
+        boolean hasRule = ruleKey != null && !ruleKey.trim().isEmpty();
+        if (!hasUrl && !hasRule) {
+            return;
+        }
+        intent.removeExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_URL);
+        intent.removeExtra("url");
+        intent.removeExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_RULE_KEY);
+        intent.removeExtra("ruleKey");
+        pendingPushUrl = hasUrl ? rawUrl.trim() : "";
+        pendingPushRuleKey = hasRule ? ruleKey.trim() : "";
+        if (pageLoadedOnce) {
+            flushPendingPushTap();
+        }
+    }
+
+    private void flushPendingPushTap() {
+        if (pendingPushUrl == null && pendingPushRuleKey == null) {
+            return;
+        }
+        if (!isTrustedOrigin()) {
+            return;
+        }
+        final String url = pendingPushUrl != null ? pendingPushUrl : "";
+        final String ruleKey = pendingPushRuleKey != null ? pendingPushRuleKey : "";
+        pendingPushUrl = null;
+        pendingPushRuleKey = null;
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) {
+            return;
+        }
+        final String qUrl = JSONObject.quote(url);
+        final String qRule = JSONObject.quote(ruleKey);
+        webView.post(() -> webView.evaluateJavascript(
+            "window.__pmHandleNativePushTap && window.__pmHandleNativePushTap(" + qUrl + ", " + qRule + ");",
+            null
+        ));
+    }
+
     private void emitNativeDownloadState(final String stateName) {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) {
@@ -480,6 +539,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        if (pushBridge != null && pushBridge.handlePermissionResult(requestCode, permissions, grantResults)) {
+            return;
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
@@ -515,6 +577,10 @@ public class MainActivity extends BridgeActivity {
             }
             downloadReceiverRegistered = false;
         }
+        if (pushBridge != null) {
+            pushBridge.detach();
+            pushBridge = null;
+        }
         super.onDestroy();
     }
 
@@ -527,6 +593,7 @@ public class MainActivity extends BridgeActivity {
         }
         handleGoogleAuthIntent(intent);
         handleShortcutIntent(intent);
+        handlePushNotificationIntent(intent);
     }
 
     @Override

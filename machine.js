@@ -2524,32 +2524,10 @@ async function saveFuel(btn) {
 };
 
 window.plotClockInMarker = (state, doCenter) => {
-    if (window.clockInMarker) window.clockInMarker.setMap(null);
-    if (typeof map === 'undefined' || !map || typeof google === 'undefined') return;
-    const pos = new google.maps.LatLng(state.lat, state.lng);
-    window.clockInMarker = new google.maps.Marker({
-        position: pos,
-        map: map,
-        icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 10,
-            fillColor: '#FF9800',
-            fillOpacity: 1,
-            strokeWeight: 2,
-            strokeColor: 'white'
-        },
-        title: '出勤: ' + state.time,
-        zIndex: 9999
-    });
-    const infoWindow = new google.maps.InfoWindow({
-        content: `<div style="padding:5px;font-weight:bold;">出勤時間: ${state.time}</div>`
-    });
-    window.clockInMarker.addListener('click', () => {
-        infoWindow.open(map, window.clockInMarker);
-    });
-    if (doCenter) {
-        map.setCenter(pos);
-        map.setZoom(18);
+    // 出勤時の地図ピン・出勤時間吹き出しは表示しない
+    if (window.clockInMarker) {
+        try { window.clockInMarker.setMap(null); } catch (e) {}
+        window.clockInMarker = null;
     }
 };
 

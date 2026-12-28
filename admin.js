@@ -697,6 +697,14 @@ window.openAdminRegModeFromWorker_ = (opts) => {
     }, 250);
 };
 
+window.notifyWorkerMapSelectFieldRegCompleted_ = () => {
+    if (!window._openedFromWorkerMapSelect) return;
+    if (!window.parent || window.parent === window) return;
+    try {
+        window.parent.postMessage({ type: 'workerMapSelectFieldRegCompleted' }, '*');
+    } catch (e) { }
+};
+
 let mapDeepLinkUrlCleared = false;
 let deepLinkFieldHandled = false;
 
@@ -1303,7 +1311,7 @@ function persistAdminInitCache_() {
                 crops: pdlCrops,
                 containers: pdlContainers,
                 containerNames: pdlContainerNames,
-                workMaster: pdlWorkMaster,
+                workMaster: Array.isArray(pdlWorkMaster) ? pdlWorkMaster : ((cached.pdl && Array.isArray(cached.pdl.workMaster)) ? cached.pdl.workMaster : []),
                 tools: pdlTools,
                 materials: pdlMaterials,
                 pesticides: pdlPesticides,
@@ -1819,7 +1827,14 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') schedulePendingAdminSyncFlush_();
 });
 
+function ensureAdminWorkMasterArray_() {
+    if (!Array.isArray(pdlWorkMaster)) pdlWorkMaster = [];
+    return pdlWorkMaster;
+}
+
 function applyMasterServerList_(type, updatedList) {
+    // 作業マスタ変異は軽量ACKを返す。配列以外で一覧を上書きしない。
+    if (!Array.isArray(updatedList)) return;
     if (type === 'crop') pdlCrops = updatedList;
     else if (type === 'cropCultSetting') pdlCropCultSettings = updatedList || [];
     else if (type === 'nurseryLocation') pdlNurseryLocations = updatedList || [];
@@ -1888,7 +1903,24 @@ function applyOptimisticMasterChange_(type, act, value) {
     else if (type === 'pesticide') wrap(() => pdlPesticides, v => { pdlPesticides = v; }, item => item.id || item.name);
     else if (type === 'fertilizer') wrap(() => pdlFertilizers, v => { pdlFertilizers = v; }, item => item.id || item.name);
     else if (type === 'costItem') wrap(() => pdlCostItems, v => { pdlCostItems = v; }, item => item.id || item.name);
-    else if (type === 'work') wrap(() => pdlWorkMaster, v => { pdlWorkMaster = v; }, nameOf);
+    else if (type === 'work') {
+        ensureAdminWorkMasterArray_();
+        if (act === 'merge') {
+            const incoming = (value && value.newData && typeof value.newData === 'object') ? value.newData : (value || {});
+            const keepName = String((incoming && incoming.name) || (value && value.name) || '').trim();
+            const origName = String((value && value.originalName) || '').trim();
+            let arr = pdlWorkMaster.slice();
+            const keepIdx = arr.findIndex(w => String((w && w.name) || '').trim() === keepName);
+            if (keepIdx >= 0) arr[keepIdx] = Object.assign({}, arr[keepIdx], incoming, { name: keepName });
+            else if (keepName) arr.push(Object.assign({}, incoming, { name: keepName }));
+            if (origName && origName !== keepName) {
+                arr = arr.filter(w => String((w && w.name) || '').trim() !== origName);
+            }
+            pdlWorkMaster = arr;
+        } else {
+            wrap(() => pdlWorkMaster, v => { pdlWorkMaster = v; }, nameOf);
+        }
+    }
     else if (type === 'workCategory') wrap(() => pdlWorkCategories, v => { pdlWorkCategories = v; }, nameOf);
     else if (type === 'machineType') wrap(() => pdlMachineTypes, v => { pdlMachineTypes = v; }, nameOf);
     else if (type === 'machineGroup' || type === 'machineCategory') wrap(() => pdlMachineGroups, v => { pdlMachineGroups = v; }, nameOf);
@@ -2951,7 +2983,9 @@ function renderInitData(data, opts) {
         pdlCrops = data.pdl.crops || [];
         pdlContainers = data.pdl.containers || [];
         pdlContainerNames = data.pdl.containerNames || (pdlContainers || []).map(c => c.name || c);
-        pdlWorkMaster = data.pdl.workMaster || [];
+        pdlWorkMaster = Array.isArray(data.pdl.workMaster)
+            ? data.pdl.workMaster
+            : (Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []);
         pdlTools = data.pdl.tools || [];
         pdlMaterials = data.pdl.materials || [];
         if (window.InventoryUI) window.InventoryUI.onInitData(pdlMaterials);
@@ -2972,11 +3006,13 @@ function renderInitData(data, opts) {
         pdlHitchTypes = data.pdl.hitchTypes || [];
         pdlMachineMakers = data.pdl.machineMakers || [];
         window.pdlMachineMakers = pdlMachineMakers;
+        if (!Array.isArray(pdlWorkMaster)) pdlWorkMaster = [];
         if ((!data.pdl.machineGroups || !data.pdl.machineGroups.length) && Array.isArray(data.pdl.machineCategories)
             && data.pdl.machineCategories.length && !data.pdl.machineCategories.some(c => c === 'トラクター' || c === 'ドローン')) {
             pdlMachineGroups = data.pdl.machineCategories;
         }
     }
+    if (!Array.isArray(pdlWorkMaster)) pdlWorkMaster = [];
     openMasterFromQuery_();
 
     if (typeof window.refreshFieldOptionSelects_ === 'function') {
@@ -3709,7 +3745,7 @@ window.addWorkMasterFromMachineForm_ = async (containerId) => {
         window.refreshMachineWorkCategorySelects_(containerId, name);
         return;
     }
-    pdlWorkMaster = [...(pdlWorkMaster || []), { name: name, category: '共通' }];
+    pdlWorkMaster = [...(Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []), { name: name, category: '共通' }];
     if (typeof persistAdminInitCache_ === 'function') persistAdminInitCache_();
     window.refreshMachineWorkCategorySelects_(containerId, name);
     if (typeof showAdminSyncToast === 'function') {
@@ -5350,7 +5386,7 @@ window.getMasterTypeInfo = (type) => {
         machineType: { title: '🏷️ 機械名マスタ', desc: '機械名・車両名（トラクター、軽トラ等）', list: pdlMachineTypes || [] },
         machineGroup: { title: '📁 機種マスタ', desc: '農機の機種区分（圃場、出荷など）', list: pdlMachineGroups || [] },
         hitchType: { title: '🔗 ヒッチ規格マスタ', desc: 'トラクターと作業機の連結規格。同じ規格の機械が作業記録で紐づきます', list: pdlHitchTypes || [] },
-        work: { title: '📋 作業記録マスタ', desc: '作業項目および詳細作業名リストの設定', list: pdlWorkMaster || [] },
+        work: { title: '📋 作業記録マスタ', desc: '作業項目および詳細作業名リストの設定', list: Array.isArray(pdlWorkMaster) ? pdlWorkMaster : [] },
         machine: { title: '🚜 農機マスタ', desc: '管理車両・農業機械・機番・拠点・定位置の設定', list: window.pdlMachines || [] },
         tool: { title: '🔧 道具マスタ', desc: '使用道具・備品と対応作業の設定', list: pdlTools || [] },
         material: { title: '📦 資材マスタ', desc: '使用資材・規格・単位と対応作業の設定', list: pdlMaterials || [] },
@@ -5490,7 +5526,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
     }
 
     const pdlMachines = window.pdlMachines || [];
-    let list = info.list;
+    let list = Array.isArray(info.list) ? info.list : [];
     if (type === 'machine') {
         list = [...pdlMachines].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
     } else if (type === 'inspection') {
@@ -5670,7 +5706,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 <button onclick="execMaster('inspection', 'add')" style="background:#4CAF50; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; margin-top:5px; cursor:pointer;">追加する</button>
             </div>`;
         } else if (type === 'tool') {
-            const wOpts = '<option value="">+ 関連作業を選ぶ...</option>' + pdlWorkMaster.map(w => `<option value="${w.name}">${w.name}</option>`).join('');
+            const wOpts = '<option value="">+ 関連作業を選ぶ...</option>' + (Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []).map(w => `<option value="${w.name}">${w.name}</option>`).join('');
             formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
                 <label style="font-size:12px; font-weight:bold; color:#555;">道具名</label>
                 <input type="text" id="add_tool_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: 草刈機">
@@ -5714,7 +5750,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 <button onclick="execMaster('costItem', 'add')" style="background:#4CAF50; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; margin-top:5px; cursor:pointer;">追加する</button>
             </div>`;
         } else if (type === 'material') {
-            const wOpts = '<option value="">+ 関連作業を選ぶ...</option>' + pdlWorkMaster.map(w => `<option value="${w.name}">${w.name}</option>`).join('');
+            const wOpts = '<option value="">+ 関連作業を選ぶ...</option>' + (Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []).map(w => `<option value="${w.name}">${w.name}</option>`).join('');
             formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
                 <label style="font-size:12px; font-weight:bold; color:#555;">資材名</label>
                 <input type="text" id="add_mat_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: 複合肥料1号">
@@ -6220,7 +6256,8 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 </td>
             </tr>`;
             } else {
-                listHtml += `<tr style="border-bottom:1px solid #eee;">
+                const rowNameAttr = String((v && (v.name || v.cropName)) || dispName || '').replace(/"/g, '&quot;');
+                listHtml += `<tr data-master-name="${rowNameAttr}" style="border-bottom:1px solid #eee;">
                 <td style="padding:10px; vertical-align:middle;">
                   <div style="font-weight:bold; color:#333; font-size:14px;">${dispName} ${subInfo}</div>
                 </td>
@@ -6260,6 +6297,15 @@ window.openMasterDetail = (type, customEditHtml = null) => {
         ? window.getMasterSectionsTargetEl_()
         : document.getElementById('masterSections');
     if (_outEl) _outEl.innerHTML = containerHtml;
+    if (window._adminMasterScrollToName) {
+        const scrollName = window._adminMasterScrollToName;
+        window._adminMasterScrollToName = '';
+        setTimeout(() => {
+            if (typeof window.scrollAdminMasterListToName_ === 'function') {
+                window.scrollAdminMasterListToName_(scrollName);
+            }
+        }, 0);
+    }
     if (type === 'inspection' && typeof window.initAdminInspectionSortHandlers_ === 'function') {
         window.initAdminInspectionSortHandlers_();
     }
@@ -6309,6 +6355,20 @@ window.filterMasterListTable = (keyword) => {
         const text = tr.textContent.toLowerCase();
         tr.style.display = text.includes(kw) ? '' : 'none';
     });
+};
+
+window.scrollAdminMasterListToName_ = (name) => {
+    const target = String(name || '').trim();
+    if (!target) return;
+    const rows = document.querySelectorAll('#masterListTable tbody tr[data-master-name]');
+    for (const tr of rows) {
+        if (String(tr.getAttribute('data-master-name') || '').trim() !== target) continue;
+        try { tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { tr.scrollIntoView(false); }
+        const prevOutline = tr.style.outline;
+        tr.style.outline = '2px solid #4CAF50';
+        setTimeout(() => { tr.style.outline = prevOutline; }, 1600);
+        break;
+    }
 };
 
 window.renderMasterSection = () => {
@@ -9579,6 +9639,7 @@ window.execMaster = async (type, act, val) => {
     }
 
     let value = val;
+    try {
     if (act === 'add') {
         if (type === 'crop') {
             const name = document.getElementById('add_crop_name').value.trim();
@@ -9724,7 +9785,7 @@ window.execMaster = async (type, act, val) => {
             };
         }
         else if (type === 'work') {
-            const name = document.getElementById('add_work_name').value.trim();
+            const name = (document.getElementById('add_work_name')?.value || '').trim();
             if (!name) { customAlert("作業名を入力してください"); return; }
             const aliasNames = (document.getElementById('add_work_aliases')?.value || '').trim();
             const perCropData = collectPerCropDetailWorks('add_work');
@@ -9732,7 +9793,7 @@ window.execMaster = async (type, act, val) => {
             const gearData = (window.PassionMapWeatherGear && window.PassionMapWeatherGear.collectWorkMasterGearFromForm) ? window.PassionMapWeatherGear.collectWorkMasterGearFromForm('add_work') : {};
             value = {
                 name: name,
-                category: document.getElementById('add_work_category').value,
+                category: (document.getElementById('add_work_category')?.value || ''),
                 aliasNames: aliasNames,
                 crops: perCropData.crops,
                 cropName: perCropData.cropName,
@@ -9741,7 +9802,8 @@ window.execMaster = async (type, act, val) => {
                 ...uiFlags,
                 ...gearData
             };
-            if (pdlWorkMaster.some(w => String(w.name || "").trim() === name)) {
+            const workList = (typeof ensureAdminWorkMasterArray_ === 'function') ? ensureAdminWorkMasterArray_() : (Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []);
+            if (workList.some(w => String(w.name || "").trim() === name)) {
                 if (!await customConfirm(`作業名「${name}」は既に登録されています。\n\n既存の内容と、いまの設定を1件に統合して登録しますか？\n（作業名は「${name}」の1つになります）`)) return;
                 act = 'merge';
             }
@@ -9787,7 +9849,8 @@ window.execMaster = async (type, act, val) => {
                     ...gearData
                 }
             };
-            if (newName !== String(originalName || "").trim() && pdlWorkMaster.some(w => String(w.name || "").trim() === newName)) {
+            const workListEdit = (typeof ensureAdminWorkMasterArray_ === 'function') ? ensureAdminWorkMasterArray_() : (Array.isArray(pdlWorkMaster) ? pdlWorkMaster : []);
+            if (newName !== String(originalName || "").trim() && workListEdit.some(w => String(w.name || "").trim() === newName)) {
                 if (!await customConfirm(`作業名「${newName}」は既に登録されています。\n\n既存の内容と「${originalName}」の設定を1件に統合しますか？\n「${originalName}」の行は削除し、類似作業名に残します。\n（作業名は「${newName}」の1つになります）`)) return;
                 act = 'merge';
             }
@@ -10024,6 +10087,10 @@ window.execMaster = async (type, act, val) => {
         window['_' + type + 'MasterActiveTab'] = 'registered';
     }
     persistAdminInitCache_();
+    if (type === 'work' && (act === 'add' || act === 'merge' || act === 'edit')) {
+        const scrollName = String((value && ((value.newData && value.newData.name) || value.name)) || '').trim();
+        if (scrollName) window._adminMasterScrollToName = scrollName;
+    }
     renderMasterSection();
     showAdminSyncToast(act === 'merge' ? '✅ 統合しました（同期中…）' : (act === 'edit' ? '✅ 更新しました（同期中…）' : (act === 'add' ? '✅ 追加しました（同期中…）' : '✅ 削除しました（同期中…）')), 'ok');
     const _syncSeq = (window._adminMasterSyncSeq = (window._adminMasterSyncSeq || 0) + 1);
@@ -10033,16 +10100,26 @@ window.execMaster = async (type, act, val) => {
             showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
             return;
         }
-        applyMasterServerList_(type, updatedList);
+        if (!(type === 'work' && !Array.isArray(updatedList))) {
+            applyMasterServerList_(type, updatedList);
+        }
         persistAdminInitCache_();
         const mm = document.getElementById('masterModal');
         const em = document.getElementById('equipmentManageModal');
         const modalOpen = (mm && mm.style.display === 'flex') || (em && em.style.display === 'flex' && window._equipmentManageActive);
         if (modalOpen && !(typeof window.isAdminMasterFormBusy_ === 'function' && window.isAdminMasterFormBusy_())) {
+            if (type === 'work' && (act === 'add' || act === 'merge' || act === 'edit')) {
+                const scrollName = String((value && ((value.newData && value.newData.name) || value.name)) || '').trim();
+                if (scrollName) window._adminMasterScrollToName = scrollName;
+            }
             renderMasterSection();
         }
         showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
     }).catch(() => { });
+    } catch (e) {
+        customAlert((e && e.message) || "エラーが発生しました。再度お試しください。");
+        try { renderMasterSection(); } catch (eRender) { }
+    }
 };
 
 function showToukiInfo(id) {
@@ -15864,6 +15941,9 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             document.getElementById('modal').style.display = 'none';
             document.getElementById('btnViewMode').click();
             showAdminSyncToast('✅ 選んだ圃場を登録しました', 'ok');
+            if (typeof window.notifyWorkerMapSelectFieldRegCompleted_ === 'function') {
+                window.notifyWorkerMapSelectFieldRegCompleted_();
+            }
             return;
         }
         if (window.gridGeneratedPaths && window.gridGeneratedPaths.length > 0) {
@@ -15891,6 +15971,9 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             persistAdminInitCache_();
             showAdminSyncToast('☁️ ' + paramsList.length + '件を同期しています…', 'info', 0);
             syncAdminPolygonList_(paramsList, tempIds).catch(() => { });
+            if (typeof window.notifyWorkerMapSelectFieldRegCompleted_ === 'function') {
+                window.notifyWorkerMapSelectFieldRegCompleted_();
+            }
         } else {
             let pathsToSave = [];
             if (window.isMergedFude || customDrawingPath.length >= 3) {
@@ -15914,6 +15997,9 @@ document.getElementById('finalSaveBtn').onclick = async () => {
                 persistAdminInitCache_();
                 showAdminSyncToast('☁️ サーバーへ保存完了', 'ok');
             }).catch(() => { });
+            if (typeof window.notifyWorkerMapSelectFieldRegCompleted_ === 'function') {
+                window.notifyWorkerMapSelectFieldRegCompleted_();
+            }
         }
     } catch (e) {
         document.getElementById('modal').style.display = 'none';
@@ -19194,32 +19280,10 @@ if (!window.toggleTracking) {
 }
 
 window.plotClockInMarker = (state, doCenter) => {
-    if (window.clockInMarker) window.clockInMarker.setMap(null);
-    if (typeof map === 'undefined' || !map || typeof google === 'undefined') return;
-    const pos = new google.maps.LatLng(state.lat, state.lng);
-    window.clockInMarker = new google.maps.Marker({
-        position: pos,
-        map: map,
-        icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 10,
-            fillColor: '#FF9800',
-            fillOpacity: 1,
-            strokeWeight: 2,
-            strokeColor: 'white'
-        },
-        title: '出勤: ' + state.time,
-        zIndex: 9999
-    });
-    const infoWindow = new google.maps.InfoWindow({
-        content: `<div style="padding:5px;font-weight:bold;">出勤時間: ${state.time}</div>`
-    });
-    window.clockInMarker.addListener('click', () => {
-        infoWindow.open(map, window.clockInMarker);
-    });
-    if (doCenter) {
-        map.setCenter(pos);
-        map.setZoom(18);
+    // 出勤時の地図ピン・出勤時間吹き出しは表示しない
+    if (window.clockInMarker) {
+        try { window.clockInMarker.setMap(null); } catch (e) {}
+        window.clockInMarker = null;
     }
 };
 

@@ -288,36 +288,11 @@ window.toggleTracking = () => {
 };
 
 window.plotClockInMarker = (state, doCenter) => {
-  if (window.clockInMarker) window.clockInMarker.setMap(null);
-  if (!state.lat || !state.lng) return;
-  const pos = new google.maps.LatLng(state.lat, state.lng);
-  window.clockInMarker = new google.maps.Marker({
-    position: pos,
-    map: map,
-    icon: {
-      path: google.maps.SymbolPath.CIRCLE,
-      scale: 10,
-      fillColor: '#FF9800',
-      fillOpacity: 1,
-      strokeColor: 'white',
-      strokeWeight: 2
-    },
-    zIndex: 10000
-  });
-
-  const info = new google.maps.InfoWindow({
-    content: `<div style="padding:5px; font-weight:bold; color:#FF9800;">👨‍🌾 出勤時間: ${state.time}</div>`
-  });
-  // 常に開いておくか、クリックで開くか（ここでは開いたままにする）
-  info.open(map, window.clockInMarker);
-  if (doCenter) {
-    map.setCenter(pos);
-    map.setZoom(18);
+  // 出勤時の地図ピン・出勤時間吹き出しは表示しない
+  if (window.clockInMarker) {
+    try { window.clockInMarker.setMap(null); } catch (e) {}
+    window.clockInMarker = null;
   }
-  // クリック時にも開くようにする
-  window.clockInMarker.addListener('click', () => {
-    info.open(map, window.clockInMarker);
-  });
 };
 // 共通UI系
 window.customAlert = (msg) => {
@@ -55906,6 +55881,12 @@ if (!window._workerMapSelectAdminMsgBound_) {
       }
       return;
     }
+    if (data.type === 'workerMapSelectFieldRegCompleted') {
+      if (window._adminOpenedFromWorkerMapSelect_ && typeof window.returnToWorkerMapSelectFromAdmin_ === 'function') {
+        window.returnToWorkerMapSelectFromAdmin_();
+      }
+      return;
+    }
     if (data.type === 'workerMapSelectPolygonIdRemapped' && data.oldId && data.newId) {
       window.remapWorkerTempPolygonId_(data.oldId, data.newId);
       if (window.SignGroup) {
@@ -65734,6 +65715,9 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
   const isDraftReady_ = (d) => {
     if (!d) return false;
     if (d.included === false) return true;
+    if (typeof window.getBulkWorkMemoDraftIssue_ === 'function') {
+      return !window.getBulkWorkMemoDraftIssue_(d);
+    }
     if (window.bulkWorkMemoIsRestDraft_(d)) {
       return !!window.isBulkWorkMemoRestWorkName_(d.workName);
     }
@@ -65892,21 +65876,38 @@ window.renderBulkWorkMemoReviewModal_ = (opts) => {
   });
 };
 
-window.goBulkWorkMemoStep_ = (index) => {
+window.goBulkWorkMemoStep_ = async (index) => {
   const drafts = window._bulkWorkMemoDrafts || [];
   if (!drafts.length) return;
+  if (window._bulkWorkMemoStepBusy_) return;
   const currentIdx = Math.max(0, Math.min(drafts.length - 1, Number(window._bulkWorkMemoStepIndex) || 0));
   const clamped = Math.max(0, Math.min(drafts.length - 1, Number(index) || 0));
-  if (clamped > currentIdx && typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
-    const curDraft = drafts[currentIdx];
-    const periodicRes = window.checkBulkPeriodicInspectionReady_(curDraft);
-    if (periodicRes && !periodicRes.ok) {
-      if (typeof customAlert === 'function') customAlert(periodicRes.message);
-      return;
+  window._bulkWorkMemoStepBusy_ = true;
+  try {
+    if (clamped > currentIdx) {
+      const curDraft = drafts[currentIdx];
+      if (typeof window.alertBulkWorkMemoDraftIssue_ === 'function') {
+        if (!window.alertBulkWorkMemoDraftIssue_(curDraft, currentIdx + 1)) return;
+      } else if (typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
+        const periodicRes = window.checkBulkPeriodicInspectionReady_(curDraft);
+        if (periodicRes && !periodicRes.ok) {
+          if (typeof customAlert === 'function') customAlert(periodicRes.message);
+          return;
+        }
+      }
+      if (curDraft && curDraft.included !== false && typeof window.confirmBulkWorkMemoUncheckedDetails_ === 'function') {
+        const ok = await window.confirmBulkWorkMemoUncheckedDetails_([curDraft], {
+          itemNo: currentIdx + 1,
+          actionLabel: '次へ進み'
+        });
+        if (!ok) return;
+      }
     }
+    window._bulkWorkMemoStepIndex = clamped;
+    window.renderBulkWorkMemoReviewModal_({ stepIndex: clamped, resetScroll: true });
+  } finally {
+    window._bulkWorkMemoStepBusy_ = false;
   }
-  window._bulkWorkMemoStepIndex = clamped;
-  window.renderBulkWorkMemoReviewModal_({ stepIndex: clamped, resetScroll: true });
 };
 
 window.setBulkWorkMemoReviewMode_ = (mode) => {
@@ -67503,6 +67504,7 @@ window.focusBulkWorkMemoValidationTarget_ = (uid, field) => {
   if (f === 'work' || f === 'rest') candidates.push('bulk_work_pick_' + id, 'bulk_rest_' + id);
   if (f === 'prep') candidates.push('bulk_prep_' + id);
   if (f === 'fuel') candidates.push('bulk_fuel_' + id);
+  if (f === 'periodic_insp') candidates.push('bulk_insp_per_' + id);
   if (f === 'maint') candidates.push('bulk_maint_' + id, 'bulk_field_section_' + id, 'bulk_field_wrap_' + id);
   if (f === 'field') candidates.push('bulk_field_section_' + id, 'bulk_field_wrap_' + id, 'bulk_field_display_' + id);
   if (f === 'concurrent') candidates.push('bulk_concurrent_' + id, 'bulk_extras_' + id);
@@ -67572,6 +67574,204 @@ window.alertBulkWorkMemoValidation_ = (uid, field, msg) => {
   }
 };
 
+/** 1件分の入力不備。なければ null。チェックを外した件は不備なし扱い */
+window.getBulkWorkMemoDraftIssue_ = (d, itemNo) => {
+  if (!d) return { field: 'card', message: '作業データがありません。' };
+  if (d.included === false) return null;
+  const n = Number(itemNo);
+  const head = (Number.isFinite(n) && n > 0) ? `${n}件目` : 'この作業';
+  const workName = String(d.workName || '').trim();
+  const isRest = typeof window.bulkWorkMemoIsRestDraft_ === 'function'
+    ? window.bulkWorkMemoIsRestDraft_(d)
+    : !!(d.isRest || workName.includes('休憩'));
+  if (isRest) {
+    if (typeof window.isBulkWorkMemoRestWorkName_ === 'function' && !window.isBulkWorkMemoRestWorkName_(workName)) {
+      return { field: 'rest', message: `${head}：休憩の種類（休憩／昼休憩）を選んでください。` };
+    }
+    if (!d.startTime && !d.endTime) {
+      return { field: 'time', message: `${head}の開始または終了時間を入力してください。` };
+    }
+    return null;
+  }
+  const crops = (typeof window.getBulkWorkMemoCropNames_ === 'function')
+    ? window.getBulkWorkMemoCropNames_(d)
+    : [];
+  if (!crops.length) {
+    return { field: 'crop', message: `${head}の作物名を1つ以上選んでください（作物なしの場合は「共通」）。` };
+  }
+  if (!workName) {
+    return { field: 'work', message: `${head}の作業名をマスタのリストから選んでください。` };
+  }
+  if (typeof window.isBulkWorkMemoWorkInMaster_ === 'function' && !window.isBulkWorkMemoWorkInMaster_(workName)) {
+    return { field: 'work', message: `${head}「${workName}」は作業マスタにありません。リストから選んでください。` };
+  }
+  if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(String(d.category || '').trim())) {
+    const targets = (typeof window.getBulkWorkMemoPrepTargetWorks_ === 'function')
+      ? window.getBulkWorkMemoPrepTargetWorks_(d)
+      : [String(d.prepTargetWork || '').trim()].filter(Boolean);
+    if (!targets.length) {
+      const role = (typeof window.isCleanupCategory_ === 'function' && window.isCleanupCategory_(d.category))
+        ? '片づけ／掃除' : '準備';
+      return { field: 'prep', message: `${head}：何の作業の${role}か（対象作業）を選んでください。` };
+    }
+  }
+  if (typeof window.bulkWorkMemoHostIsFuel_ === 'function' && window.bulkWorkMemoHostIsFuel_(d)) {
+    if (!String(d.fuelTargetId || '').trim()) {
+      return { field: 'fuel', message: `${head}：給油では車両か農機を選んでください。` };
+    }
+  }
+  if (typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
+    const periodicRes = window.checkBulkPeriodicInspectionReady_(d);
+    if (periodicRes && !periodicRes.ok) {
+      return { field: 'periodic_insp', message: `${head}：${periodicRes.message}` };
+    }
+  }
+  if (Array.isArray(d.concurrentWorks)) {
+    const missingCw = d.concurrentWorks.find(cw => cw
+      && typeof window.bulkWorkMemoHostIsFuel_ === 'function'
+      && window.bulkWorkMemoHostIsFuel_(cw)
+      && !String(cw.fuelTargetId || '').trim());
+    if (missingCw) {
+      const cwName = String(missingCw.workName || '給油').trim();
+      return { field: 'fuel', message: `${head}の同時作業「${cwName}」：給油した車両か農機を、同時作業の枠内で選んでください。` };
+    }
+  }
+  if (d._concurrentPanelOpen && d._concurrentDraft
+    && String(d._concurrentDraft.workName || '').trim()
+    && typeof window.bulkWorkMemoHostIsFuel_ === 'function'
+    && window.bulkWorkMemoHostIsFuel_(d._concurrentDraft)
+    && !String(d._concurrentDraft.fuelTargetId || '').trim()) {
+    return { field: 'fuel', message: `${head}：同時に行った作業の給油で、車両か農機を選んでから「追加」してください。` };
+  }
+  if (!d.startTime && !d.endTime) {
+    return { field: 'time', message: `${head}の開始または終了時間を入力してください。` };
+  }
+  if (typeof window.bulkWorkMemoIsMaintenance_ === 'function' && window.bulkWorkMemoIsMaintenance_(d)) {
+    const hasField = (typeof window.getBulkWorkMemoPolyIds_ === 'function')
+      ? window.getBulkWorkMemoPolyIds_(d).some(id => {
+        const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[id] : null;
+        return !!(p && String(id) !== '__global__');
+      })
+      : false;
+    const hasMachine = (typeof window.getBulkWorkMemoMaintTargetsSelected_ === 'function')
+      ? window.getBulkWorkMemoMaintTargetsSelected_(d).length > 0
+      : !!String(d.maintenanceToolId || '').trim();
+    if (!hasField && !hasMachine) {
+      return { field: 'maint', message: `${head}：整備・修理では圃場または機械のどちらか一方を選んでください。` };
+    }
+  }
+  const pendingCw = (Array.isArray(d.concurrentWorks) ? d.concurrentWorks : []).find(cw =>
+    cw && !String(cw.workName || '').trim()
+  );
+  if (pendingCw) {
+    const hint = String(pendingCw.rawHint || pendingCw.guessedName || '同時作業').trim();
+    return { field: 'concurrent', message: `${head}：同時作業「${hint}」の作業名を選んでください（不要なら × で削除）。` };
+  }
+  return null;
+};
+
+window.alertBulkWorkMemoDraftIssue_ = (d, itemNo) => {
+  const issue = (typeof window.getBulkWorkMemoDraftIssue_ === 'function')
+    ? window.getBulkWorkMemoDraftIssue_(d, itemNo)
+    : null;
+  if (!issue) return true;
+  const uid = String((d && d._uid) || '').trim();
+  if (typeof window.alertBulkWorkMemoValidation_ === 'function') {
+    window.alertBulkWorkMemoValidation_(uid, issue.field, issue.message);
+  } else if (typeof customAlert === 'function') {
+    customAlert(issue.message);
+  } else {
+    alert(issue.message);
+  }
+  return false;
+};
+
+window.countBulkWorkMemoSelectedDetails_ = (list) => {
+  return (Array.isArray(list) ? list : []).map(s => String(s || '').trim()).filter(Boolean).length;
+};
+
+window.listBulkWorkMemoDetailOptionsSafe_ = (workName, cropSource) => {
+  if (!workName || typeof window.getBulkWorkMemoDetailOptions_ !== 'function') return [];
+  try {
+    return window.getBulkWorkMemoDetailOptions_(workName, cropSource, '') || [];
+  } catch (e) {
+    return [];
+  }
+};
+
+/** 詳細作業の選択肢があるのに、どこにもチェックがない箇所 */
+window.listBulkWorkMemoUncheckedDetailTargets_ = (d) => {
+  const out = [];
+  if (!d || d.included === false) return out;
+  if (typeof window.bulkWorkMemoIsRestDraft_ === 'function' && window.bulkWorkMemoIsRestDraft_(d)) return out;
+
+  const pushIfUnchecked = (kind, workName, selected, cropSource, extra) => {
+    const opts = window.listBulkWorkMemoDetailOptionsSafe_(workName, cropSource);
+    if (!opts.length) return;
+    if (window.countBulkWorkMemoSelectedDetails_(selected) > 0) return;
+    out.push(Object.assign({ kind: kind, workName: workName }, extra || {}));
+  };
+
+  const workName = String(d.workName || '').trim();
+  if (workName) pushIfUnchecked('main', workName, d.detailedWorks, d);
+
+  const checkRegistered = (host, parentLabel) => {
+    if (!host) return;
+    const hostWork = String(host.workName || '').trim();
+    const hostCat = String(host.category || host.listFilterCategory || '').trim();
+    const flags = (hostWork && typeof window.calcSingleWorkUiFlags_ === 'function')
+      ? window.calcSingleWorkUiFlags_(hostWork, hostCat, host)
+      : null;
+    if (!flags || !flags.showWorkRegistration) return;
+    const rw = host.registeredWork;
+    const rwWork = String((rw && rw.workName) || '').trim();
+    if (!rwWork) return;
+    const detailProxy = { cropNames: rw.cropNames, cropName: rw.cropName };
+    pushIfUnchecked('registered', rwWork, rw.detailedWorks, detailProxy, { parentLabel: parentLabel || '' });
+  };
+  checkRegistered(d, '');
+
+  (Array.isArray(d.concurrentWorks) ? d.concurrentWorks : []).forEach(cw => {
+    if (!cw) return;
+    const cwName = String(cw.workName || '').trim();
+    if (!cwName) return;
+    const cat = String(cw.category || cw.listFilterCategory || '').trim();
+    const isMeta = typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(cat);
+    if (!isMeta) pushIfUnchecked('concurrent', cwName, cw.detailedWorks, cw);
+    checkRegistered(cw, cwName);
+  });
+  return out;
+};
+
+window.confirmBulkWorkMemoUncheckedDetails_ = async (drafts, opts) => {
+  opts = opts || {};
+  const actionLabel = String(opts.actionLabel || '進み').trim() || '進み';
+  const lines = [];
+  (drafts || []).forEach((d, idx) => {
+    const targets = window.listBulkWorkMemoUncheckedDetailTargets_(d);
+    if (!targets.length) return;
+    const n = (opts.itemNos && opts.itemNos[idx] != null)
+      ? Number(opts.itemNos[idx])
+      : ((opts.itemNo != null) ? Number(opts.itemNo) : (idx + 1));
+    const bits = targets.map(t => {
+      if (t.kind === 'concurrent') return `同時作業「${t.workName}」`;
+      if (t.kind === 'registered') {
+        return t.parentLabel
+          ? `同時作業「${t.parentLabel}」の作業登録「${t.workName}」`
+          : `作業登録「${t.workName}」`;
+      }
+      return `「${t.workName}」`;
+    });
+    lines.push(`${n}件目：${bits.join('、')}の詳細作業が選ばれていません`);
+  });
+  if (!lines.length) return true;
+  const msg = (lines.length === 1)
+    ? `${lines[0]}。\nこのまま${actionLabel}ますか？`
+    : `詳細作業が選ばれていない作業があります。\n\n${lines.join('\n')}\n\nこのまま${actionLabel}ますか？`;
+  if (typeof customConfirm === 'function') return !!(await customConfirm(msg));
+  return !!window.confirm(msg);
+};
+
 window.validateBulkWorkMemoDraftsForSave_ = () => {
   const drafts = (window._bulkWorkMemoDrafts || []).filter(d => d && d.included !== false);
   if (!drafts.length) {
@@ -67579,97 +67779,7 @@ window.validateBulkWorkMemoDraftsForSave_ = () => {
     return null;
   }
   for (let i = 0; i < drafts.length; i++) {
-    const d = drafts[i];
-    const uid = String(d._uid || '').trim();
-    const workName = String(d.workName || '').trim();
-    const isRest = window.bulkWorkMemoIsRestDraft_(d);
-    const fail = (field, msg) => {
-      if (typeof window.alertBulkWorkMemoValidation_ === 'function') {
-        window.alertBulkWorkMemoValidation_(uid, field, msg);
-      } else if (typeof customAlert === 'function') {
-        customAlert(msg);
-      }
-      return null;
-    };
-    if (isRest) {
-      if (!window.isBulkWorkMemoRestWorkName_(workName)) {
-        return fail('rest', `${i + 1}件目：休憩の種類（休憩／昼休憩）を選んでください。`);
-      }
-      if (!d.startTime && !d.endTime) {
-        return fail('time', `${i + 1}件目の開始または終了時間を入力してください。`);
-      }
-      continue;
-    }
-    const crops = window.getBulkWorkMemoCropNames_(d);
-    if (!crops.length) {
-      return fail('crop', `${i + 1}件目の作物名を1つ以上選んでください（作物なしの場合は「共通」）。`);
-    }
-    if (!workName) {
-      return fail('work', `${i + 1}件目の作業名をマスタのリストから選んでください。`);
-    }
-    if (!window.isBulkWorkMemoWorkInMaster_(workName)) {
-      return fail('work', `${i + 1}件目「${workName}」は作業マスタにありません。リストから選んでください。`);
-    }
-    if (typeof window.isMetaTargetCategory_ === 'function' && window.isMetaTargetCategory_(String(d.category || '').trim())) {
-      const targets = (typeof window.getBulkWorkMemoPrepTargetWorks_ === 'function')
-        ? window.getBulkWorkMemoPrepTargetWorks_(d)
-        : [String(d.prepTargetWork || '').trim()].filter(Boolean);
-      if (!targets.length) {
-        const role = (typeof window.isCleanupCategory_ === 'function' && window.isCleanupCategory_(d.category))
-          ? '片づけ／掃除' : '準備';
-        return fail('prep', `${i + 1}件目：何の作業の${role}か（対象作業）を選んでください。`);
-      }
-    }
-    if (typeof window.bulkWorkMemoHostIsFuel_ === 'function' && window.bulkWorkMemoHostIsFuel_(d)) {
-      if (!String(d.fuelTargetId || '').trim()) {
-        return fail('fuel', `${i + 1}件目：給油では車両か農機を選んでください。`);
-      }
-    }
-    if (typeof window.checkBulkPeriodicInspectionReady_ === 'function') {
-      const periodicRes = window.checkBulkPeriodicInspectionReady_(d);
-      if (periodicRes && !periodicRes.ok) {
-        return fail('periodic_insp', `${i + 1}件目：${periodicRes.message}`);
-      }
-    }
-    if (Array.isArray(d.concurrentWorks)) {
-      const missingCw = d.concurrentWorks.find(cw => cw
-        && typeof window.bulkWorkMemoHostIsFuel_ === 'function'
-        && window.bulkWorkMemoHostIsFuel_(cw)
-        && !String(cw.fuelTargetId || '').trim());
-      if (missingCw) {
-        const cwName = String(missingCw.workName || '給油').trim();
-        return fail('fuel', `${i + 1}件目の同時作業「${cwName}」：給油した車両か農機を、同時作業の枠内で選んでください。`);
-      }
-    }
-    if (d._concurrentPanelOpen && d._concurrentDraft
-      && String(d._concurrentDraft.workName || '').trim()
-      && typeof window.bulkWorkMemoHostIsFuel_ === 'function'
-      && window.bulkWorkMemoHostIsFuel_(d._concurrentDraft)
-      && !String(d._concurrentDraft.fuelTargetId || '').trim()) {
-      return fail('fuel', `${i + 1}件目：同時に行った作業の給油で、車両か農機を選んでから「追加」してください。`);
-    }
-    if (!d.startTime && !d.endTime) {
-      return fail('time', `${i + 1}件目の開始または終了時間を入力してください。`);
-    }
-    if (window.bulkWorkMemoIsMaintenance_(d)) {
-      const hasField = window.getBulkWorkMemoPolyIds_(d).some(id => {
-        const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[id] : null;
-        return !!(p && String(id) !== '__global__');
-      });
-      const hasMachine = (typeof window.getBulkWorkMemoMaintTargetsSelected_ === 'function')
-        ? window.getBulkWorkMemoMaintTargetsSelected_(d).length > 0
-        : !!String(d.maintenanceToolId || '').trim();
-      if (!hasField && !hasMachine) {
-        return fail('maint', `${i + 1}件目：整備・修理では圃場または機械のどちらか一方を選んでください。`);
-      }
-    }
-    const pendingCw = (Array.isArray(d.concurrentWorks) ? d.concurrentWorks : []).find(cw =>
-      cw && !String(cw.workName || '').trim()
-    );
-    if (pendingCw) {
-      const hint = String(pendingCw.rawHint || pendingCw.guessedName || '同時作業').trim();
-      return fail('concurrent', `${i + 1}件目：同時作業「${hint}」の作業名を選んでください（不要なら × で削除）。`);
-    }
+    if (!window.alertBulkWorkMemoDraftIssue_(drafts[i], i + 1)) return null;
   }
   // 時間重複は executeBulkWorkMemoRegistration_ 側で（残休憩の削除確認つき）判定する
   return drafts;
@@ -68550,9 +68660,28 @@ window.skipBulkWorkMemoClockOut_ = () => {
   window.closeBulkWorkMemoModal_({ force: true });
 };
 
-window.openBulkWorkMemoConfirmSave_ = () => {
-  if (!window.validateBulkWorkMemoDraftsForSave_()) return;
-  window.renderBulkWorkMemoConfirmModal_();
+window.openBulkWorkMemoConfirmSave_ = async () => {
+  if (window._bulkWorkMemoSaveBusy_) return;
+  window._bulkWorkMemoSaveBusy_ = true;
+  try {
+    const drafts = window.validateBulkWorkMemoDraftsForSave_();
+    if (!drafts) return;
+    if (typeof window.confirmBulkWorkMemoUncheckedDetails_ === 'function') {
+      const all = window._bulkWorkMemoDrafts || [];
+      const itemNos = drafts.map(d => {
+        const idx = all.findIndex(x => x && d && x._uid === d._uid);
+        return idx >= 0 ? (idx + 1) : 0;
+      });
+      const ok = await window.confirmBulkWorkMemoUncheckedDetails_(drafts, {
+        itemNos: itemNos,
+        actionLabel: '保存に進み'
+      });
+      if (!ok) return;
+    }
+    window.renderBulkWorkMemoConfirmModal_();
+  } finally {
+    window._bulkWorkMemoSaveBusy_ = false;
+  }
 };
 
 /** 一括入力：開始時刻順に並べ替え */

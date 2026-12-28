@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "1.10",
-  "apkUrl": "downloads/jounetsu-map.apk?v=1.10",
-  "fileName": "jounetsu-map-v1.10.apk",
-  "notes": "標準カメラ撮影時にアプリが再起動しても写真を自動復元できるように改善しました。"
+  "versionCode": 12,
+  "versionName": "1.11",
+  "apkUrl": "downloads/jounetsu-map.apk?v=1.11",
+  "fileName": "jounetsu-map-v1.11.apk",
+  "notes": "Android端末へのプッシュ通知（FCM）に対応しました。通知設定からONにするとアプリを閉じていても通知が届きます。"
 }

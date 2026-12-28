@@ -21137,7 +21137,8 @@
           forecastEnabled: true,
           forecastLeadMinutes: 60,
           forecastMarginC: 2.0,
-          cooldownMinutes: 120
+          cooldownMinutes: 120,
+          houseFieldIds: []
         },
         schedule: {
           activeStartHour: 6,
@@ -21701,6 +21702,16 @@
       }
       var intervalNum = Number(sched.checkIntervalMinutes);
       var checkIntervalMinutes = (intervalNum === 30 || intervalNum === 60) ? intervalNum : 15;
+      var houseFieldIds = [];
+      if (Array.isArray(cond.houseFieldIds)) {
+        var seenHouseIds = {};
+        cond.houseFieldIds.forEach(function (rawId) {
+          var s = String(rawId || '').trim().slice(0, 80);
+          if (!s || seenHouseIds[s] || houseFieldIds.length >= 40) return;
+          seenHouseIds[s] = true;
+          houseFieldIds.push(s);
+        });
+      }
 
       return {
         key: 'house_ventilation',
@@ -21714,7 +21725,8 @@
           forecastEnabled: typeof cond.forecastEnabled === 'boolean' ? cond.forecastEnabled : fb.condition.forecastEnabled,
           forecastLeadMinutes: isFinite(Number(cond.forecastLeadMinutes)) ? Math.round(notifClamp_(Number(cond.forecastLeadMinutes), 15, 180)) : fb.condition.forecastLeadMinutes,
           forecastMarginC: isFinite(Number(cond.forecastMarginC)) ? notifRound1_(notifClamp_(Number(cond.forecastMarginC), 0, 10)) : fb.condition.forecastMarginC,
-          cooldownMinutes: isFinite(Number(cond.cooldownMinutes)) ? Math.round(notifClamp_(Number(cond.cooldownMinutes), 30, 720)) : fb.condition.cooldownMinutes
+          cooldownMinutes: isFinite(Number(cond.cooldownMinutes)) ? Math.round(notifClamp_(Number(cond.cooldownMinutes), 30, 720)) : fb.condition.cooldownMinutes,
+          houseFieldIds: houseFieldIds
         },
         schedule: {
           activeStartHour: isFinite(Number(sched.activeStartHour)) ? Math.round(notifClamp_(Number(sched.activeStartHour), 0, 23)) : fb.schedule.activeStartHour,
@@ -21780,6 +21792,239 @@
       };
     }
 
+    function notifIsHouseField_(row) {
+      var st = String((row && row.status) || '').trim();
+      if (st.indexOf('未使用') >= 0) return false;
+      var cond = String((row && (row.field_condition != null ? row.field_condition : row.fieldCondition)) || '').trim();
+      var nm = String((row && row.name) || '').trim();
+      if (/ハウス|施設|温室|雨よけ|トンネル/.test(cond)) return true;
+      if (/施設|ハウス|温室/.test(st)) return true;
+      if (
+        cond.indexOf('露地') < 0 &&
+        /ハウス|温室|ビニ[ーｰ]ル/.test(nm) &&
+        !/ハウス(?:の)?(?:向かい|向い|前|後|裏|横|脇|隣|上|下|東|西|南|北|外|周辺)/.test(nm)
+      ) {
+        return true;
+      }
+      return false;
+    }
+
+    function notifNormCropName_(raw) {
+      var s = String(raw || '').trim();
+      if (!s || s === '共通' || s === '不明な作物') return '';
+      return s;
+    }
+
+    function notifExtractRidgeCrops_(ridgeData, meta) {
+      var crops = [];
+      var seen = {};
+      function add(v) {
+        var c = notifNormCropName_(v);
+        if (!c || seen[c] || crops.length >= 4) return;
+        seen[c] = true;
+        crops.push(c);
+      }
+      function scan(node, depth) {
+        if (!node || depth > 5 || crops.length >= 4) return;
+        if (typeof node === 'string') {
+          var t = node.trim();
+          if (t.charAt(0) === '{' || t.charAt(0) === '[') {
+            try { scan(JSON.parse(t), depth + 1); } catch (e) {}
+          }
+          return;
+        }
+        if (Array.isArray(node)) {
+          for (var i = 0; i < node.length; i++) scan(node[i], depth + 1);
+          return;
+        }
+        if (typeof node === 'object') {
+          if (node.crop != null) add(node.crop);
+          if (node.cropName != null) add(node.cropName);
+          if (node.crop_name != null) add(node.crop_name);
+          if (node.planting && typeof node.planting === 'object') scan(node.planting, depth + 1);
+          if (Array.isArray(node.ridges)) scan(node.ridges, depth + 1);
+          if (Array.isArray(node.sections)) scan(node.sections, depth + 1);
+          if (Array.isArray(node.items)) scan(node.items, depth + 1);
+        }
+      }
+      scan(ridgeData, 0);
+      if (!crops.length && meta && meta.uneSimDataRaw) scan(meta.uneSimDataRaw, 0);
+      return crops;
+    }
+
+    async function notifEnrichFieldOptionsWithHousesAndCrops_(orgId, rawFields) {
+      var encOrg = encodeURIComponent(orgId);
+      var d = new Date(Date.now() - 365 * 86400000);
+      var cutoff = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      var extra = await Promise.all([
+        restFetch(
+          'rest/v1/field_records?org_id=eq.' + encOrg +
+          '&record_type=in.(work,growth)&work_date=gte.' + encodeURIComponent(cutoff) +
+          '&select=field_id,field_legacy_id,field_name,record_type,work_date,recorded_at,work_name,crop_name' +
+          '&order=work_date.desc,recorded_at.desc&limit=1500'
+        ).catch(function () { return []; }),
+        restFetch(
+          'rest/v1/cultivation_plans?org_id=eq.' + encOrg +
+          '&select=fiscal_year,crop_name,plan_data&order=recorded_at.desc&limit=300'
+        ).catch(function () { return []; })
+      ]);
+      var rawRecs = Array.isArray(extra[0]) ? extra[0] : [];
+      var rawPlans = Array.isArray(extra[1]) ? extra[1] : [];
+
+      var recsByKey = {};
+      rawRecs.forEach(function (r) {
+        if (!r) return;
+        var wd = String(r.work_date || '').trim();
+        var ra = String(r.recorded_at || '').trim();
+        var ms = wd ? Date.parse(wd.replace(/\//g, '-')) : (ra ? Date.parse(ra) : 0);
+        if (!isFinite(ms)) ms = ra ? Date.parse(ra) : 0;
+        if (!isFinite(ms)) ms = 0;
+        var entry = {
+          workDate: wd,
+          recordedAt: ra,
+          ms: ms,
+          workName: String(r.work_name || ''),
+          cropName: notifNormCropName_(r.crop_name)
+        };
+        var keys = [];
+        var fid = String(r.field_id || '').trim();
+        var flid = String(r.field_legacy_id || '').trim();
+        var fnm = String(r.field_name || '').trim();
+        if (fid) keys.push('id:' + fid);
+        if (flid) keys.push('leg:' + flid);
+        if (fnm) keys.push('name:' + fnm);
+        keys.forEach(function (k) {
+          if (!recsByKey[k]) recsByKey[k] = [];
+          recsByKey[k].push(entry);
+        });
+      });
+
+      var curYear = new Date().getFullYear();
+      var planCropsByKey = {};
+      function addPlanCrop(key, crop) {
+        if (!key || !crop) return;
+        if (!planCropsByKey[key]) planCropsByKey[key] = [];
+        if (planCropsByKey[key].indexOf(crop) < 0 && planCropsByKey[key].length < 4) {
+          planCropsByKey[key].push(crop);
+        }
+      }
+      rawPlans.forEach(function (pl) {
+        if (!pl) return;
+        var fy = Number(String(pl.fiscal_year || '').trim());
+        if (isFinite(fy) && fy > 0 && Math.abs(fy - curYear) > 1) return;
+        var pd = (pl.plan_data && typeof pl.plan_data === 'object') ? pl.plan_data : {};
+        var crop = notifNormCropName_(pd.crop || pl.crop_name);
+        if (!crop) return;
+        var pfid = String(pd.fieldId || pd.field_id || '').trim();
+        var pfname = String(pd.fieldName || pd.field_name || pd.field || '').trim();
+        if (pfid) { addPlanCrop('id:' + pfid, crop); addPlanCrop('leg:' + pfid, crop); }
+        if (pfname) addPlanCrop('name:' + pfname, crop);
+        if (Array.isArray(pd.fieldIds)) {
+          pd.fieldIds.forEach(function (idItem) {
+            var s = String(idItem || '').trim();
+            if (s) { addPlanCrop('id:' + s, crop); addPlanCrop('leg:' + s, crop); }
+          });
+        }
+        if (Array.isArray(pd.fieldNames)) {
+          pd.fieldNames.forEach(function (nmItem) {
+            var s = String(nmItem || '').trim();
+            if (s) addPlanCrop('name:' + s, crop);
+          });
+        }
+      });
+
+      var nowMs = Date.now();
+      var DAY_MS = 86400000;
+      var out = [];
+      (Array.isArray(rawFields) ? rawFields : []).forEach(function (f) {
+        var c = notifComputeCentroid_(f.coords);
+        if (!c) return;
+        var legacyId = f.legacy_id || '';
+        var name = f.name || '名称未設定';
+        var gatherKeys = ['id:' + f.id];
+        if (legacyId) gatherKeys.push('leg:' + legacyId);
+        if (name) gatherKeys.push('name:' + name);
+
+        var mergedRecs = [];
+        var seenRec = {};
+        gatherKeys.forEach(function (k) {
+          var list = recsByKey[k];
+          if (!list) return;
+          list.forEach(function (rec) {
+            var sig = rec.workDate + '|' + rec.recordedAt + '|' + rec.workName + '|' + rec.cropName;
+            if (seenRec[sig]) return;
+            seenRec[sig] = true;
+            mergedRecs.push(rec);
+          });
+        });
+        mergedRecs.sort(function (a, b) { return b.ms - a.ms; });
+
+        var cleared = false;
+        var planted = [];
+        var newestPlantMs = 0;
+        for (var i = 0; i < mergedRecs.length; i++) {
+          var rec = mergedRecs[i];
+          if (rec.workName.indexOf('チッパー') >= 0 || rec.workName.indexOf('畝つぶし') >= 0) {
+            if (!planted.length) cleared = true;
+            break;
+          }
+          if ((rec.workName.indexOf('定植') >= 0 || rec.workName.indexOf('播種') >= 0) && rec.cropName) {
+            if (newestPlantMs === 0) newestPlantMs = rec.ms;
+            else if (newestPlantMs - rec.ms > 210 * DAY_MS) break;
+            if (planted.indexOf(rec.cropName) < 0 && planted.length < 4) planted.push(rec.cropName);
+          }
+        }
+        if (!planted.length && !cleared) {
+          for (var j = 0; j < mergedRecs.length; j++) {
+            if (!mergedRecs[j].cropName) continue;
+            if (nowMs - mergedRecs[j].ms <= 180 * DAY_MS) {
+              planted.push(mergedRecs[j].cropName);
+              break;
+            }
+          }
+        }
+        if (!planted.length) {
+          for (var gk = 0; gk < gatherKeys.length; gk++) {
+            var pc = planCropsByKey[gatherKeys[gk]];
+            if (pc && pc.length) {
+              pc.forEach(function (cn) { if (planted.indexOf(cn) < 0 && planted.length < 4) planted.push(cn); });
+              break;
+            }
+          }
+        }
+        if (!planted.length) {
+          var rc = notifExtractRidgeCrops_(f.ridge_data, f.meta);
+          rc.forEach(function (cn) { if (planted.indexOf(cn) < 0 && planted.length < 4) planted.push(cn); });
+        }
+
+        out.push({
+          id: f.id,
+          legacyId: legacyId,
+          name: name,
+          locationName: f.location_name || '',
+          fieldCondition: String(f.field_condition || ''),
+          status: String(f.status || ''),
+          isHouse: notifIsHouseField_(f),
+          plantedCrops: planted,
+          currentCrop: planted[0] || '',
+          lat: c.lat,
+          lng: c.lng
+        });
+      });
+      return out;
+    }
+
+    registerAction('notifications_getHouseFields', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var rawFields = await restFetch(
+        'rest/v1/fields?org_id=eq.' + encodeURIComponent(orgId) +
+        '&entity_type=eq.field&select=id,legacy_id,name,location_name,field_condition,status,coords,ridge_data,meta' +
+        '&order=name.asc&limit=500'
+      ).catch(function () { return []; });
+      var enriched = await notifEnrichFieldOptionsWithHousesAndCrops_(orgId, rawFields);
+      return { fields: enriched };
+    });
+
     registerAction('notifications_getConfig', async function () {
       var orgId = await resolveCurrentOrgId_();
       try {
@@ -21795,7 +22040,7 @@
           restFetch('rest/v1/organizations?id=eq.' + encOrg + '&select=id,name,slug&limit=1').catch(function () { return []; }),
           restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(NOTIF_SETTINGS_KEY_) + '&limit=1').catch(function () { return []; }),
           restFetch('rest/v1/org_members?org_id=eq.' + encOrg + '&is_active=eq.true&select=id,auth_user_id,login_id,display_name,role,email,department,location&order=display_name.asc').catch(function () { return []; }),
-          restFetch('rest/v1/fields?org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,coords&order=name.asc&limit=500').catch(function () { return []; }),
+          restFetch('rest/v1/fields?org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,field_condition,status,coords,ridge_data,meta&order=name.asc&limit=500').catch(function () { return []; }),
           restFetch('rest/v1/notification_deliveries?org_id=eq.' + encOrg + '&order=created_at.desc&limit=20').catch(function () { return []; }),
           restFetch('rest/v1/croptype_db?org_id=eq.' + encOrg + '&select=crop_name&limit=300').catch(function () { return []; }),
           restFetch('rest/v1/cultivation_plans?org_id=eq.' + encOrg + '&select=crop_name,row_crop:plan_data->>crop&limit=300').catch(function () { return []; }),
@@ -21860,19 +22105,7 @@
           } catch (pErr) { }
         }
 
-        var fieldOptions = [];
-        rawFields.forEach(function (f) {
-          var c = notifComputeCentroid_(f.coords);
-          if (!c) return;
-          fieldOptions.push({
-            id: f.id,
-            legacyId: f.legacy_id || '',
-            name: f.name || '名称未設定',
-            locationName: f.location_name || '',
-            lat: c.lat,
-            lng: c.lng
-          });
-        });
+        var fieldOptions = await notifEnrichFieldOptionsWithHousesAndCrops_(orgId, rawFields);
 
         var resolvedLoc = null;
         if (settings.location.mode === 'custom' && settings.location.lat != null && settings.location.lng != null) {
@@ -21931,6 +22164,7 @@
             emailConfigured: false,
             emailProvider: null,
             pushConfigured: false,
+            fcmConfigured: false,
             vapidPublicKey: ''
           },
           deliveries: deliveries

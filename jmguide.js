@@ -2157,6 +2157,36 @@
     renderMapCard();
   }
 
+  global.focusJmguideFieldOnMap_ = function (fieldId, fieldName) {
+    var all = fields();
+    var fid = String(fieldId || '').trim();
+    var fnm = String(fieldName || '').trim();
+    var target = null;
+    if (fid) {
+      target = all.find(function (f) { return String(f.id) === fid; }) || null;
+    }
+    if (!target && fnm) {
+      target = all.find(function (f) { return String(f.name || '').trim() === fnm; }) || null;
+    }
+    if (!target) {
+      toast((fnm || '対象の圃場') + ' が地図データに見つかりません', true);
+      return false;
+    }
+    if (state.tab !== 'map') {
+      setTab('map');
+    }
+    var tries = 0;
+    (function waitAndFocus() {
+      tries += 1;
+      if (state.map && state.mapPolygons && state.mapPolygons[String(target.id)]) {
+        selectMapField(target.id);
+        return;
+      }
+      if (tries < 20) setTimeout(waitAndFocus, 120);
+    })();
+    return true;
+  };
+
   function selectMapSign(sign, lat, lng) {
     state.mapSelected = { type: 'sign', sign: sign, lat: lat, lng: lng };
     highlightPolygon('');
@@ -5582,6 +5612,10 @@
       return true;
     }
     return false;
+  };
+
+  global.openJmGuideNotificationsSheet_ = function () {
+    if (state.appReady) openBell();
   };
 
   global.__jgHandleNativeShortcut = function (target) {

@@ -19,7 +19,8 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
 import { resolveTargetOrgMembership } from "../_shared/org-access.ts";
 import { oneLine, resolveMailProvider, sendMail } from "../_shared/mailer.ts";
-import { resolveVapidConfig, sendWebPush } from "../_shared/webpush.ts";
+import { resolveVapidConfig, sendWebPush, type VapidConfig } from "../_shared/webpush.ts";
+import { type FcmConfig, resolveFcmConfig, sendFcmPush } from "../_shared/fcm.ts";
 import {
   buildDefaultMarketSurgeRule,
   composeMarketSurgeContent,
@@ -83,7 +84,63 @@ const APP_URL_GROWTH = "/worker.html?openNotice=growth";
 const APP_URL_DAILY_MORNING = "/schedule.html";
 const APP_URL_DAILY_EVENING = "/worker.html?openNotice=daily_report";
 const APP_URL_PHOTO_ANOMALY = "/worker.html?openNotice=photo_anomaly";
+const FCM_ENDPOINT_PREFIX = "fcm:";
 const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
+
+function rewritePushUrlForApp(rawUrl: string, appId: string, ruleKey?: string): string {
+  const url = String(rawUrl || "").trim() || APP_URL_FALLBACK;
+  if (appId !== "com.jounetsumap.guide") {
+    return url;
+  }
+  if (url.startsWith("/worker.html")) {
+    return "/jmguide.html" + url.slice("/worker.html".length);
+  }
+  if (url.startsWith("/schedule.html")) {
+    return ruleKey === DAILY_MORNING_BRIEF_RULE_KEY
+      ? "/jmguide.html?openNotice=daily_report"
+      : "/jmguide.html?openNotice=reminder";
+  }
+  return url;
+}
+
+async function sendPushToSubscription(
+  vapid: VapidConfig | null,
+  fcm: FcmConfig | null,
+  sub: { endpoint: string; p256dh: string; auth_secret: string },
+  payload: {
+    title: string;
+    body: string;
+    icon?: string;
+    badge?: string;
+    tag?: string;
+    url?: string;
+    renotify?: boolean;
+    data?: Record<string, unknown>;
+  },
+): Promise<{ ok: boolean; status: number; expired?: boolean; skipped?: boolean; error?: string }> {
+  const endpoint = String(sub.endpoint || "");
+  if (endpoint.startsWith(FCM_ENDPOINT_PREFIX)) {
+    if (!fcm) {
+      return { ok: false, status: 0, skipped: true, error: "FCM_SERVICE_ACCOUNT_JSON が未設定です" };
+    }
+    const token = endpoint.slice(FCM_ENDPOINT_PREFIX.length);
+    const appId = String(sub.auth_secret || "com.jounetsumap.worker");
+    const ruleKey = payload.data && typeof payload.data.ruleKey === "string" ? payload.data.ruleKey : undefined;
+    const adjustedUrl = rewritePushUrlForApp(payload.url || APP_URL_FALLBACK, appId, ruleKey);
+    return await sendFcmPush(fcm, token, {
+      title: payload.title,
+      body: payload.body,
+      tag: payload.tag,
+      url: adjustedUrl,
+      renotify: payload.renotify,
+      data: payload.data,
+    });
+  }
+  if (!vapid) {
+    return { ok: false, status: 0, skipped: true, error: "VAPID鍵が未設定です" };
+  }
+  return await sendWebPush(vapid, sub, payload);
+}
 
 class HttpError extends Error {
   status: number;
@@ -117,6 +174,7 @@ interface HouseVentilationCondition {
   forecastLeadMinutes: number;
   forecastMarginC: number;
   cooldownMinutes: number;
+  houseFieldIds: string[];
 }
 
 interface RainSchedule {
@@ -415,6 +473,7 @@ function buildDefaultHouseVentilationRule(): HouseVentilationRule {
       forecastLeadMinutes: 60,
       forecastMarginC: 2.0,
       cooldownMinutes: 120,
+      houseFieldIds: [],
     },
     schedule: {
       activeStartHour: 6,
@@ -899,6 +958,18 @@ function normalizeHouseVentilationRule(raw: unknown, fallback: HouseVentilationR
   const daysOfWeek = normalizeDaysOfWeek(schedRaw.daysOfWeek, fallback.schedule.daysOfWeek);
   const common = normalizeRecipientsAndChannels(r, fallback);
 
+  const houseFieldIds: string[] = [];
+  if (Array.isArray(condRaw.houseFieldIds)) {
+    const seenIds = new Set<string>();
+    for (const rawId of condRaw.houseFieldIds) {
+      const s = String(rawId || "").trim().slice(0, 80);
+      if (!s || seenIds.has(s)) continue;
+      seenIds.add(s);
+      houseFieldIds.push(s);
+      if (houseFieldIds.length >= 40) break;
+    }
+  }
+
   return {
     key: "house_ventilation",
     name: oneLine(r.name, 80) || fallback.name,
@@ -912,6 +983,7 @@ function normalizeHouseVentilationRule(raw: unknown, fallback: HouseVentilationR
       forecastLeadMinutes: Number.isFinite(leadNum) ? Math.round(clamp(leadNum, 15, 180)) : fallback.condition.forecastLeadMinutes,
       forecastMarginC: Number.isFinite(marginNum) ? round1(clamp(marginNum, 0, 10)) : fallback.condition.forecastMarginC,
       cooldownMinutes: Number.isFinite(cooldownNum) ? Math.round(clamp(cooldownNum, 30, 720)) : fallback.condition.cooldownMinutes,
+      houseFieldIds,
     },
     schedule: {
       activeStartHour: Number.isFinite(startNum) ? Math.round(clamp(startNum, 0, 23)) : fallback.schedule.activeStartHour,
@@ -1055,34 +1127,348 @@ interface FieldRow {
   legacy_id: string | null;
   name: string;
   location_name: string;
+  field_condition?: string | null;
+  status?: string | null;
   entity_type: string;
   coords: unknown;
+  ridge_data?: unknown;
+  meta?: Record<string, unknown> | null;
 }
 
-async function loadFieldOptions(admin: SupabaseClient, orgId: string) {
-  const { data, error } = await admin
-    .from("fields")
-    .select("id, legacy_id, name, location_name, entity_type, coords")
-    .eq("org_id", orgId)
-    .eq("entity_type", "field")
-    .order("name", { ascending: true })
-    .limit(500);
-  if (error) throw new Error(error.message);
+interface EnrichedFieldOption {
+  id: string;
+  legacyId: string;
+  name: string;
+  locationName: string;
+  fieldCondition: string;
+  status: string;
+  isHouse: boolean;
+  plantedCrops: string[];
+  currentCrop: string;
+  lat: number;
+  lng: number;
+}
 
-  const items: Array<{ id: string; legacyId: string; name: string; locationName: string; lat: number; lng: number }> = [];
-  for (const row of (data || []) as FieldRow[]) {
+function isHouseFieldCandidate(row: { name?: string | null; field_condition?: string | null; fieldCondition?: string | null; status?: string | null }): boolean {
+  const st = String(row.status || "").trim();
+  if (st.indexOf("未使用") >= 0) return false;
+  const cond = String(row.field_condition ?? row.fieldCondition ?? "").trim();
+  const nm = String(row.name || "").trim();
+  if (/ハウス|施設|温室|雨よけ|トンネル/.test(cond)) return true;
+  if (/施設|ハウス|温室/.test(st)) return true;
+  if (
+    cond.indexOf("露地") < 0 &&
+    /ハウス|温室|ビニ[ーｰ]ル/.test(nm) &&
+    !/ハウス(?:の)?(?:向かい|向い|前|後|裏|横|脇|隣|上|下|東|西|南|北|外|周辺)/.test(nm)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeCropCandidateName(raw: unknown): string {
+  const s = String(raw || "").trim();
+  if (!s || s === "共通" || s === "不明な作物") return "";
+  return s;
+}
+
+function parseRecordDateMs(workDate: unknown, recordedAt: unknown): number {
+  const wd = String(workDate || "").trim();
+  if (wd) {
+    const ms = Date.parse(wd.replace(/\//g, "-"));
+    if (Number.isFinite(ms)) return ms;
+  }
+  const ra = String(recordedAt || "").trim();
+  if (ra) {
+    const ms = Date.parse(ra);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
+function extractCropsFromRidgeData(ridgeData: unknown, meta: Record<string, unknown> | null | undefined): string[] {
+  const crops: string[] = [];
+  const seen = new Set<string>();
+  const add = (val: unknown) => {
+    const c = normalizeCropCandidateName(val);
+    if (!c || seen.has(c) || crops.length >= 4) return;
+    seen.add(c);
+    crops.push(c);
+  };
+  const scan = (node: unknown, depth: number) => {
+    if (!node || depth > 5 || crops.length >= 4) return;
+    if (typeof node === "string") {
+      const trimmed = node.trim();
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          scan(JSON.parse(trimmed), depth + 1);
+        } catch {
+          // ignore invalid JSON string
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) scan(item, depth + 1);
+      return;
+    }
+    if (typeof node === "object") {
+      const obj = node as Record<string, unknown>;
+      if (obj.crop != null) add(obj.crop);
+      if (obj.cropName != null) add(obj.cropName);
+      if (obj.crop_name != null) add(obj.crop_name);
+      if (obj.planting && typeof obj.planting === "object") scan(obj.planting, depth + 1);
+      if (obj.ridges && Array.isArray(obj.ridges)) scan(obj.ridges, depth + 1);
+      if (obj.sections && Array.isArray(obj.sections)) scan(obj.sections, depth + 1);
+      if (obj.items && Array.isArray(obj.items)) scan(obj.items, depth + 1);
+    }
+  };
+  scan(ridgeData, 0);
+  if (crops.length === 0 && meta && meta.uneSimDataRaw) scan(meta.uneSimDataRaw, 0);
+  return crops;
+}
+
+async function loadFieldOptions(admin: SupabaseClient, orgId: string): Promise<EnrichedFieldOption[]> {
+  const cutoffIso = addDaysYmd(getJstNowParts().ymd, -365);
+  const [fieldsRes, recsRes, plansRes] = await Promise.all([
+    admin
+      .from("fields")
+      .select("id, legacy_id, name, location_name, field_condition, status, entity_type, coords, ridge_data, meta")
+      .eq("org_id", orgId)
+      .eq("entity_type", "field")
+      .order("name", { ascending: true })
+      .limit(500),
+    admin
+      .from("field_records")
+      .select("field_id, field_legacy_id, field_name, record_type, work_date, recorded_at, work_name, crop_name")
+      .eq("org_id", orgId)
+      .in("record_type", ["work", "growth"])
+      .gte("work_date", cutoffIso)
+      .order("work_date", { ascending: false })
+      .order("recorded_at", { ascending: false })
+      .limit(1500),
+    admin
+      .from("cultivation_plans")
+      .select("fiscal_year, crop_name, plan_data")
+      .eq("org_id", orgId)
+      .order("recorded_at", { ascending: false })
+      .limit(300),
+  ]);
+
+  if (fieldsRes.error) throw new Error(fieldsRes.error.message);
+
+  const recsByKey = new Map<string, Array<{ workDate: string; recordedAt: string; ms: number; workName: string; cropName: string }>>();
+  if (!recsRes.error && Array.isArray(recsRes.data)) {
+    for (const r of recsRes.data as Array<Record<string, unknown>>) {
+      const entry = {
+        workDate: String(r.work_date || ""),
+        recordedAt: String(r.recorded_at || ""),
+        ms: parseRecordDateMs(r.work_date, r.recorded_at),
+        workName: String(r.work_name || ""),
+        cropName: normalizeCropCandidateName(r.crop_name),
+      };
+      const keys = new Set<string>();
+      const fid = String(r.field_id || "").trim();
+      const flid = String(r.field_legacy_id || "").trim();
+      const fnm = String(r.field_name || "").trim();
+      if (fid) keys.add(`id:${fid}`);
+      if (flid) keys.add(`leg:${flid}`);
+      if (fnm) keys.add(`name:${fnm}`);
+      for (const k of keys) {
+        let list = recsByKey.get(k);
+        if (!list) {
+          list = [];
+          recsByKey.set(k, list);
+        }
+        list.push(entry);
+      }
+    }
+  }
+
+  const curYear = Number(getJstNowParts().ymd.slice(0, 4)) || new Date().getUTCFullYear();
+  const planCropsByKey = new Map<string, string[]>();
+  const addPlanCrop = (key: string, crop: string) => {
+    if (!key || !crop) return;
+    let list = planCropsByKey.get(key);
+    if (!list) {
+      list = [];
+      planCropsByKey.set(key, list);
+    }
+    if (list.indexOf(crop) < 0 && list.length < 4) list.push(crop);
+  };
+  if (!plansRes.error && Array.isArray(plansRes.data)) {
+    for (const pl of plansRes.data as Array<Record<string, unknown>>) {
+      const fy = Number(String(pl.fiscal_year || "").trim());
+      if (Number.isFinite(fy) && fy > 0 && Math.abs(fy - curYear) > 1) continue;
+      const pd = pl.plan_data && typeof pl.plan_data === "object" ? (pl.plan_data as Record<string, unknown>) : {};
+      const crop = normalizeCropCandidateName(pd.crop || pl.crop_name);
+      if (!crop) continue;
+      const pfid = String(pd.fieldId || pd.field_id || "").trim();
+      const pfname = String(pd.fieldName || pd.field_name || pd.field || "").trim();
+      if (pfid) {
+        addPlanCrop(`id:${pfid}`, crop);
+        addPlanCrop(`leg:${pfid}`, crop);
+      }
+      if (pfname) addPlanCrop(`name:${pfname}`, crop);
+      if (Array.isArray(pd.fieldIds)) {
+        for (const idItem of pd.fieldIds) {
+          const s = String(idItem || "").trim();
+          if (s) {
+            addPlanCrop(`id:${s}`, crop);
+            addPlanCrop(`leg:${s}`, crop);
+          }
+        }
+      }
+      if (Array.isArray(pd.fieldNames)) {
+        for (const nmItem of pd.fieldNames) {
+          const s = String(nmItem || "").trim();
+          if (s) addPlanCrop(`name:${s}`, crop);
+        }
+      }
+    }
+  }
+
+  const nowMs = Date.now();
+  const DAY_MS = 86400000;
+
+  const items: EnrichedFieldOption[] = [];
+  for (const row of (fieldsRes.data || []) as FieldRow[]) {
     const c = computePolygonCentroid(row.coords);
     if (!c) continue;
+    const legacyId = row.legacy_id || "";
+    const name = row.name || "名称未設定";
+
+    const mergedRecs: Array<{ workDate: string; recordedAt: string; ms: number; workName: string; cropName: string }> = [];
+    const seenRec = new Set<string>();
+    const gatherKeys = [`id:${row.id}`];
+    if (legacyId) gatherKeys.push(`leg:${legacyId}`);
+    if (name) gatherKeys.push(`name:${name}`);
+    for (const k of gatherKeys) {
+      const list = recsByKey.get(k);
+      if (!list) continue;
+      for (const rec of list) {
+        const sig = `${rec.workDate}|${rec.recordedAt}|${rec.workName}|${rec.cropName}`;
+        if (seenRec.has(sig)) continue;
+        seenRec.add(sig);
+        mergedRecs.push(rec);
+      }
+    }
+    mergedRecs.sort((a, b) => b.ms - a.ms);
+
+    let cleared = false;
+    const planted: string[] = [];
+    let newestPlantMs = 0;
+    for (const rec of mergedRecs) {
+      if (rec.workName.indexOf("チッパー") >= 0 || rec.workName.indexOf("畝つぶし") >= 0) {
+        if (planted.length === 0) cleared = true;
+        break;
+      }
+      if ((rec.workName.indexOf("定植") >= 0 || rec.workName.indexOf("播種") >= 0) && rec.cropName) {
+        if (newestPlantMs === 0) newestPlantMs = rec.ms;
+        else if (newestPlantMs - rec.ms > 210 * DAY_MS) break;
+        if (planted.indexOf(rec.cropName) < 0 && planted.length < 4) {
+          planted.push(rec.cropName);
+        }
+      }
+    }
+
+    if (planted.length === 0 && !cleared) {
+      for (const rec of mergedRecs) {
+        if (!rec.cropName) continue;
+        if (nowMs - rec.ms <= 180 * DAY_MS) {
+          planted.push(rec.cropName);
+          break;
+        }
+      }
+    }
+
+    if (planted.length === 0) {
+      for (const k of gatherKeys) {
+        const pc = planCropsByKey.get(k);
+        if (pc && pc.length > 0) {
+          for (const cn of pc) {
+            if (planted.indexOf(cn) < 0 && planted.length < 4) planted.push(cn);
+          }
+          break;
+        }
+      }
+    }
+
+    if (planted.length === 0) {
+      const ridgeCrops = extractCropsFromRidgeData(row.ridge_data, row.meta);
+      for (const cn of ridgeCrops) {
+        if (planted.indexOf(cn) < 0 && planted.length < 4) planted.push(cn);
+      }
+    }
+
     items.push({
       id: row.id,
-      legacyId: row.legacy_id || "",
-      name: row.name || "名称未設定",
+      legacyId,
+      name,
       locationName: row.location_name || "",
+      fieldCondition: String(row.field_condition || ""),
+      status: String(row.status || ""),
+      isHouse: isHouseFieldCandidate(row),
+      plantedCrops: planted,
+      currentCrop: planted[0] || "",
       lat: c.lat,
       lng: c.lng,
     });
   }
   return items;
+}
+
+function resolveTargetHouseFields(
+  fieldOptions: EnrichedFieldOption[],
+  rule: HouseVentilationRule,
+): EnrichedFieldOption[] {
+  const ids = Array.isArray(rule.condition?.houseFieldIds) ? rule.condition.houseFieldIds : [];
+  if (ids.length > 0) {
+    const out: EnrichedFieldOption[] = [];
+    const seen = new Set<string>();
+    for (const rawId of ids) {
+      const hit = fieldOptions.find((f) => f.id === rawId || (f.legacyId && f.legacyId === rawId));
+      if (hit && !seen.has(hit.id)) {
+        seen.add(hit.id);
+        out.push(hit);
+      }
+    }
+    return out;
+  }
+  return fieldOptions.filter((f) => f.isHouse);
+}
+
+function resolveHouseVentLocation(
+  locCfg: NotificationSettings["location"],
+  fieldOptions: EnrichedFieldOption[],
+  targetHouses: EnrichedFieldOption[],
+): { lat: number; lng: number; label: string } | null {
+  if (locCfg.mode === "auto_fields" && targetHouses.length > 0) {
+    let sumLat = 0;
+    let sumLng = 0;
+    for (const h of targetHouses) {
+      sumLat += h.lat;
+      sumLng += h.lng;
+    }
+    return {
+      lat: round4(sumLat / targetHouses.length),
+      lng: round4(sumLng / targetHouses.length),
+      label: targetHouses.length === 1 ? targetHouses[0].name : `対象ハウス（${targetHouses.length}棟）`,
+    };
+  }
+  return resolveLocationFromFields(locCfg, fieldOptions);
+}
+
+function formatHouseLabel(h: { name: string; plantedCrops?: string[] }): string {
+  const crops = Array.isArray(h.plantedCrops) ? h.plantedCrops.filter(Boolean) : [];
+  return crops.length > 0 ? `${h.name}（${crops.slice(0, 2).join("・")}）` : h.name;
+}
+
+function formatHouseTitlePrefix(houses: Array<{ name: string; plantedCrops?: string[] }>): string {
+  if (!houses || houses.length === 0) return "";
+  if (houses.length === 1) return `${formatHouseLabel(houses[0])}｜`;
+  if (houses.length === 2) return `${houses[0].name}・${houses[1].name}｜`;
+  return `${houses[0].name}・${houses[1].name} ほか${houses.length - 2}棟｜`;
 }
 
 function resolveLocationFromFields(
@@ -1540,28 +1926,30 @@ function composeHouseVentilationContent(
   locLabel: string,
   rule: HouseVentilationRule,
   ev: HouseVentilationEvaluation,
+  targetHouses: EnrichedFieldOption[] = [],
 ) {
   const c = rule.condition;
+  const housePrefix = formatHouseTitlePrefix(targetHouses);
   let title = "";
   let leadLine = "";
   let actionHint = "";
 
   if (ev.alertKind === "open") {
     const sustainTxt = c.sustainMinutes > 0 ? `・${ev.sustainedMinutes}分継続` : "";
-    title = `🪟【ハウスを開ける】外気温 ${ev.currentTempC}℃（基準 ${c.openTempC}℃以上${sustainTxt}）`;
+    title = `🪟【ハウスを開ける】${housePrefix}外気温 ${ev.currentTempC}℃（基準 ${c.openTempC}℃以上${sustainTxt}）`;
     leadLine = `外気温が ${ev.currentTempC}℃ になりました（開ける基準 ${c.openTempC}℃以上${sustainTxt}）。ハウスの窓を開けて換気してください。`;
     actionHint = "ハウスの側窓・天窓の開放をご確認のうえ、過昇温を防いでください。";
   } else if (ev.alertKind === "close") {
     const sustainTxt = c.sustainMinutes > 0 ? `・${ev.sustainedMinutes}分継続` : "";
-    title = `🪟【ハウスを閉める】外気温 ${ev.currentTempC}℃（基準 ${c.closeTempC}℃以下${sustainTxt}）`;
+    title = `🪟【ハウスを閉める】${housePrefix}外気温 ${ev.currentTempC}℃（基準 ${c.closeTempC}℃以下${sustainTxt}）`;
     leadLine = `外気温が ${ev.currentTempC}℃ に下がりました（閉める基準 ${c.closeTempC}℃以下${sustainTxt}）。ハウスの窓を閉めて保温してください。`;
     actionHint = "ハウスの窓・扉の閉め忘れがないかご確認ください。";
   } else if (ev.alertKind === "pre_open") {
-    title = `🌤️【開ける事前予報】${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.openTempC}℃）`;
+    title = `🌤️【開ける事前予報】${housePrefix}${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.openTempC}℃）`;
     leadLine = `${ev.forecastTimeLabel}頃に外気温が ${ev.forecastTempC}℃ まで上昇し、開ける基準（${c.openTempC}℃）に近づく予報です。`;
     actionHint = "まもなく換気タイミングになります。開窓の準備をご検討ください。";
   } else if (ev.alertKind === "pre_close") {
-    title = `🌆【閉める事前予報】${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.closeTempC}℃）`;
+    title = `🌆【閉める事前予報】${housePrefix}${ev.forecastTimeLabel}頃に ${ev.forecastTempC}℃ 予想（現在 ${ev.currentTempC}℃ / 基準 ${c.closeTempC}℃）`;
     leadLine = `${ev.forecastTimeLabel}頃に外気温が ${ev.forecastTempC}℃ まで低下し、閉める基準（${c.closeTempC}℃）に近づく予報です。`;
     actionHint = "まもなく保温タイミングになります。閉窓の準備をご検討ください。";
   } else {
@@ -1570,17 +1958,27 @@ function composeHouseVentilationContent(
     actionHint = "";
   }
 
-  const parts = [
-    leadLine,
-    `・現在外気温: ${ev.currentTempC}℃`,
-    `・基準設定: 開ける ${c.openTempC}℃以上 / 閉める ${c.closeTempC}℃以下（継続 ${c.sustainMinutes}分）`,
-  ];
+  const parts = [leadLine];
+  if (targetHouses.length > 0) {
+    parts.push("・対象ハウス:");
+    for (const h of targetHouses.slice(0, 15)) {
+      parts.push(`  - ${h.name}（作物: ${h.plantedCrops.length > 0 ? h.plantedCrops.join("・") : "未定植"}）`);
+    }
+    if (targetHouses.length > 15) {
+      parts.push(`  - ほか ${targetHouses.length - 15}棟`);
+    }
+  }
+  parts.push(`・現在外気温: ${ev.currentTempC}℃`);
+  parts.push(`・基準設定: 開ける ${c.openTempC}℃以上 / 閉める ${c.closeTempC}℃以下（継続 ${c.sustainMinutes}分）`);
   if (ev.forecastMaxC != null && ev.forecastMinC != null) {
     parts.push(`・今後${c.forecastLeadMinutes}分の予想範囲: ${ev.forecastMinC}℃ 〜 ${ev.forecastMaxC}℃`);
   }
   parts.push(`・判定地点: ${locLabel}`);
 
-  const pushBody = `現在 ${ev.currentTempC}℃（開 ${c.openTempC}℃ / 閉 ${c.closeTempC}℃）｜${locLabel}`;
+  const pushHouseSummary = targetHouses.length > 0
+    ? `対象: ${targetHouses.slice(0, 3).map((h) => h.plantedCrops.length > 0 ? `${h.name}(${h.plantedCrops.slice(0, 2).join("・")})` : h.name).join("、")}${targetHouses.length > 3 ? ` ほか${targetHouses.length - 3}棟` : ""}｜`
+    : "";
+  const pushBody = `${pushHouseSummary}現在 ${ev.currentTempC}℃（開 ${c.openTempC}℃ / 閉 ${c.closeTempC}℃）${pushHouseSummary ? "" : `｜${locLabel}`}`;
   const emailSubject = `【情熱MAP】${orgName ? `${orgName} ` : ""}${title}`;
   const emailText = [
     `${orgName || "情熱MAP"} ハウス換気（外気温）アラート`,
@@ -1992,11 +2390,12 @@ async function deliverRuleNotificationChannels(opts: {
     }
   }
 
-  // 3. Web Push 通知
+  // 3. Web Push / Android FCM 通知
   if (rule.channels.webPush) {
     const vapid = resolveVapidConfig();
+    const fcm = resolveFcmConfig();
     const targetMemberIds = targetMembers.map((m) => m.id);
-    if (vapid && targetMemberIds.length > 0) {
+    if ((vapid || fcm) && targetMemberIds.length > 0) {
       const { data: subs, error: subErr } = await admin
         .from("push_subscriptions")
         .select("id, member_id, endpoint, p256dh, auth_secret")
@@ -2023,7 +2422,7 @@ async function deliverRuleNotificationChannels(opts: {
         );
         if (dup) continue;
 
-        const pushRes = await sendWebPush(vapid, sub, {
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
           title: content.title,
           body: content.pushBody,
           icon: "/icon.png",
@@ -2034,6 +2433,7 @@ async function deliverRuleNotificationChannels(opts: {
           data: pushData,
         });
 
+        if (pushRes.skipped) continue;
         if (pushRes.ok) {
           pushSent++;
           await admin
@@ -2094,17 +2494,27 @@ async function dispatchHouseVentilationForOrg(opts: {
 }) {
   const { admin, org, settings, rule, slotKeyPrefix, dispatch, forceIgnoreThreshold } = opts;
   const fieldOptions = await loadFieldOptions(admin, org.id);
-  const loc = resolveLocationFromFields(settings.location, fieldOptions);
+  const targetHouses = resolveTargetHouseFields(fieldOptions, rule);
+  const loc = resolveHouseVentLocation(settings.location, fieldOptions, targetHouses);
   if (!loc) {
     throw new HttpError(400, "判定地点（登録圃場の座標または緯度・経度）が設定されていません");
   }
 
   const data = await fetchHouseVentilationData(loc.lat, loc.lng);
   const evaluation = evaluateHouseVentilation(data, rule.condition);
+  const houseSummaries = targetHouses.map((h) => ({
+    id: h.id,
+    legacyId: h.legacyId,
+    name: h.name,
+    locationName: h.locationName,
+    plantedCrops: h.plantedCrops,
+    currentCrop: h.currentCrop,
+  }));
 
   const summary = {
     ruleKey: rule.key,
     location: loc,
+    houses: houseSummaries,
     evaluation,
     matched: evaluation.matched,
     dispatched: false,
@@ -2143,7 +2553,7 @@ async function dispatchHouseVentilationForOrg(opts: {
 
   const members = await loadActiveMembers(admin, org.id);
   const targetMembers = resolveTargetMembers(members, rule);
-  const content = composeHouseVentilationContent(org.name, loc.label, rule, evaluation);
+  const content = composeHouseVentilationContent(org.name, loc.label, rule, evaluation, targetHouses);
   const commonPayload = {
     locationLabel: loc.label,
     lat: loc.lat,
@@ -2158,6 +2568,7 @@ async function dispatchHouseVentilationForOrg(opts: {
     forecastTimeLabel: evaluation.forecastTimeLabel,
     forecastMaxC: evaluation.forecastMaxC,
     forecastMinC: evaluation.forecastMinC,
+    houses: houseSummaries,
     recipientMode: rule.recipients.mode,
     memberIds: targetMembers.map((m) => m.id),
   };
@@ -3144,7 +3555,8 @@ async function deliverOrgReminder(opts: {
 
   if (reminder.channels.webPush && targetMembers.length > 0) {
     const vapid = resolveVapidConfig();
-    if (vapid) {
+    const fcm = resolveFcmConfig();
+    if (vapid || fcm) {
       const targetMemberIds = targetMembers.map((m) => m.id);
       const { data: subs, error: subErr } = await admin
         .from("push_subscriptions")
@@ -3164,7 +3576,7 @@ async function deliverOrgReminder(opts: {
       }>) {
         const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
         if (dup) continue;
-        const pushRes = await sendWebPush(vapid, sub, {
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
           title: content.title,
           body: content.pushBody,
           icon: "/icon.png",
@@ -3174,6 +3586,7 @@ async function deliverOrgReminder(opts: {
           renotify: false,
           data: { ruleKey, reminderId: reminder.id, category: reminder.category, targetTime: reminder.targetTime, offsetMin, fireHHMM },
         });
+        if (pushRes.skipped) continue;
         if (pushRes.ok) {
           pushSent++;
           await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
@@ -3319,7 +3732,8 @@ async function deliverPersonalReminder(opts: {
 
   if (reminder.channels.webPush) {
     const vapid = resolveVapidConfig();
-    if (vapid) {
+    const fcm = resolveFcmConfig();
+    if (vapid || fcm) {
       const { data: subs, error: subErr } = await admin
         .from("push_subscriptions")
         .select("id, member_id, endpoint, p256dh, auth_secret")
@@ -3338,7 +3752,7 @@ async function deliverPersonalReminder(opts: {
       }>) {
         const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
         if (dup) continue;
-        const pushRes = await sendWebPush(vapid, sub, {
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
           title: content.title,
           body: content.pushBody,
           icon: "/icon.png",
@@ -3348,6 +3762,7 @@ async function deliverPersonalReminder(opts: {
           renotify: false,
           data: { ruleKey, reminderId: reminder.id, category: reminder.category, targetTime: reminder.targetTime, offsetMin, fireHHMM, isPersonal: true },
         });
+        if (pushRes.skipped) continue;
         if (pushRes.ok) {
           pushSent++;
           await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
@@ -3513,7 +3928,8 @@ async function deliverShippingDeadline(opts: {
 
   if (item.channels.webPush && targetMembers.length > 0) {
     const vapid = resolveVapidConfig();
-    if (vapid) {
+    const fcm = resolveFcmConfig();
+    if (vapid || fcm) {
       const targetMemberIds = targetMembers.map((m) => m.id);
       const { data: subs, error: subErr } = await admin
         .from("push_subscriptions")
@@ -3533,7 +3949,7 @@ async function deliverShippingDeadline(opts: {
       }>) {
         const dup = await wasAlreadyDelivered(admin, org.id, ruleKey, targetDate, slotKey, "web_push", sub.id);
         if (dup) continue;
-        const pushRes = await sendWebPush(vapid, sub, {
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
           title: content.title,
           body: content.pushBody,
           icon: "/icon.png",
@@ -3543,6 +3959,7 @@ async function deliverShippingDeadline(opts: {
           renotify: false,
           data: { ruleKey, deadlineId: item.id, category: "shipping", targetTime: item.deadlineTime, offsetMin, fireHHMM },
         });
+        if (pushRes.skipped) continue;
         if (pushRes.ok) {
           pushSent++;
           await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
@@ -3627,6 +4044,7 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
 
   const mailProvider = resolveMailProvider();
   const vapid = resolveVapidConfig();
+  const fcm = resolveFcmConfig();
   const resolvedLocation = resolveLocationFromFields(settings.location, fieldOptions);
   const myMemberTarget = `member:${membership.id}`;
   const filteredDeliveries = ((deliveriesRes.data || []) as Array<{ recipient_target?: string }>)
@@ -3671,6 +4089,7 @@ async function handleGetConfig(admin: SupabaseClient, membership: Membership, au
       emailConfigured: Boolean(mailProvider),
       emailProvider: mailProvider ? mailProvider.kind : null,
       pushConfigured: Boolean(vapid),
+      fcmConfigured: Boolean(fcm),
       vapidPublicKey: vapid ? vapid.publicKey : "",
     },
     deliveries: filteredDeliveries,
@@ -3882,7 +4301,8 @@ async function handleSendBroadcast(
 
   if (channels.webPush && targetMembers.length > 0) {
     const vapid = resolveVapidConfig();
-    if (vapid) {
+    const fcm = resolveFcmConfig();
+    if (vapid || fcm) {
       const targetMemberIds = targetMembers.map((m) => m.id);
       const { data: subs, error: subErr } = await admin
         .from("push_subscriptions")
@@ -3899,7 +4319,7 @@ async function handleSendBroadcast(
         p256dh: string;
         auth_secret: string;
       }>) {
-        const pushRes = await sendWebPush(vapid, sub, {
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
           title: displayTitle,
           body: pushBody,
           icon: "/icon.png",
@@ -3909,6 +4329,7 @@ async function handleSendBroadcast(
           renotify: true,
           data: { ruleKey: "broadcast", category, senderName },
         });
+        if (pushRes.skipped) continue;
         if (pushRes.ok) {
           pushSent++;
           await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
@@ -3978,19 +4399,38 @@ async function handleRegisterPush(
   authUserId: string,
   params: Record<string, unknown>,
 ) {
-  const sub = (params.subscription && typeof params.subscription === "object"
-    ? params.subscription
-    : params) as Record<string, unknown>;
-  const keys = (sub.keys && typeof sub.keys === "object" ? sub.keys : {}) as Record<string, unknown>;
+  const rawFcmToken = typeof params.fcmToken === "string" ? params.fcmToken.trim() : "";
+  const isAndroidFcm = params.platform === "android_fcm" || Boolean(rawFcmToken);
 
-  const endpoint = String(sub.endpoint || "").trim();
-  const p256dh = String(keys.p256dh || sub.p256dh || "").trim();
-  const authSecret = String(keys.auth || sub.auth_secret || sub.authSecret || "").trim();
-  if (!endpoint || !endpoint.startsWith("https://") || !p256dh || !authSecret) {
-    throw new HttpError(400, "Push購読データ (endpoint / p256dh / auth) が不正です");
+  let endpoint = "";
+  let p256dh = "";
+  let authSecret = "";
+  let defaultLabel = "ブラウザ";
+
+  if (isAndroidFcm) {
+    if (!rawFcmToken || rawFcmToken.length < 20 || rawFcmToken.length > 512 || /\s/.test(rawFcmToken)) {
+      throw new HttpError(400, "FCMトークンが不正です");
+    }
+    const appId = oneLine(params.appId, 80) || "com.jounetsumap.worker";
+    endpoint = `${FCM_ENDPOINT_PREFIX}${rawFcmToken}`;
+    p256dh = "fcm";
+    authSecret = appId;
+    defaultLabel = appId === "com.jounetsumap.guide" ? "JMGuide Android" : "情熱MAP Android";
+  } else {
+    const sub = (params.subscription && typeof params.subscription === "object"
+      ? params.subscription
+      : params) as Record<string, unknown>;
+    const keys = (sub.keys && typeof sub.keys === "object" ? sub.keys : {}) as Record<string, unknown>;
+
+    endpoint = String(sub.endpoint || "").trim();
+    p256dh = String(keys.p256dh || sub.p256dh || "").trim();
+    authSecret = String(keys.auth || sub.auth_secret || sub.authSecret || "").trim();
+    if (!endpoint || !endpoint.startsWith("https://") || !p256dh || !authSecret) {
+      throw new HttpError(400, "Push購読データ (endpoint / p256dh / auth) が不正です");
+    }
   }
 
-  const deviceLabel = oneLine(params.deviceLabel, 80) || "ブラウザ";
+  const deviceLabel = oneLine(params.deviceLabel, 80) || defaultLabel;
   const userAgent = oneLine(params.userAgent, 250);
 
   const { data, error } = await admin
@@ -4023,7 +4463,11 @@ async function handleUnregisterPush(
   authUserId: string,
   params: Record<string, unknown>,
 ) {
-  const endpoint = String(params.endpoint || "").trim();
+  let endpoint = String(params.endpoint || "").trim();
+  const rawFcmToken = typeof params.fcmToken === "string" ? params.fcmToken.trim() : "";
+  if (!endpoint && rawFcmToken) {
+    endpoint = `${FCM_ENDPOINT_PREFIX}${rawFcmToken}`;
+  }
   let query = admin
     .from("push_subscriptions")
     .update({ is_active: false })
@@ -4199,10 +4643,39 @@ async function handleSendTest(
     try {
       if (isHvTest) {
         const hvRule = settings.rules.find(isHouseVentilationRule) || buildDefaultHouseVentilationRule();
-        const hvData = await fetchHouseVentilationData(loc.lat, loc.lng);
+        const targetHouses = resolveTargetHouseFields(fieldOptions, hvRule);
+        const hvLoc = resolveHouseVentLocation(settings.location, fieldOptions, targetHouses) || loc;
+        const hvData = await fetchHouseVentilationData(hvLoc.lat, hvLoc.lng);
         const ev = evaluateHouseVentilation(hvData, hvRule.condition);
         targetDate = ev.targetDate;
-        forecastSummary = `現在の外気温: ${ev.currentTempC}℃（開 ${hvRule.condition.openTempC}℃ / 閉 ${hvRule.condition.closeTempC}℃） / ${loc.label}`;
+        const sampleEv: HouseVentilationEvaluation = ev.matched
+          ? ev
+          : { ...ev, alertKind: "open", matched: true };
+        const content = composeHouseVentilationContent(org.name, hvLoc.label, hvRule, sampleEv, targetHouses);
+        const houseSummaries = targetHouses.map((h) => ({
+          id: h.id,
+          legacyId: h.legacyId,
+          name: h.name,
+          locationName: h.locationName,
+          plantedCrops: h.plantedCrops,
+          currentCrop: h.currentCrop,
+        }));
+        testCustomTitle = `【テスト】${content.title}`;
+        testCustomBody = content.inAppBody;
+        testCustomPushBody = content.pushBody;
+        forecastSummary = content.pushBody;
+        testCustomPayload = {
+          isTest: true,
+          ruleKey,
+          alertKind: sampleEv.alertKind,
+          currentTempC: sampleEv.currentTempC,
+          openTempC: hvRule.condition.openTempC,
+          closeTempC: hvRule.condition.closeTempC,
+          forecastMinC: sampleEv.forecastMinC,
+          forecastMaxC: sampleEv.forecastMaxC,
+          locationLabel: hvLoc.label,
+          houses: houseSummaries,
+        };
       } else {
         const f = await fetchRainForecast(loc.lat, loc.lng, 1);
         targetDate = f.targetDate;
@@ -4278,8 +4751,9 @@ async function handleSendTest(
 
   if (wantPush) {
     const vapid = resolveVapidConfig();
-    if (!vapid) {
-      results.webPush = { ok: false, reason: "not_configured", message: "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY が未設定です" };
+    const fcm = resolveFcmConfig();
+    if (!vapid && !fcm) {
+      results.webPush = { ok: false, reason: "not_configured", message: "VAPID鍵 / FCM_SERVICE_ACCOUNT_JSON が未設定です" };
     } else {
       const { data: subs, error } = await admin
         .from("push_subscriptions")
@@ -4290,12 +4764,12 @@ async function handleSendTest(
       if (error) throw new Error(error.message);
       const list = (subs || []) as Array<{ id: string; endpoint: string; p256dh: string; auth_secret: string }>;
       if (list.length === 0) {
-        results.webPush = { ok: false, reason: "no_subscription", message: "この端末でWeb Push通知がONになっていません" };
+        results.webPush = { ok: false, reason: "no_subscription", message: "この端末でプッシュ通知がONになっていません" };
       } else {
         let sentCount = 0;
         const errors: string[] = [];
         for (const sub of list) {
-          const r = await sendWebPush(vapid, sub, {
+          const r = await sendPushToSubscription(vapid, fcm, sub, {
             title,
             body: testCustomPushBody || forecastSummary,
             icon: "/icon.png",

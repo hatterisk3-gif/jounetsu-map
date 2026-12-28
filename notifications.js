@@ -449,6 +449,9 @@
     broadcastDraft: buildDefaultBroadcastDraft(),
     activeRuleKey: getDefaultRuleKey(),
     memberSearch: '',
+    hvShowAllFields: false,
+    hvFieldSearch: '',
+    hvFieldsCacheByOrg: {},
     customCropInput: '',
     loading: false,
     findInUse: null,
@@ -458,6 +461,7 @@
     statusBox: null,
     localPushSubscribed: false,
     localPushEndpoint: '',
+    androidPushStatus: null,
     initTriggered: false,
     deepLinkHandled: false,
     hvPollTimer: null,
@@ -499,7 +503,8 @@
         forecastEnabled: true,
         forecastLeadMinutes: 60,
         forecastMarginC: 2.0,
-        cooldownMinutes: 120
+        cooldownMinutes: 120,
+        houseFieldIds: []
       },
       schedule: {
         activeStartHour: 6,
@@ -627,6 +632,11 @@
     }
     if (!settings.rules.some(function (r) { return r && r.key === 'house_ventilation'; })) {
       settings.rules.push(buildDefaultHouseVentRule());
+    } else {
+      const hvExist = settings.rules.find(function (r) { return r && r.key === 'house_ventilation'; });
+      if (hvExist && hvExist.condition && !Array.isArray(hvExist.condition.houseFieldIds)) {
+        hvExist.condition.houseFieldIds = [];
+      }
     }
     if (!settings.rules.some(function (r) { return r && r.key === 'market_price_surge'; })) {
       settings.rules.push(buildDefaultMarketSurgeRule());
@@ -832,9 +842,122 @@
     }
   }
 
-  async function syncLocalPushState() {
+  const _androidPushCallbacks = Object.create(null);
+  let _androidPushCbSeq = 0;
+
+  global.__pmAndroidPushCallback = function (callbackId, payload) {
+    const fn = _androidPushCallbacks[callbackId];
+    if (!fn) return;
+    delete _androidPushCallbacks[callbackId];
+    try {
+      fn(typeof payload === 'string' ? JSON.parse(payload) : (payload || {}));
+    } catch (e) {
+      fn({ ok: false, error: 'parse_error', message: String(e && e.message ? e.message : e) });
+    }
+  };
+
+  function getAndroidPushBridge() {
+    try {
+      const b = global.PassionMapAndroidPush;
+      if (b && typeof b.isSupported === 'function' && b.isSupported()) return b;
+    } catch (e) {}
+    return null;
+  }
+
+  function isInOlderAndroidApk() {
+    if (getAndroidPushBridge()) return false;
+    try {
+      return Boolean(
+        global.PassionMapAndroidDownload ||
+        global.PassionMapAndroidAuth ||
+        global.JMGuideNative ||
+        global.JGuideNative
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function readAndroidPushStatus() {
+    const bridge = getAndroidPushBridge();
+    if (!bridge || typeof bridge.getStatus !== 'function') return null;
+    try {
+      const raw = bridge.getStatus();
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function invokeAndroidPushAsync(methodName, timeoutMs) {
+    const bridge = getAndroidPushBridge();
+    if (!bridge || typeof bridge[methodName] !== 'function') {
+      return Promise.resolve({ ok: false, error: 'bridge_unavailable', message: 'Android Push機能が利用できません' });
+    }
+    const cbId = 'pmPush_' + Date.now().toString(36) + '_' + (++_androidPushCbSeq);
+    const ms = Math.max(2000, Number(timeoutMs) || 15000);
+    return new Promise(function (resolve) {
+      const timer = setTimeout(function () {
+        if (_androidPushCallbacks[cbId]) {
+          delete _androidPushCallbacks[cbId];
+          resolve({ ok: false, error: 'timeout', message: '端末からの応答がタイムアウトしました' });
+        }
+      }, ms);
+      _androidPushCallbacks[cbId] = function (res) {
+        clearTimeout(timer);
+        resolve(res && typeof res === 'object' ? res : { ok: false, error: 'invalid_response' });
+      };
+      try {
+        bridge[methodName](cbId);
+      } catch (err) {
+        clearTimeout(timer);
+        delete _androidPushCallbacks[cbId];
+        resolve({ ok: false, error: 'invoke_error', message: String(err && err.message ? err.message : err) });
+      }
+    });
+  }
+
+  function detectAndroidPushLabel(status) {
+    const s = status || {};
+    const appName = s.appId === 'com.jounetsumap.guide' ? 'JMGuide Android' : '情熱MAP Android';
+    const model = String(s.deviceModel || '').trim();
+    return model ? (appName + ' (' + model + ')') : appName;
+  }
+
+  async function syncLocalPushState(cfgOverride) {
     state.localPushSubscribed = false;
     state.localPushEndpoint = '';
+    const bridge = getAndroidPushBridge();
+    if (bridge) {
+      const status = readAndroidPushStatus();
+      state.androidPushStatus = status;
+      if (!status || !status.configured || status.permission !== 'granted') return;
+      let token = String(status.token || '').trim();
+      if (!token) {
+        const res = await invokeAndroidPushAsync('getToken', 8000);
+        if (res && res.ok && res.token) {
+          token = String(res.token).trim();
+          status.token = token;
+        }
+      }
+      if (!token) return;
+      const endpoint = 'fcm:' + token;
+      state.localPushEndpoint = endpoint;
+      const cfg = cfgOverride || state.config;
+      if (cfg && Array.isArray(cfg.myPushSubscriptions)) {
+        state.localPushSubscribed = cfg.myPushSubscriptions.some(function (s) {
+          return s && String(s.endpoint || '') === endpoint;
+        });
+      } else {
+        try {
+          state.localPushSubscribed = localStorage.getItem('pmAndroidPushEnabled') === '1';
+        } catch (e) {}
+      }
+      return;
+    }
+
+    state.androidPushStatus = null;
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
     try {
       const reg = await getActiveSwRegistration();
@@ -908,6 +1031,163 @@
       }
     }
     return null;
+  }
+
+  function isHouseFieldCandidate(f) {
+    if (!f || typeof f !== 'object') return false;
+    if (typeof f.isHouse === 'boolean') return f.isHouse;
+    const st = String(f.status || '').trim();
+    if (st.indexOf('未使用') >= 0) return false;
+    const cond = String(f.fieldCondition || f.field_condition || '').trim();
+    const nm = String(f.name || '').trim();
+    if (/ハウス|施設|温室|雨よけ|トンネル/.test(cond)) return true;
+    if (/施設|ハウス|温室/.test(st)) return true;
+    if (
+      cond.indexOf('露地') < 0 &&
+      /ハウス|温室|ビニ[ーｰ]ル/.test(nm) &&
+      !/ハウス(?:の)?(?:向かい|向い|前|後|裏|横|脇|隣|上|下|東|西|南|北|外|周辺)/.test(nm)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  async function ensureEnrichedFields(cfg) {
+    if (!cfg || !Array.isArray(cfg.fields)) return cfg;
+    const alreadyEnriched = cfg.fields.some(function (f) { return f && typeof f.isHouse === 'boolean'; });
+    if (alreadyEnriched) return cfg;
+    const orgId = (cfg.org && cfg.org.id) ? String(cfg.org.id) : 'default';
+    const cached = state.hvFieldsCacheByOrg && state.hvFieldsCacheByOrg[orgId];
+    let enrichedList = (cached && (Date.now() - cached.at < 180000) && Array.isArray(cached.fields))
+      ? cached.fields
+      : null;
+    if (!enrichedList) {
+      try {
+        const res = await callBridgeAction('notifications_getHouseFields', {});
+        if (res && Array.isArray(res.fields)) {
+          enrichedList = res.fields;
+          if (!state.hvFieldsCacheByOrg) state.hvFieldsCacheByOrg = {};
+          state.hvFieldsCacheByOrg[orgId] = { at: Date.now(), fields: enrichedList };
+        }
+      } catch (e) {
+        console.warn('ensureEnrichedFields:', e);
+      }
+    }
+    if (Array.isArray(enrichedList) && enrichedList.length) {
+      const byId = Object.create(null);
+      enrichedList.forEach(function (ef) {
+        if (!ef) return;
+        if (ef.id) byId[String(ef.id)] = ef;
+        if (ef.legacyId) byId[String(ef.legacyId)] = ef;
+      });
+      cfg.fields = cfg.fields.map(function (f) {
+        const hit = byId[String(f.id)] || (f.legacyId ? byId[String(f.legacyId)] : null);
+        if (!hit) return f;
+        return Object.assign({}, f, {
+          fieldCondition: hit.fieldCondition || '',
+          status: hit.status || '',
+          isHouse: Boolean(hit.isHouse),
+          plantedCrops: Array.isArray(hit.plantedCrops) ? hit.plantedCrops : [],
+          currentCrop: hit.currentCrop || ''
+        });
+      });
+      enrichedList.forEach(function (ef) {
+        const exists = cfg.fields.some(function (f) { return f.id === ef.id; });
+        if (!exists) cfg.fields.push(ef);
+      });
+    }
+    return cfg;
+  }
+
+  function resolveTargetHouseFields(cfg, rule) {
+    const fields = (cfg && Array.isArray(cfg.fields)) ? cfg.fields : [];
+    const ids = (rule && rule.condition && Array.isArray(rule.condition.houseFieldIds))
+      ? rule.condition.houseFieldIds
+      : [];
+    if (ids.length > 0) {
+      const out = [];
+      const seen = Object.create(null);
+      ids.forEach(function (rawId) {
+        const hit = fields.find(function (f) {
+          return f && (String(f.id) === String(rawId) || (f.legacyId && String(f.legacyId) === String(rawId)));
+        });
+        if (hit && !seen[hit.id]) {
+          seen[hit.id] = true;
+          out.push(hit);
+        }
+      });
+      return out;
+    }
+    return fields.filter(isHouseFieldCandidate);
+  }
+
+  function resolveHouseVentLocationClientSide(cfg, settings, targetHouses) {
+    const loc = (settings && settings.location) || {};
+    if (loc.mode === 'auto_fields' && Array.isArray(targetHouses) && targetHouses.length > 0) {
+      let sumLat = 0;
+      let sumLng = 0;
+      let cnt = 0;
+      targetHouses.forEach(function (h) {
+        const la = Number(h && h.lat);
+        const ln = Number(h && h.lng);
+        if (isFinite(la) && isFinite(ln)) {
+          sumLat += la;
+          sumLng += ln;
+          cnt++;
+        }
+      });
+      if (cnt > 0) {
+        return {
+          lat: Math.round((sumLat / cnt) * 10000) / 10000,
+          lng: Math.round((sumLng / cnt) * 10000) / 10000,
+          label: targetHouses.length === 1 ? targetHouses[0].name : ('対象ハウス（' + targetHouses.length + '棟）')
+        };
+      }
+    }
+    return resolveLocationClientSide(cfg, settings);
+  }
+
+  function formatHouseVentLabel(h) {
+    const crops = (h && Array.isArray(h.plantedCrops)) ? h.plantedCrops.filter(Boolean) : [];
+    const name = (h && h.name) ? String(h.name) : '';
+    return crops.length ? (name + '（' + crops.slice(0, 2).join('・') + '）') : name;
+  }
+
+  function formatHouseVentTitlePrefix(houses) {
+    if (!Array.isArray(houses) || !houses.length) return '';
+    if (houses.length === 1) return formatHouseVentLabel(houses[0]) + '｜';
+    if (houses.length === 2) return houses[0].name + '・' + houses[1].name + '｜';
+    return houses[0].name + '・' + houses[1].name + ' ほか' + (houses.length - 2) + '棟｜';
+  }
+
+  function serializeHouseSummaries(houses) {
+    if (!Array.isArray(houses)) return [];
+    return houses.map(function (h) {
+      return {
+        id: String(h.id || ''),
+        legacyId: String(h.legacyId || ''),
+        name: String(h.name || ''),
+        locationName: String(h.locationName || ''),
+        plantedCrops: Array.isArray(h.plantedCrops) ? h.plantedCrops.slice(0, 4) : [],
+        currentCrop: String(h.currentCrop || '')
+      };
+    });
+  }
+
+  function canFocusHouseFieldOnMap() {
+    return typeof global.focusJmguideFieldOnMap_ === 'function' ||
+      typeof global.focusAndOpenByName === 'function';
+  }
+
+  function focusHouseFieldOnMap(fieldId, fieldName) {
+    if (typeof global.focusJmguideFieldOnMap_ === 'function') {
+      return global.focusJmguideFieldOnMap_(fieldId, fieldName);
+    }
+    if (fieldName && typeof global.focusAndOpenByName === 'function') {
+      global.focusAndOpenByName(fieldName);
+      return true;
+    }
+    return false;
   }
 
   function rainPeriodLabel(hour) {
@@ -1324,7 +1604,8 @@
     stack = document.createElement('div');
     stack.id = 'pmWeatherBannerStack';
     stack.className = 'pm-weather-banner-stack';
-    document.body.appendChild(stack);
+    const host = document.getElementById('pgBannerHost');
+    (host || document.body).appendChild(stack);
     return stack;
   }
 
@@ -1428,11 +1709,35 @@
     }
     if (info.locationLabel) detailParts.push('地点: ' + info.locationLabel);
 
+    const cleanTitle = String(info.title || '').replace(/^(?:🪟|🌤️|🌆|🌡️)\s*/, '');
+    const housesList = Array.isArray(info.houses) ? info.houses : [];
+    const canFocus = canFocusHouseFieldOnMap();
+    let housesHtml = '';
+    if (housesList.length > 0) {
+      const visibleHouses = housesList.slice(0, 6);
+      housesHtml = '<div class="pm-hv-houses">' +
+        visibleHouses.map(function (h) {
+          const crops = Array.isArray(h.plantedCrops) ? h.plantedCrops.filter(Boolean) : [];
+          const cropTxt = crops.length ? crops.slice(0, 2).join('・') : '未定植';
+          const tagOpen = canFocus
+            ? '<button type="button" class="pm-hv-house-chip" data-pm-hv-focus-id="' + esc(h.legacyId || h.id || '') + '" data-pm-hv-focus-name="' + esc(h.name || '') + '" title="地図でこのハウスを表示">'
+            : '<span class="pm-hv-house-chip">';
+          const tagClose = canFocus ? '</button>' : '</span>';
+          return tagOpen +
+            '<span class="pm-hv-house-name">🏠 ' + esc(h.name || '名称未設定') + '</span>' +
+            '<span class="pm-hv-house-crop' + (crops.length ? '' : ' is-empty') + '">' + (crops.length ? '🌱 ' : '') + esc(cropTxt) + '</span>' +
+            tagClose;
+        }).join('') +
+        (housesList.length > 6 ? '<span class="pm-hv-house-more">ほか' + (housesList.length - 6) + '棟</span>' : '') +
+        '</div>';
+    }
+
     banner.innerHTML =
       '<div class="pm-weather-banner-row">' +
       '  <div class="pm-weather-banner-icon">' + icon + '</div>' +
       '  <div class="pm-weather-banner-body">' +
-      '    <div class="pm-weather-banner-title">' + esc(info.title) + '</div>' +
+      '    <div class="pm-weather-banner-title">' + esc(cleanTitle || info.title || '') + '</div>' +
+      housesHtml +
       '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' +
       '    <div class="pm-weather-banner-actions">' +
       '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-hv-settings>🌡️ 換気設定</button>' +
@@ -1441,6 +1746,14 @@
       '  </div>' +
       '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる" title="しばらく閉じる">×</button>' +
       '</div>';
+
+    if (canFocus) {
+      banner.querySelectorAll('[data-pm-hv-focus-name]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          focusHouseFieldOnMap(chip.getAttribute('data-pm-hv-focus-id'), chip.getAttribute('data-pm-hv-focus-name'));
+        });
+      });
+    }
 
     banner.querySelector('[data-pm-hv-settings]').addEventListener('click', function () {
       openNotificationSettingsModal('house_ventilation');
@@ -2468,6 +2781,16 @@
         window.history.replaceState(null, '', nextUrl);
       }
       setTimeout(function () {
+        if (isJmGuidePage()) {
+          if (openNotice === 'settings') {
+            openNotificationSettingsModal();
+          } else if (typeof global.openJmGuideNotificationsSheet_ === 'function') {
+            global.openJmGuideNotificationsSheet_();
+          } else {
+            openNotificationSettingsModal();
+          }
+          return;
+        }
         if (openNotice === 'settings') {
           openNotificationSettingsModal();
         } else if (openNotice === 'growth') {
@@ -2630,21 +2953,22 @@
     }
   }
 
-  function buildHouseVentBannerTitle(rule, ev) {
+  function buildHouseVentBannerTitle(rule, ev, targetHouses) {
     const c = rule.condition;
+    const prefix = formatHouseVentTitlePrefix(targetHouses);
     if (ev.alertKind === 'open') {
       const sTxt = c.sustainMinutes > 0 ? ('・' + ev.sustainedMinutes + '分継続') : '';
-      return '🪟【ハウスを開ける】外気温 ' + ev.currentTempC + '℃（基準 ' + c.openTempC + '℃以上' + sTxt + '）';
+      return '🪟【ハウスを開ける】' + prefix + '外気温 ' + ev.currentTempC + '℃（基準 ' + c.openTempC + '℃以上' + sTxt + '）';
     }
     if (ev.alertKind === 'close') {
       const sTxt = c.sustainMinutes > 0 ? ('・' + ev.sustainedMinutes + '分継続') : '';
-      return '🪟【ハウスを閉める】外気温 ' + ev.currentTempC + '℃（基準 ' + c.closeTempC + '℃以下' + sTxt + '）';
+      return '🪟【ハウスを閉める】' + prefix + '外気温 ' + ev.currentTempC + '℃（基準 ' + c.closeTempC + '℃以下' + sTxt + '）';
     }
     if (ev.alertKind === 'pre_open') {
-      return '🌤️【開ける事前予報】' + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.openTempC + '℃）';
+      return '🌤️【開ける事前予報】' + prefix + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.openTempC + '℃）';
     }
     if (ev.alertKind === 'pre_close') {
-      return '🌆【閉める事前予報】' + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.closeTempC + '℃）';
+      return '🌆【閉める事前予報】' + prefix + ev.forecastTimeLabel + '頃に ' + ev.forecastTempC + '℃ 予想（現在 ' + ev.currentTempC + '℃ / 基準 ' + c.closeTempC + '℃）';
     }
     return '🌡️ 外気温 ' + ev.currentTempC + '℃';
   }
@@ -2664,7 +2988,7 @@
           const cachedRaw = sessionStorage.getItem(cacheKey);
           if (cachedRaw) {
             const cached = JSON.parse(cachedRaw);
-            if (cached && cached.at && (Date.now() - cached.at < HV_CACHE_TTL_MS)) {
+            if (cached && cached.v === 2 && cached.at && (Date.now() - cached.at < HV_CACHE_TTL_MS)) {
               if (cached.bannerInfo && !localStorage.getItem('pmHouseVentDismissed:' + cached.bannerInfo.dismissKey)) {
                 showHouseVentBanner(cached.bannerInfo);
               }
@@ -2679,6 +3003,7 @@
         cfg = await callBridgeAction('notifications_getConfig', {});
         state.config = cfg;
       }
+      await ensureEnrichedFields(cfg);
 
       const settings = cfg && cfg.settings;
       const rule = getRuleByKey(settings, 'house_ventilation');
@@ -2695,7 +3020,8 @@
         return null;
       }
 
-      const loc = resolveLocationClientSide(cfg, settings);
+      const targetHouses = resolveTargetHouseFields(cfg, rule);
+      const loc = resolveHouseVentLocationClientSide(cfg, settings, targetHouses);
       if (!loc) return null;
 
       const hvData = await fetchHouseVentilationClient(loc.lat, loc.lng);
@@ -2706,7 +3032,11 @@
         const cooldownMin = Math.max(30, Number(rule.condition.cooldownMinutes || 120));
         const dismissBucket = Math.floor(Date.now() / (cooldownMin * 60000));
         const dismissKey = ev.targetDate + ':' + ev.alertKind + ':' + dismissBucket;
-        const title = buildHouseVentBannerTitle(rule, ev);
+        const houseSummaries = serializeHouseSummaries(targetHouses);
+        const title = buildHouseVentBannerTitle(rule, ev, houseSummaries);
+        const previewHouses = houseSummaries.length
+          ? (houseSummaries.slice(0, 3).map(formatHouseVentLabel).join('、') + (houseSummaries.length > 3 ? (' ほか' + (houseSummaries.length - 3) + '棟') : '') + ' ／ ')
+          : '';
         bannerInfo = {
           id: 'weather_house_vent_' + ev.targetDate + '_' + ev.alertKind + '_' + dismissBucket,
           targetDate: ev.targetDate,
@@ -2719,7 +3049,8 @@
           forecastMaxC: ev.forecastMaxC,
           forecastMinC: ev.forecastMinC,
           locationLabel: loc.label,
-          preview: ev.reasonText + ' ／ ' + loc.label
+          houses: houseSummaries,
+          preview: previewHouses + ev.reasonText + ' ／ ' + loc.label
         };
 
         try {
@@ -2737,7 +3068,7 @@
       }
 
       try {
-        sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), matched: ev.matched, bannerInfo: bannerInfo }));
+        sessionStorage.setItem(cacheKey, JSON.stringify({ v: 2, at: Date.now(), matched: ev.matched, bannerInfo: bannerInfo }));
       } catch (e) {}
 
       return { matched: ev.matched, evaluation: ev, bannerInfo: bannerInfo };
@@ -3259,6 +3590,9 @@
     const fields = Array.isArray(cfg.fields) ? cfg.fields : [];
     const members = Array.isArray(cfg.members) ? cfg.members : [];
     const deliveries = Array.isArray(cfg.deliveries) ? cfg.deliveries : [];
+    const androidBridge = getAndroidPushBridge();
+    const androidStatus = androidBridge ? (state.androidPushStatus || readAndroidPushStatus() || {}) : null;
+    const olderApk = isInOlderAndroidApk();
     const pushSupported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
     const notifPerm = ('Notification' in window) ? Notification.permission : 'unsupported';
     const iosNeedHome = isIosNonStandalone();
@@ -3271,17 +3605,55 @@
       (ch.emailConfigured
         ? '  <span class="pm-notify-badge is-ok">② メール送信：準備OK (' + esc(ch.emailProvider || 'SMTP') + ')</span>'
         : '  <span class="pm-notify-badge is-warn">② メール送信：Secrets未設定</span>') +
-      (ch.pushConfigured
-        ? '  <span class="pm-notify-badge is-ok">③ Web Push：サーバー準備OK</span>'
-        : '  <span class="pm-notify-badge is-warn">③ Web Push：VAPID鍵未設定</span>') +
+      (androidBridge
+        ? (ch.fcmConfigured
+          ? '  <span class="pm-notify-badge is-ok">③ アプリPush (FCM)：準備OK</span>'
+          : '  <span class="pm-notify-badge is-warn">③ アプリPush (FCM)：Firebase未設定</span>')
+        : (ch.pushConfigured
+          ? '  <span class="pm-notify-badge is-ok">③ Web Push：サーバー準備OK' + (ch.fcmConfigured ? ' ＋ Android FCM対応' : '') + '</span>'
+          : (ch.fcmConfigured
+            ? '  <span class="pm-notify-badge is-ok">③ Android Push (FCM)：準備OK（Web Push鍵未設定）</span>'
+            : '  <span class="pm-notify-badge is-warn">③ Web Push：VAPID鍵未設定</span>'))) +
       (!cfg.edgeDeployed
         ? '  <span class="pm-notify-badge is-warn">Edge Function未デプロイ（①のみローカル動作）</span>'
         : '') +
       '</div>';
 
-    // この端末のWeb Pushカード
+    // この端末のPushカード
     let pushCardBody = '';
-    if (!pushSupported) {
+    if (androidBridge) {
+      const aPerm = String(androidStatus.permission || 'prompt');
+      const appTitle = androidStatus.appId === 'com.jounetsumap.guide' ? 'JMGuide Android' : '情熱MAP Android';
+      if (!androidStatus.configured) {
+        pushCardBody =
+          '<div class="pm-notify-note">この APK には Firebase 設定（<code>google-services.json</code>）が組み込まれていません。Firebase 設定後にビルドした APK をインストールすると端末通知を有効化できます。</div>';
+      } else if (!ch.fcmConfigured) {
+        pushCardBody =
+          '<div class="pm-notify-note">サーバー側の Firebase 設定（<code>FCM_SERVICE_ACCOUNT_JSON</code>）を設定すると、この Android アプリの端末通知を有効化できます。</div>';
+      } else {
+        const permLabel = aPerm === 'granted' ? '許可済み' : (aPerm === 'denied' ? '端末設定でブロック中' : '未許可');
+        pushCardBody =
+          '<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">' +
+          '  <div>' +
+          '    <div style="font-size:13px; font-weight:700;">' + (state.localPushSubscribed ? '✅ この Android アプリは端末プッシュ通知 ON です' : '🔕 この Android アプリは端末プッシュ通知 OFF です') + '</div>' +
+          '    <div class="pm-notify-note">アプリ: ' + esc(appTitle) + ' ／ 端末権限: ' + esc(permLabel) + ' ／ あなたの登録端末数: ' + ((cfg.myPushSubscriptions || []).length) + '台</div>' +
+          '  </div>' +
+          '  <div style="display:flex; flex-wrap:wrap; gap:8px;">' +
+          (state.localPushSubscribed
+            ? '<button type="button" class="pm-notify-btn is-danger" data-pm-act="push-off"' + (state.busyAction ? ' disabled' : '') + '>🔕 この端末をOFFにする</button>'
+            : (aPerm === 'denied'
+              ? '<button type="button" class="pm-notify-btn is-primary" data-pm-act="push-open-settings"' + (state.busyAction ? ' disabled' : '') + '>⚙️ 端末の通知設定を開く</button>'
+              : '<button type="button" class="pm-notify-btn is-primary" data-pm-act="push-on"' + (state.busyAction ? ' disabled' : '') + '>🔔 この端末でPushを受け取る</button>')) +
+          '  </div>' +
+          '</div>';
+        if (aPerm === 'denied') {
+          pushCardBody += '<div class="pm-notify-note" style="color:#c62828; margin-top:6px;">※ 端末の設定で通知がOFFになっています。「端末の通知設定を開く」から通知をONにしたあと、再度お試しください。</div>';
+        }
+      }
+    } else if (olderApk) {
+      pushCardBody =
+        '<div class="pm-notify-note">📱 この Android アプリを最新版へアップデートすると、端末へのプッシュ通知（FCM）を有効化できます。</div>';
+    } else if (!pushSupported) {
       pushCardBody = '<div class="pm-notify-note">このブラウザは Web Push 通知に対応していません。</div>';
     } else if (iosNeedHome) {
       pushCardBody =
@@ -3674,7 +4046,63 @@
           '  <label class="pm-notify-switch"><input type="checkbox" id="pmDeSkipEmpty"' + (deCond.skipIfEmpty ? ' checked' : '') + disabledAttr + '> 実績・進行中・生育チェックがすべて0件の日はスキップする</label>' +
           '</div>';
       } else if (isHvTab) {
+        const allFieldsList = Array.isArray(cfg.fields) ? cfg.fields : [];
+        const selectedHouseIds = Array.isArray(hvCond.houseFieldIds) ? hvCond.houseFieldIds : [];
+        const autoHouseFields = allFieldsList.filter(isHouseFieldCandidate);
+        const isAutoMode = selectedHouseIds.length === 0;
+        const fq = String(state.hvFieldSearch || '').trim().toLowerCase();
+        const candidateFields = state.hvShowAllFields
+          ? allFieldsList.filter(function (f) {
+            if (!fq) return true;
+            const hay = (String(f.name || '') + ' ' + String(f.locationName || '') + ' ' + (Array.isArray(f.plantedCrops) ? f.plantedCrops.join(' ') : '')).toLowerCase();
+            return hay.indexOf(fq) >= 0;
+          })
+          : (function () {
+            const seenF = Object.create(null);
+            const list = [];
+            autoHouseFields.forEach(function (f) { seenF[f.id] = true; list.push(f); });
+            selectedHouseIds.forEach(function (sid) {
+              const hit = allFieldsList.find(function (f) { return f.id === sid || (f.legacyId && f.legacyId === sid); });
+              if (hit && !seenF[hit.id]) { seenF[hit.id] = true; list.push(hit); }
+            });
+            return list;
+          })();
+        const houseChipsHtml = candidateFields.length
+          ? candidateFields.map(function (f) {
+            const fid = String(f.id || '');
+            const isSelected = selectedHouseIds.indexOf(fid) >= 0 || (f.legacyId && selectedHouseIds.indexOf(String(f.legacyId)) >= 0);
+            const active = isAutoMode ? isHouseFieldCandidate(f) : isSelected;
+            const crops = Array.isArray(f.plantedCrops) ? f.plantedCrops.filter(Boolean) : [];
+            const cropTxt = crops.length ? ('🌱 ' + crops.slice(0, 2).join('・')) : '未定植';
+            return '<button type="button" class="pm-notify-chip pm-hv-select-chip' + (active ? ' is-active' : '') + '" data-pm-hv-field-id="' + esc(fid) + '"' + disabledAttr + '>' +
+              '🏠 ' + esc(f.name || '名称未設定') +
+              ' <span class="pm-hv-select-crop">' + esc(cropTxt) + '</span>' +
+              '</button>';
+          }).join('')
+          : '<div class="pm-notify-note">条件が「ハウス／施設」の圃場がまだ自動検出されていません。「全圃場から選ぶ」で地図の圃場を手動指定できます。</div>';
+        const modeLabel = isAutoMode
+          ? ('自動検出中（' + autoHouseFields.length + '棟）')
+          : ('手動指定中（' + selectedHouseIds.length + '棟）');
+
         ruleConditionHtml =
+          '<div class="pm-notify-subbox" style="margin-bottom:12px;">' +
+          '  <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px;">' +
+          '    <div class="pm-notify-label" style="margin:0;">🏠 対象ハウス（地図の圃場・作物と紐付け） <span class="pm-notify-mini-tag is-ok">' + esc(modeLabel) + '</span></div>' +
+          (isAdmin
+            ? (
+              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' +
+              (!isAutoMode ? '  <button type="button" class="pm-notify-btn is-sm" data-pm-hv-house-bulk="auto">🔄 自動検出に戻す</button>' : '') +
+              '  <button type="button" class="pm-notify-btn is-sm" data-pm-hv-house-bulk="toggle-all">' + (state.hvShowAllFields ? '▲ ハウス候補のみ表示' : '🗺️ 全圃場から選ぶ') + '</button>' +
+              '</div>'
+            )
+            : '') +
+          '  </div>' +
+          (state.hvShowAllFields
+            ? '<input type="text" class="pm-notify-input" data-pm-hv-field-search value="' + esc(state.hvFieldSearch || '') + '" placeholder="🔍 圃場名・エリア・作物で絞り込み..." style="margin-bottom:6px; font-size:13px;">'
+            : '') +
+          '  <div class="pm-notify-chips pm-hv-select-chips">' + houseChipsHtml + '</div>' +
+          '  <div class="pm-notify-note" style="margin-top:6px;">※ 未指定時は「条件＝ハウス／施設」または名称にハウスを含む圃場（露地や「ハウス向かい」等を除く）を自動紐付けし、直近の定植・播種・栽培計画から作物を表示します。</div>' +
+          '</div>' +
           '<div class="pm-notify-field-grid" style="margin-bottom:12px;">' +
           '  <div>' +
           '    <label class="pm-notify-label" for="pmHvOpenTemp">🪟 開ける温度（℃以上）</label>' +
@@ -4781,6 +5209,59 @@
       });
     }
 
+    // ハウス換気アラート：対象ハウス圃場チップ・一括切替・検索
+    const hvFieldSearchInput = root.querySelector('[data-pm-hv-field-search]');
+    if (hvFieldSearchInput) {
+      hvFieldSearchInput.addEventListener('input', function () {
+        syncDraftFromDom(root);
+        state.hvFieldSearch = hvFieldSearchInput.value;
+        renderModal();
+        const again = root.querySelector('[data-pm-hv-field-search]');
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-pm-hv-field-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const hv = getRuleByKey(state.draft, 'house_ventilation');
+        if (!hv.condition) hv.condition = {};
+        const fid = String(btn.getAttribute('data-pm-hv-field-id') || '').trim();
+        if (!fid) return;
+        let list = Array.isArray(hv.condition.houseFieldIds) ? hv.condition.houseFieldIds.slice() : [];
+        if (list.length === 0) {
+          const allFields = (state.config && Array.isArray(state.config.fields)) ? state.config.fields : [];
+          list = allFields.filter(isHouseFieldCandidate).map(function (f) { return String(f.id); });
+        }
+        const idx = list.indexOf(fid);
+        if (idx >= 0) list.splice(idx, 1);
+        else if (list.length < 40) list.push(fid);
+        hv.condition.houseFieldIds = list;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-hv-house-bulk]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const mode = btn.getAttribute('data-pm-hv-house-bulk');
+        if (mode === 'auto') {
+          const hv = getRuleByKey(state.draft, 'house_ventilation');
+          if (!hv.condition) hv.condition = {};
+          hv.condition.houseFieldIds = [];
+        } else if (mode === 'toggle-all') {
+          state.hvShowAllFields = !state.hvShowAllFields;
+          if (!state.hvShowAllFields) state.hvFieldSearch = '';
+        }
+        renderModal();
+      });
+    });
+
     // 相場高騰アラート：作物チップ・一括選択・カスタム追加・上昇率クイック選択
     root.querySelectorAll('[data-pm-ms-crop]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -5413,32 +5894,61 @@
       return;
     }
 
+    if (act === 'push-open-settings') {
+      const bridge = getAndroidPushBridge();
+      if (bridge && typeof bridge.openSystemNotificationSettings === 'function') {
+        bridge.openSystemNotificationSettings();
+      }
+      return;
+    }
+
     if (act === 'push-on') {
       state.busyAction = 'push-on';
       state.statusBox = { kind: '', html: 'プッシュ通知を登録しています...' };
       renderModal();
       try {
-        const vapidKey = state.config && state.config.channelsStatus && state.config.channelsStatus.vapidPublicKey;
-        if (!vapidKey) throw new Error('サーバーの VAPID 公開鍵が設定されていません');
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') throw new Error('通知の許可が得られませんでした（状態: ' + perm + '）');
-        const reg = await getActiveSwRegistration();
-        if (!reg || !reg.pushManager) throw new Error('Service Worker が起動していません。画面を再読み込みしてお試しください');
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(vapidKey)
+        const bridge = getAndroidPushBridge();
+        if (bridge) {
+          const res = await invokeAndroidPushAsync('requestPermissionAndGetToken', 30000);
+          if (!res || !res.ok || !res.token) {
+            throw new Error((res && res.message) || 'Android通知の許可またはトークン取得に失敗しました');
+          }
+          const st = readAndroidPushStatus() || {};
+          const appId = String(res.appId || st.appId || (typeof bridge.getAppId === 'function' ? bridge.getAppId() : '') || 'com.jounetsumap.worker');
+          await callBridgeAction('notifications_registerPush', {
+            platform: 'android_fcm',
+            fcmToken: String(res.token).trim(),
+            appId: appId,
+            deviceLabel: detectAndroidPushLabel({ appId: appId, deviceModel: st.deviceModel }),
+            userAgent: navigator.userAgent || ''
           });
+          try { localStorage.setItem('pmAndroidPushEnabled', '1'); } catch (e) {}
+          state.config = await callBridgeAction('notifications_getConfig', {});
+          await syncLocalPushState(state.config);
+          state.statusBox = { kind: 'clear', html: '✅ この Android アプリで端末プッシュ通知を有効化しました！' };
+        } else {
+          const vapidKey = state.config && state.config.channelsStatus && state.config.channelsStatus.vapidPublicKey;
+          if (!vapidKey) throw new Error('サーバーの VAPID 公開鍵が設定されていません');
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') throw new Error('通知の許可が得られませんでした（状態: ' + perm + '）');
+          const reg = await getActiveSwRegistration();
+          if (!reg || !reg.pushManager) throw new Error('Service Worker が起動していません。画面を再読み込みしてお試しください');
+          let sub = await reg.pushManager.getSubscription();
+          if (!sub) {
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(vapidKey)
+            });
+          }
+          await callBridgeAction('notifications_registerPush', {
+            subscription: sub.toJSON(),
+            deviceLabel: detectDeviceLabel(),
+            userAgent: navigator.userAgent || ''
+          });
+          state.config = await callBridgeAction('notifications_getConfig', {});
+          await syncLocalPushState(state.config);
+          state.statusBox = { kind: 'clear', html: '✅ この端末で Web Push 通知を有効化しました！' };
         }
-        await callBridgeAction('notifications_registerPush', {
-          subscription: sub.toJSON(),
-          deviceLabel: detectDeviceLabel(),
-          userAgent: navigator.userAgent || ''
-        });
-        await syncLocalPushState();
-        state.config = await callBridgeAction('notifications_getConfig', {});
-        state.statusBox = { kind: 'clear', html: '✅ この端末で Web Push 通知を有効化しました！' };
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ Push登録に失敗しました: ' + esc(err.message || err) };
       } finally {
@@ -5452,14 +5962,26 @@
       state.busyAction = 'push-off';
       renderModal();
       try {
-        const reg = await getActiveSwRegistration();
-        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
-        const endpoint = sub ? sub.endpoint : state.localPushEndpoint;
-        if (sub) await sub.unsubscribe().catch(function () {});
-        await callBridgeAction('notifications_unregisterPush', { endpoint: endpoint });
-        await syncLocalPushState();
-        state.config = await callBridgeAction('notifications_getConfig', {});
-        state.statusBox = { kind: '', html: '🔕 この端末の Web Push 通知を解除しました。' };
+        const bridge = getAndroidPushBridge();
+        if (bridge) {
+          const st = readAndroidPushStatus() || {};
+          const token = String(st.token || '').trim();
+          const endpoint = state.localPushEndpoint || (token ? ('fcm:' + token) : '');
+          await callBridgeAction('notifications_unregisterPush', { fcmToken: token, endpoint: endpoint });
+          try { localStorage.removeItem('pmAndroidPushEnabled'); } catch (e) {}
+          state.config = await callBridgeAction('notifications_getConfig', {});
+          await syncLocalPushState(state.config);
+          state.statusBox = { kind: '', html: '🔕 この Android アプリの端末プッシュ通知を解除しました。' };
+        } else {
+          const reg = await getActiveSwRegistration();
+          const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+          const endpoint = sub ? sub.endpoint : state.localPushEndpoint;
+          if (sub) await sub.unsubscribe().catch(function () {});
+          await callBridgeAction('notifications_unregisterPush', { endpoint: endpoint });
+          state.config = await callBridgeAction('notifications_getConfig', {});
+          await syncLocalPushState(state.config);
+          state.statusBox = { kind: '', html: '🔕 この端末の Web Push 通知を解除しました。' };
+        }
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ Push解除に失敗しました: ' + esc(err.message || err) };
       } finally {
@@ -5495,9 +6017,12 @@
           const loc = resolveLocationClientSide(state.config, state.draft);
           if (!loc) throw new Error('判定地点（圃場または緯度・経度）が設定されていません');
           if (ruleKey === 'house_ventilation') {
-            const hvData = await fetchHouseVentilationClient(loc.lat, loc.lng);
+            await ensureEnrichedFields(state.config);
+            const targetHouses = resolveTargetHouseFields(state.config, activeRule);
+            const hvLoc = resolveHouseVentLocationClientSide(state.config, state.draft, targetHouses) || loc;
+            const hvData = await fetchHouseVentilationClient(hvLoc.lat, hvLoc.lng);
             const ev = evaluateHouseVentilationClient(hvData, activeRule.condition);
-            res = { location: loc, evaluation: ev, matched: ev.matched };
+            res = { location: hvLoc, houses: serializeHouseSummaries(targetHouses), evaluation: ev, matched: ev.matched };
           } else {
             const f = await fetchOpenMeteoForecastClient(loc.lat, loc.lng, activeRule.condition.dayOffset);
             res = {
@@ -5536,11 +6061,16 @@
           const rangeText = (ev.forecastMaxC != null && ev.forecastMinC != null)
             ? ('<br>今後' + esc(c.forecastLeadMinutes) + '分の予想範囲: <strong>' + esc(ev.forecastMinC) + '℃ 〜 ' + esc(ev.forecastMaxC) + '℃</strong>')
             : '';
+          const housesRes = Array.isArray(res.houses) ? res.houses : serializeHouseSummaries(resolveTargetHouseFields(state.config, activeRule));
+          const housesLine = housesRes.length
+            ? ('<br>対象ハウス: ' + housesRes.slice(0, 5).map(function (h) { return esc(formatHouseVentLabel(h)); }).join('、') + (housesRes.length > 5 ? (' ほか' + (housesRes.length - 5) + '棟') : ''))
+            : '<br>対象ハウス: <em>（未検出：「ハウス／施設」条件の圃場を登録するか手動選択してください）</em>';
           state.statusBox = {
             kind: boxKind,
             html:
               '<strong>' + kindBadge + '</strong><br>' +
-              '地点: ' + esc(res.location.label) + ' ／ 現在外気温: <strong>' + esc(ev.currentTempC) + '℃</strong><br>' +
+              '地点: ' + esc(res.location.label) + ' ／ 現在外気温: <strong>' + esc(ev.currentTempC) + '℃</strong>' +
+              housesLine + '<br>' +
               '設定: 開ける ' + esc(c.openTempC) + '℃以上 / 閉める ' + esc(c.closeTempC) + '℃以下（継続 ' + esc(c.sustainMinutes) + '分）<br>' +
               esc(ev.reasonText) + rangeText
           };
@@ -5575,7 +6105,7 @@
           const lines = ['<strong>📤 テスト送信結果</strong>（' + esc(r.forecastSummary || '') + '）'];
           if (r.inApp) lines.push('・① アプリ内通知: ' + (r.inApp.ok ? '✅ 記録済' : '❌ 失敗'));
           if (r.email) lines.push('・② メール: ' + (r.email.ok ? ('✅ 送信済 (' + esc(r.email.to) + ')') : ('⚠️ ' + esc(r.email.message || '未送信'))));
-          if (r.webPush) lines.push('・③ Web Push: ' + (r.webPush.ok ? ('✅ 送信済 (' + r.webPush.sentCount + '台)') : ('⚠️ ' + esc(r.webPush.message || (r.webPush.errors || []).join(', ') || '未送信'))));
+          if (r.webPush) lines.push('・③ スマホPush: ' + (r.webPush.ok ? ('✅ 送信済 (' + r.webPush.sentCount + '台)') : ('⚠️ ' + esc(r.webPush.message || (r.webPush.errors || []).join(', ') || '未送信'))));
           state.statusBox = { kind: 'clear', html: lines.join('<br>') };
           state.config = await callBridgeAction('notifications_getConfig', {});
           syncRecentInAppDeliveries(state.config);
@@ -5635,17 +6165,22 @@
               preview: '軽トラ1号 が静止位置から約4分で 180m 移動しました'
             });
           } else if (ruleKey === 'house_ventilation') {
+            await ensureEnrichedFields(state.config);
+            const hvRule = getRuleByKey(state.draft, 'house_ventilation');
+            const testHouses = serializeHouseSummaries(resolveTargetHouseFields(state.config, hvRule));
+            const testPrefix = formatHouseVentTitlePrefix(testHouses);
             showHouseVentBanner({
               targetDate: testDate,
               alertKind: 'open',
               dismissKey: '',
-              title: '【テスト】🪟 ハウスを開ける（外気温 23.5℃）',
+              title: '【テスト】🪟 ハウスを開ける｜' + testPrefix + '外気温 23.5℃',
               currentTempC: 23.5,
-              openTempC: 22,
-              closeTempC: 15,
+              openTempC: hvRule.condition.openTempC,
+              closeTempC: hvRule.condition.closeTempC,
               forecastMinC: 21.0,
               forecastMaxC: 24.5,
-              locationLabel: 'テスト表示'
+              houses: testHouses,
+              locationLabel: testHouses.length === 1 ? testHouses[0].name : 'テスト表示'
             });
           } else {
             showWeatherAlertBanner({
@@ -5802,7 +6337,6 @@
     state.statusBox = null;
     renderModal();
     try {
-      await syncLocalPushState();
       const [cfg] = await Promise.all([
         callBridgeAction('notifications_getConfig', {}),
         ensureShippingDeadlinesLoaded(true),
@@ -5812,6 +6346,8 @@
         state.activeRuleKey = getDefaultRuleKey();
       }
       state.config = cfg;
+      await ensureEnrichedFields(cfg);
+      await syncLocalPushState(cfg);
       state.draft = cloneJson(cfg.settings);
       ensureDraftRules(state.draft);
       ensureDraftReminders(state.draft);
@@ -6130,6 +6666,52 @@
     minsToTime: sdMinsToTime,
     enrich: sdEnrich,
     openSettings: function () { return openNotificationSettingsModal('shipping_deadlines'); }
+  };
+
+  global.__pmAndroidPushTokenRefresh = async function (newToken) {
+    const token = String(newToken || '').trim();
+    if (!token || !hasActiveSession()) return;
+    let enabled = false;
+    try { enabled = localStorage.getItem('pmAndroidPushEnabled') === '1'; } catch (e) {}
+    if (!enabled) return;
+    const bridge = getAndroidPushBridge();
+    if (!bridge) return;
+    const st = readAndroidPushStatus() || {};
+    const appId = String(st.appId || (typeof bridge.getAppId === 'function' ? bridge.getAppId() : '') || 'com.jounetsumap.worker');
+    try {
+      await callBridgeAction('notifications_registerPush', {
+        platform: 'android_fcm',
+        fcmToken: token,
+        appId: appId,
+        deviceLabel: detectAndroidPushLabel({ appId: appId, deviceModel: st.deviceModel }),
+        userAgent: navigator.userAgent || ''
+      });
+    } catch (e) {}
+  };
+
+  global.__pmHandleNativePushTap = function (url, ruleKey) {
+    void ruleKey;
+    const raw = String(url || '').trim();
+    if (isJmGuidePage()) {
+      if (raw.indexOf('openNotice=settings') >= 0) {
+        openNotificationSettingsModal();
+      } else if (typeof global.openJmGuideNotificationsSheet_ === 'function') {
+        global.openJmGuideNotificationsSheet_();
+      } else {
+        openNotificationSettingsModal();
+      }
+      return;
+    }
+    if (raw) {
+      try {
+        const target = new URL(raw, window.location.origin);
+        if (target.origin === window.location.origin) {
+          window.location.href = target.href;
+          return;
+        }
+      } catch (e) {}
+    }
+    openNotificationSettingsModal();
   };
 
   global.PassionMapNotifications = {

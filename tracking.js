@@ -1009,8 +1009,18 @@
     if (btn) {
       if (btn.getAttribute('data-simple-clock') === '1') {
         const active = isLocallyClockedIn();
+        const isJmguideClock = btn.getAttribute('data-clock-ui') === 'jmguide' || btn.classList.contains('pg-clock-fab');
         btn.classList.remove('clock-out-nudge');
-        if (active) {
+        if (isJmguideClock) {
+          btn.style.backgroundColor = '';
+          btn.style.color = '';
+          btn.classList.toggle('is-clocked-in', active);
+          btn.title = active
+            ? '出勤中（押すと退勤中に切替・GPS移動記録ON）'
+            : '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          btn.innerHTML = '<span class="pg-clock-dot" aria-hidden="true"></span><span class="clock-btn-label">' + (active ? '出勤中' : '退勤中') + '</span>';
+        } else if (active) {
           btn.classList.add('is-clocked-in');
           btn.style.backgroundColor = '#4CAF50';
           btn.style.color = '#ffffff';

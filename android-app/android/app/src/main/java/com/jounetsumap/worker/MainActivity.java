@@ -61,8 +61,11 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean trustedOrigin = false;
     private boolean googleAuthPending = false;
     private boolean resumed = false;
+    private boolean pageLoadedOnce = false;
+    private String pendingPushUrl = null;
     private NativePhotoGalleryBridge galleryBridge = null;
     private NativeLocationBridge locationBridge = null;
+    private NativePushBridge pushBridge = null;
     private final ExecutorService installExecutor = Executors.newSingleThreadExecutor();
     private long activeApkDownloadId = -1L;
     private long pendingInstallDownloadId = -1L;
@@ -204,6 +207,7 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.RECEIVER_EXPORTED
         );
         downloadReceiverRegistered = true;
+        PassionMapFirebaseMessagingService.ensureNotificationChannel(this);
 
         if (getBridge() != null) {
             getBridge().addWebViewListener(new WebViewListener() {
@@ -220,6 +224,8 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onPageLoaded(WebView webView) {
                     updateTrustedOrigin(webView != null ? webView.getUrl() : null);
+                    pageLoadedOnce = true;
+                    flushPendingPushNavigation();
                 }
             });
         }
@@ -236,6 +242,8 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(galleryBridge, "PassionMapAndroidGallery");
             locationBridge = new NativeLocationBridge(this, webView, this::isTrustedOrigin);
             webView.addJavascriptInterface(locationBridge, "PassionMapAndroidLocation");
+            pushBridge = new NativePushBridge(this, webView, this::isTrustedOrigin);
+            webView.addJavascriptInterface(pushBridge, "PassionMapAndroidPush");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
                 if (url == null) {
                     return;
@@ -267,6 +275,7 @@ public class MainActivity extends BridgeActivity {
         Intent launch = getIntent();
         handleInstallResult(launch);
         handleGoogleAuthIntent(launch);
+        handlePushNotificationIntent(launch);
     }
 
     @Override
@@ -275,6 +284,9 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         if (locationBridge != null && locationBridge.handlePermissionResult(requestCode, permissions, grantResults)) {
+            return;
+        }
+        if (pushBridge != null && pushBridge.handlePermissionResult(requestCode, permissions, grantResults)) {
             return;
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -322,6 +334,10 @@ public class MainActivity extends BridgeActivity {
             locationBridge.detach();
             locationBridge = null;
         }
+        if (pushBridge != null) {
+            pushBridge.detach();
+            pushBridge = null;
+        }
         super.onDestroy();
     }
 
@@ -333,6 +349,7 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         handleGoogleAuthIntent(intent);
+        handlePushNotificationIntent(intent);
     }
 
     @Override
@@ -376,6 +393,55 @@ public class MainActivity extends BridgeActivity {
                     null
                 ));
             }
+        }
+    }
+
+    private String sanitizePushUrl(String rawUrl) {
+        if (rawUrl == null) {
+            return null;
+        }
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.startsWith("/")) {
+            return ALLOWED_ORIGIN_PREFIX.substring(0, ALLOWED_ORIGIN_PREFIX.length() - 1) + trimmed;
+        }
+        if (trimmed.startsWith(ALLOWED_ORIGIN_PREFIX)) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    private void handlePushNotificationIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String rawUrl = intent.getStringExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_URL);
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            rawUrl = intent.getStringExtra("url");
+        }
+        String targetUrl = sanitizePushUrl(rawUrl);
+        if (targetUrl == null) {
+            return;
+        }
+        intent.removeExtra(PassionMapFirebaseMessagingService.EXTRA_PUSH_URL);
+        intent.removeExtra("url");
+        pendingPushUrl = targetUrl;
+        if (pageLoadedOnce) {
+            flushPendingPushNavigation();
+        }
+    }
+
+    private void flushPendingPushNavigation() {
+        final String targetUrl = pendingPushUrl;
+        if (targetUrl == null) {
+            return;
+        }
+        pendingPushUrl = null;
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.post(() -> webView.loadUrl(targetUrl));
         }
     }
 

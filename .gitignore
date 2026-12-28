@@ -41,3 +41,8 @@ jmguide-android/android/local.properties
 *.keystore
 *.p12
 keystore.properties
+
+# Firebase / FCM 設定・鍵ファイル
+android-app/android/app/google-services.json
+jmguide-android/android/app/google-services.json
+*firebase-adminsdk*.json
