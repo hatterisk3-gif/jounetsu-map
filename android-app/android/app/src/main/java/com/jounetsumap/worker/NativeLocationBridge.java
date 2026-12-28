@@ -217,11 +217,7 @@ public class NativeLocationBridge {
             intent.putExtra(BackgroundLocationService.EXTRA_TOKEN_EXPIRES_AT, (long) expiresAtMs);
             ContextCompat.startForegroundService(activity, intent);
         } catch (Exception ignored) {
-            SharedPreferences prefs = activity.getSharedPreferences(BackgroundLocationService.PREFS_NAME, Activity.MODE_PRIVATE);
-            prefs.edit()
-                .putString(BackgroundLocationService.KEY_TRACKING_TOKEN, token != null ? token : "")
-                .putLong(BackgroundLocationService.KEY_TOKEN_EXPIRES_AT, (long) expiresAtMs)
-                .apply();
+            BackgroundLocationService.saveCurrentUserToken(activity, token, (long) expiresAtMs);
         }
     }
 

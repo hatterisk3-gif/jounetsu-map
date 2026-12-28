@@ -22,6 +22,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Base64;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -30,6 +31,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -38,7 +40,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -46,6 +51,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public class BackgroundLocationService extends Service {
@@ -84,6 +90,11 @@ public class BackgroundLocationService extends Service {
     public static final String KEY_LAST_SAMPLE_AT = "lastSampleAt";
     public static final String KEY_LAST_FLUSH_AT = "lastFlushAt";
     public static final String KEY_STOP_AT = "stopAt";
+    /** 交代した前の作業者の送信トークン {userName: {token, expiresAt}}。未送信分がなくなれば消す。 */
+    static final String KEY_FORMER_TOKENS = "formerTokens";
+    /** v1.11 以前に溜まった、userName を持たない位置の記録者。 */
+    static final String KEY_LEGACY_QUEUE_USER = "legacyQueueUser";
+    static final String POINT_USER_NAME = "userName";
 
     private static final String CHANNEL_ID = "jounetsumap_bg_location";
     private static final int NOTIFICATION_ID = 4101;
@@ -102,9 +113,10 @@ public class BackgroundLocationService extends Service {
     private static final float GOOD_ACCURACY_METERS = 35.0f;
     private static final float MAX_ACCEPTABLE_ACCURACY_METERS = 120.0f;
     public static final long MAX_RUN_DURATION_MS = 24L * 60L * 60L * 1000L; // 24時間
-    private static final int MAX_QUEUE_SIZE = 2000;
+    static final int MAX_QUEUE_SIZE_PER_USER = 2000;
     private static final int MAX_FLUSH_BATCH = 200;
 
+    /** 位置キューと、作業者ごとの送信トークンを守る。 */
     private static final Object QUEUE_LOCK = new Object();
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -176,11 +188,7 @@ public class BackgroundLocationService extends Service {
         if (ACTION_UPDATE_TOKEN.equals(action)) {
             String token = intent != null ? intent.getStringExtra(EXTRA_TRACKING_TOKEN) : "";
             long expiresAt = intent != null ? intent.getLongExtra(EXTRA_TOKEN_EXPIRES_AT, 0L) : 0L;
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            prefs.edit()
-                .putString(KEY_TRACKING_TOKEN, token != null ? token : "")
-                .putLong(KEY_TOKEN_EXPIRES_AT, expiresAt)
-                .apply();
+            saveCurrentUserToken(this, token, expiresAt);
             boolean promoted = promoteToForeground();
             if (endIfNotRecording()) {
                 return START_NOT_STICKY;
@@ -254,6 +262,12 @@ public class BackgroundLocationService extends Service {
     }
 
     private boolean saveStartConfig(String configJson) {
+        synchronized (QUEUE_LOCK) {
+            return saveStartConfigLocked(configJson);
+        }
+    }
+
+    private boolean saveStartConfigLocked(String configJson) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
         long now = System.currentTimeMillis();
@@ -275,12 +289,14 @@ public class BackgroundLocationService extends Service {
                 editor.putString(KEY_SUPABASE_URL, ALLOWED_SUPABASE_URL);
                 if (!anonKey.isEmpty()) editor.putString(KEY_ANON_KEY, anonKey);
                 if (!orgId.isEmpty()) editor.putString(KEY_ORG_ID, orgId);
-                if (!userName.isEmpty()) editor.putString(KEY_USER_NAME, userName);
-                editor.putString(KEY_TRACKING_TOKEN, trackingToken);
-                editor.putLong(KEY_TOKEN_EXPIRES_AT, tokenExpiresAt);
+                if (!obj.has("userName")) userName = prefs.getString(KEY_USER_NAME, "");
+                switchUserLocked(prefs, editor, userName, trackingToken, tokenExpiresAt);
             } catch (Exception e) {
                 return false;
             }
+        }
+        if (!prefs.contains(KEY_LEGACY_QUEUE_USER)) {
+            editor.putString(KEY_LEGACY_QUEUE_USER, prefs.getString(KEY_USER_NAME, ""));
         }
         editor.putBoolean(KEY_RUNNING, true);
         editor.putLong(KEY_STARTED_AT, now);
@@ -290,6 +306,35 @@ public class BackgroundLocationService extends Service {
         editor.putBoolean(KEY_HAS_LAST_POS, false);
         editor.apply();
         return true;
+    }
+
+    /** 記録者を切り替える。前の作業者の未送信分が残っていれば、そのトークンを本人の送信用に取っておく。 */
+    private void switchUserLocked(
+        SharedPreferences prefs,
+        SharedPreferences.Editor editor,
+        String userName,
+        String token,
+        long expiresAt
+    ) throws JSONException {
+        JSONObject tokens = loadFormerTokens(prefs);
+        String previousUser = prefs.getString(KEY_USER_NAME, "");
+        String previousToken = prefs.getString(KEY_TRACKING_TOKEN, "");
+        if (!previousToken.isEmpty()) {
+            tokens.put(previousUser, new JSONObject()
+                .put("token", previousToken)
+                .put("expiresAt", prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L)));
+        }
+        JSONObject saved = (JSONObject) tokens.remove(userName);
+        // 圏外などで新しいトークンを取得できなかった場合は、本人の有効なトークンを使い続ける
+        if (token.isEmpty() && saved != null && saved.optLong("expiresAt", 0L) > System.currentTimeMillis()) {
+            token = saved.optString("token", "");
+            expiresAt = saved.optLong("expiresAt", 0L);
+        }
+        retainTokensOf(tokens, queuedUsers(loadQueueLocked(this)));
+        editor.putString(KEY_USER_NAME, userName);
+        editor.putString(KEY_TRACKING_TOKEN, token);
+        editor.putLong(KEY_TOKEN_EXPIRES_AT, expiresAt);
+        editor.putString(KEY_FORMER_TOKENS, tokens.toString());
     }
 
     private void markStopped() {
@@ -359,7 +404,7 @@ public class BackgroundLocationService extends Service {
             }
             networkExecutor.execute(() -> {
                 try {
-                    flushWholeQueue();
+                    flushQueue();
                 } catch (Exception ignored) {
                 }
                 mainHandler.post(() -> {
@@ -735,6 +780,7 @@ public class BackgroundLocationService extends Service {
             try {
                 JSONObject point = new JSONObject();
                 point.put("id", UUID.randomUUID().toString());
+                point.put(POINT_USER_NAME, prefs.getString(KEY_USER_NAME, ""));
                 point.put("lat", lat);
                 point.put("lng", lng);
                 point.put("recordedAt", nowMs);
@@ -750,7 +796,8 @@ public class BackgroundLocationService extends Service {
             updateNotification();
 
             long lastFlushAt = prefs.getLong(KEY_LAST_FLUSH_AT, 0L);
-            int queueSize = getQueueSize(this);
+            // 前の作業者の送れない分が残っていても、送信の頻度を上げない
+            int queueSize = getQueueSize(this, prefs.getString(KEY_USER_NAME, ""));
             if ((nowMs - lastFlushAt) >= FLUSH_INTERVAL_MS || queueSize >= FLUSH_BATCH_THRESHOLD) {
                 flushQueueAsync();
             }
@@ -818,53 +865,90 @@ public class BackgroundLocationService extends Service {
     private void flushQueueAsync() {
         networkExecutor.execute(() -> {
             try {
-                flushQueueInternal();
+                flushQueue();
             } catch (Exception ignored) {
             }
         });
     }
 
-    /** 1回の送信上限を超えて溜まっている分も送る。送信に失敗したら残りはキューに残す。 */
-    private void flushWholeQueue() {
-        int remaining = getQueueSize(this);
-        while (remaining > 0) {
-            flushQueueInternal();
-            int after = getQueueSize(this);
-            if (after >= remaining) return;
-            remaining = after;
+    private enum SendResult { SENT, NOT_SENT, OFFLINE }
+
+    private static final class Sender {
+        final String userName;
+        final String token;
+        final boolean current;
+
+        Sender(String userName, String token, boolean current) {
+            this.userName = userName;
+            this.token = token;
+            this.current = current;
         }
     }
 
-    private void flushQueueInternal() {
+    /**
+     * 作業者ごとに、本人のトークンだけで未送信分を送る。現在の作業者を先に送り、
+     * 有効なトークンがない人や送信に失敗した分はキューに残す（画面側が drainQueueJson で送る）。
+     */
+    private void flushQueue() {
         if (!flushing.compareAndSet(false, true)) {
             return;
         }
         try {
+            for (Sender sender : listSenders()) {
+                SendResult result;
+                do {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    result = sendBatch(sender);
+                } while (result == SendResult.SENT);
+                if (result == SendResult.OFFLINE) return;
+            }
+        } finally {
+            flushing.set(false);
+        }
+    }
+
+    private List<Sender> listSenders() {
+        List<Sender> senders = new ArrayList<>();
+        synchronized (QUEUE_LOCK) {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            Set<String> queued = queuedUsers(loadQueueLocked(this));
+            String currentUser = prefs.getString(KEY_USER_NAME, "");
+            String currentToken = prefs.getString(KEY_TRACKING_TOKEN, "");
+            if (queued.contains(currentUser)
+                && isUsableToken(currentToken, prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L), currentUser)) {
+                senders.add(new Sender(currentUser, currentToken, true));
+            }
+            JSONObject tokens = loadFormerTokens(prefs);
+            for (Iterator<String> it = tokens.keys(); it.hasNext(); ) {
+                String userName = it.next();
+                JSONObject saved = tokens.optJSONObject(userName);
+                if (saved == null || !queued.contains(userName)) continue;
+                String token = saved.optString("token", "");
+                if (isUsableToken(token, saved.optLong("expiresAt", 0L), userName)) {
+                    senders.add(new Sender(userName, token, false));
+                }
+            }
+        }
+        return senders;
+    }
+
+    private SendResult sendBatch(Sender sender) {
+        try {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             String supabaseUrl = prefs.getString(KEY_SUPABASE_URL, "").replaceAll("/+$", "");
             String anonKey = prefs.getString(KEY_ANON_KEY, "");
-            String token = prefs.getString(KEY_TRACKING_TOKEN, "");
-            long tokenExpiresAt = prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L);
-
-            if (supabaseUrl.isEmpty() || anonKey.isEmpty() || token.isEmpty()) {
-                return;
-            }
-            if (!isAllowedSupabaseUrl(supabaseUrl)) {
-                return;
-            }
-            if (tokenExpiresAt <= System.currentTimeMillis()) {
-                return;
+            if (supabaseUrl.isEmpty() || anonKey.isEmpty() || !isAllowedSupabaseUrl(supabaseUrl)) {
+                return SendResult.NOT_SENT;
             }
 
-            String batchJson = peekQueueJson(this, MAX_FLUSH_BATCH);
-            JSONArray batch = new JSONArray(batchJson);
+            JSONArray batch = peekUserPoints(this, sender.userName, MAX_FLUSH_BATCH);
             if (batch.length() == 0) {
-                return;
+                return SendResult.NOT_SENT;
             }
 
             JSONObject payload = new JSONObject();
             payload.put("action", "ingestBatch");
-            payload.put("token", token);
+            payload.put("token", sender.token);
             payload.put("points", batch);
 
             byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
@@ -886,31 +970,97 @@ public class BackgroundLocationService extends Service {
                 int code = conn.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
                 String responseText = readAll(is);
-                if (code == 200 && responseText != null && !responseText.isEmpty()) {
-                    JSONObject res = new JSONObject(responseText);
-                    if (res.optBoolean("ok", false)) {
-                        JSONArray ids = new JSONArray();
-                        for (int i = 0; i < batch.length(); i++) {
-                            JSONObject item = batch.optJSONObject(i);
-                            if (item != null) {
-                                String id = item.optString("id", "");
-                                if (!id.isEmpty()) {
-                                    ids.put(id);
-                                }
-                            }
-                        }
-                        removeQueueIds(this, ids.toString());
-                        prefs.edit().putLong(KEY_LAST_FLUSH_AT, System.currentTimeMillis()).apply();
+                if (responseText.isEmpty()) return SendResult.NOT_SENT;
+                JSONObject res = new JSONObject(responseText);
+                if (code != 200 || !res.optBoolean("ok", false)) {
+                    if (code == 401 && !sender.current && "token_expired".equals(res.optString("error"))) {
+                        forgetFormerToken(sender);
                     }
+                    return SendResult.NOT_SENT;
                 }
+
+                JSONArray ids = new JSONArray();
+                for (int i = 0; i < batch.length(); i++) {
+                    String id = batch.getJSONObject(i).optString("id", "");
+                    if (!id.isEmpty()) ids.put(id);
+                }
+                int before = getQueueSize(this, sender.userName);
+                removeQueueIds(this, ids.toString());
+                if (sender.current) {
+                    prefs.edit().putLong(KEY_LAST_FLUSH_AT, System.currentTimeMillis()).apply();
+                }
+                // キューを保存できず減らなかった場合に、同じ分を送り続けない
+                return getQueueSize(this, sender.userName) < before ? SendResult.SENT : SendResult.NOT_SENT;
             } finally {
                 conn.disconnect();
             }
-        } catch (Exception ignored) {
+        } catch (IOException e) {
             // 圏外・タイムアウト時はキューを保持し、次回またはアプリ復帰時に再送する
-        } finally {
-            flushing.set(false);
+            return SendResult.OFFLINE;
+        } catch (Exception e) {
+            return SendResult.NOT_SENT;
         }
+    }
+
+    /** サーバーに拒否された前の作業者のトークンを消す。未送信分は画面側が送るまで残す。 */
+    private void forgetFormerToken(Sender sender) {
+        synchronized (QUEUE_LOCK) {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            JSONObject tokens = loadFormerTokens(prefs);
+            JSONObject saved = tokens.optJSONObject(sender.userName);
+            if (saved == null || !sender.token.equals(saved.optString("token", ""))) return;
+            tokens.remove(sender.userName);
+            prefs.edit().putString(KEY_FORMER_TOKENS, tokens.toString()).apply();
+        }
+    }
+
+    /** 記録中の作業者のトークンを更新する。別の人に発行されたトークンなら無視する。 */
+    static void saveCurrentUserToken(Context context, @Nullable String token, long expiresAt) {
+        String value = token != null ? token : "";
+        synchronized (QUEUE_LOCK) {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            if (!isTokenOf(value, prefs.getString(KEY_USER_NAME, ""))) return;
+            prefs.edit()
+                .putString(KEY_TRACKING_TOKEN, value)
+                .putLong(KEY_TOKEN_EXPIRES_AT, expiresAt)
+                .apply();
+        }
+    }
+
+    private static boolean isUsableToken(String token, long expiresAt, String userName) {
+        return !token.isEmpty() && expiresAt > System.currentTimeMillis() && isTokenOf(token, userName);
+    }
+
+    /** トークン（payload.署名）に書かれた作業者名を確かめる。サーバーはこの名前で位置を保存する。 */
+    private static boolean isTokenOf(String token, String userName) {
+        int dot = token.indexOf('.');
+        if (dot <= 0) return true;
+        try {
+            byte[] payload = Base64.decode(token.substring(0, dot), Base64.URL_SAFE);
+            String owner = new JSONObject(new String(payload, StandardCharsets.UTF_8)).optString("userName", "").trim();
+            return owner.isEmpty() || owner.equals(userName);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static JSONObject loadFormerTokens(SharedPreferences prefs) {
+        try {
+            return new JSONObject(prefs.getString(KEY_FORMER_TOKENS, "{}"));
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private static boolean retainTokensOf(JSONObject tokens, Set<String> userNames) {
+        boolean changed = false;
+        for (Iterator<String> it = tokens.keys(); it.hasNext(); ) {
+            if (!userNames.contains(it.next())) {
+                it.remove();
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static String readAll(@Nullable InputStream is) {
@@ -976,10 +1126,36 @@ public class BackgroundLocationService extends Service {
         try (FileInputStream fis = new FileInputStream(file)) {
             String text = readAll(fis);
             if (text == null || text.trim().isEmpty()) return new JSONArray();
-            return new JSONArray(text);
+            JSONArray array = new JSONArray(text);
+            labelLegacyPoints(context, array);
+            return array;
         } catch (Exception e) {
             return new JSONArray();
         }
+    }
+
+    private static void labelLegacyPoints(Context context, JSONArray array) throws JSONException {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String legacyUser = prefs.getString(KEY_LEGACY_QUEUE_USER, prefs.getString(KEY_USER_NAME, ""));
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item != null && !item.has(POINT_USER_NAME)) {
+                item.put(POINT_USER_NAME, legacyUser);
+            }
+        }
+    }
+
+    private static Set<String> queuedUsers(JSONArray array) {
+        Set<String> users = new HashSet<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item != null) users.add(item.optString(POINT_USER_NAME, ""));
+        }
+        return users;
+    }
+
+    private static boolean isPointOf(@Nullable JSONObject item, String userName) {
+        return item != null && userName.equals(item.optString(POINT_USER_NAME, ""));
     }
 
     private static void saveQueueLocked(Context context, JSONArray array) {
@@ -1000,22 +1176,39 @@ public class BackgroundLocationService extends Service {
             //noinspection ResultOfMethodCallIgnored
             tmpFile.delete();
         }
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        JSONObject tokens = loadFormerTokens(prefs);
+        if (retainTokensOf(tokens, queuedUsers(array))) {
+            prefs.edit().putString(KEY_FORMER_TOKENS, tokens.toString()).apply();
+        }
     }
 
-    private static void appendToQueue(Context context, JSONObject point) {
+    /** 上限は作業者ごとに数え、ある人の記録で別の人の未送信分を押し出さない。 */
+    static void appendToQueue(Context context, JSONObject point) {
+        String userName = point.optString(POINT_USER_NAME, "");
         synchronized (QUEUE_LOCK) {
             JSONArray array = loadQueueLocked(context);
             array.put(point);
-            if (array.length() > MAX_QUEUE_SIZE) {
-                JSONArray trimmed = new JSONArray();
-                int start = array.length() - MAX_QUEUE_SIZE;
-                for (int i = start; i < array.length(); i++) {
-                    trimmed.put(array.opt(i));
+            int excess = countPointsOf(array, userName) - MAX_QUEUE_SIZE_PER_USER;
+            for (int i = 0; i < array.length() && excess > 0; ) {
+                if (isPointOf(array.optJSONObject(i), userName)) {
+                    array.remove(i);
+                    excess--;
+                } else {
+                    i++;
                 }
-                array = trimmed;
             }
             saveQueueLocked(context, array);
         }
+    }
+
+    private static int countPointsOf(JSONArray array, String userName) {
+        int count = 0;
+        for (int i = 0; i < array.length(); i++) {
+            if (isPointOf(array.optJSONObject(i), userName)) count++;
+        }
+        return count;
     }
 
     public static int getQueueSize(Context context) {
@@ -1025,21 +1218,47 @@ public class BackgroundLocationService extends Service {
         }
     }
 
+    private static int getQueueSize(Context context, String userName) {
+        synchronized (QUEUE_LOCK) {
+            return countPointsOf(loadQueueLocked(context), userName);
+        }
+    }
+
+    private static JSONArray peekUserPoints(Context context, String userName, int maxCount) {
+        JSONArray out = new JSONArray();
+        synchronized (QUEUE_LOCK) {
+            JSONArray array = loadQueueLocked(context);
+            for (int i = 0; i < array.length() && out.length() < maxCount; i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (isPointOf(item, userName)) out.put(item);
+            }
+        }
+        return out;
+    }
+
+    /** 画面側へ渡す未送信分。送れない人の分が先頭を占めないよう、作業者ごとに1件ずつ順に取り出す。 */
     public static String peekQueueJson(Context context, int maxCount) {
         if (context == null) return "[]";
         int limit = Math.max(1, Math.min(maxCount > 0 ? maxCount : 200, 500));
+        Map<String, List<JSONObject>> byUser = new LinkedHashMap<>();
+        int total = 0;
         synchronized (QUEUE_LOCK) {
             JSONArray array = loadQueueLocked(context);
-            int n = Math.min(array.length(), limit);
-            JSONArray out = new JSONArray();
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < array.length(); i++) {
                 JSONObject item = array.optJSONObject(i);
-                if (item != null) {
-                    out.put(item);
-                }
+                if (item == null) continue;
+                byUser.computeIfAbsent(item.optString(POINT_USER_NAME, ""), k -> new ArrayList<>()).add(item);
+                total++;
             }
-            return out.toString();
         }
+        JSONArray out = new JSONArray();
+        int size = Math.min(limit, total);
+        for (int round = 0; out.length() < size; round++) {
+            for (List<JSONObject> points : byUser.values()) {
+                if (round < points.size() && out.length() < size) out.put(points.get(round));
+            }
+        }
+        return out.toString();
     }
 
     public static void removeQueueIds(Context context, String idsJson) {
