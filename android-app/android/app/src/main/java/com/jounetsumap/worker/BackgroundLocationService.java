@@ -413,17 +413,21 @@ public class BackgroundLocationService extends Service {
 
     private Notification buildNotification() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String title;
         String text;
         if (isRunning(this)) {
             String mode = prefs.getString(KEY_MODE, "moving");
             int streak = prefs.getInt(KEY_STATIONARY_STREAK, 0);
             boolean slowStay = "stay".equals(mode) && streak >= STAY_STREAK_TO_SLOW;
             long stopAt = getStopAt(this);
-            String lead = stopAt > TrackingStopTime.NONE
+            boolean afterClockOut = stopAt > TrackingStopTime.NONE;
+            title = afterClockOut ? "情熱MAP 退勤後のGPS記録中" : "情熱MAP 出勤中";
+            String lead = afterClockOut
                 ? TrackingStopTime.label(stopAt, System.currentTimeMillis(), TimeZone.getDefault())
                 : "位置情報を記録中";
             text = lead + (slowStay ? "（滞在中：10分間隔）" : "（移動中：2分間隔）");
         } else {
+            title = "情熱MAP";
             text = "位置情報の記録を終了しています";
         }
 
@@ -437,7 +441,7 @@ public class BackgroundLocationService extends Service {
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(getApplicationInfo().icon)
-            .setContentTitle("情熱MAP 出勤中")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -12,6 +12,7 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.Application;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -113,6 +114,7 @@ public class BackgroundLocationServiceStopAtTest {
 
         assertEquals(stopAt, prefs().getLong("stopAt", -1L));
         assertEquals("18:31まで記録（移動中：2分間隔）", notificationText());
+        assertEquals("情熱MAP 退勤後のGPS記録中", notificationTitle());
         assertEquals(1, queueSize());
         assertEquals(stopAt, nextAlarmAt());
     }
@@ -126,6 +128,7 @@ public class BackgroundLocationServiceStopAtTest {
         assertTrue(BackgroundLocationService.isRunning(app));
         assertFalse(stoppedSelf());
         assertEquals("位置情報を記録中（移動中：2分間隔）", notificationText());
+        assertEquals("情熱MAP 出勤中", notificationTitle());
     }
 
     @Test
@@ -179,6 +182,7 @@ public class BackgroundLocationServiceStopAtTest {
 
         assertEquals(NOTIFICATION_ID, shadowOf(controller.get()).getLastForegroundNotificationId());
         assertEquals("位置情報の記録を終了しています", notificationText());
+        assertEquals("情熱MAP", notificationTitle());
         settleUntilStopped();
         assertStopped();
         assertEquals(1, queueSize());
@@ -215,6 +219,7 @@ public class BackgroundLocationServiceStopAtTest {
         markRunning(NOW + 60_000L);
         controller.get().onStartCommand(null, 0, ++startId);
         assertEquals("18:31まで記録（移動中：2分間隔）", notificationText());
+        assertEquals("情熱MAP 退勤後のGPS記録中", notificationTitle());
 
         advanceTo(NOW + 60_000L);
         settleUntilStopped();
@@ -229,6 +234,7 @@ public class BackgroundLocationServiceStopAtTest {
 
         setStopAt(0L);
         assertEquals("位置情報を記録中（移動中：2分間隔）", notificationText());
+        assertEquals("情熱MAP 出勤中", notificationTitle());
         assertEquals(NOW + 120_000L, nextAlarmAt());
         assertTrue(capped < nextAlarmAt());
 
@@ -243,6 +249,7 @@ public class BackgroundLocationServiceStopAtTest {
         fix(clockMs());
         setStopAt(STOP_19);
         assertEquals("19:00まで記録（移動中：2分間隔）", notificationText());
+        assertEquals("情熱MAP 退勤後のGPS記録中", notificationTitle());
 
         advanceTo(NOW + 90_000L);
         assertTrue(BackgroundLocationService.isRunning(app));
@@ -251,6 +258,16 @@ public class BackgroundLocationServiceStopAtTest {
         advanceTo(STOP_19);
         settleUntilStopped();
         assertStopped();
+    }
+
+    @Test
+    public void settingStopTimeDuringShift_switchesNotificationToAfterClockOut() throws Exception {
+        start(0L);
+        assertEquals("情熱MAP 出勤中", notificationTitle());
+
+        setStopAt(STOP_19);
+        assertEquals("情熱MAP 退勤後のGPS記録中", notificationTitle());
+        assertEquals("19:00まで記録（移動中：2分間隔）", notificationText());
     }
 
     @Test
@@ -448,14 +465,18 @@ public class BackgroundLocationServiceStopAtTest {
         return app.getSharedPreferences(BackgroundLocationService.PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    private String notificationTitle() {
+        return String.valueOf(currentNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
+    }
+
     private String notificationText() {
-        android.app.NotificationManager nm =
-            (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+        return String.valueOf(currentNotification().extras.getCharSequence(Notification.EXTRA_TEXT));
+    }
+
+    private Notification currentNotification() {
+        NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
         Notification posted = shadowOf(nm).getNotification(NOTIFICATION_ID);
-        Notification current = posted != null
-            ? posted
-            : shadowOf(controller.get()).getLastForegroundNotification();
-        return String.valueOf(current.extras.getCharSequence(Notification.EXTRA_TEXT));
+        return posted != null ? posted : shadowOf(controller.get()).getLastForegroundNotification();
     }
 
     private static final class FakeConnection extends HttpURLConnection {
