@@ -239,16 +239,15 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   color: #ffffff;
 }
 
-.fh-bar-list-menu {
+.fh-tag-list {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  right: 0;
   z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: min(52vh, 420px);
+  width: max(100%, min(300px, calc(100vw - 16px)));
   overflow-y: auto;
   padding: 6px;
   background: rgba(15, 23, 42, 0.97);
@@ -258,14 +257,14 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   box-sizing: border-box;
 }
 
-.fh-bar-list-empty {
+.fh-tag-list-empty {
   padding: 12px 10px;
   color: #cbd5e1;
   font-size: 12px;
   font-weight: 700;
 }
 
-.fh-bar-list-row {
+.fh-tag-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -280,18 +279,17 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   font: inherit;
 }
 
-.fh-bar-list-row:hover,
-.fh-bar-list-row:focus-visible {
+.fh-tag-row:hover,
+.fh-tag-row:focus-visible {
   background: rgba(13, 148, 136, 0.28);
 }
 
-.fh-bar-list-row.is-disabled,
-.fh-bar-list-row:disabled {
+.fh-tag-row:disabled {
   opacity: 0.48;
   cursor: default;
 }
 
-.fh-bar-list-icon {
+.fh-tag-row-icon {
   flex: 0 0 auto;
   width: 22px;
   text-align: center;
@@ -299,7 +297,7 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   line-height: 1;
 }
 
-.fh-bar-list-name {
+.fh-tag-row-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -309,7 +307,7 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   font-weight: 800;
 }
 
-.fh-bar-list-time {
+.fh-tag-row-time {
   flex: 0 0 auto;
   color: #cbd5e1;
   font-size: 11px;
@@ -317,19 +315,16 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
   white-space: nowrap;
 }
 
-.fh-bar-list-batt {
+.fh-tag-row-batt {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   color: #e2e8f0;
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
 }
 
-.fh-bar-list-batt .fh-batt-bar {
-  width: 22px;
+.fh-tag-row-batt.is-low {
+  color: #fca5a5;
 }
 
 .fh-iw-card.is-list-focus {
@@ -1264,19 +1259,18 @@ body.bulk-work-memo-map-picking #findHubPickBanner {
     left: 8px;
     right: auto;
     transform: none;
-    width: max-content;
+    /* 右端の縦ボタン列を避ける */
     max-width: calc(100vw - 72px);
     padding: 5px 6px;
   }
-  #findHubMapBar.fh-bar-worker {
-    left: 8px;
-    right: auto;
-    transform: none;
-    max-width: calc(100vw - 72px);
+  .fh-bar-inner,
+  .fh-bar-actions {
+    flex-wrap: wrap;
   }
-  .fh-iw-card.is-list-focus {
-    min-width: 0;
-    max-width: min(248px, calc(100vw - 96px));
+  .fh-tag-list {
+    left: 0;
+    transform: none;
+    width: max(100%, min(300px, calc(100vw - 72px)));
   }
 }
 

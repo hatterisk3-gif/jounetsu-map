@@ -73,6 +73,10 @@
   var ICON_MAX_LEN = 16;
   var FIT_MAX_ZOOM = 16;
   var LIST_FOCUS_MIN_ZOOM = 18;
+  var TAG_LIST_MAX_HEIGHT_PX = 380;
+  var SIDE_BUTTONS_WIDTH_PX = 64;
+  var PIN_TO_CARD_GAP_PX = 57;
+  var PIN_LABEL_SPACE_PX = 40;
   var HISTORY_FIT_MAX_ZOOM = 17;
   var COARSE_ACCURACY_M = 100;
   var ACCURACY_CIRCLE_MAX_M = 2000;
@@ -92,8 +96,9 @@
     filterType: 'all',
     filterMenuOpen: false,
     listMenuOpen: false,
-    fitZoomSeq: 0,
-    listFocusActive: false,
+    fitIdleListener: null,
+    listFocusId: '',
+    listCardMaxHeight: '',
     trackers: [],
     categories: [],
     catEditingKey: '',
@@ -786,6 +791,16 @@
     if (pickBanner) {
       pickBanner.style.top = nextTopPx != null ? (nextTopPx + 'px') : '';
     }
+    fitTagListHeight_();
+  }
+
+  function fitTagListHeight_() {
+    var list = document.getElementById('fhBarTagList');
+    if (!list) return;
+    var top = list.getBoundingClientRect().top;
+    var avail = Math.floor((global.innerHeight || 800) - top - 8);
+    var maxH = Math.max(96, Math.min(TAG_LIST_MAX_HEIGHT_PX, avail));
+    list.style.maxHeight = maxH + 'px';
   }
 
   function bindBarPositionObservers_() {
@@ -826,31 +841,27 @@
     return items;
   }
 
-  function buildBarListBatteryHtml_(battery) {
-    var meta = getBatteryMeta_(battery);
-    if (!meta.hasValue) return '';
-    return '<span class="fh-bar-list-batt fh-batt-' + meta.level + '">' +
-      '<span class="fh-batt-bar" aria-hidden="true"><span class="fh-batt-fill" style="width:' + meta.pct + '%;background:' + meta.barColor + ';"></span></span>' +
-      meta.pct + '%</span>';
-  }
-
-  function buildBarListHtml_() {
+  function buildBarTagListHtml_() {
     var items = getBarListTrackers_();
     if (!items.length) {
-      return '<div class="fh-bar-list-empty">表示できるタグがありません</div>';
+      return '<div class="fh-tag-list-empty">該当するタグがありません</div>';
     }
     return items.map(function (t) {
       var hasPos = isValidCoords_(t.lat, t.lng);
       var timeInfo = formatRelativeAndAbsTime_(t.lastSeenAt || t.lastSyncedAt);
       var title = getDisplayTitle_(t);
       var timeLabel = hasPos ? timeInfo.rel : '位置なし';
-      return '<button type="button" class="fh-bar-list-row' + (hasPos ? '' : ' is-disabled') + '"' +
+      var batt = getBatteryMeta_(t.battery);
+      var battHtml = batt.hasValue
+        ? '<span class="fh-tag-row-batt' + (batt.level === 'low' ? ' is-low' : '') + '">' + escHtml_(batt.shortText) + '</span>'
+        : '';
+      return '<button type="button" class="fh-tag-row"' +
         (hasPos ? ' data-fh-list-id="' + escHtml_(t.id) + '"' : ' disabled') +
         ' title="' + escHtml_(title) + '">' +
-        '<span class="fh-bar-list-icon">' + renderIconHtml_(getTrackerIcon_(t), 'fh-icon-svg-inline') + '</span>' +
-        '<span class="fh-bar-list-name">' + escHtml_(title) + '</span>' +
-        '<span class="fh-bar-list-time">' + escHtml_(timeLabel) + '</span>' +
-        buildBarListBatteryHtml_(t.battery) +
+        '<span class="fh-tag-row-icon">' + renderIconHtml_(getTrackerIcon_(t)) + '</span>' +
+        '<span class="fh-tag-row-name">' + escHtml_(title) + '</span>' +
+        '<span class="fh-tag-row-time">' + escHtml_(timeLabel) + '</span>' +
+        battHtml +
       '</button>';
     }).join('');
   }
@@ -873,15 +884,24 @@
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'findHubMapBar';
-      bar.onclick = function (ev) { ev.stopPropagation(); };
+      bar.onclick = function (ev) {
+        ev.stopPropagation();
+        var target = ev && ev.target;
+        if (!state_.listMenuOpen || !target || !target.closest) return;
+        if (target.closest('#fhBarTagList') || target.closest('#fhBarListBtn') || target.closest('#fhBarRefreshBtn')) return;
+        state_.listMenuOpen = false;
+        ensureMapBar_();
+      };
       bar.ontouchstart = function (ev) { ev.stopPropagation(); };
       document.body.appendChild(bar);
+      // 他のパネルや吹き出しが click の伝播を止めても、絞込メニューと一覧を閉じる。
       document.addEventListener('click', function (ev) {
         var target = ev && ev.target;
-        if (target && bar.contains(target)) return;
+        var liveBar = document.getElementById('findHubMapBar');
+        if (target && liveBar && liveBar.contains(target)) return;
         if (!closeBarMenus_()) return;
         ensureMapBar_();
-      });
+      }, true);
       bindBarPositionObservers_();
     }
 
@@ -911,7 +931,6 @@
       ? '🔽 絞込'
       : '🔽 ' + curFilterMeta.emoji + ' ' + escHtml_(curFilterMeta.label);
     var isWorker = isWorkerPage_();
-    bar.classList.toggle('fh-bar-worker', isWorker);
 
     var cfg = state_.webhookConfig || {};
     var syncLabel = '手動';
@@ -954,11 +973,14 @@
         '</div>' +
       '</div>' +
       (state_.listMenuOpen
-        ? '<div class="fh-bar-list-menu" id="fhBarTagList" role="listbox">' + buildBarListHtml_() + '</div>'
+        ? '<div class="fh-tag-list" id="fhBarTagList" role="listbox">' + buildBarTagListHtml_() + '</div>'
         : '');
 
     var nextList = document.getElementById('fhBarTagList');
-    if (nextList) nextList.scrollTop = prevScroll;
+    if (nextList) {
+      fitTagListHeight_();
+      nextList.scrollTop = prevScroll;
+    }
 
     var filterBtn = document.getElementById('fhBarFilterBtn');
     if (filterBtn) {
@@ -983,7 +1005,7 @@
         var id = btn.getAttribute('data-fh-list-id') || '';
         state_.listMenuOpen = false;
         ensureMapBar_();
-        focusTrackerOnMap_(id, { minZoom: LIST_FOCUS_MIN_ZOOM, fromList: true });
+        focusTrackerOnMap_(id, { minZoom: LIST_FOCUS_MIN_ZOOM });
       };
     });
     bar.querySelectorAll('[data-fh-filter]').forEach(function (btn) {
@@ -1036,6 +1058,8 @@
       };
     }
     updateBarPosition_();
+    var restoredList = document.getElementById('fhBarTagList');
+    if (restoredList) restoredList.scrollTop = prevScroll;
     return bar;
   }
 
@@ -1060,17 +1084,19 @@
       if (pos) bounds.extend(pos);
     });
     map.fitBounds(bounds, 90);
-    var seq = (state_.fitZoomSeq || 0) + 1;
-    state_.fitZoomSeq = seq;
-    global.google.maps.event.addListenerOnce(map, 'idle', function () {
-      if (seq !== state_.fitZoomSeq) return;
+    cancelPendingFitZoom_();
+    state_.fitIdleListener = global.google.maps.event.addListenerOnce(map, 'idle', function () {
+      state_.fitIdleListener = null;
       var z = map.getZoom();
       if (typeof z === 'number') map.setZoom(Math.min(z - 1, FIT_MAX_ZOOM));
     });
   }
 
   function cancelPendingFitZoom_() {
-    state_.fitZoomSeq = (state_.fitZoomSeq || 0) + 1;
+    if (state_.fitIdleListener) {
+      global.google.maps.event.removeListener(state_.fitIdleListener);
+      state_.fitIdleListener = null;
+    }
   }
 
   function getFindOverlayBottom_() {
@@ -1084,49 +1110,85 @@
     return bottom;
   }
 
+  function setListFocus_(id) {
+    state_.listFocusId = id || '';
+    if (!state_.listFocusId) state_.listCardMaxHeight = '';
+  }
+
+  function isListFocusCard_(card) {
+    return !!(card && state_.listFocusId && card.getAttribute('data-fh-iw-id') === String(state_.listFocusId));
+  }
+
   function applyListFocusInfoWindowLayout_() {
     var card = document.querySelector('.fh-iw-card');
     if (!card) return;
-    card.classList.toggle('is-list-focus', !!state_.listFocusActive);
-    if (!state_.listFocusActive) {
+    var active = isListFocusCard_(card);
+    card.classList.toggle('is-list-focus', active);
+    if (!active) {
+      card.style.minWidth = '';
+      card.style.maxWidth = '';
       card.style.maxHeight = '';
+      card.style.overflow = '';
       return;
     }
-    var overlayBottom = getFindOverlayBottom_();
-    var avail = Math.max(132, Math.floor((global.innerHeight || 800) - overlayBottom - 28));
-    card.style.maxHeight = avail + 'px';
+    var cap = 'calc(100vw - ' + (SIDE_BUTTONS_WIDTH_PX + 44) + 'px)';
+    card.style.minWidth = 'min(230px, ' + cap + ')';
+    card.style.maxWidth = 'min(300px, ' + cap + ')';
+    if (state_.listCardMaxHeight) {
+      card.style.maxHeight = state_.listCardMaxHeight;
+      card.style.overflow = 'auto';
+    }
   }
 
-  function placeListFocusPopup_(id) {
-    if (!state_.listFocusActive) return;
-    var map = resolveMainGoogleMap_();
-    var tracker = state_.trackers.find(function (t) { return t.id === id; });
-    if (!map || !tracker || !isValidCoords_(tracker.lat, tracker.lng)) return;
+  var listFocusPlaceSeq_ = 0;
+  function scheduleListFocusPlace_(map, tracker, id) {
+    listFocusPlaceSeq_ += 1;
+    var seq = listFocusPlaceSeq_;
+    var placeNow = function () {
+      if (seq !== listFocusPlaceSeq_) return;
+      if (!state_.listFocusId || String(state_.listFocusId) !== String(id)) return;
+      applyListFocusInfoWindowLayout_();
+      placeTrackerBelowBars_(map, tracker);
+    };
+    global.google.maps.event.addListenerOnce(state_.infoWindow, 'domready', placeNow);
+    // ズームや panTo の途中で測ると吹き出しがバーの下に戻るため、地図の静止後にも置き直す。
+    global.google.maps.event.addListenerOnce(map, 'idle', placeNow);
+    setTimeout(placeNow, 450);
+    setTimeout(placeNow, 1000);
+  }
+
+  function placeTrackerBelowBars_(map, tracker) {
+    if (!map || !tracker || !state_.listFocusId || String(tracker.id) !== String(state_.listFocusId)) return;
     applyListFocusInfoWindowLayout_();
-    var iw = document.querySelector('.gm-style-iw-c') || document.querySelector('.fh-iw-card');
-    if (!iw) return;
+    var card = document.querySelector('.fh-iw-card');
+    var iw = document.querySelector('.gm-style-iw-c') || card;
+    if (!card || !iw) return;
     var overlayBottom = getFindOverlayBottom_();
+    var needTop = overlayBottom + 8;
+    var bottomLimit = (global.innerHeight || 800) - PIN_LABEL_SPACE_PX;
+    var avail = Math.floor(bottomLimit - needTop - PIN_TO_CARD_GAP_PX);
+    if (avail < 96) avail = 96;
     var iwRect = iw.getBoundingClientRect();
-    var mapDiv = map.getDiv && map.getDiv();
-    var mapRect = mapDiv ? mapDiv.getBoundingClientRect() : { top: 0, left: 0, width: global.innerWidth, height: global.innerHeight };
+    if (iwRect.height > avail) {
+      state_.listCardMaxHeight = avail + 'px';
+      card.style.maxHeight = state_.listCardMaxHeight;
+      card.style.overflow = 'auto';
+      iwRect = iw.getBoundingClientRect();
+    }
     var shiftY = 0;
     var shiftX = 0;
-    var needTop = overlayBottom + 10;
     if (iwRect.top < needTop) shiftY = Math.ceil(needTop - iwRect.top);
-    var bottomLimit = (global.innerHeight || 800) - 12;
-    if (iwRect.bottom + shiftY > bottomLimit && iwRect.top + shiftY > needTop) {
-      shiftY -= Math.ceil((iwRect.bottom + shiftY) - bottomLimit);
+    var labelBottom = iwRect.bottom + shiftY + PIN_TO_CARD_GAP_PX + PIN_LABEL_SPACE_PX;
+    if (labelBottom > (global.innerHeight || 800) && iwRect.top + shiftY > needTop) {
+      shiftY -= Math.ceil(labelBottom - (global.innerHeight || 800));
       if (iwRect.top + shiftY < needTop) shiftY = Math.ceil(needTop - iwRect.top);
     }
     if ((global.innerWidth || 1024) <= 768) {
-      var rightSafe = (global.innerWidth || 390) - 68;
+      var rightSafe = (global.innerWidth || 390) - SIDE_BUTTONS_WIDTH_PX - 8;
       if (iwRect.right > rightSafe) shiftX = Math.ceil(iwRect.right - rightSafe);
-      var leftSafe = 10;
-      if (iwRect.left - shiftX < leftSafe) shiftX = Math.max(0, Math.ceil(iwRect.left - leftSafe));
+      if (iwRect.left - shiftX < 8) shiftX = Math.max(0, Math.ceil(iwRect.left - 8));
     }
-    if (shiftX || shiftY) {
-      map.panBy(shiftX, -shiftY);
-    }
+    if (shiftX || shiftY) map.panBy(shiftX, -shiftY);
   }
 
   function showAccuracyCircle_(map, tracker) {
@@ -1257,7 +1319,7 @@
       global.google.maps.event.addListener(state_.infoWindow, 'domready', bindInfoWindowDomEvents_);
       global.google.maps.event.addListener(state_.infoWindow, 'closeclick', function () {
         state_.selectedId = '';
-        state_.listFocusActive = false;
+        setListFocus_('');
         syncMarkerSelection_();
         if (state_.accuracyCircle) {
           try { state_.accuracyCircle.setMap(null); } catch (e) {}
@@ -1265,18 +1327,13 @@
         }
       });
     }
-    state_.infoWindow.setOptions({ disableAutoPan: !!state_.listFocusActive });
+    var listFocus = !!(state_.listFocusId && String(state_.listFocusId) === String(id));
+    state_.infoWindow.setOptions({ disableAutoPan: listFocus });
     showAccuracyCircle_(map, tracker);
     state_.infoWindow.setContent(buildInfoWindowHtml_(tracker));
     state_.infoWindow.open(map, marker);
-    if (state_.listFocusActive) {
-      global.google.maps.event.addListenerOnce(state_.infoWindow, 'domready', function () {
-        applyListFocusInfoWindowLayout_();
-        setTimeout(function () { placeListFocusPopup_(id); }, 40);
-        global.google.maps.event.addListenerOnce(map, 'idle', function () {
-          setTimeout(function () { placeListFocusPopup_(id); }, 80);
-        });
-      });
+    if (listFocus) {
+      scheduleListFocusPlace_(map, tracker, id);
     } else {
       applyListFocusInfoWindowLayout_();
     }
@@ -1309,7 +1366,7 @@
       marker._fhTracker = t;
 
       marker.addListener('click', function () {
-        state_.listFocusActive = false;
+        setListFocus_('');
         openTrackerInfoWindow_(t.id);
       });
 
@@ -1492,7 +1549,7 @@
     if (!next) {
       state_.filterMenuOpen = false;
       state_.listMenuOpen = false;
-      state_.listFocusActive = false;
+      setListFocus_('');
       stopPolling_();
       cancelMapPick_();
       closeFindHubHistory_();
@@ -1551,6 +1608,7 @@
     try {
       var res = await global.callGAS('findHub_updateLocation', params);
       if (res && Array.isArray(res.items)) state_.trackers = res.items;
+      setListFocus_('');
       state_.selectedId = params.id;
       if (state_.active) {
         ensureMapBar_();
@@ -1677,24 +1735,23 @@
     }
     state_.selectedId = id;
     state_.listMenuOpen = false;
-    state_.listFocusActive = !!opts.fromList;
-    if (opts.fromList) cancelPendingFitZoom_();
+    var minZoom = Number(opts.minZoom);
+    if (isFinite(minZoom) && minZoom > 0) {
+      cancelPendingFitZoom_();
+      setListFocus_(id);
+    } else {
+      setListFocus_('');
+    }
     renderMarkers_();
     var map = resolveMainGoogleMap_();
     if (map) {
       map.panTo({ lat: Number(tracker.lat), lng: Number(tracker.lng) });
-      var minZoom = Number(opts.minZoom);
       if (isFinite(minZoom) && minZoom > 0) {
         if ((map.getZoom() || 0) < minZoom) map.setZoom(minZoom);
       } else if ((map.getZoom() || 0) < 16) {
         map.setZoom(17);
       }
       openTrackerInfoWindow_(id);
-      if (opts.fromList) {
-        global.google.maps.event.addListenerOnce(map, 'idle', function () {
-          setTimeout(function () { placeListFocusPopup_(id); }, 60);
-        });
-      }
     }
   }
 
