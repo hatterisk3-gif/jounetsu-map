@@ -11,14 +11,19 @@
 ## 2. ブランチとデプロイ先の確認
 - 作業・デプロイ前に `git branch --show-current` が **`main`** であることを確認してください。別ブランチ（例: `cursor/...`）にコミットしただけでは本番公開（`main` / GitHub Pages）へ反映されません。
 
-## 3. キャッシュバスター・更新履歴・構文チェックの一括更新（必須）
+## 3. 編集時のキャッシュバスター更新・更新履歴・構文チェック・コミット（必須）
 - `.js` や `.css` を修正したら、HTML 側の `?v=...` や `schedule.html` の `const cacheBust` を更新しないとブラウザキャッシュにより本番で反映されません。
-- **コミット前に必ず次の 1 コマンドを実行してください**：
-  ```bash
-  node scripts/bump-version.mjs --message="変更内容の簡潔な要約（50文字以内）" --tags="対象機能タグ"
-  ```
-  - 実行内容：変更 `.js`/`.mjs` の `node --check`、`release-notes.js` の先頭 `id` +1 追加、変更アセット（`supabase-bridge.js` / `supabase-config.js` 含む）および `release-notes.js` を参照する全 HTML の `?v=...` 更新、`schedule.html` の `cacheBust` 同期。
-  - 手動で `release-notes.js` を更新済みの場合は `--keep-id`、変更せず事前確認する場合は `--dry-run`、全ルートアセット一括更新は `--all` を使用します。
+- **ファイルを編集するタスクを完了する際は、ユーザーからの追加指示を待たずに、必ず以下の手順でバージョン更新から `git commit` までを一連で完了させてください**（ユーザーから「コミット不要」等と明示された場合を除く）：
+  1. `git branch --show-current` が `main` であることを確認する。
+  2. アプリ資産（`.js` / `.css` / `.html` 等）を編集した場合は、次の 1 コマンドを実行する：
+     ```bash
+     node scripts/bump-version.mjs --message="変更内容の簡潔な要約（50文字以内）" --tags="対象機能タグ"
+     ```
+     - 実行内容：変更 `.js`/`.mjs` の `node --check`、`release-notes.js` の先頭 `id` +1 追加、変更アセット（`supabase-bridge.js` / `supabase-config.js` 含む）および `release-notes.js` を参照する全 HTML の `?v=...` 更新、`schedule.html` の `cacheBust` 同期。
+     - 手動で `release-notes.js` を更新済みの場合は `--keep-id`、変更せず事前確認する場合は `--dry-run`、全ルートアセット一括更新は `--all` を使用します。
+     - ドキュメントや設定ファイル（`AGENTS.md` 等）のみの編集でアプリ資産を変更していない場合は、`bump-version.mjs` は省略してコミットのみ行って構いません。
+  3. 今回変更したファイルおよび `bump-version.mjs` が更新したファイルを `git add`（秘密情報や無関係な一時ファイルは含めない）し、変更内容の要約をメッセージにして `git commit` まで実行する。
+  4. `git push` はユーザーから明示的に依頼された場合のみ実行する。
 
 ## 4. Supabase Edge Functions / SQL マイグレーション
 - `supabase/functions/<関数名>/` に変更がある場合は `npx supabase functions deploy <関数名> --no-verify-jwt` が必要です（本番反映前にユーザー確認を取ってください）。
