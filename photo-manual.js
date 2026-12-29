@@ -644,6 +644,15 @@
     submitBtn.textContent = '📤 送信する（' + files.length + '枚）';
   }
 
+  function formatShareSubmitError_(err) {
+    var msg = String((err && err.message) || '').trim();
+    if (!msg) return '送信に失敗しました。もう一度お試しください';
+    if (/failed to fetch|load failed|networkerror|network request failed/i.test(msg)) {
+      return '通信が不安定で写真を送信できませんでした。電波の良い場所でもう一度「送信する」を押してください';
+    }
+    return msg;
+  }
+
   async function submitShareModal_() {
     if (state.shareModal.sending) return;
     var files = state.shareModal.files || [];
@@ -667,7 +676,10 @@
     }
 
     try {
-      if (statusEl) statusEl.textContent = 'ログイン状態を確認中...';
+      if (statusEl) {
+        statusEl.style.color = '#0f766e';
+        statusEl.textContent = 'ログイン状態を確認中...';
+      }
       var authed = await ensureAuthSessionReady_(5000);
       if (!authed) {
         throw new Error('ログイン後に、もう一度「送信する」を押してください');
@@ -691,26 +703,86 @@
         return;
       }
 
+      var canDirectR2 = !!(global.PassionMapMedia && typeof global.PassionMapMedia.uploadToR2 === 'function');
+      var authorName = currentUserName_();
+      var source = state.shareModal.source || 'manual_pick';
       var items = [];
       for (var i = 0; i < files.length; i++) {
         var f = files[i];
-        if (statusEl) statusEl.textContent = '画像を圧縮してアップロード準備中... (' + (i + 1) + '/' + files.length + ')';
-        var dataUrl = await resizeBlobToDataUrl_(f.blob, 1400, 0.85);
-        items.push({
-          dataUrl: dataUrl,
-          memo: memo,
-          cropHint: cropHint,
-          authorName: currentUserName_(),
-          source: state.shareModal.source || 'manual_pick',
-          takenAt: f.lastModified ? new Date(f.lastModified).toISOString() : ''
-        });
+        var takenAt = f.lastModified ? new Date(f.lastModified).toISOString() : '';
+        if (canDirectR2) {
+          if (!f.uploadId) {
+            f.uploadId = 'pi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          }
+          if (f.uploaded && f.uploaded.url) {
+            items.push({
+              id: f.uploadId,
+              url: f.uploaded.url,
+              r2Key: f.uploaded.r2Key || '',
+              assetId: f.uploaded.assetId || '',
+              memo: memo,
+              cropHint: cropHint,
+              authorName: authorName,
+              source: source,
+              takenAt: takenAt
+            });
+            continue;
+          }
+          if (statusEl) {
+            statusEl.textContent = '写真をアップロード中... (' + (i + 1) + '/' + files.length + '枚目)';
+          }
+          var up = await global.PassionMapMedia.uploadToR2(f.blob, {
+            category: 'other',
+            linkedTable: 'photo_inbox',
+            linkedRecordId: f.uploadId,
+            maxSide: 1400,
+            quality: 0.84,
+            onRetry: (function (idx, total) {
+              return function (info) {
+                if (statusEl) {
+                  statusEl.textContent = '通信が不安定なため再試行中... (' + (idx + 1) + '/' + total + '枚目・' + (info.attempt + 1) + '/' + info.maxAttempts + '回目)';
+                }
+              };
+            })(i, files.length)
+          });
+          if (!up || !up.publicUrl) {
+            throw new Error('写真のアップロードに失敗しました');
+          }
+          f.uploaded = {
+            url: up.publicUrl,
+            r2Key: up.r2Key || '',
+            assetId: up.assetId || ''
+          };
+          items.push({
+            id: f.uploadId,
+            url: f.uploaded.url,
+            r2Key: f.uploaded.r2Key,
+            assetId: f.uploaded.assetId,
+            memo: memo,
+            cropHint: cropHint,
+            authorName: authorName,
+            source: source,
+            takenAt: takenAt
+          });
+        } else {
+          if (statusEl) statusEl.textContent = '画像を圧縮してアップロード準備中... (' + (i + 1) + '/' + files.length + ')';
+          var dataUrl = await resizeBlobToDataUrl_(f.blob, 1400, 0.85);
+          items.push({
+            dataUrl: dataUrl,
+            memo: memo,
+            cropHint: cropHint,
+            authorName: authorName,
+            source: source,
+            takenAt: takenAt
+          });
+        }
       }
 
       if (statusEl) statusEl.textContent = 'サーバーへ送信中...';
       var res = await callApi_('photoInbox_add', {
         items: items,
-        authorName: currentUserName_(),
-        source: state.shareModal.source || 'manual_pick'
+        authorName: authorName,
+        source: source
       });
       if (!res || res.success === false) {
         throw new Error((res && res.message) || '送信に失敗しました');
@@ -728,15 +800,13 @@
       }
     } catch (err) {
       state.shareModal.sending = false;
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = '📤 送信する（' + files.length + '枚）';
-      }
+      syncShareSubmitBtn_();
+      var friendlyMsg = formatShareSubmitError_(err);
       if (statusEl) {
         statusEl.style.color = '#c62828';
-        statusEl.textContent = '⚠️ ' + (err && err.message ? err.message : '送信に失敗しました');
+        statusEl.textContent = '⚠️ ' + friendlyMsg;
       }
-      toast(err && err.message ? err.message : '写真の送信に失敗しました', true);
+      toast(friendlyMsg, true);
     }
   }
 
@@ -830,8 +900,86 @@
     }
   }
 
+  var nativeShareConsuming_ = false;
+  var lastNativeShareBatchId_ = '';
+
+  function base64ToBlob_(b64, mimeType) {
+    var binStr = atob(String(b64 || ''));
+    var len = binStr.length;
+    var bytes = new Uint8Array(len);
+    for (var i = 0; i < len; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType || 'image/jpeg' });
+  }
+
+  async function checkNativeAndroidShare_() {
+    if (nativeShareConsuming_) return false;
+    var bridge = global.PassionMapAndroidShare;
+    if (!bridge || typeof bridge.peekPendingShareMeta !== 'function') return false;
+    var meta;
+    try {
+      meta = JSON.parse(bridge.peekPendingShareMeta() || '{}');
+    } catch (e) {
+      return false;
+    }
+    if (!meta || !meta.ready || !meta.batchId) return false;
+    if (meta.batchId === lastNativeShareBatchId_) return false;
+
+    nativeShareConsuming_ = true;
+    lastNativeShareBatchId_ = meta.batchId;
+    try {
+      var files = [];
+      var list = Array.isArray(meta.files) ? meta.files : [];
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (!item) continue;
+        var b64 = '';
+        try {
+          b64 = bridge.readPendingShareFileBase64(meta.batchId, Number(item.index));
+        } catch (eRead) {
+          b64 = '';
+        }
+        if (!b64) continue;
+        var mimeType = item.mimeType || 'image/jpeg';
+        files.push({
+          name: item.name || ('shared_' + (i + 1) + '.jpg'),
+          type: mimeType,
+          lastModified: Number(item.lastModified) || Date.now(),
+          blob: base64ToBlob_(b64, mimeType)
+        });
+      }
+      var batch = {
+        id: meta.batchId,
+        source: meta.source || 'android_share',
+        title: String(meta.title || '').trim(),
+        text: String(meta.text || '').trim(),
+        url: String(meta.url || '').trim(),
+        receivedAt: Number(meta.receivedAt) || Date.now(),
+        files: files
+      };
+      if (files.length > 0 || batch.title || batch.text) {
+        await putShareBatch_(batch);
+        try {
+          if (typeof bridge.ackPendingShare === 'function') bridge.ackPendingShare(meta.batchId);
+        } catch (eAck) {}
+        if (!state.shareModal.open) {
+          await consumeShareBatch_(batch);
+        }
+        return true;
+      }
+      try {
+        if (typeof bridge.ackPendingShare === 'function') bridge.ackPendingShare(meta.batchId);
+      } catch (eAck2) {}
+      return false;
+    } finally {
+      nativeShareConsuming_ = false;
+    }
+  }
+
   async function checkIncomingSharedPhotos_() {
     try {
+      if (await checkNativeAndroidShare_()) return;
       var sp = new URLSearchParams(global.location.search || '');
       var batchId = sp.get('shared_photo_batch');
       if (batchId) {
@@ -2712,6 +2860,12 @@
   global.openQuickPhotoSendModal = openQuickPhotoSendModal;
   global.refreshPhotoInboxBadge = refreshPhotoInboxBadge;
   global.printPassionManual = printPassionManual;
+  global.__pmNativeShareReady = function () { checkNativeAndroidShare_(); };
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && global.PassionMapAndroidShare) {
+      checkNativeAndroidShare_();
+    }
+  });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { init(); });

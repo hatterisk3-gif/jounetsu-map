@@ -1119,3 +1119,361 @@ button.pm-hv-house-chip:hover {
   opacity: 0.82;
   font-weight: 700;
 }
+
+/* ---------- ハウス換気アラート：画面中央確認モーダル ---------- */
+@keyframes pmHvPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pmHvNudge {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-6px); }
+  50% { transform: translateX(6px); }
+  78% { transform: translateX(-4px); }
+}
+
+.pm-hv-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 19500;
+  background: rgba(15, 23, 42, 0.68);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+}
+
+.pm-hv-modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: 90vh;
+  background: #ffffff;
+  border-radius: 18px;
+  border: 3px solid #ef6c00;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #1e293b;
+  animation: pmHvPopIn 0.22s ease-out;
+}
+
+.pm-hv-modal.is-nudge {
+  animation: pmHvNudge 0.28s ease-in-out;
+}
+
+.pm-hv-modal.is-vent-open {
+  border-color: #ef6c00;
+}
+.pm-hv-modal.is-vent-open .pm-hv-modal-hero {
+  background: linear-gradient(135deg, #f57c00 0%, #e65100 100%);
+}
+.pm-hv-modal.is-vent-open .pm-hv-modal-confirm-btn {
+  background: #ef6c00;
+  box-shadow: 0 6px 16px rgba(239, 108, 0, 0.35);
+}
+.pm-hv-modal.is-vent-open .pm-hv-modal-confirm-btn:hover {
+  background: #e65100;
+}
+.pm-hv-modal.is-vent-open .pm-hv-house-chip {
+  border-color: rgba(239, 108, 0, 0.28);
+  background: #fff8f0;
+}
+
+.pm-hv-modal.is-vent-pre-open {
+  border-color: #f9a825;
+}
+.pm-hv-modal.is-vent-pre-open .pm-hv-modal-hero {
+  background: linear-gradient(135deg, #fb8c00 0%, #f57f17 100%);
+}
+.pm-hv-modal.is-vent-pre-open .pm-hv-modal-confirm-btn {
+  background: #ef6c00;
+  box-shadow: 0 6px 16px rgba(245, 127, 23, 0.35);
+}
+.pm-hv-modal.is-vent-pre-open .pm-hv-modal-confirm-btn:hover {
+  background: #e65100;
+}
+.pm-hv-modal.is-vent-pre-open .pm-hv-house-chip {
+  border-color: rgba(249, 168, 37, 0.4);
+  background: #fffde7;
+}
+
+.pm-hv-modal.is-vent-close {
+  border-color: #3949ab;
+}
+.pm-hv-modal.is-vent-close .pm-hv-modal-hero {
+  background: linear-gradient(135deg, #3949ab 0%, #1a237e 100%);
+}
+.pm-hv-modal.is-vent-close .pm-hv-modal-confirm-btn {
+  background: #283593;
+  box-shadow: 0 6px 16px rgba(40, 53, 147, 0.35);
+}
+.pm-hv-modal.is-vent-close .pm-hv-modal-confirm-btn:hover {
+  background: #1a237e;
+}
+.pm-hv-modal.is-vent-close .pm-hv-house-chip {
+  border-color: rgba(57, 73, 171, 0.28);
+  background: #f0f2fc;
+}
+
+.pm-hv-modal.is-vent-pre-close {
+  border-color: #00897b;
+}
+.pm-hv-modal.is-vent-pre-close .pm-hv-modal-hero {
+  background: linear-gradient(135deg, #00897b 0%, #004d40 100%);
+}
+.pm-hv-modal.is-vent-pre-close .pm-hv-modal-confirm-btn {
+  background: #00796b;
+  box-shadow: 0 6px 16px rgba(0, 121, 107, 0.35);
+}
+.pm-hv-modal.is-vent-pre-close .pm-hv-modal-confirm-btn:hover {
+  background: #00695c;
+}
+.pm-hv-modal.is-vent-pre-close .pm-hv-house-chip {
+  border-color: rgba(0, 137, 123, 0.28);
+  background: #eef8f7;
+}
+
+.pm-hv-modal-hero {
+  padding: 18px 18px 16px;
+  text-align: center;
+  color: #ffffff;
+  background: linear-gradient(135deg, #f57c00 0%, #e65100 100%);
+  flex-shrink: 0;
+}
+
+.pm-hv-modal-icon {
+  font-size: 38px;
+  line-height: 1.1;
+  margin-bottom: 6px;
+}
+
+.pm-hv-modal-badges {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pm-hv-modal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.pm-hv-modal-test-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.pm-hv-modal-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.pm-hv-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.pm-hv-modal-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.45;
+  text-align: center;
+  word-break: break-word;
+}
+
+.pm-hv-modal .pm-hv-houses {
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pm-hv-modal .pm-hv-house-chip {
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 10px;
+}
+
+.pm-hv-modal-meta {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.pm-hv-modal-note-body {
+  background: #f1f5f9;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.pm-hv-modal-hint {
+  font-size: 11.5px;
+  color: #64748b;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.pm-hv-modal-footer {
+  padding: 12px 16px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pm-hv-modal-confirm-btn {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  border-radius: 12px;
+  background: #ef6c00;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  letter-spacing: 0.02em;
+  transition: transform 0.08s ease, background 0.15s ease;
+}
+
+.pm-hv-modal-confirm-btn:active {
+  transform: scale(0.985);
+}
+
+.pm-hv-modal-subactions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.pm-hv-modal-subbtn {
+  flex: 1;
+  min-height: 36px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.pm-hv-modal-subbtn:hover {
+  background: #f1f5f9;
+}
+
+/* 一時退避ピル（未確認のまま地図・天気・設定を開く際） */
+.pm-weather-banner.is-hv-minimized {
+  padding: 8px 12px;
+}
+
+.pm-weather-banner.is-hv-minimized .pm-weather-banner-row {
+  align-items: center;
+}
+
+.pm-weather-banner.is-hv-minimized .pm-weather-banner-icon {
+  font-size: 18px;
+}
+
+.pm-weather-banner.is-hv-minimized .pm-weather-banner-title {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pm-hv-min-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.pm-weather-banner.is-hv-minimized .pm-weather-banner-actions {
+  margin-top: 6px;
+}
+
+@media (max-width: 480px) {
+  .pm-hv-modal-backdrop {
+    padding: 12px;
+  }
+  .pm-hv-modal {
+    border-radius: 16px;
+    max-height: 92vh;
+  }
+  .pm-hv-modal-hero {
+    padding: 15px 14px 13px;
+  }
+  .pm-hv-modal-icon {
+    font-size: 32px;
+  }
+  .pm-hv-modal-heading {
+    font-size: 18px;
+  }
+  .pm-hv-modal-body {
+    padding: 13px 14px;
+  }
+  .pm-hv-modal-footer {
+    padding: 10px 14px 14px;
+  }
+}

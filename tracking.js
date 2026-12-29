@@ -1221,14 +1221,14 @@
           btn.style.color = '#ffffff';
           btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
           btn.setAttribute('aria-pressed', 'true');
-          btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+          btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
         } else {
           btn.classList.remove('is-clocked-in');
           btn.style.backgroundColor = '#ffffff';
           btn.style.color = '#546E7A';
           btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
           btn.setAttribute('aria-pressed', 'false');
-          btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>';
+          btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">退勤中</span>';
         }
       } else {
         const mode = getTrackingMode();

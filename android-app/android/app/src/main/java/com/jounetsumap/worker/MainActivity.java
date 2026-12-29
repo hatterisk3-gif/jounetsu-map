@@ -66,6 +66,7 @@ public class MainActivity extends BridgeActivity {
     private NativePhotoGalleryBridge galleryBridge = null;
     private NativeLocationBridge locationBridge = null;
     private NativePushBridge pushBridge = null;
+    private NativeShareBridge shareBridge = null;
     private final ExecutorService installExecutor = Executors.newSingleThreadExecutor();
     private long activeApkDownloadId = -1L;
     private long pendingInstallDownloadId = -1L;
@@ -226,6 +227,9 @@ public class MainActivity extends BridgeActivity {
                     updateTrustedOrigin(webView != null ? webView.getUrl() : null);
                     pageLoadedOnce = true;
                     flushPendingPushNavigation();
+                    if (shareBridge != null) {
+                        shareBridge.onPageLoaded(webView != null ? webView.getUrl() : null);
+                    }
                 }
             });
         }
@@ -244,6 +248,8 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(locationBridge, "PassionMapAndroidLocation");
             pushBridge = new NativePushBridge(this, webView, this::isTrustedOrigin);
             webView.addJavascriptInterface(pushBridge, "PassionMapAndroidPush");
+            shareBridge = new NativeShareBridge(this, webView, this::isTrustedOrigin);
+            webView.addJavascriptInterface(shareBridge, "PassionMapAndroidShare");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
                 if (url == null) {
                     return;
@@ -276,6 +282,9 @@ public class MainActivity extends BridgeActivity {
         handleInstallResult(launch);
         handleGoogleAuthIntent(launch);
         handlePushNotificationIntent(launch);
+        if (shareBridge != null) {
+            shareBridge.handleShareIntent(launch);
+        }
     }
 
     @Override
@@ -338,6 +347,10 @@ public class MainActivity extends BridgeActivity {
             pushBridge.detach();
             pushBridge = null;
         }
+        if (shareBridge != null) {
+            shareBridge.shutdown();
+            shareBridge = null;
+        }
         super.onDestroy();
     }
 
@@ -346,6 +359,9 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (handleInstallResult(intent)) {
+            return;
+        }
+        if (shareBridge != null && shareBridge.handleShareIntent(intent)) {
             return;
         }
         handleGoogleAuthIntent(intent);

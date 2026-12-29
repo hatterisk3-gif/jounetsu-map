@@ -61,6 +61,8 @@
     'photo_anomaly_alert',
     'daily_morning_brief',
     'daily_evening_summary',
+    'attendance_missing',
+    'clock_out_missing',
     'rain_tomorrow',
     'house_ventilation',
     'market_price_surge',
@@ -91,6 +93,8 @@
   ];
   const DAILY_MORNING_TIME_PRESETS = ['05:30', '06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00'];
   const DAILY_EVENING_TIME_PRESETS = ['15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '20:00'];
+  const ATTENDANCE_MISSING_TIME_PRESETS = ['07:00', '07:30', '08:00', '08:15', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00'];
+  const CLOCK_OUT_MISSING_TIME_PRESETS = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '21:00'];
 
   function getDefaultRuleKey() {
     try {
@@ -465,6 +469,8 @@
     initTriggered: false,
     deepLinkHandled: false,
     hvPollTimer: null,
+    activeHouseVentInfo: null,
+    activeHouseVentMinimized: false,
     reminderTickTimer: null,
     deliveryPollTimer: null,
     shippingDeadlines: [],
@@ -606,6 +612,44 @@
     };
   }
 
+  function buildDefaultAttendanceMissingRule() {
+    return {
+      key: 'attendance_missing',
+      name: '出勤日の未出勤アラート',
+      description: '今日が出勤日なのに出勤打刻されていないスタッフがいるとき、本人と管理者へ通知します',
+      enabled: true,
+      condition: {
+        notifySelf: true,
+        notifyManagers: true,
+        respectShiftExclude: true,
+        excludeMemberIds: []
+      },
+      schedule: { times: ['08:30'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+      channels: { inApp: true, email: false, webPush: true },
+      recipients: { mode: 'admins', memberIds: [], extraEmails: [] }
+    };
+  }
+
+  function buildDefaultClockOutMissingRule() {
+    return {
+      key: 'clock_out_missing',
+      name: '退勤時刻の未退勤アラート',
+      description: '出勤打刻済みで退勤時刻になっても退勤されていないスタッフがいるとき、本人と管理者へ通知します',
+      enabled: true,
+      condition: {
+        useShiftWorkEnd: true,
+        graceMinutes: 0,
+        notifySelf: true,
+        notifyManagers: true,
+        respectShiftExclude: true,
+        excludeMemberIds: []
+      },
+      schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+      channels: { inApp: true, email: false, webPush: true },
+      recipients: { mode: 'admins', memberIds: [], extraEmails: [] }
+    };
+  }
+
   function buildDefaultPhotoAnomalyRule() {
     return {
       key: 'photo_anomaly_alert',
@@ -656,6 +700,12 @@
     if (!settings.rules.some(function (r) { return r && r.key === 'daily_evening_summary'; })) {
       settings.rules.push(buildDefaultDailyEveningRule());
     }
+    if (!settings.rules.some(function (r) { return r && r.key === 'attendance_missing'; })) {
+      settings.rules.push(buildDefaultAttendanceMissingRule());
+    }
+    if (!settings.rules.some(function (r) { return r && r.key === 'clock_out_missing'; })) {
+      settings.rules.push(buildDefaultClockOutMissingRule());
+    }
   }
 
   function getRuleByKey(settings, key) {
@@ -669,6 +719,8 @@
     if (key === 'photo_anomaly_alert') return buildDefaultPhotoAnomalyRule();
     if (key === 'daily_morning_brief') return buildDefaultDailyMorningRule();
     if (key === 'daily_evening_summary') return buildDefaultDailyEveningRule();
+    if (key === 'attendance_missing') return buildDefaultAttendanceMissingRule();
+    if (key === 'clock_out_missing') return buildDefaultClockOutMissingRule();
     return buildDefaultRainRule();
   }
 
@@ -1620,10 +1672,124 @@
     cleanupBannerStackIfEmpty();
   }
 
-  function removeHouseVentBanner() {
+  function removeHouseVentBanner(opts) {
+    const force = Boolean(opts && opts.force);
+    // 未確認の中央モーダルまたは一時退避ピルが表示中は、自動ポーリング等では消さない
+    if (!force && state.activeHouseVentInfo) return;
+    const modal = document.getElementById('pmHouseVentModal');
+    if (modal) modal.remove();
+    const minBar = document.getElementById('pmHouseVentMinimized');
+    if (minBar) minBar.remove();
     const existing = document.getElementById('pmHouseVentBanner');
     if (existing) existing.remove();
+    if (force) {
+      state.activeHouseVentInfo = null;
+      state.activeHouseVentMinimized = false;
+    }
     cleanupBannerStackIfEmpty();
+  }
+
+  function confirmHouseVentAlert(info) {
+    try {
+      if (info && info.dismissKey) {
+        localStorage.setItem('pmHouseVentDismissed:' + info.dismissKey, '1');
+      }
+      if (info && Array.isArray(info.extraDismissKeys)) {
+        info.extraDismissKeys.forEach(function (k) {
+          if (k) localStorage.setItem('pmHouseVentDismissed:' + k, '1');
+        });
+      }
+    } catch (e) {}
+    removeHouseVentBanner({ force: true });
+  }
+
+  function getHouseVentKindMeta(kind) {
+    if (kind === 'open') {
+      return {
+        icon: '🪟',
+        badge: 'ハウスを開ける',
+        heading: 'ハウスを開けてください',
+        kindCls: 'is-vent-open'
+      };
+    }
+    if (kind === 'close') {
+      return {
+        icon: '🪟',
+        badge: 'ハウスを閉める',
+        heading: 'ハウスを閉めてください',
+        kindCls: 'is-vent-close'
+      };
+    }
+    if (kind === 'pre_open') {
+      return {
+        icon: '🌤️',
+        badge: '開ける事前予報',
+        heading: 'まもなく開ける温度になります',
+        kindCls: 'is-vent-pre-open'
+      };
+    }
+    if (kind === 'pre_close') {
+      return {
+        icon: '🌆',
+        badge: '閉める事前予報',
+        heading: 'まもなく閉める温度になります',
+        kindCls: 'is-vent-pre-close'
+      };
+    }
+    return {
+      icon: '🌡️',
+      badge: 'ハウス換気アラート',
+      heading: 'ハウスの換気を確認してください',
+      kindCls: 'is-vent-open'
+    };
+  }
+
+  function minimizeHouseVentModal(info) {
+    if (!info) return;
+    const modal = document.getElementById('pmHouseVentModal');
+    if (modal) modal.remove();
+    const oldBanner = document.getElementById('pmHouseVentBanner');
+    if (oldBanner) oldBanner.remove();
+    const oldMin = document.getElementById('pmHouseVentMinimized');
+    if (oldMin) oldMin.remove();
+
+    state.activeHouseVentInfo = info;
+    state.activeHouseVentMinimized = true;
+
+    const stack = ensureBannerStack();
+    if (!stack) return;
+
+    const meta = getHouseVentKindMeta(info.alertKind || 'open');
+    const cleanTitle = String(info.title || '').replace(/^【テスト】\s*/, '').replace(/^(?:🪟|🌤️|🌆|🌡️)\s*/, '');
+
+    const bar = document.createElement('div');
+    bar.id = 'pmHouseVentMinimized';
+    bar.className = 'pm-weather-banner is-hv-minimized ' + meta.kindCls;
+    bar.setAttribute('role', 'status');
+
+    bar.innerHTML =
+      '<div class="pm-weather-banner-row">' +
+      '  <div class="pm-weather-banner-icon">' + meta.icon + '</div>' +
+      '  <div class="pm-weather-banner-body">' +
+      '    <div class="pm-weather-banner-title">' +
+      '      <span class="pm-hv-min-tag">未確認</span>' +
+      '      <span>' + esc(cleanTitle || meta.badge) + '</span>' +
+      '    </div>' +
+      '    <div class="pm-weather-banner-actions">' +
+      '      <button type="button" class="pm-weather-banner-btn" data-pm-hv-expand>🪟 通知を開く</button>' +
+      '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-hv-min-confirm>✅ 確認しました</button>' +
+      '    </div>' +
+      '  </div>' +
+      '</div>';
+
+    bar.querySelector('[data-pm-hv-expand]').addEventListener('click', function () {
+      showHouseVentBanner(info, { skipChime: true, forceExpand: true });
+    });
+    bar.querySelector('[data-pm-hv-min-confirm]').addEventListener('click', function () {
+      confirmHouseVentAlert(info);
+    });
+
+    stack.appendChild(bar);
   }
 
   function removeMarketSurgeBanner() {
@@ -1686,30 +1852,47 @@
     stack.appendChild(banner);
   }
 
-  function showHouseVentBanner(info) {
-    removeHouseVentBanner();
-    const stack = ensureBannerStack();
-    if (!stack) return;
+  function showHouseVentBanner(info, opts) {
+    opts = opts || {};
+    if (!info || !document.body) return;
+
+    const isTest = Boolean(info.isTest || String(info.title || '').indexOf('【テスト】') === 0);
+    // すでに同じ未確認通知を表示中（または一時退避中）なら再描画・チャイム再再生しない
+    if (!opts.forceExpand && !isTest && state.activeHouseVentInfo && info.dismissKey && state.activeHouseVentInfo.dismissKey === info.dismissKey) {
+      return;
+    }
+
+    const oldModal = document.getElementById('pmHouseVentModal');
+    if (oldModal) oldModal.remove();
+    const oldMin = document.getElementById('pmHouseVentMinimized');
+    if (oldMin) oldMin.remove();
+    const oldBanner = document.getElementById('pmHouseVentBanner');
+    if (oldBanner) oldBanner.remove();
+    cleanupBannerStackIfEmpty();
+
+    state.activeHouseVentInfo = info;
+    state.activeHouseVentMinimized = false;
 
     const kind = info.alertKind || 'open';
-    const icon = (kind === 'pre_open') ? '🌤️' : ((kind === 'pre_close') ? '🌆' : '🪟');
-    const kindCls = 'is-vent-' + kind.replace('_', '-');
+    const meta = getHouseVentKindMeta(kind);
 
-    const banner = document.createElement('div');
-    banner.id = 'pmHouseVentBanner';
-    banner.className = 'pm-weather-banner ' + kindCls;
-    banner.setAttribute('role', 'status');
+    const backdrop = document.createElement('div');
+    backdrop.id = 'pmHouseVentModal';
+    backdrop.className = 'pm-hv-modal-backdrop';
 
-    const detailParts = [
-      '現在 ' + info.currentTempC + '℃',
-      '開 ' + info.openTempC + '℃以上 / 閉 ' + info.closeTempC + '℃以下'
-    ];
+    const detailParts = [];
+    if (info.currentTempC != null && isFinite(Number(info.currentTempC))) {
+      detailParts.push('現在 ' + info.currentTempC + '℃');
+    }
+    if (info.openTempC != null && info.closeTempC != null) {
+      detailParts.push('開 ' + info.openTempC + '℃以上 / 閉 ' + info.closeTempC + '℃以下');
+    }
     if (info.forecastMaxC != null && info.forecastMinC != null) {
       detailParts.push('予想範囲 ' + info.forecastMinC + '〜' + info.forecastMaxC + '℃');
     }
     if (info.locationLabel) detailParts.push('地点: ' + info.locationLabel);
 
-    const cleanTitle = String(info.title || '').replace(/^(?:🪟|🌤️|🌆|🌡️)\s*/, '');
+    const cleanTitle = String(info.title || '').replace(/^【テスト】\s*/, '').replace(/^(?:🪟|🌤️|🌆|🌡️)\s*/, '');
     const housesList = Array.isArray(info.houses) ? info.houses : [];
     const canFocus = canFocusHouseFieldOnMap();
     let housesHtml = '';
@@ -1732,33 +1915,69 @@
         '</div>';
     }
 
-    banner.innerHTML =
-      '<div class="pm-weather-banner-row">' +
-      '  <div class="pm-weather-banner-icon">' + icon + '</div>' +
-      '  <div class="pm-weather-banner-body">' +
-      '    <div class="pm-weather-banner-title">' + esc(cleanTitle || info.title || '') + '</div>' +
+    const noteBodyHtml = (info.body && detailParts.length === 0)
+      ? ('    <div class="pm-hv-modal-note-body">' + esc(info.body) + '</div>')
+      : '';
+
+    backdrop.innerHTML =
+      '<div class="pm-hv-modal ' + meta.kindCls + '" role="alertdialog" aria-modal="true" aria-labelledby="pmHvModalHeading">' +
+      '  <div class="pm-hv-modal-hero">' +
+      '    <div class="pm-hv-modal-icon">' + meta.icon + '</div>' +
+      '    <div class="pm-hv-modal-badges">' +
+      '      <span class="pm-hv-modal-badge">' + esc(meta.badge) + '</span>' +
+      (isTest ? '      <span class="pm-hv-modal-test-tag">テスト</span>' : '') +
+      '    </div>' +
+      '    <h2 id="pmHvModalHeading" class="pm-hv-modal-heading">' + esc(meta.heading) + '</h2>' +
+      '  </div>' +
+      '  <div class="pm-hv-modal-body">' +
+      '    <div class="pm-hv-modal-title">' + esc(cleanTitle || info.title || meta.badge) + '</div>' +
       housesHtml +
-      '    <div class="pm-weather-banner-detail">' + esc(detailParts.join(' ／ ')) + '</div>' +
-      '    <div class="pm-weather-banner-actions">' +
-      '      <button type="button" class="pm-weather-banner-btn is-primary" data-pm-hv-settings>🌡️ 換気設定</button>' +
-      '      <button type="button" class="pm-weather-banner-btn" data-pm-hv-weather>☁️ 天気を見る</button>' +
+      (detailParts.length ? '    <div class="pm-hv-modal-meta">' + esc(detailParts.join(' ／ ')) + '</div>' : '') +
+      (info.reasonText ? '    <div class="pm-hv-modal-note-body">' + esc(info.reasonText) + '</div>' : noteBodyHtml) +
+      '    <div class="pm-hv-modal-hint">※ 対応・確認後に下の「確認しました」ボタンを押してください。</div>' +
+      '  </div>' +
+      '  <div class="pm-hv-modal-footer">' +
+      '    <button type="button" class="pm-hv-modal-confirm-btn" data-pm-hv-confirm>✅ 確認しました</button>' +
+      '    <div class="pm-hv-modal-subactions">' +
+      '      <button type="button" class="pm-hv-modal-subbtn" data-pm-hv-weather>☁️ 天気を見る</button>' +
+      '      <button type="button" class="pm-hv-modal-subbtn" data-pm-hv-settings>🌡️ 換気設定</button>' +
       '    </div>' +
       '  </div>' +
-      '  <button type="button" class="pm-weather-banner-close" aria-label="閉じる" title="しばらく閉じる">×</button>' +
       '</div>';
 
+    const dialogEl = backdrop.querySelector('.pm-hv-modal');
+    // 背景クリックでは閉じず、軽く揺らして確認ボタンの押下を促す
+    backdrop.addEventListener('click', function (ev) {
+      if (ev.target === backdrop && dialogEl) {
+        dialogEl.classList.remove('is-nudge');
+        void dialogEl.offsetWidth;
+        dialogEl.classList.add('is-nudge');
+        setTimeout(function () {
+          dialogEl.classList.remove('is-nudge');
+        }, 320);
+      }
+    });
+
     if (canFocus) {
-      banner.querySelectorAll('[data-pm-hv-focus-name]').forEach(function (chip) {
+      backdrop.querySelectorAll('[data-pm-hv-focus-name]').forEach(function (chip) {
         chip.addEventListener('click', function () {
-          focusHouseFieldOnMap(chip.getAttribute('data-pm-hv-focus-id'), chip.getAttribute('data-pm-hv-focus-name'));
+          const fid = chip.getAttribute('data-pm-hv-focus-id');
+          const fname = chip.getAttribute('data-pm-hv-focus-name');
+          minimizeHouseVentModal(info);
+          focusHouseFieldOnMap(fid, fname);
         });
       });
     }
 
-    banner.querySelector('[data-pm-hv-settings]').addEventListener('click', function () {
+    backdrop.querySelector('[data-pm-hv-confirm]').addEventListener('click', function () {
+      confirmHouseVentAlert(info);
+    });
+    backdrop.querySelector('[data-pm-hv-settings]').addEventListener('click', function () {
+      minimizeHouseVentModal(info);
       openNotificationSettingsModal('house_ventilation');
     });
-    banner.querySelector('[data-pm-hv-weather]').addEventListener('click', function () {
+    backdrop.querySelector('[data-pm-hv-weather]').addEventListener('click', function () {
+      minimizeHouseVentModal(info);
       if (typeof global.openWeatherModal === 'function') {
         global.openWeatherModal();
       } else if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
@@ -1766,14 +1985,25 @@
         global.openWorkerActivityNoticeModal_();
       }
     });
-    banner.querySelector('.pm-weather-banner-close').addEventListener('click', function () {
-      try {
-        if (info.dismissKey) localStorage.setItem('pmHouseVentDismissed:' + info.dismissKey, '1');
-      } catch (e) {}
-      removeHouseVentBanner();
-    });
 
-    stack.appendChild(banner);
+    document.body.appendChild(backdrop);
+
+    if (!opts.skipChime) {
+      const ps = ensurePersonalDraft(state.config && state.config.personalSettings);
+      if (ps.soundEnabled !== false) {
+        const chimeKey = (!isTest && info.dismissKey) ? ('pmHouseVentChimed:' + info.dismissKey) : '';
+        let alreadyChimed = false;
+        if (chimeKey) {
+          try { alreadyChimed = Boolean(sessionStorage.getItem(chimeKey)); } catch (e) {}
+        }
+        if (!alreadyChimed) {
+          if (chimeKey) {
+            try { sessionStorage.setItem(chimeKey, '1'); } catch (e) {}
+          }
+          playNotificationChime('alert');
+        }
+      }
+    }
   }
 
   function pushWeatherNoticeToActivityFeed(info) {
@@ -2623,6 +2853,80 @@
         return;
       }
 
+      if (rk === 'clock_out_missing') {
+        const coInfo = {
+          id: 'srv_co_' + String(d.id),
+          savedAt: createdMs,
+          workDate: String(d.target_date || '').slice(0, 10),
+          reportKind: 'evening',
+          title: String(d.title || '🏠 未退勤アラート'),
+          body: String(d.body || ''),
+          preview: String(d.body || '').replace(/\n+/g, ' ／ ')
+        };
+        if (typeof global.pushDailyReportActivityNotice_ === 'function') {
+          global.pushDailyReportActivityNotice_(coInfo);
+        }
+        if (notifyLive && createdMs >= liveCutoff) {
+          const shownKey = 'pmNotifShown:' + String(d.id);
+          let alreadyShown = false;
+          try { alreadyShown = Boolean(localStorage.getItem(shownKey)); } catch (e) {}
+          if (!alreadyShown) {
+            try { localStorage.setItem(shownKey, '1'); } catch (e) {}
+            showDailyReportBanner(coInfo);
+            if (ps.soundEnabled !== false) {
+              playNotificationChime('alert');
+            }
+            if (ps.browserNotifEnabled !== false) {
+              showBrowserNotificationDeduped({
+                title: coInfo.title,
+                body: String(coInfo.body || '').split('\n').filter(Boolean).slice(0, 2).join(' / '),
+                tag: 'clock-out-missing-' + coInfo.workDate,
+                renotify: true,
+                url: '/worker.html?openNotice=clock_out_missing'
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      if (rk === 'attendance_missing') {
+        const amInfo = {
+          id: 'srv_am_' + String(d.id),
+          savedAt: createdMs,
+          workDate: String(d.target_date || '').slice(0, 10),
+          reportKind: 'morning',
+          title: String(d.title || '⏰ 未出勤アラート'),
+          body: String(d.body || ''),
+          preview: String(d.body || '').replace(/\n+/g, ' ／ ')
+        };
+        if (typeof global.pushDailyReportActivityNotice_ === 'function') {
+          global.pushDailyReportActivityNotice_(amInfo);
+        }
+        if (notifyLive && createdMs >= liveCutoff) {
+          const shownKey = 'pmNotifShown:' + String(d.id);
+          let alreadyShown = false;
+          try { alreadyShown = Boolean(localStorage.getItem(shownKey)); } catch (e) {}
+          if (!alreadyShown) {
+            try { localStorage.setItem(shownKey, '1'); } catch (e) {}
+            showDailyReportBanner(amInfo);
+            if (ps.soundEnabled !== false) {
+              playNotificationChime('alert');
+            }
+            if (ps.browserNotifEnabled !== false) {
+              showBrowserNotificationDeduped({
+                title: amInfo.title,
+                body: String(amInfo.body || '').split('\n').filter(Boolean).slice(0, 2).join(' / '),
+                tag: 'attendance-missing-' + amInfo.workDate,
+                renotify: true,
+                url: '/worker.html?openNotice=attendance_missing'
+              });
+            }
+          }
+        }
+        return;
+      }
+
       if (rk === 'daily_morning_brief' || rk === 'daily_evening_summary') {
         const reportKind = rk === 'daily_morning_brief' ? 'morning' : 'evening';
         const drInfo = {
@@ -2747,13 +3051,70 @@
         return;
       }
 
+      if (rk === 'house_ventilation') {
+        const hvTitle = String(d.title || '🪟 ハウス換気アラート');
+        const hvBody = String(d.body || '');
+        const hvTargetDate = String(d.target_date || '').slice(0, 10) || getJstYmd(0);
+        if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
+          global.pushWeatherAlertActivityNotice_({
+            id: 'srv_inapp_' + String(d.id),
+            savedAt: createdMs,
+            workDate: hvTargetDate,
+            title: hvTitle,
+            locationLabel: p.locationLabel || '',
+            preview: hvBody.replace(/\n+/g, ' ／ ')
+          });
+        }
+        if (notifyLive && createdMs >= liveCutoff) {
+          const isTest = Boolean(p.isTest || hvTitle.indexOf('【テスト】') === 0);
+          let alertKind = String(p.alertKind || '').trim();
+          if (!alertKind) {
+            if (hvTitle.indexOf('閉める事前予報') >= 0) alertKind = 'pre_close';
+            else if (hvTitle.indexOf('開ける事前予報') >= 0) alertKind = 'pre_open';
+            else if (hvTitle.indexOf('ハウスを閉める') >= 0 || hvTitle.indexOf('閉める') >= 0) alertKind = 'close';
+            else alertKind = 'open';
+          }
+          const dismissKey = (isTest ? 'srv_test_' : 'srv_') + String(d.id);
+          const extraDismissKeys = [];
+          let clientDismissed = false;
+          if (!isTest) {
+            const hvRule = getRuleByKey(cfg && cfg.settings, 'house_ventilation');
+            const cooldownMin = Math.max(30, Number((hvRule && hvRule.condition && hvRule.condition.cooldownMinutes) || 120));
+            const clientDismissKey = hvTargetDate + ':' + alertKind + ':' + Math.floor(Date.now() / (cooldownMin * 60000));
+            extraDismissKeys.push(clientDismissKey);
+            try { clientDismissed = Boolean(localStorage.getItem('pmHouseVentDismissed:' + clientDismissKey)); } catch (e) {}
+          }
+          let alreadyDismissed = false;
+          try { alreadyDismissed = Boolean(localStorage.getItem('pmHouseVentDismissed:' + dismissKey)); } catch (e) {}
+          if (!alreadyDismissed && !clientDismissed) {
+            showHouseVentBanner({
+              id: 'srv_hv_' + String(d.id),
+              targetDate: hvTargetDate,
+              alertKind: alertKind,
+              dismissKey: dismissKey,
+              extraDismissKeys: extraDismissKeys,
+              isTest: isTest,
+              title: hvTitle,
+              body: hvBody,
+              currentTempC: p.currentTempC,
+              openTempC: p.openTempC,
+              closeTempC: p.closeTempC,
+              forecastMinC: p.forecastMinC,
+              forecastMaxC: p.forecastMaxC,
+              locationLabel: p.locationLabel || '',
+              houses: Array.isArray(p.houses) ? p.houses : []
+            });
+          }
+        }
+        return;
+      }
+
       if (typeof global.pushWeatherAlertActivityNotice_ === 'function') {
-        const isHv = rk === 'house_ventilation';
         global.pushWeatherAlertActivityNotice_({
           id: 'srv_inapp_' + String(d.id),
           savedAt: createdMs,
           workDate: String(d.target_date || '').slice(0, 10),
-          title: String(d.title || (isHv ? '🪟 ハウス換気アラート' : '☔ 雨予報アラート')),
+          title: String(d.title || '☔ 雨予報アラート'),
           rainMm: p.rainMm,
           probMax: p.probMax,
           peakHour: p.peakHour || '',
@@ -2799,6 +3160,18 @@
           } else if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
             global._activityNoticeCategoryFilter = 'growth';
             global.openWorkerActivityNoticeModal_();
+          }
+        } else if (openNotice === 'clock_out_missing') {
+          if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
+            global.openWorkerActivityNoticeModal_();
+          } else {
+            openNotificationSettingsModal('clock_out_missing');
+          }
+        } else if (openNotice === 'attendance_missing') {
+          if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
+            global.openWorkerActivityNoticeModal_();
+          } else {
+            openNotificationSettingsModal('attendance_missing');
           }
         } else if (openNotice === 'daily_report') {
           if (typeof global.openWorkerActivityNoticeModal_ === 'function') {
@@ -3050,6 +3423,7 @@
           forecastMinC: ev.forecastMinC,
           locationLabel: loc.label,
           houses: houseSummaries,
+          reasonText: ev.reasonText,
           preview: previewHouses + ev.reasonText + ' ／ ' + loc.label
         };
 
@@ -3567,7 +3941,9 @@
     const isPaTab = tab === 'photo_anomaly_alert';
     const isDmTab = tab === 'daily_morning_brief';
     const isDeTab = tab === 'daily_evening_summary';
-    const isDailyTab = isDmTab || isDeTab;
+    const isAttMissingTab = tab === 'attendance_missing';
+    const isClockOutTab = tab === 'clock_out_missing';
+    const isDailyTab = isDmTab || isDeTab || isAttMissingTab || isClockOutTab;
     const isWeatherTab = isHvTab || isRainTab || isMsTab || isFindTab || isGaTab || isPaTab || isDailyTab;
 
     const rainRule = getRuleByKey(draft, 'rain_tomorrow');
@@ -3578,13 +3954,17 @@
     const paRule = getRuleByKey(draft, 'photo_anomaly_alert');
     const dmRule = getRuleByKey(draft, 'daily_morning_brief');
     const deRule = getRuleByKey(draft, 'daily_evening_summary');
+    const amRule = getRuleByKey(draft, 'attendance_missing');
+    const coRule = getRuleByKey(draft, 'clock_out_missing');
     const rule = isHvTab ? hvRule
       : (isMsTab ? msRule
         : (isFindTab ? fhRule
           : (isGaTab ? gaRule
             : (isPaTab ? paRule
               : (isDmTab ? dmRule
-                : (isDeTab ? deRule : rainRule))))));
+                : (isDeTab ? deRule
+                  : (isAttMissingTab ? amRule
+                    : (isClockOutTab ? coRule : rainRule))))))));
 
     const ch = cfg.channelsStatus || {};
     const fields = Array.isArray(cfg.fields) ? cfg.fields : [];
@@ -3715,6 +4095,14 @@
       '  <button type="button" class="pm-notify-tab' + (isDeTab ? ' is-active' : '') + '" data-pm-rule-tab="daily_evening_summary">' +
       '    <span>🌇 夕方のまとめ</span>' +
       '    <span class="pm-notify-tab-dot ' + (deRule.enabled ? 'is-on' : 'is-off') + '">' + (deRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isAttMissingTab ? ' is-active' : '') + '" data-pm-rule-tab="attendance_missing">' +
+      '    <span>⏰ 未出勤</span>' +
+      '    <span class="pm-notify-tab-dot ' + (amRule.enabled ? 'is-on' : 'is-off') + '">' + (amRule.enabled ? 'ON' : 'OFF') + '</span>' +
+      '  </button>' +
+      '  <button type="button" class="pm-notify-tab' + (isClockOutTab ? ' is-active' : '') + '" data-pm-rule-tab="clock_out_missing">' +
+      '    <span>🏠 未退勤</span>' +
+      '    <span class="pm-notify-tab-dot ' + (coRule.enabled ? 'is-on' : 'is-off') + '">' + (coRule.enabled ? 'ON' : 'OFF') + '</span>' +
       '  </button>' +
       '  <button type="button" class="pm-notify-tab' + (isRainTab ? ' is-active' : '') + '" data-pm-rule-tab="rain_tomorrow">' +
       '    <span>☔ 雨予報</span>' +
@@ -4035,6 +4423,67 @@
           '  <label class="pm-notify-switch"><input type="checkbox" id="pmDmIncludeOutsource"' + (dmCond.includeOutsource !== false ? ' checked' : '') + disabledAttr + '> 依頼・期限間近の作業を含める</label>' +
           '  <label class="pm-notify-switch"><input type="checkbox" id="pmDmSkipEmpty"' + (dmCond.skipIfEmpty ? ' checked' : '') + disabledAttr + '> 対象の作業予定が0件の日は通知をスキップする</label>' +
           '</div>';
+      } else if (isClockOutTab) {
+        const coCond = coRule.condition || {};
+        const coExIds = Array.isArray(coCond.excludeMemberIds) ? coCond.excludeMemberIds : [];
+        const coMembers = members.filter(function (m) { return String(m.role || '').toLowerCase() !== 'developer'; });
+        const coExcludeChips = coMembers.length
+          ? coMembers.map(function (m) {
+            const active = coExIds.indexOf(m.id) >= 0;
+            return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-co-exclude-id="' + esc(m.id) + '"' + disabledAttr + '>' +
+              (active ? '🚫 ' : '') + esc(m.displayName || m.id) + '</button>';
+          }).join('')
+          : '<div class="pm-notify-note">メンバー情報を読み込み中...</div>';
+        const graceVal = isFinite(Number(coCond.graceMinutes)) ? Number(coCond.graceMinutes) : 0;
+        const graceOpts = [
+          { v: 0, l: '0分（退勤時刻ちょうど）' },
+          { v: 10, l: '10分後' },
+          { v: 15, l: '15分後' },
+          { v: 30, l: '30分後' },
+          { v: 60, l: '60分後' }
+        ].map(function (o) {
+          return '<option value="' + o.v + '"' + (graceVal === o.v ? ' selected' : '') + '>' + o.l + '</option>';
+        }).join('');
+        ruleConditionHtml =
+          '<div class="pm-notify-subbox" style="margin-bottom:12px; display:flex; flex-direction:column; gap:8px;">' +
+          '  <div class="pm-notify-label" style="margin:0;">🏠 未退勤アラートの判定・通知対象設定</div>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmCoUseShiftWorkEnd"' + (coCond.useShiftWorkEnd !== false ? ' checked' : '') + disabledAttr + '> シフト設定の退勤時刻（既定 17:00・スタッフ別の退勤時刻も自動反映）で判定する</label>' +
+          '  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '    <label class="pm-notify-label" for="pmCoGraceMinutes" style="margin:0;">退勤時刻からの猶予</label>' +
+          '    <select id="pmCoGraceMinutes" class="pm-notify-select" style="width:auto; min-width:190px;"' + disabledAttr + '>' + graceOpts + '</select>' +
+          '  </div>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmCoNotifySelf"' + (coCond.notifySelf !== false ? ' checked' : '') + disabledAttr + '> 未退勤のスタッフ本人へリマインド通知を送る</label>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmCoNotifyManagers"' + (coCond.notifyManagers !== false ? ' checked' : '') + disabledAttr + '> 管理者・下の送信先メンバーへ未退勤者一覧をまとめて通知する</label>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmCoRespectShiftExclude"' + (coCond.respectShiftExclude !== false ? ' checked' : '') + disabledAttr + '> シフト設定で対象外になっているスタッフを除外する</label>' +
+          '  <div style="margin-top:4px;">' +
+          '    <div class="pm-notify-label" style="margin-bottom:4px;">監視から除外するスタッフ（任意・タップで切替）</div>' +
+          '    <div class="pm-notify-chips">' + coExcludeChips + '</div>' +
+          '  </div>' +
+          '  <div class="pm-notify-note" style="margin-top:2px;">※ 「退勤時刻で判定」がONのときは、各スタッフの退勤予定時刻＋猶予分を過ぎても出勤中のままなら自動で通知します。下の「追加チェック時刻」を選ぶと、その時刻にも未退勤者を再通知できます。</div>' +
+          '</div>';
+      } else if (isAttMissingTab) {
+        const amCond = amRule.condition || {};
+        const amExIds = Array.isArray(amCond.excludeMemberIds) ? amCond.excludeMemberIds : [];
+        const amMembers = members.filter(function (m) { return String(m.role || '').toLowerCase() !== 'developer'; });
+        const amExcludeChips = amMembers.length
+          ? amMembers.map(function (m) {
+            const active = amExIds.indexOf(m.id) >= 0;
+            return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-am-exclude-id="' + esc(m.id) + '"' + disabledAttr + '>' +
+              (active ? '🚫 ' : '') + esc(m.displayName || m.id) + '</button>';
+          }).join('')
+          : '<div class="pm-notify-note">メンバー情報を読み込み中...</div>';
+        ruleConditionHtml =
+          '<div class="pm-notify-subbox" style="margin-bottom:12px; display:flex; flex-direction:column; gap:8px;">' +
+          '  <div class="pm-notify-label" style="margin:0;">⏰ 未出勤アラートの通知対象・判定設定</div>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmAmNotifySelf"' + (amCond.notifySelf !== false ? ' checked' : '') + disabledAttr + '> 未出勤のスタッフ本人へリマインド通知を送る</label>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmAmNotifyManagers"' + (amCond.notifyManagers !== false ? ' checked' : '') + disabledAttr + '> 管理者・下の送信先メンバーへ未出勤者一覧をまとめて通知する</label>' +
+          '  <label class="pm-notify-switch"><input type="checkbox" id="pmAmRespectShiftExclude"' + (amCond.respectShiftExclude !== false ? ' checked' : '') + disabledAttr + '> シフト設定で対象外になっているスタッフを除外する</label>' +
+          '  <div style="margin-top:4px;">' +
+          '    <div class="pm-notify-label" style="margin-bottom:4px;">監視から除外するスタッフ（任意・タップで切替）</div>' +
+          '    <div class="pm-notify-chips">' + amExcludeChips + '</div>' +
+          '  </div>' +
+          '  <div class="pm-notify-note" style="margin-top:2px;">※ 確定シフトがある月はシフトの出勤/当番を参照し、未確定の月は出勤カレンダー（農園定休・特別休業・個人定休・休暇・休出例外）から自動判定します。</div>' +
+          '</div>';
       } else if (isDeTab) {
         const deCond = deRule.condition || {};
         ruleConditionHtml =
@@ -4241,7 +4690,11 @@
           '</div>';
       }
 
-      const dailyPresetTimes = isDmTab ? DAILY_MORNING_TIME_PRESETS : DAILY_EVENING_TIME_PRESETS;
+      const dailyPresetTimes = isClockOutTab
+        ? CLOCK_OUT_MISSING_TIME_PRESETS
+        : (isAttMissingTab
+          ? ATTENDANCE_MISSING_TIME_PRESETS
+          : (isDmTab ? DAILY_MORNING_TIME_PRESETS : DAILY_EVENING_TIME_PRESETS));
       const dailySelectedTimes = Array.isArray(rule.schedule && rule.schedule.times) ? rule.schedule.times : [];
       const dailyCustomTimes = dailySelectedTimes.filter(function (t) { return dailyPresetTimes.indexOf(t) < 0; });
       const dailyAllTimes = dailyPresetTimes.concat(dailyCustomTimes).sort();
@@ -4255,15 +4708,15 @@
         : (isDailyTab
           ? (
             '<div style="margin-bottom:12px;">' +
-            '  <div class="pm-notify-label">配信時刻（日本時間・複数選択可）</div>' +
+            '  <div class="pm-notify-label">' + (isClockOutTab ? ((coRule.condition && coRule.condition.useShiftWorkEnd !== false) ? '追加チェック時刻（任意・再通知したい時刻があれば選択）' : 'チェック・通知時刻') : (isAttMissingTab ? 'チェック・通知時刻' : '配信時刻')) + '（日本時間・複数選択可）</div>' +
             '  <div class="pm-notify-chips">' + dailyTimeChipsHtml + '</div>' +
             (isAdmin ? (
               '<div class="pm-ms-custom-row" style="margin-top:6px;">' +
-              '  <input type="time" id="pmDailyCustomTime" class="pm-notify-input" value="' + (isDmTab ? '07:00' : '17:00') + '">' +
+              '  <input type="time" id="pmDailyCustomTime" class="pm-notify-input" value="' + (isClockOutTab ? '18:00' : (isAttMissingTab ? '08:30' : (isDmTab ? '07:00' : '17:00'))) + '">' +
               '  <button type="button" class="pm-notify-btn is-sm" data-pm-daily-add-time>＋ 時刻を追加</button>' +
               '</div>'
             ) : '') +
-            '  <div class="pm-notify-note" style="margin-top:4px;">※ 初期設定は' + (isDmTab ? ' <strong>07:00</strong>' : ' <strong>17:00</strong>') + 'です。バックグラウンド配信は5分間隔で確認して届けます。</div>' +
+            '  <div class="pm-notify-note" style="margin-top:4px;">' + (isClockOutTab ? '※ シフト退勤時刻自動判定がONの場合、追加時刻が空でも各スタッフの退勤時刻に自動配信します。バックグラウンド配信は5分間隔で確認します。' : ('※ 初期設定は' + (isAttMissingTab ? ' <strong>08:30</strong>' : (isDmTab ? ' <strong>07:00</strong>' : ' <strong>17:00</strong>')) + 'です。バックグラウンド配信は5分間隔で確認して届けます。')) + '</div>' +
             '</div>'
           )
           : (isHvTab
@@ -4297,7 +4750,7 @@
         return '<option value="' + esc(f.id) + '"' + (selected ? ' selected' : '') + '>' + esc(f.name) + (f.locationName ? '（' + esc(f.locationName) + '）' : '') + '</option>';
       }).join('');
 
-      const ruleIcon = isHvTab ? '🌡️' : (isMsTab ? '📈' : (isFindTab ? '📡' : (isGaTab ? '🌱' : (isPaTab ? '🚨' : (isDmTab ? '🌅' : (isDeTab ? '🌇' : '☔'))))));
+      const ruleIcon = isHvTab ? '🌡️' : (isMsTab ? '📈' : (isFindTab ? '📡' : (isGaTab ? '🌱' : (isPaTab ? '🚨' : (isDmTab ? '🌅' : (isDeTab ? '🌇' : (isAttMissingTab ? '⏰' : (isClockOutTab ? '🏠' : '☔'))))))));
       const locationCardHtml = (isGaTab || isPaTab || isDailyTab)
         ? (
           '<div class="pm-notify-card">' +
@@ -4362,12 +4815,20 @@
 
       const checkNowLabel = isFindTab
         ? '🔍 判定タイミングを確認'
-        : (isDailyTab
-          ? '🔍 今の報告内容をプレビュー（送信なし）'
-          : (isMsTab ? '🔍 今の相場・天候を判定（送信なし）' : '🔍 今の予報を確認（送信なし）'));
-      const dispatchNowLabel = isDailyTab
-        ? '🚀 今の内容で今すぐ配信'
-        : (isMsTab ? '🚀 値上がり対象があれば今すぐ配信' : '🚀 条件一致なら今すぐ配信');
+        : (isClockOutTab
+          ? '🔍 今の未退勤状況を確認（送信なし）'
+          : (isAttMissingTab
+            ? '🔍 今の未出勤状況を確認（送信なし）'
+            : (isDailyTab
+              ? '🔍 今の報告内容をプレビュー（送信なし）'
+              : (isMsTab ? '🔍 今の相場・天候を判定（送信なし）' : '🔍 今の予報を確認（送信なし）'))));
+      const dispatchNowLabel = isClockOutTab
+        ? '🚀 未退勤者がいれば今すぐ配信'
+        : (isAttMissingTab
+          ? '🚀 未出勤者がいれば今すぐ配信'
+          : (isDailyTab
+            ? '🚀 今の内容で今すぐ配信'
+            : (isMsTab ? '🚀 値上がり対象があれば今すぐ配信' : '🚀 条件一致なら今すぐ配信')));
 
       mainTabHtml =
         '<div class="pm-notify-card">' +
@@ -4403,7 +4864,7 @@
         '    <div class="pm-notify-chips">' + dowChipsHtml + '</div>' +
         '  </div>')) +
         '  <div>' +
-        '    <div class="pm-notify-label">送信先（だれに送るか）</div>' +
+        '    <div class="pm-notify-label">送信先' + (isClockOutTab ? '（未退勤一覧の通知先）' : (isAttMissingTab ? '（未出勤一覧の通知先）' : '（だれに送るか）')) + '</div>' +
         '    <div class="pm-notify-chips">' +
         '      <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'all' ? ' is-active' : '') + '" data-pm-rcpt-mode="all"' + disabledAttr + '>👥 全員</button>' +
         '      <button type="button" class="pm-notify-chip' + (rule.recipients.mode === 'admins' ? ' is-active' : '') + '" data-pm-rcpt-mode="admins"' + disabledAttr + '>🛡️ 管理者のみ</button>' +
@@ -4855,6 +5316,24 @@
       if (elOut) rule.condition.includeOutsource = elOut.checked;
       const elSkip = root.querySelector('#pmDmSkipEmpty');
       if (elSkip) rule.condition.skipIfEmpty = elSkip.checked;
+    } else if (tab === 'clock_out_missing') {
+      const elU = root.querySelector('#pmCoUseShiftWorkEnd');
+      if (elU) rule.condition.useShiftWorkEnd = elU.checked;
+      const elG = root.querySelector('#pmCoGraceMinutes');
+      if (elG && isFinite(Number(elG.value))) rule.condition.graceMinutes = Math.max(0, Math.min(180, Math.round(Number(elG.value))));
+      const elS = root.querySelector('#pmCoNotifySelf');
+      if (elS) rule.condition.notifySelf = elS.checked;
+      const elM = root.querySelector('#pmCoNotifyManagers');
+      if (elM) rule.condition.notifyManagers = elM.checked;
+      const elR = root.querySelector('#pmCoRespectShiftExclude');
+      if (elR) rule.condition.respectShiftExclude = elR.checked;
+    } else if (tab === 'attendance_missing') {
+      const elS = root.querySelector('#pmAmNotifySelf');
+      if (elS) rule.condition.notifySelf = elS.checked;
+      const elM = root.querySelector('#pmAmNotifyManagers');
+      if (elM) rule.condition.notifyManagers = elM.checked;
+      const elR = root.querySelector('#pmAmRespectShiftExclude');
+      if (elR) rule.condition.respectShiftExclude = elR.checked;
     } else if (tab === 'daily_evening_summary') {
       const elG = root.querySelector('#pmDeIncludeGrowth');
       if (elG) rule.condition.includeGrowthAlerts = elG.checked;
@@ -5177,8 +5656,9 @@
         const t = btn.getAttribute('data-pm-daily-time');
         const times = Array.isArray(activeRule.schedule.times) ? activeRule.schedule.times.slice() : [];
         const idx = times.indexOf(t);
+        const allowEmpty = activeRule.key === 'clock_out_missing' && activeRule.condition && activeRule.condition.useShiftWorkEnd !== false;
         if (idx >= 0) {
-          if (times.length <= 1) return;
+          if (times.length <= 1 && !allowEmpty) return;
           times.splice(idx, 1);
         } else {
           if (times.length >= 6) return;
@@ -5186,6 +5666,49 @@
           times.sort();
         }
         activeRule.schedule.times = times;
+        renderModal();
+      });
+    });
+
+    const coUseShiftEl = root.querySelector('#pmCoUseShiftWorkEnd');
+    if (coUseShiftEl) {
+      coUseShiftEl.addEventListener('change', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        renderModal();
+      });
+    }
+
+    root.querySelectorAll('[data-pm-co-exclude-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const co = getRuleByKey(state.draft, 'clock_out_missing');
+        if (!co.condition) co.condition = {};
+        const mid = String(btn.getAttribute('data-pm-co-exclude-id') || '').trim();
+        if (!mid) return;
+        const list = Array.isArray(co.condition.excludeMemberIds) ? co.condition.excludeMemberIds.slice() : [];
+        const idx = list.indexOf(mid);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(mid);
+        co.condition.excludeMemberIds = list;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-am-exclude-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!isAdmin) return;
+        syncDraftFromDom(root);
+        const am = getRuleByKey(state.draft, 'attendance_missing');
+        if (!am.condition) am.condition = {};
+        const mid = String(btn.getAttribute('data-pm-am-exclude-id') || '').trim();
+        if (!mid) return;
+        const list = Array.isArray(am.condition.excludeMemberIds) ? am.condition.excludeMemberIds.slice() : [];
+        const idx = list.indexOf(mid);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(mid);
+        am.condition.excludeMemberIds = list;
         renderModal();
       });
     });
@@ -6001,9 +6524,13 @@
           ? '外気温・予報を確認中...'
           : (ruleKey === 'market_price_surge'
             ? '市場データと主産地気象を分析中...'
-            : ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary')
-              ? '予定・作業実績を集計中...'
-              : '天気予報を確認中...'))
+            : (ruleKey === 'clock_out_missing'
+              ? '本日の出勤・退勤打刻を確認中...'
+              : (ruleKey === 'attendance_missing'
+                ? '本日の出勤予定・打刻を確認中...'
+                : ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary')
+                  ? '予定・作業実績を集計中...'
+                  : '天気予報を確認中...'))))
       };
       renderModal();
       try {
@@ -6033,7 +6560,38 @@
           }
         }
 
-        if (ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary') {
+        if (ruleKey === 'clock_out_missing') {
+          const ev = res.evaluation || {};
+          const list = Array.isArray(ev.openMembers) ? ev.openMembers : [];
+          const namesHtml = list.length
+            ? ('<br>未退勤: ' + list.map(function (m) {
+              return esc(m.displayName) + '（出勤 ' + esc(m.clockInTime || '--:--') + ' / 予定 ' + esc(m.workEnd || '--:--') + (m.isPastWorkEnd ? '・経過済' : '') + '）';
+            }).join('、'))
+            : '';
+          state.statusBox = {
+            kind: res.matched ? 'warm' : 'clear',
+            html:
+              '<strong>' + (res.matched ? '🏠 未退勤のスタッフがいます' : '✅ 全員退勤済みです') + '</strong><br>' +
+              '対象日: ' + esc(ev.dateLabel || '') + ' ／ 出勤済 <strong>' + esc(ev.clockedInCount || 0) + '</strong>名 ／ 退勤済 <strong>' + esc(ev.clockedOutCount || 0) + '</strong>名 ／ 未退勤 <strong>' + esc(list.length) + '</strong>名（既定退勤時刻 ' + esc(ev.defaultWorkEnd || '17:00') + '）' +
+              namesHtml
+          };
+        } else if (ruleKey === 'attendance_missing') {
+          const ev = res.evaluation || {};
+          const list = Array.isArray(ev.missingMembers) ? ev.missingMembers : [];
+          const namesHtml = list.length
+            ? ('<br>未出勤: ' + list.map(function (m) {
+              return esc(m.displayName) + '（' + esc(m.shiftLabel || '出勤予定') + (m.department ? ('・' + esc(m.department)) : '') + '）';
+            }).join('、'))
+            : '';
+          state.statusBox = {
+            kind: res.matched ? 'warm' : 'clear',
+            html:
+              '<strong>' + (res.matched ? '⏰ 未出勤のスタッフがいます' : '✅ 問題ありません') + '</strong><br>' +
+              '対象日: ' + esc(ev.dateLabel || '') + ' ／ 出勤予定 <strong>' + esc(ev.scheduledCount || 0) + '</strong>名 ／ 出勤済 <strong>' + esc(ev.clockedInCount || 0) + '</strong>名 ／ 未出勤 <strong>' + esc(list.length) + '</strong>名' +
+              (ev.usedPublishedShift ? '（確定シフト参照）' : '（出勤カレンダー参照）') +
+              namesHtml
+          };
+        } else if (ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary') {
           const ev = res.evaluation || {};
           const content = ev.content || {};
           state.statusBox = {
@@ -6108,7 +6666,7 @@
           if (r.webPush) lines.push('・③ スマホPush: ' + (r.webPush.ok ? ('✅ 送信済 (' + r.webPush.sentCount + '台)') : ('⚠️ ' + esc(r.webPush.message || (r.webPush.errors || []).join(', ') || '未送信'))));
           state.statusBox = { kind: 'clear', html: lines.join('<br>') };
           state.config = await callBridgeAction('notifications_getConfig', {});
-          syncRecentInAppDeliveries(state.config);
+          syncRecentInAppDeliveries(state.config, true);
         } else {
           const testDate = getJstNowInfo().ymd;
           if (ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary') {
@@ -6145,6 +6703,18 @@
               authorName: currentUserName() || 'テストユーザー',
               notes: '生育チェック通知のテスト表示です'
             });
+          } else if (ruleKey === 'clock_out_missing') {
+            showDailyReportBanner({
+              reportKind: 'evening',
+              title: '【テスト】🏠【退勤確認】まだ退勤打刻がありません',
+              body: '退勤予定時刻を過ぎていますが出勤中のままになっています。退勤忘れの場合はアプリから退勤を押してください。'
+            });
+          } else if (ruleKey === 'attendance_missing') {
+            showDailyReportBanner({
+              reportKind: 'morning',
+              title: '【テスト】⏰【未出勤確認】まだ出勤打刻がありません',
+              body: '本日が出勤日ですが出勤打刻が確認できていません。出勤忘れの場合はアプリから出勤を押してください。'
+            });
           } else if (ruleKey === 'daily_morning_brief') {
             showDailyReportBanner({
               reportKind: 'morning',
@@ -6173,6 +6743,7 @@
               targetDate: testDate,
               alertKind: 'open',
               dismissKey: '',
+              isTest: true,
               title: '【テスト】🪟 ハウスを開ける｜' + testPrefix + '外気温 23.5℃',
               currentTempC: 23.5,
               openTempC: hvRule.condition.openTempC,
@@ -6196,7 +6767,7 @@
           }
           state.statusBox = {
             kind: 'clear',
-            html: '✅ ① アプリ内テストバナーを表示しました。（※ メール・Web Push のテスト送信には Edge Function <code>notifications-dispatch</code> のデプロイが必要です）'
+            html: '✅ ① アプリ内テスト通知を表示しました。（※ メール・Web Push のテスト送信には Edge Function <code>notifications-dispatch</code> のデプロイが必要です）'
           };
         }
       } catch (err) {
@@ -6218,7 +6789,7 @@
         const res = await callBridgeAction('notifications_checkNow', { dispatch: true, ruleKey: ruleKey, settings: state.draft });
         state.config = await callBridgeAction('notifications_getConfig', {});
         if (!res.dispatched) {
-          if ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary') && res.evaluation) {
+          if ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary' || ruleKey === 'attendance_missing' || ruleKey === 'clock_out_missing') && res.evaluation) {
             state.statusBox = {
               kind: 'clear',
               html: '📋 ' + esc(res.evaluation.reasonText) + ' のため、配信はスキップされました。'
@@ -6240,7 +6811,7 @@
             };
           }
         } else {
-          const headSummary = ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary') && res.evaluation)
+          const headSummary = ((ruleKey === 'daily_morning_brief' || ruleKey === 'daily_evening_summary' || ruleKey === 'attendance_missing' || ruleKey === 'clock_out_missing') && res.evaluation)
             ? esc(res.evaluation.reasonText)
             : ((ruleKey === 'market_price_surge' && res.evaluation)
               ? esc(res.evaluation.reasonText)
@@ -6253,7 +6824,7 @@
               '<strong>🚀 配信を実行しました</strong>（' + headSummary + '）<br>' +
               '① アプリ内: ' + esc(res.inAppSent) + '件 ／ ② メール: 成功 ' + esc(res.emailSent) + '件（失敗 ' + esc(res.emailFailed) + '件） ／ ③ Web Push: 成功 ' + esc(res.pushSent) + '件（失敗 ' + esc(res.pushFailed) + '件）'
           };
-          syncRecentInAppDeliveries(state.config);
+          syncRecentInAppDeliveries(state.config, true);
         }
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ 配信エラー: ' + esc(err.message || err) };
@@ -6366,7 +6937,9 @@
           buildDefaultFindHubMoveRule(),
           buildDefaultGrowthAlertRule(),
           buildDefaultDailyMorningRule(),
-          buildDefaultDailyEveningRule()
+          buildDefaultDailyEveningRule(),
+          buildDefaultAttendanceMissingRule(),
+          buildDefaultClockOutMissingRule()
         ],
         reminders: []
       };

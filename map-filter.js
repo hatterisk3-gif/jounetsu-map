@@ -1,6 +1,6 @@
 /**
  * 地図レイヤーフィルター（schedule / worker / admin 共通）
- * 圃場・看板・拠点・Googleマップ店舗ピンの表示切替
+ * 圃場・看板・拠点・地点・作業ピン・Googleマップ店舗ピンの表示切替
  */
 (function (global) {
   var STORAGE_KEY = 'passionMapLayerFilter';
@@ -9,8 +9,10 @@
     signs: true,
     bases: true,
     places: true,
-    googlePoi: true
+    googlePoi: true,
+    workPins: false
   };
+  var LAYER_KEYS = ['fields', 'signs', 'bases', 'places', 'googlePoi', 'workPins'];
 
   var state = Object.assign({}, DEFAULT_STATE);
   var mapRef = null;
@@ -21,6 +23,11 @@
   var btnEl = null;
   var inited = false;
   var applying = false;
+  var workPinRecords = [];
+  var workPinMarkers = [];
+  var workPinInfoWindow = null;
+  var workPinsLoaded = false;
+  var workPinsLoading = null;
 
   function readStored_() {
     try {
@@ -33,7 +40,8 @@
         signs: parsed.signs !== false,
         bases: parsed.bases !== false,
         places: parsed.places !== false,
-        googlePoi: parsed.googlePoi !== false
+        googlePoi: parsed.googlePoi !== false,
+        workPins: parsed.workPins === true
       };
     } catch (e) {
       return null;
@@ -64,7 +72,154 @@
   }
 
   function isLayerOn_(key) {
+    if (DEFAULT_STATE[key] === false) return state[key] === true;
     return state[key] !== false;
+  }
+
+  function escHtml_(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function workPinZoom_() {
+    try {
+      if (mapRef && typeof mapRef.getZoom === 'function') return Number(mapRef.getZoom()) || 15;
+    } catch (e) { /* ignore */ }
+    return 15;
+  }
+
+  function workPinIcon_() {
+    return {
+      path: (global.google && google.maps && google.maps.SymbolPath) ? google.maps.SymbolPath.CIRCLE : 0,
+      scale: 10,
+      fillColor: '#D32F2F',
+      fillOpacity: 1,
+      strokeColor: '#ffffff',
+      strokeWeight: 2
+    };
+  }
+
+  function workPinLabel_(workName, zoom) {
+    if (zoom < 17) return null;
+    return {
+      text: String(workName || '作業'),
+      color: '#B71C1C',
+      fontSize: '12px',
+      fontWeight: 'bold',
+      className: 'work-map-pin-label'
+    };
+  }
+
+  function clearWorkMapPinMarkers_() {
+    workPinMarkers.forEach(function (mk) {
+      try { mk.setMap(null); } catch (e) { /* ignore */ }
+    });
+    workPinMarkers = [];
+    if (workPinInfoWindow) {
+      try { workPinInfoWindow.close(); } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function workPinInfoHtml_(rec, pin) {
+    var memo = String((pin && (pin.memo || pin.label)) || '').trim();
+    var rows = [
+      '<div style="font-weight:bold;color:#B71C1C;margin-bottom:4px;">' + escHtml_(rec.workName || '作業') + '</div>'
+    ];
+    if (rec.workDate) rows.push('<div>日付: ' + escHtml_(rec.workDate) + '</div>');
+    if (rec.author) rows.push('<div>記録者: ' + escHtml_(rec.author) + '</div>');
+    if (rec.fieldName) rows.push('<div>圃場: ' + escHtml_(rec.fieldName) + '</div>');
+    if (memo) rows.push('<div>メモ: ' + escHtml_(memo) + '</div>');
+    return '<div style="font-size:12px;line-height:1.45;min-width:140px;">' + rows.join('') + '</div>';
+  }
+
+  function renderWorkMapPinOverlay_() {
+    clearWorkMapPinMarkers_();
+    if (!mapRef || !global.google || !google.maps) return;
+    if (!workPinInfoWindow) {
+      try { workPinInfoWindow = new google.maps.InfoWindow(); } catch (eIw) { workPinInfoWindow = null; }
+    }
+    var zoom = workPinZoom_();
+    var show = isLayerOn_('workPins') && zoom >= 15;
+    workPinRecords.forEach(function (rec) {
+      (rec.pins || []).forEach(function (pin) {
+        var mk = new google.maps.Marker({
+          position: { lat: Number(pin.lat), lng: Number(pin.lng) },
+          map: mapRef,
+          icon: workPinIcon_(),
+          label: workPinLabel_(rec.workName, zoom),
+          zIndex: 980,
+          visible: show,
+          title: String(rec.workName || '作業')
+        });
+        mk.__workMapPin = true;
+        mk.__workRec = rec;
+        mk.addListener('click', function () {
+          if (!workPinInfoWindow) return;
+          workPinInfoWindow.setContent(workPinInfoHtml_(rec, pin));
+          workPinInfoWindow.open({ map: mapRef, anchor: mk });
+        });
+        workPinMarkers.push(mk);
+      });
+    });
+  }
+
+  function applyWorkMapPinVisibility_() {
+    var on = isLayerOn_('workPins');
+    if (!on) {
+      workPinMarkers.forEach(function (mk) {
+        try { mk.setVisible(false); } catch (e) { /* ignore */ }
+      });
+      if (workPinInfoWindow) {
+        try { workPinInfoWindow.close(); } catch (e2) { /* ignore */ }
+      }
+      return;
+    }
+    if (!workPinsLoaded) {
+      loadWorkMapPins_();
+      return;
+    }
+    if (!workPinMarkers.length && workPinRecords.length) renderWorkMapPinOverlay_();
+    var zoom = workPinZoom_();
+    var show = zoom >= 15;
+    workPinMarkers.forEach(function (mk) {
+      try {
+        mk.setVisible(show);
+        if (show) mk.setLabel(workPinLabel_(mk.__workRec && mk.__workRec.workName, zoom));
+      } catch (e3) { /* ignore */ }
+    });
+  }
+
+  function loadWorkMapPins_(force) {
+    if (!isLayerOn_('workPins') && !force) return Promise.resolve(workPinRecords);
+    if (workPinsLoading && !force) return workPinsLoading;
+    if (typeof global.callGAS !== 'function') return Promise.resolve(workPinRecords);
+    workPinsLoading = Promise.resolve(global.callGAS('getWorkMapPins', {}, 1, { timeoutMs: 30000 }))
+      .then(function (rows) {
+        workPinRecords = Array.isArray(rows) ? rows : [];
+        workPinsLoaded = true;
+        renderWorkMapPinOverlay_();
+        applyWorkMapPinVisibility_();
+        return workPinRecords;
+      })
+      .catch(function () {
+        workPinsLoaded = true;
+        workPinRecords = [];
+        clearWorkMapPinMarkers_();
+        return workPinRecords;
+      })
+      .then(function (rows) {
+        workPinsLoading = null;
+        return rows;
+      });
+    return workPinsLoading;
+  }
+
+  function refreshWorkMapPins_() {
+    if (!workPinsLoaded && !isLayerOn_('workPins')) return Promise.resolve(workPinRecords);
+    workPinsLoaded = false;
+    return loadWorkMapPins_(true);
   }
 
   function isPoiManagedStyleRule_(s) {
@@ -204,6 +359,7 @@
         applyOneItem_(polys[id]);
       }
       applyGooglePoiStyles_();
+      applyWorkMapPinVisibility_();
       updateFilteredBadge_();
     } finally {
       applying = false;
@@ -216,7 +372,9 @@
   }
 
   function anyFilterOff_() {
-    return !state.fields || !state.signs || !state.bases || !state.places || !state.googlePoi;
+    return LAYER_KEYS.some(function (key) {
+      return !!state[key] !== !!DEFAULT_STATE[key];
+    });
   }
 
   function updateFilteredBadge_() {
@@ -227,7 +385,7 @@
 
   function syncUiFromState_() {
     if (!panelEl) return;
-    ['fields', 'signs', 'bases', 'places', 'googlePoi'].forEach(function (key) {
+    LAYER_KEYS.forEach(function (key) {
       var input = panelEl.querySelector('input[data-layer="' + key + '"]');
       if (input) input.checked = !!state[key];
     });
@@ -240,18 +398,18 @@
     lastPoiApplied = null;
     saveState_();
     syncUiFromState_();
+    if (key === 'workPins' && on) loadWorkMapPins_();
     refreshMapLayerFilter_();
   }
 
   function setAllLayers_(on) {
-    state.fields = !!on;
-    state.signs = !!on;
-    state.bases = !!on;
-    state.places = !!on;
-    state.googlePoi = !!on;
+    LAYER_KEYS.forEach(function (key) {
+      state[key] = !!on;
+    });
     lastPoiApplied = null;
     saveState_();
     syncUiFromState_();
+    if (on) loadWorkMapPins_();
     refreshMapLayerFilter_();
   }
 
@@ -333,11 +491,12 @@
       '<span>地図表示フィルター</span>' +
       '<button type="button" class="map-layer-filter-close" aria-label="閉じる">×</button>' +
       '</div>' +
-      '<p class="map-layer-filter-hint">オフにした項目は地図上に出ません。初期はすべて表示です。</p>' +
+      '<p class="map-layer-filter-hint">オフにした項目は地図上に出ません。作業ピンは初期オフです。</p>' +
       rowHtml_('fields', '🌿', '圃場') +
       rowHtml_('signs', '🪧', '看板') +
       rowHtml_('bases', '📍', '拠点') +
       rowHtml_('places', '📌', '地点') +
+      rowHtml_('workPins', '🛠️', '作業ピン') +
       rowHtml_('googlePoi', '🏪', 'Googleマップの店舗') +
       '<div class="map-layer-filter-actions">' +
       '<button type="button" data-action="all-on">すべてON</button>' +
@@ -436,6 +595,7 @@
     applyGooglePoiStyles_();
     // データ読込前でもUIは出す。ポリゴン反映は idle / 明示呼び出しで
     applyMapLayerFilter_();
+    if (isLayerOn_('workPins')) loadWorkMapPins_();
     inited = true;
   }
 
@@ -455,6 +615,8 @@
   global.classifyMapLayerItem_ = classifyItem_;
   global.getMapLayerFilterState_ = function () { return Object.assign({}, state); };
   global.setMapLayerFilter_ = setLayer_;
+  global.refreshWorkMapPins_ = refreshWorkMapPins_;
+  global.loadWorkMapPins_ = loadWorkMapPins_;
 })(window);
 
 window.closeInAppGoogleMap_ = window.closeInAppGoogleMap_ || function () {

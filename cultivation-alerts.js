@@ -927,17 +927,265 @@
     }
   }
 
-  // ---- 地図上の圃場アラート強調 ----
+  // ---- 地図上の圃場アラート強調・チカチカ点滅 ----
+  var blinkEntries_ = [];
+  var blinkTimer_ = null;
+  var blinkPhaseOn_ = true;
+  var blinkShouldPause_ = null;
+  var blinkIntervalMs_ = 450;
+  var blinkVisBound_ = false;
+
+  function ensureBlinkStyles_() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('pmFieldAlertBlinkStyle')) return;
+    var st = document.createElement('style');
+    st.id = 'pmFieldAlertBlinkStyle';
+    st.textContent =
+      '@keyframes pmAlertLegendBlink {' +
+      '  0%, 49% { background: #FF1744; border-color: #FFEB3B; box-shadow: 0 0 6px rgba(255,23,68,0.85); }' +
+      '  50%, 100% { background: #FFCDD2; border-color: #D32F2F; box-shadow: none; }' +
+      '}' +
+      '.pm-alert-blink-swatch {' +
+      '  display: inline-block; width: 12px; height: 12px; border-radius: 50%;' +
+      '  border: 2px solid #FFEB3B; box-sizing: border-box; flex-shrink: 0;' +
+      '  background: #FF1744; animation: pmAlertLegendBlink 0.9s steps(1, end) infinite;' +
+      '}';
+    document.head.appendChild(st);
+  }
+
+  function findBlinkEntryByPoly_(poly) {
+    for (var i = 0; i < blinkEntries_.length; i++) {
+      if (blinkEntries_[i] && blinkEntries_[i].polygon === poly) return blinkEntries_[i];
+    }
+    return null;
+  }
+
+  function readPolygonStyle_(poly) {
+    if (!poly || typeof poly.get !== 'function') return null;
+    try {
+      var fillColor = poly.get('fillColor');
+      var fillOpacity = poly.get('fillOpacity');
+      var strokeColor = poly.get('strokeColor');
+      var strokeOpacity = poly.get('strokeOpacity');
+      var strokeWeight = poly.get('strokeWeight');
+      var zIndex = poly.get('zIndex');
+      return {
+        fillColor: fillColor != null ? fillColor : '#4CAF50',
+        fillOpacity: fillOpacity != null ? fillOpacity : 0.4,
+        strokeColor: strokeColor != null ? strokeColor : (fillColor != null ? fillColor : '#4CAF50'),
+        strokeOpacity: strokeOpacity != null ? strokeOpacity : 1,
+        strokeWeight: strokeWeight != null ? strokeWeight : 2,
+        zIndex: zIndex != null ? zIndex : 1
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildBlinkStyles_(severity, baseStyle, keepBaseOnOff) {
+    var base = baseStyle || {};
+    if (severity === 'high') {
+      return {
+        onStyle: {
+          fillColor: '#FF1744',
+          fillOpacity: 0.78,
+          strokeColor: '#FFEB3B',
+          strokeOpacity: 1,
+          strokeWeight: 5,
+          zIndex: 45
+        },
+        offStyle: {
+          fillColor: (keepBaseOnOff && base.fillColor) ? base.fillColor : '#FF5252',
+          fillOpacity: keepBaseOnOff ? 0.20 : 0.16,
+          strokeColor: '#D32F2F',
+          strokeOpacity: 0.75,
+          strokeWeight: 2.5,
+          zIndex: 45
+        }
+      };
+    }
+    return {
+      onStyle: {
+        fillColor: '#FF9100',
+        fillOpacity: 0.72,
+        strokeColor: '#FFEB3B',
+        strokeOpacity: 1,
+        strokeWeight: 4.5,
+        zIndex: 40
+      },
+      offStyle: {
+        fillColor: (keepBaseOnOff && base.fillColor) ? base.fillColor : '#FFA726',
+        fillOpacity: keepBaseOnOff ? 0.20 : 0.16,
+        strokeColor: '#EF6C00',
+        strokeOpacity: 0.75,
+        strokeWeight: 2,
+        zIndex: 40
+      }
+    };
+  }
+
+  function restoreEntryBaseStyle_(entry) {
+    if (!entry || !entry.polygon || !entry.baseStyle) return;
+    try {
+      if (typeof entry.polygon.getMap === 'function' && !entry.polygon.getMap()) return;
+      if (typeof entry.polygon.setOptions === 'function') {
+        entry.polygon.setOptions(entry.baseStyle);
+      }
+    } catch (e) {}
+  }
+
+  function applyBlinkFrame_(phaseOn) {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (typeof blinkShouldPause_ === 'function' && blinkShouldPause_()) return;
+    for (var i = 0; i < blinkEntries_.length; i++) {
+      var entry = blinkEntries_[i];
+      if (!entry || !entry.polygon) continue;
+      try {
+        if (typeof entry.polygon.getMap === 'function' && !entry.polygon.getMap()) continue;
+        if (typeof entry.polygon.getVisible === 'function' && entry.polygon.getVisible() === false) continue;
+        if (typeof entry.polygon.setOptions === 'function') {
+          entry.polygon.setOptions(phaseOn ? entry.onStyle : entry.offStyle);
+        }
+      } catch (e) {}
+    }
+  }
+
+  function bindBlinkVisibilityOnce_() {
+    if (blinkVisBound_ || typeof document === 'undefined' || !document.addEventListener) return;
+    blinkVisBound_ = true;
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && blinkEntries_.length > 0) {
+        applyBlinkFrame_(blinkPhaseOn_);
+      }
+    });
+  }
+
+  function stopFieldBlinkOnMap(opts) {
+    opts = opts || {};
+    if (blinkTimer_ !== null) {
+      clearInterval(blinkTimer_);
+      blinkTimer_ = null;
+    }
+    if (opts.restore !== false) {
+      for (var i = 0; i < blinkEntries_.length; i++) {
+        restoreEntryBaseStyle_(blinkEntries_[i]);
+      }
+    }
+    blinkEntries_ = [];
+  }
+
+  function syncFieldBlinkOnMap(opts) {
+    opts = opts || {};
+    var polygons = opts.polygons || global.loadedPolygons || {};
+    var skipIds = opts.skipIds || {};
+    var extraSeverityById = opts.extraSeverityById || {};
+    var keepBaseOnOff = opts.keepBaseOnOff !== false;
+    var prevEntries = blinkEntries_;
+    var nextEntries = [];
+    var nextPolys = [];
+
+    Object.keys(polygons).forEach(function (pid) {
+      var p = polygons[pid];
+      if (!p || p.isMarker || !p.polygon) return;
+      var sid = String(p.id != null ? p.id : pid);
+      var keyPid = String(pid);
+      if (skipIds[sid] || skipIds[keyPid]) return;
+
+      var alerts = getFieldAlerts(sid, p.name);
+      var sev = alerts.length ? getMaxSeverity(alerts) : '';
+      var extraSev = extraSeverityById[sid] || extraSeverityById[keyPid] || '';
+      var finalSev = (sev === 'high' || extraSev === 'high') ? 'high' : ((sev || extraSev) ? 'warn' : '');
+      if (!finalSev) return;
+
+      var prevEntry = findBlinkEntryByPoly_(p.polygon);
+      var baseStyle = (typeof opts.getBaseStyle === 'function' ? opts.getBaseStyle(p) : null) ||
+        (prevEntry && prevEntry.baseStyle) ||
+        readPolygonStyle_(p.polygon);
+      var styles = buildBlinkStyles_(finalSev, baseStyle, keepBaseOnOff);
+      nextEntries.push({
+        id: sid,
+        polygon: p.polygon,
+        severity: finalSev,
+        baseStyle: baseStyle,
+        onStyle: styles.onStyle,
+        offStyle: styles.offStyle
+      });
+      nextPolys.push(p.polygon);
+    });
+
+    if (!opts.skipRestoreRemoved) {
+      for (var i = 0; i < prevEntries.length; i++) {
+        var oldEntry = prevEntries[i];
+        if (!oldEntry || !oldEntry.polygon) continue;
+        if (skipIds[oldEntry.id]) continue;
+        if (nextPolys.indexOf(oldEntry.polygon) === -1) {
+          restoreEntryBaseStyle_(oldEntry);
+        }
+      }
+    }
+
+    blinkEntries_ = nextEntries;
+    blinkShouldPause_ = typeof opts.shouldPause === 'function' ? opts.shouldPause : null;
+    bindBlinkVisibilityOnce_();
+
+    if (blinkEntries_.length === 0) {
+      if (blinkTimer_ !== null) {
+        clearInterval(blinkTimer_);
+        blinkTimer_ = null;
+      }
+      return 0;
+    }
+
+    ensureBlinkStyles_();
+    if (blinkTimer_ === null) {
+      blinkTimer_ = setInterval(function () {
+        blinkPhaseOn_ = !blinkPhaseOn_;
+        applyBlinkFrame_(blinkPhaseOn_);
+      }, blinkIntervalMs_);
+    }
+    applyBlinkFrame_(blinkPhaseOn_);
+    return blinkEntries_.length;
+  }
+
+  function getBlinkingFieldCount() {
+    return blinkEntries_.length;
+  }
+
+  function buildFieldPopupAlertHtml(fieldId, fieldName) {
+    var alerts = getFieldAlerts(fieldId, fieldName);
+    if (!alerts.length) return '';
+    var sev = getMaxSeverity(alerts);
+    var c = badgeColors_(sev);
+    var previewLines = alerts.slice(0, 2).map(function (a) {
+      var aIc = a.severity === 'high' ? '🚨' : '⚠️';
+      var txt = esc(a.text || a.category || '');
+      var vTag = a.varietyName ? (' [' + esc(a.varietyName) + ']') : '';
+      return '<div style="font-size:11px;color:#333;margin-top:2px;line-height:1.35;">' + aIc + vTag + ' ' + txt + '</div>';
+    }).join('');
+    return '<div style="text-align:left;background:' + c.bg + ';border:1px solid ' + c.border + ';border-radius:6px;padding:6px 8px;margin-bottom:8px;">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
+      '<span style="font-size:11.5px;font-weight:bold;color:' + c.fg + ';">' + c.icon + ' 圃場の問題アラート (' + alerts.length + '件)</span>' +
+      '<button type="button" onclick="window.PassionMapAlerts.openFieldModal(\'' + escJs(baseFieldId_(fieldId)) + '\',\'' + escJs(fieldName || '') + '\')" style="padding:2px 7px;background:' + c.fg + ';color:#fff;border:none;border-radius:4px;font-size:10px;font-weight:bold;cursor:pointer;white-space:nowrap;">詳細・管理</button>' +
+      '</div>' +
+      previewLines +
+      '</div>';
+  }
+
   function applyFieldAlertOverlaysOnMap(opts) {
     opts = opts || {};
     var polys = global.loadedPolygons || {};
     var skipIds = opts.skipIds || {};
+    var baseStylesById = {};
     Object.keys(polys).forEach(function (pid) {
       var p = polys[pid];
       if (!p || p.isMarker || !p.polygon) return;
-      if (skipIds[String(p.id)]) return;
+      var sid = String(p.id != null ? p.id : pid);
+      if (skipIds[sid] || skipIds[String(pid)]) return;
       var alerts = getFieldAlerts(p.id, p.name);
       if (!alerts.length) return;
+      var prevEntry = findBlinkEntryByPoly_(p.polygon);
+      var capturedBase = (prevEntry && prevEntry.baseStyle) || readPolygonStyle_(p.polygon);
+      if (capturedBase) baseStylesById[sid] = capturedBase;
       var sev = getMaxSeverity(alerts);
       var stroke = sev === 'high' ? '#D32F2F' : '#EF6C00';
       var fill = sev === 'high' ? '#EF5350' : '#FFA726';
@@ -962,6 +1210,15 @@
             className: 'polygon-label'
           });
         } catch (e) {}
+      }
+    });
+    syncFieldBlinkOnMap({
+      polygons: polys,
+      skipIds: skipIds,
+      keepBaseOnOff: false,
+      shouldPause: opts.shouldPause,
+      getBaseStyle: function (p) {
+        return baseStylesById[String(p && p.id)] || null;
       }
     });
   }
@@ -1039,6 +1296,10 @@
     jumpToField: jumpToField,
     openPhotoZoom: openPhotoZoom_,
     applyFieldAlertOverlaysOnMap: applyFieldAlertOverlaysOnMap,
+    syncFieldBlinkOnMap: syncFieldBlinkOnMap,
+    stopFieldBlinkOnMap: stopFieldBlinkOnMap,
+    getBlinkingFieldCount: getBlinkingFieldCount,
+    buildFieldPopupAlertHtml: buildFieldPopupAlertHtml,
     renderFieldAlertSummaryBar: renderFieldAlertSummaryBar,
     renderFocusedFieldAlertBox: renderFocusedFieldAlertBox
   };

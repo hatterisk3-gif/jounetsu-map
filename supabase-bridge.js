@@ -2671,6 +2671,9 @@
       uneSimData: uneSimData,
       water_status: meta.water_status || 'stopped',
       drainage_status: meta.drainage_status || '',
+      hasWaterInlet: normalizeHasWaterInlet_(meta.hasWaterInlet),
+      waterInletStartMonth: normalizeWaterMonth_(meta.waterInletStartMonth),
+      waterInletEndMonth: normalizeWaterMonth_(meta.waterInletEndMonth),
       soilType: row.soil_type || '',
       googleMapsUrl: meta.googleMapsUrl || '',
       directDumpAllowed: !(meta.directDumpAllowed === false || meta.directDumpAllowed === '不可'),
@@ -2707,6 +2710,19 @@
       if (s && out.indexOf(s) < 0) out.push(s);
     });
     return out;
+  }
+
+  function normalizeHasWaterInlet_(raw) {
+    if (raw === true || raw === 'true' || raw === '1' || raw === 1 || raw === 'あり' || raw === 'yes') return true;
+    if (raw === false || raw === 'false' || raw === '0' || raw === 0 || raw === 'なし' || raw === 'no') return false;
+    return null;
+  }
+
+  function normalizeWaterMonth_(raw) {
+    if (raw === '' || raw === null || raw === undefined) return null;
+    var n = parseInt(raw, 10);
+    if (!isNaN(n) && n >= 1 && n <= 12) return n;
+    return null;
   }
 
   async function findFieldByAnyId_(orgId, anyId) {
@@ -3191,6 +3207,9 @@
           uneSimData: slimUneSimData_(meta.uneSimDataRaw != null ? meta.uneSimDataRaw : r.ridge_data),
           water_status: meta.water_status || 'stopped',
           drainage_status: meta.drainage_status || '',
+          hasWaterInlet: normalizeHasWaterInlet_(meta.hasWaterInlet),
+          waterInletStartMonth: normalizeWaterMonth_(meta.waterInletStartMonth),
+          waterInletEndMonth: normalizeWaterMonth_(meta.waterInletEndMonth),
           soilType: r.soil_type || '',
           registeredAt: meta.registeredAt || r.created_at || '',
           isMarker: false
@@ -3204,6 +3223,9 @@
           fItem.soilType,
           fItem.water_status,
           fItem.drainage_status,
+          String(fItem.hasWaterInlet == null ? '' : fItem.hasWaterInlet),
+          String(fItem.waterInletStartMonth || ''),
+          String(fItem.waterInletEndMonth || ''),
           fItem.uneSimData,
           JSON.stringify(fItem.coords)
         ].join('\u0001');
@@ -3337,6 +3359,54 @@
         item.isMarker = !!(fld && fld.entity_type === 'sign');
         return item;
       });
+    });
+
+    registerAction('getWorkMapPins', async function () {
+      var orgId = await resolveCurrentOrgId_();
+      var recs = await restSelectAll_(
+        'field_records',
+        'org_id=eq.' + encodeURIComponent(orgId) +
+        '&record_type=eq.work' +
+        '&select=id,legacy_id,work_name,work_date,author_name,field_name,payload' +
+        '&order=work_date.desc,recorded_at.desc'
+      );
+      var seen = {};
+      var out = [];
+      (recs || []).forEach(function (rec) {
+        if (!rec) return;
+        var p = (rec.payload && typeof rec.payload === 'object') ? rec.payload : {};
+        var d = (p.data && typeof p.data === 'object') ? p.data : {};
+        if (String(d.sharedFromAuthor || '').trim()) return;
+        var pins = [];
+        (Array.isArray(d.mapPins) ? d.mapPins : []).forEach(function (pin, idx) {
+          if (!pin || typeof pin !== 'object') return;
+          var lat = Number(pin.lat);
+          var lng = Number(pin.lng);
+          if (!isFinite(lat) || !isFinite(lng)) return;
+          pins.push({
+            id: String(pin.id || ('pin_' + idx)),
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            label: String(pin.label || '').trim(),
+            memo: String(pin.memo || pin.label || '').trim()
+          });
+        });
+        if (!pins.length) return;
+        var origId = p.origRecordId || rec.legacy_id || rec.id;
+        if (String(origId).indexOf('::') >= 0) origId = String(origId).split('::')[0];
+        origId = String(origId || '').trim();
+        if (!origId || seen[origId]) return;
+        seen[origId] = true;
+        out.push({
+          recordId: origId,
+          workName: String(rec.work_name || d.workName || '').trim() || '作業',
+          workDate: String(rec.work_date || d.workDate || '').trim(),
+          author: String(rec.author_name || '').trim(),
+          fieldName: String(rec.field_name || d.placeLabel || '').trim(),
+          pins: pins
+        });
+      });
+      return out;
     });
 
     registerAction('getFieldPhotoFingerprints', async function (params) {
@@ -3473,6 +3543,7 @@
       var nowParts = formatJstNowParts_();
       var uneRaw = params.uneSimData ? String(params.uneSimData) : '';
       var ridgeData = parseJsonMaybe_(uneRaw, []);
+      var hasWI = normalizeHasWaterInlet_(params.hasWaterInlet);
       var body = {
         org_id: orgId,
         legacy_id: newId,
@@ -3501,6 +3572,9 @@
           registeredAt: nowParts.fullSlash,
           water_status: 'stopped',
           drainage_status: '',
+          hasWaterInlet: hasWI,
+          waterInletStartMonth: hasWI === false ? null : normalizeWaterMonth_(params.waterInletStartMonth),
+          waterInletEndMonth: hasWI === false ? null : normalizeWaterMonth_(params.waterInletEndMonth),
           manureData: {},
           fieldMemo: null,
           googleMapsUrl: String(params.googleMapsUrl || '').trim(),
@@ -3531,6 +3605,7 @@
         var coords = parseJsonMaybe_(p.coords, []);
         var uneRaw = p.uneSimData ? String(p.uneSimData) : '';
         var ridgeData = parseJsonMaybe_(uneRaw, []);
+        var hasWI = normalizeHasWaterInlet_(p.hasWaterInlet);
         return {
           org_id: orgId,
           legacy_id: newId,
@@ -3550,6 +3625,9 @@
           meta: {
             registeredAt: nowParts.fullSlash,
             water_status: 'stopped',
+            hasWaterInlet: hasWI,
+            waterInletStartMonth: hasWI === false ? null : normalizeWaterMonth_(p.waterInletStartMonth),
+            waterInletEndMonth: hasWI === false ? null : normalizeWaterMonth_(p.waterInletEndMonth),
             manureData: {},
             googleMapsUrl: String(p.googleMapsUrl || '').trim(),
             directDumpAllowed: !(p.directDumpAllowed === false || p.directDumpAllowed === '不可' || p.directDumpAllowed === 'false'),
@@ -3602,6 +3680,19 @@
         }
         if (params.water_status !== undefined) meta.water_status = String(params.water_status || 'stopped');
         if (params.drainage_status !== undefined) meta.drainage_status = String(params.drainage_status || '');
+        if (params.hasWaterInlet !== undefined) {
+          meta.hasWaterInlet = normalizeHasWaterInlet_(params.hasWaterInlet);
+          if (meta.hasWaterInlet === false) {
+            meta.waterInletStartMonth = null;
+            meta.waterInletEndMonth = null;
+          }
+        }
+        if (params.waterInletStartMonth !== undefined) {
+          meta.waterInletStartMonth = (meta.hasWaterInlet === false) ? null : normalizeWaterMonth_(params.waterInletStartMonth);
+        }
+        if (params.waterInletEndMonth !== undefined) {
+          meta.waterInletEndMonth = (meta.hasWaterInlet === false) ? null : normalizeWaterMonth_(params.waterInletEndMonth);
+        }
         if (params.soilType !== undefined) patch.soil_type = String(params.soilType || '');
         if (params.googleMapsUrl !== undefined) meta.googleMapsUrl = String(params.googleMapsUrl || '').trim();
         if (params.directDumpAllowed !== undefined) {
@@ -4840,7 +4931,7 @@
     });
 
     return [
-      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getWorkLogRecords', 'getFieldPhotoFingerprints', 'getDriveImageBase64',
+      'getInitData', 'getMapDelta', 'getPolygonPhotos', 'getWorkLogRecords', 'getWorkMapPins', 'getFieldPhotoFingerprints', 'getDriveImageBase64',
       'savePolygon', 'savePolygonBatch', 'updatePolygon', 'deletePolygon', 'deletePolygonBatch',
       'getViewpoints', 'saveViewpoint', 'deleteViewpoint',
       'getToukiDetails', 'saveTouki', 'saveFieldMemo', 'getFieldMemoHistory',
@@ -14814,8 +14905,12 @@
       for (var i = 0; i < updates.length; i++) {
         var upd = updates[i];
         if (!upd || !upd.id) continue;
+        var rawId = String(upd.id).trim();
+        var encId = encodeURIComponent(rawId);
+        var isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId);
+        var filterQ = isUuid ? ('or=(legacy_id.eq.' + encId + ',id.eq.' + encId + ')') : ('legacy_id=eq.' + encId);
         await restFetch(
-          'rest/v1/machines?org_id=eq.' + encodeURIComponent(orgId) + '&legacy_id=eq.' + encodeURIComponent(String(upd.id)),
+          'rest/v1/machines?org_id=eq.' + encodeURIComponent(orgId) + '&' + filterQ,
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -21517,6 +21612,119 @@
       };
     }
 
+    function notifDefaultAttendanceMissingRule_() {
+      return {
+        key: 'attendance_missing',
+        name: '出勤日の未出勤アラート',
+        description: '今日が出勤日なのに出勤打刻されていないスタッフがいるとき、本人と管理者へ通知します',
+        enabled: true,
+        condition: {
+          notifySelf: true,
+          notifyManagers: true,
+          respectShiftExclude: true,
+          excludeMemberIds: []
+        },
+        schedule: { times: ['08:30'], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'admins', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeAttendanceMissingRule_(raw) {
+      var fb = notifDefaultAttendanceMissingRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      var exIds = Array.isArray(cond.excludeMemberIds)
+        ? cond.excludeMemberIds.map(function (x) { return String(x || '').trim(); }).filter(Boolean).slice(0, 100)
+        : [];
+      return {
+        key: 'attendance_missing',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          notifySelf: typeof cond.notifySelf === 'boolean' ? cond.notifySelf : fb.condition.notifySelf,
+          notifyManagers: typeof cond.notifyManagers === 'boolean' ? cond.notifyManagers : fb.condition.notifyManagers,
+          respectShiftExclude: typeof cond.respectShiftExclude === 'boolean' ? cond.respectShiftExclude : fb.condition.respectShiftExclude,
+          excludeMemberIds: exIds
+        },
+        schedule: {
+          times: notifNormalizeDailyTimes_(sched.times, fb.schedule.times),
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
+    function notifDefaultClockOutMissingRule_() {
+      return {
+        key: 'clock_out_missing',
+        name: '退勤時刻の未退勤アラート',
+        description: '出勤打刻済みで退勤時刻になっても退勤されていないスタッフがいるとき、本人と管理者へ通知します',
+        enabled: true,
+        condition: {
+          useShiftWorkEnd: true,
+          graceMinutes: 0,
+          notifySelf: true,
+          notifyManagers: true,
+          respectShiftExclude: true,
+          excludeMemberIds: []
+        },
+        schedule: { times: [], daysOfWeek: [0, 1, 2, 3, 4, 5, 6] },
+        channels: { inApp: true, email: false, webPush: true, line: false, webhook: false },
+        recipients: { mode: 'admins', memberIds: [], extraEmails: [] }
+      };
+    }
+
+    function notifNormalizeClockOutMissingRule_(raw) {
+      var fb = notifDefaultClockOutMissingRule_();
+      var r = (raw && typeof raw === 'object') ? raw : {};
+      var cond = (r.condition && typeof r.condition === 'object') ? r.condition : {};
+      var sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : {};
+      var common = notifNormalizeCommonRule_(r, fb);
+      var useShift = typeof cond.useShiftWorkEnd === 'boolean' ? cond.useShiftWorkEnd : fb.condition.useShiftWorkEnd;
+      var graceRaw = Number(cond.graceMinutes);
+      var grace = isFinite(graceRaw) ? Math.max(0, Math.min(180, Math.round(graceRaw))) : fb.condition.graceMinutes;
+      var exIds = Array.isArray(cond.excludeMemberIds)
+        ? cond.excludeMemberIds.map(function (x) { return String(x || '').trim(); }).filter(Boolean).slice(0, 100)
+        : [];
+      var rawTimes = Array.isArray(sched.times) ? sched.times : [];
+      var times = [];
+      for (var ti = 0; ti < rawTimes.length && times.length < 6; ti++) {
+        var m = String(rawTimes[ti] || '').trim().match(/^(\d{1,2}):(\d{1,2})$/);
+        if (!m) continue;
+        var hh = Number(m[1]);
+        var mm = Number(m[2]);
+        if (!isFinite(hh) || !isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
+        var norm = (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+        if (times.indexOf(norm) < 0) times.push(norm);
+      }
+      times.sort();
+      return {
+        key: 'clock_out_missing',
+        name: String(r.name || fb.name),
+        description: String(r.description || fb.description),
+        enabled: typeof r.enabled === 'boolean' ? r.enabled : fb.enabled,
+        condition: {
+          useShiftWorkEnd: useShift,
+          graceMinutes: grace,
+          notifySelf: typeof cond.notifySelf === 'boolean' ? cond.notifySelf : fb.condition.notifySelf,
+          notifyManagers: typeof cond.notifyManagers === 'boolean' ? cond.notifyManagers : fb.condition.notifyManagers,
+          respectShiftExclude: typeof cond.respectShiftExclude === 'boolean' ? cond.respectShiftExclude : fb.condition.respectShiftExclude,
+          excludeMemberIds: exIds
+        },
+        schedule: {
+          times: (!useShift && times.length === 0) ? ['17:30'] : times,
+          daysOfWeek: (Array.isArray(sched.daysOfWeek) && sched.daysOfWeek.length) ? sched.daysOfWeek.slice() : fb.schedule.daysOfWeek.slice()
+        },
+        channels: common.channels,
+        recipients: common.recipients
+      };
+    }
+
     var PHOTO_ANOMALY_DEFAULT_ISSUES_ = ['pest_disease', 'growth_env', 'quality_pack', 'equipment_safety'];
     var PHOTO_ANOMALY_DEFAULT_CATS_ = ['field_photos', 'sign_photos', 'machine_photos', 'vehicle_photos', 'tool_photos', 'material_photos', 'manual_photos', 'other'];
 
@@ -21753,6 +21961,8 @@
       var dmRaw = rawRules.find(function (x) { return x && x.key === 'daily_morning_brief'; }) || null;
       var deRaw = rawRules.find(function (x) { return x && x.key === 'daily_evening_summary'; }) || null;
       var paRaw = rawRules.find(function (x) { return x && x.key === 'photo_anomaly_alert'; }) || null;
+      var amRaw = rawRules.find(function (x) { return x && x.key === 'attendance_missing'; }) || null;
+      var coRaw = rawRules.find(function (x) { return x && x.key === 'clock_out_missing'; }) || null;
       var fut = (obj.futureChannels && typeof obj.futureChannels === 'object') ? obj.futureChannels : {};
 
       var rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
@@ -21782,7 +21992,9 @@
           notifNormalizeGrowthAlertRule_(gaRaw),
           notifNormalizeDailyMorningRule_(dmRaw),
           notifNormalizeDailyEveningRule_(deRaw),
-          notifNormalizePhotoAnomalyRule_(paRaw)
+          notifNormalizePhotoAnomalyRule_(paRaw),
+          notifNormalizeAttendanceMissingRule_(amRaw),
+          notifNormalizeClockOutMissingRule_(coRaw)
         ],
         reminders: reminders,
         futureChannels: {
@@ -25962,6 +26174,842 @@
   registerShippingMasterHandlers_();
 
   // ========================================================================
+  // 収穫・出荷 人員計画＆学習エンジン（売り先別予定・畑属性学習・出荷逆算）
+  //   既存 public.org_settings (org_id, setting_key, value) を使用
+  //   - hsp.config
+  //   - hsp.plan.<YYYY-MM-DD>
+  //   - hsp.hlog.<YYYY-MM>  ({ items: [...] })
+  //   - hsp.slog.<YYYY-MM>  ({ items: [...] })
+  // ========================================================================
+  function hspAddDaysYmd_(ymd, delta) {
+    var p = String(ymd || '').split('-').map(Number);
+    if (p.length !== 3 || !p[0]) return '';
+    var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2] + (Number(delta) || 0)));
+    return (
+      dt.getUTCFullYear() + '-' +
+      String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' +
+      String(dt.getUTCDate()).padStart(2, '0')
+    );
+  }
+
+  function hspListRecentYms_(baseYmd, count) {
+    var ym = String(baseYmd || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym)) ym = formatJstNowParts_().dateDash.slice(0, 7);
+    var out = [];
+    var cur = ym;
+    var n = Math.max(1, Math.min(24, parseInt(count, 10) || 6));
+    for (var i = 0; i < n; i++) {
+      out.push(cur);
+      var p = cur.split('-').map(Number);
+      var dt = new Date(Date.UTC(p[0], p[1] - 2, 1));
+      cur = dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0');
+    }
+    return out;
+  }
+
+  function hspNormKey_(s) {
+    return String(s == null ? '' : s)
+      .trim()
+      .toLowerCase()
+      .replace(/[\u30a1-\u30f6]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0x60); })
+      .replace(/[\s　ー－\-_・/()（）]/g, '');
+  }
+
+  function hspIsWeightUnit_(unit) {
+    var u = String(unit || '').trim().toLowerCase();
+    return u === 'kg' || u === 'g' || u === 't' || u === 'キロ' || u === 'グラム' || u === 'トン' || u === 'l' || u === 'ml';
+  }
+
+  function hspIsPieceUnit_(unit) {
+    var u = String(unit || '').trim().toLowerCase();
+    if (!u) return true;
+    return u === '個' || u === '玉' || u === '本' || u === '袋' || u === 'パック' || u === 'p' || u === '束' || u === 'ネット';
+  }
+
+  function hspIsBoxUnit_(unit) {
+    var u = String(unit || '').trim().toLowerCase();
+    return u === '箱' || u === 'ケース' || u === 'c/s' || u === 'cs' || u === 'コンテナ';
+  }
+
+  function hspParseMinsFromWork_(r, d) {
+    var mins = r && r.net_minutes != null ? Number(r.net_minutes) : null;
+    if (mins != null && isFinite(mins) && mins > 0) return mins;
+    var tStr = String((d && d.totalTime) || '').trim();
+    var m1 = tStr.match(/(\d+)\s*時間\s*(\d+)?\s*分?/);
+    if (m1) return (Number(m1[1]) || 0) * 60 + (Number(m1[2]) || 0);
+    var m2 = tStr.match(/^(\d{1,2}):(\d{2})$/);
+    if (m2) return (Number(m2[1]) || 0) * 60 + (Number(m2[2]) || 0);
+    var st = String((r && r.start_time) || (d && d.startTime) || '').trim();
+    var en = String((r && r.end_time) || (d && d.endTime) || '').trim();
+    var ms = st.match(/(\d{1,2}):(\d{2})/);
+    var me = en.match(/(\d{1,2}):(\d{2})/);
+    if (ms && me) {
+      var diff = (Number(me[1]) * 60 + Number(me[2])) - (Number(ms[1]) * 60 + Number(ms[2]));
+      var br = Number((r && r.break_minutes) || (d && d.breakMinutes) || 0) || 0;
+      if (diff > br) return diff - br;
+    }
+    return 0;
+  }
+
+  function hspRound2_(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
+
+  function hspGenId_(prefix) {
+    return (prefix || 'hsp') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function registerHarvestShippingPlannerHandlers_() {
+    registerAction('hsp_getBundle', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var todayYmd = formatJstNowParts_().dateDash;
+      var targetDate = shipAccYmd_(params.date) || todayYmd;
+      var targetYm = targetDate.slice(0, 7);
+      var fromYmd = hspAddDaysYmd_(targetDate, -180);
+      var recentYms = hspListRecentYms_(targetDate, 6);
+
+      var shipSlipQueries = recentYms.map(function (ym) {
+        return restSelectAll_(
+          'org_settings',
+          'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.ship.' + ym + '.*') + '&select=setting_key,value'
+        ).catch(function () { return []; });
+      });
+
+      var fetched = await Promise.all([
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('hsp.config') + '&select=value&limit=1').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('hsp.plan.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('hsp.hlog.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('hsp.slog.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.partner.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restSelectAll_('org_settings', 'org_id=eq.' + encOrg + '&setting_key=like.' + encodeURIComponent('shipacc.pack.*') + '&select=setting_key,value').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shipmst.plan.' + targetDate) + '&select=value&limit=1').catch(function () { return []; }),
+        restSelectAll_('fields', 'org_id=eq.' + encOrg + '&entity_type=eq.field&select=id,legacy_id,name,location_name,field_condition,area_sqm,soil_type,ridge_direction,ridge_width,status').catch(function () { return []; }),
+        restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=in.(crop,delivery_destination)&is_active=eq.true&select=master_type,name,data&order=sort_order.asc').catch(function () { return []; }),
+        restSelectAll_(
+          'field_records',
+          'org_id=eq.' + encOrg +
+          '&record_type=eq.work&work_date=gte.' + encodeURIComponent(fromYmd) +
+          '&work_date=lte.' + encodeURIComponent(targetDate) +
+          '&select=id,legacy_id,field_id,field_name,work_date,work_name,crop_name,author_name,worker_count,start_time,end_time,break_minutes,net_minutes,payload' +
+          '&order=work_date.desc,recorded_at.desc'
+        ).catch(function () { return []; }),
+        restSelectAll_('lots', 'org_id=eq.' + encOrg + '&order=generated_at.desc&limit=200').catch(function () { return []; }),
+        restSelectAll_('org_members', 'org_id=eq.' + encOrg + '&is_active=eq.true&select=id,login_id,display_name,department,location,role,weekly_off_days,work_day_exceptions').catch(function () { return []; }),
+        restSelectAll_('attendance_records', 'org_id=eq.' + encOrg + '&record_kind=eq.leave&work_date=eq.' + encodeURIComponent(targetDate) + '&select=user_name,event_type,payload').catch(function () { return []; }),
+        restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent('shift_plan_' + targetYm) + '&select=value&limit=1').catch(function () { return []; }),
+        Promise.all(shipSlipQueries)
+      ]);
+
+      var configVal = (Array.isArray(fetched[0]) && fetched[0].length && fetched[0][0].value) ? fetched[0][0].value : null;
+
+      var plansByDate = {};
+      var latestPrevPlan = null;
+      var latestPrevDate = '';
+      (fetched[1] || []).forEach(function (r) {
+        var sk = String(r.setting_key || '');
+        var d = sk.replace(/^hsp\.plan\./, '');
+        if (!d || !r.value || typeof r.value !== 'object') return;
+        plansByDate[d] = r.value;
+        if (d !== targetDate && d < targetDate && d > latestPrevDate) {
+          latestPrevDate = d;
+          latestPrevPlan = r.value;
+        }
+      });
+      if (!latestPrevPlan) {
+        Object.keys(plansByDate).sort().reverse().some(function (d) {
+          if (d !== targetDate) {
+            latestPrevDate = d;
+            latestPrevPlan = plansByDate[d];
+            return true;
+          }
+          return false;
+        });
+      }
+
+      var manualHarvestLogs = [];
+      (fetched[2] || []).forEach(function (r) {
+        var arr = (r.value && Array.isArray(r.value.items)) ? r.value.items : [];
+        arr.forEach(function (it) {
+          if (it && typeof it === 'object' && it.id) {
+            manualHarvestLogs.push(Object.assign({ source: 'manual' }, it));
+          }
+        });
+      });
+
+      var manualShippingLogs = [];
+      (fetched[3] || []).forEach(function (r) {
+        var arr = (r.value && Array.isArray(r.value.items)) ? r.value.items : [];
+        arr.forEach(function (it) {
+          if (it && typeof it === 'object' && it.id) {
+            manualShippingLogs.push(Object.assign({ source: 'manual' }, it));
+          }
+        });
+      });
+
+      var partners = (fetched[4] || [])
+        .map(function (r) { return shipAccNormalizePartner_(r.value, r.setting_key); })
+        .filter(function (p) { return p.id && p.name && p.isActive !== false; })
+        .sort(function (a, b) {
+          if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+          return a.name.localeCompare(b.name, 'ja');
+        });
+      var partnerNameById = {};
+      var partnerCatById = {};
+      var partnerCatByKey = {};
+      partners.forEach(function (p) {
+        partnerNameById[p.id] = p.name;
+        partnerCatById[p.id] = p.category || '';
+        partnerCatByKey[hspNormKey_(p.name)] = p.category || '';
+      });
+
+      var packPresets = (fetched[5] || [])
+        .map(function (r) { return shipAccNormalizePackPreset_(r.value, r.setting_key); })
+        .filter(function (p) { return p.id && p.cropName && p.isActive !== false; });
+      var packCountMap = {};
+      packPresets.forEach(function (p) {
+        var pk = hspNormKey_(p.destination || '') + '|' + hspNormKey_(p.cropName || '');
+        if (Number(p.packCount) > 0 && !packCountMap[pk]) {
+          packCountMap[pk] = Number(p.packCount);
+        }
+        var ck = '|' + hspNormKey_(p.cropName || '');
+        if (Number(p.packCount) > 0 && !packCountMap[ck]) {
+          packCountMap[ck] = Number(p.packCount);
+        }
+      });
+
+      var shipMstPlanRow = (Array.isArray(fetched[6]) && fetched[6].length && fetched[6][0].value) ? fetched[6][0].value : null;
+      var shipMasterPlanHint = null;
+      if (shipMstPlanRow && typeof shipMstPlanRow === 'object') {
+        var smTotal = 0;
+        var smByCrop = {};
+        if (shipMstPlanRow.totals && typeof shipMstPlanRow.totals === 'object') {
+          Object.keys(shipMstPlanRow.totals).forEach(function (k) {
+            var q = Number(shipMstPlanRow.totals[k]) || 0;
+            if (q > 0) {
+              smTotal += q;
+              smByCrop[k] = q;
+            }
+          });
+        } else if (shipMstPlanRow.quantities && typeof shipMstPlanRow.quantities === 'object') {
+          Object.keys(shipMstPlanRow.quantities).forEach(function (cropOrStore) {
+            var val = shipMstPlanRow.quantities[cropOrStore];
+            if (typeof val === 'number' && val > 0) {
+              smTotal += val;
+            } else if (val && typeof val === 'object') {
+              Object.keys(val).forEach(function (subKey) {
+                var sv = Number(val[subKey]) || 0;
+                if (sv > 0) {
+                  smTotal += sv;
+                  smByCrop[subKey] = (smByCrop[subKey] || 0) + sv;
+                }
+              });
+            }
+          });
+        }
+        if (smTotal > 0) {
+          shipMasterPlanHint = {
+            date: targetDate,
+            destination: 'すきとく市',
+            totalQty: Math.round(smTotal),
+            byCrop: smByCrop
+          };
+        }
+      }
+
+      var fields = (fetched[7] || []).map(function (f) {
+        return {
+          id: String(f.id || ''),
+          legacyId: String(f.legacy_id || ''),
+          name: String(f.name || '').trim(),
+          location: String(f.location_name || '').trim(),
+          condition: String(f.field_condition || '').trim(),
+          areaSqm: f.area_sqm != null ? Number(f.area_sqm) : null,
+          soilType: String(f.soil_type || '').trim(),
+          ridgeDirection: String(f.ridge_direction || '').trim(),
+          ridgeWidth: f.ridge_width != null ? Number(f.ridge_width) : null,
+          status: String(f.status || '').trim()
+        };
+      }).filter(function (f) { return f.name; })
+        .sort(function (a, b) { return a.name.localeCompare(b.name, 'ja'); });
+
+      var fieldByUuid = {};
+      var fieldByLegacy = {};
+      var fieldByNameKey = {};
+      fields.forEach(function (f) {
+        if (f.id) fieldByUuid[f.id] = f;
+        if (f.legacyId) fieldByLegacy[f.legacyId] = f;
+        fieldByNameKey[hspNormKey_(f.name)] = f;
+      });
+
+      var crops = [];
+      var seenCrop = {};
+      var masterDests = [];
+      var seenDest = {};
+      (fetched[8] || []).forEach(function (m) {
+        if (m.master_type === 'crop') {
+          var cn = String(m.name || '').trim();
+          if (cn && !seenCrop[cn]) {
+            seenCrop[cn] = true;
+            crops.push(cn);
+          }
+        } else if (m.master_type === 'delivery_destination') {
+          var dn = String((m.data && m.data.name) || m.name || '').trim();
+          if (dn && !seenDest[dn]) {
+            seenDest[dn] = true;
+            masterDests.push(dn);
+          }
+        }
+      });
+
+      var workRows = fetched[9] || [];
+      var lotRows = fetched[10] || [];
+      var members = fetched[11] || [];
+      var leaveRows = fetched[12] || [];
+      var shiftPlanRow = (Array.isArray(fetched[13]) && fetched[13].length && fetched[13][0].value) ? fetched[13][0].value : null;
+      var slipRowsNested = fetched[14] || [];
+
+      // 1) ロット情報を 日付 × 畑 × 作物 で集計（作業記録に収穫個数が無い場合の補完＆当日ヒント用）
+      var lotHarvestByKey = {};
+      var todayLotQty = 0;
+      var todayLotCount = 0;
+      var todayLotByField = {};
+      lotRows.forEach(function (l) {
+        if (!l) return;
+        var bd = (l.breakdown && typeof l.breakdown === 'object') ? l.breakdown : {};
+        var hYmd = shipAccYmd_(bd.harvestDateYmd || bd.harvestDate || '');
+        if (!hYmd) {
+          var lm = String(l.lot_id || '').match(/^L-(\d{4})(\d{2})(\d{2})/);
+          if (lm) hYmd = lm[1] + '-' + lm[2] + '-' + lm[3];
+        }
+        if (!hYmd) return;
+        var unit = String(l.unit_name || bd.unit || '').trim();
+        if (hspIsWeightUnit_(unit)) return;
+        var qty = (bd.total != null && bd.total !== '' && isFinite(Number(bd.total)))
+          ? Number(bd.total)
+          : ((Number(l.initial_containers) > 0 && Number(l.unit_qty) > 0) ? Number(l.initial_containers) * Number(l.unit_qty) : 0);
+        if (!(qty > 0)) return;
+        var fn = String(l.field_name || '').split(',')[0].trim();
+        var cn = String(l.crop_name || '').trim();
+        if (hYmd === targetDate) {
+          todayLotQty += qty;
+          todayLotCount += 1;
+          if (fn) todayLotByField[fn] = (todayLotByField[fn] || 0) + qty;
+        }
+        if (hYmd >= fromYmd && hYmd <= targetDate && fn) {
+          var lk = hYmd + '|' + hspNormKey_(fn) + '|' + hspNormKey_(cn);
+          lotHarvestByKey[lk] = (lotHarvestByKey[lk] || 0) + qty;
+          var lkNoCrop = hYmd + '|' + hspNormKey_(fn) + '|';
+          lotHarvestByKey[lkNoCrop] = (lotHarvestByKey[lkNoCrop] || 0) + qty;
+        }
+      });
+
+      // 2) 作業記録から自動収穫実績 (autoHarvestLogs) を集計
+      var harvGroups = {};
+      var seenHarvOrig = {};
+      var todayWorkHarvQty = 0;
+      workRows.forEach(function (r) {
+        if (!r) return;
+        var payload = r.payload || {};
+        var d = payload.data || {};
+        var workName = String(r.work_name || '').trim();
+        var hq = (d.harvestQty && typeof d.harvestQty === 'object') ? d.harvestQty : null;
+        if (workName.indexOf('収穫') < 0 && !hq) return;
+        var origId = String(payload.origRecordId || String(r.legacy_id || '').split('::')[0] || r.id);
+        if (seenHarvOrig[origId]) return;
+        seenHarvOrig[origId] = true;
+
+        var wDate = normYmdStr_(r.work_date);
+        if (!wDate) return;
+        var fieldName = String(r.field_name || '').split(',')[0].trim();
+        var cropName = String(r.crop_name || (hq && hq.crop) || '').trim();
+        var fObj = (r.field_id && fieldByUuid[r.field_id]) || fieldByNameKey[hspNormKey_(fieldName)] || null;
+        var gk = wDate + '|' + hspNormKey_(fieldName || (fObj ? fObj.name : '')) + '|' + hspNormKey_(cropName);
+        if (!harvGroups[gk]) {
+          harvGroups[gk] = {
+            date: wDate,
+            fieldId: fObj ? fObj.id : '',
+            fieldName: fObj ? fObj.name : fieldName,
+            crop: cropName,
+            workers: {},
+            explicitWorkerCount: 0,
+            minutes: 0,
+            qty: 0,
+            recordCount: 0
+          };
+        }
+        var g = harvGroups[gk];
+        var isSharedCopy = !!String(d.sharedFromAuthor || '').trim();
+        var author = String(r.author_name || '').trim();
+        if (author) g.workers[author] = true;
+        if (!isSharedCopy && Array.isArray(d.workMembers)) {
+          d.workMembers.forEach(function (m) {
+            var nm = String((m && (m.name || m.id)) || '').trim();
+            if (nm) g.workers[nm] = true;
+          });
+        }
+        var wc = Number(r.worker_count) || 0;
+        if (wc > g.explicitWorkerCount) g.explicitWorkerCount = wc;
+        var mins = hspParseMinsFromWork_(r, d);
+        if (mins > 0) g.minutes += mins;
+        g.recordCount += 1;
+
+        if (!isSharedCopy && hq) {
+          var hqUnit = String(hq.contentUnit || '').trim();
+          var hqTotal = Number(hq.contentTotal);
+          if (!hspIsWeightUnit_(hqUnit) && isFinite(hqTotal) && hqTotal > 0) {
+            g.qty += hqTotal;
+            if (wDate === targetDate) todayWorkHarvQty += hqTotal;
+          }
+        }
+      });
+
+      var autoHarvestLogs = [];
+      Object.keys(harvGroups).forEach(function (gk) {
+        var g = harvGroups[gk];
+        if (!g.fieldName && !g.crop) return;
+        var qty = g.qty;
+        if (!(qty > 0)) {
+          var lKey = g.date + '|' + hspNormKey_(g.fieldName) + '|' + hspNormKey_(g.crop);
+          var lKeyFallback = g.date + '|' + hspNormKey_(g.fieldName) + '|';
+          qty = lotHarvestByKey[lKey] || lotHarvestByKey[lKeyFallback] || 0;
+        }
+        if (!(qty > 0)) return;
+        var wCount = Math.max(Object.keys(g.workers).length, g.explicitWorkerCount, 1);
+        var ph = g.minutes > 0 ? (g.minutes / 60) : 0;
+        var hoursPerWorker = ph > 0 ? hspRound2_(ph / wCount) : null;
+        autoHarvestLogs.push({
+          id: 'auto-h-' + gk,
+          source: 'work_record',
+          date: g.date,
+          crop: g.crop,
+          fieldId: g.fieldId,
+          fieldName: g.fieldName,
+          workers: wCount,
+          hours: hoursPerWorker,
+          personHours: ph > 0 ? hspRound2_(ph) : null,
+          quantity: Math.round(qty * 10) / 10,
+          conditionTags: [],
+          note: '作業記録 ' + g.recordCount + '件から自動集計'
+        });
+      });
+      autoHarvestLogs.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
+
+      // 3) 作業記録 (shipmentQty) + 伝票 (shipacc.ship.*) から自動出荷実績 (autoShippingLogs) を集計
+      var shipGroups = {};
+      var seenShipOrig = {};
+      workRows.forEach(function (r) {
+        var payload = r.payload || {};
+        var d = payload.data || {};
+        var sq = d.shipmentQty;
+        if (!sq || typeof sq !== 'object') return;
+        var origId = String(payload.origRecordId || String(r.legacy_id || '').split('::')[0] || r.id);
+        if (seenShipOrig[origId]) return;
+        seenShipOrig[origId] = true;
+
+        var wDate = normYmdStr_(r.work_date);
+        var shipDate = normYmdStr_(sq.shipDate) || hspAddDaysYmd_(wDate, sq.target === 'tomorrow' ? 1 : 0);
+        if (!shipDate || shipDate < fromYmd) return;
+        var destName = String((sq.partnerId && partnerNameById[sq.partnerId]) || sq.destination || '').trim();
+        if (!destName) return;
+        var key = shipDate + '|' + hspNormKey_(destName);
+        if (!shipGroups[key]) {
+          shipGroups[key] = {
+            shipDate: shipDate,
+            destination: destName,
+            partnerId: String(sq.partnerId || ''),
+            category: (sq.partnerId && partnerCatById[sq.partnerId]) || partnerCatByKey[hspNormKey_(destName)] || '',
+            crop: String(r.crop_name || '').trim(),
+            entries: [],
+            slips: [],
+            workers: {},
+            personMinutes: 0
+          };
+        }
+        var g = shipGroups[key];
+        var isSharedCopy = !!String(d.sharedFromAuthor || '').trim();
+        var author = String(r.author_name || '').trim();
+        var mins = hspParseMinsFromWork_(r, d);
+        if (author) {
+          g.workers[author] = true;
+          g.personMinutes += mins;
+        }
+        if (!isSharedCopy && Array.isArray(d.workMembers)) {
+          d.workMembers.forEach(function (m) {
+            var nm = String((m && (m.name || m.id)) || '').trim();
+            if (nm && nm !== author) {
+              g.workers[nm] = true;
+              if (!d.alsoSaveForMembers) g.personMinutes += mins;
+            }
+          });
+        }
+        if (isSharedCopy) return;
+        var eq = Number(sq.quantity);
+        if (isFinite(eq) && eq > 0) {
+          g.entries.push({
+            scope: sq.scope === 'individual' ? 'individual' : 'all',
+            quantity: eq,
+            unitLabel: String(sq.unitLabel || '').trim()
+          });
+        }
+      });
+
+      slipRowsNested.forEach(function (rows) {
+        (rows || []).forEach(function (r) {
+          var s = shipAccNormalizeShipment_(r.value, r.setting_key);
+          if (!s.id || !s.shipDate || s.shipDate < fromYmd) return;
+          var destName = String((s.partnerId && partnerNameById[s.partnerId]) || s.destination || '').trim();
+          if (!destName) return;
+          var key = s.shipDate + '|' + hspNormKey_(destName);
+          if (!shipGroups[key]) return;
+          shipGroups[key].slips.push(s);
+          if (!shipGroups[key].crop && s.cropName) shipGroups[key].crop = s.cropName;
+        });
+      });
+
+      var autoShippingLogs = [];
+      var skippedNonPieceCount = 0;
+      Object.keys(shipGroups).forEach(function (key) {
+        var g = shipGroups[key];
+        if (!g.entries.length) return;
+        var workersCount = Math.max(Object.keys(g.workers).length, 1);
+        var ph = g.personMinutes > 0 ? (g.personMinutes / 60) : 0;
+        var hoursPerWorker = ph > 0 ? hspRound2_(ph / workersCount) : null;
+
+        var pieceQty = 0;
+        var sourceLabel = 'work_record';
+        if (g.slips.length > 0) {
+          g.slips.forEach(function (s) {
+            if (Number(s.totalPieces) > 0) {
+              pieceQty += Number(s.totalPieces);
+            } else if (hspIsPieceUnit_(s.unitLabel) && Number(s.quantity) > 0) {
+              pieceQty += Number(s.quantity);
+            } else if (hspIsBoxUnit_(s.unitLabel) && Number(s.quantity) > 0) {
+              var pKey = hspNormKey_(g.destination) + '|' + hspNormKey_(s.cropName || g.crop);
+              var cKey = '|' + hspNormKey_(s.cropName || g.crop);
+              var pc = packCountMap[pKey] || packCountMap[cKey] || 0;
+              if (pc > 0) pieceQty += Number(s.quantity) * pc;
+            }
+          });
+          if (pieceQty > 0) sourceLabel = 'slip_auto';
+        }
+
+        if (!(pieceQty > 0)) {
+          var allMax = 0;
+          var indSum = 0;
+          var unitStr = '';
+          g.entries.forEach(function (e) {
+            if (!unitStr && e.unitLabel) unitStr = e.unitLabel;
+            if (e.scope === 'individual') indSum += e.quantity;
+            else if (e.quantity > allMax) allMax = e.quantity;
+          });
+          var rawQty = allMax > 0 ? allMax : indSum;
+          if (hspIsPieceUnit_(unitStr)) {
+            pieceQty = rawQty;
+          } else if (hspIsBoxUnit_(unitStr)) {
+            var pKey2 = hspNormKey_(g.destination) + '|' + hspNormKey_(g.crop);
+            var cKey2 = '|' + hspNormKey_(g.crop);
+            var pc2 = packCountMap[pKey2] || packCountMap[cKey2] || 0;
+            if (pc2 > 0) {
+              pieceQty = rawQty * pc2;
+            } else {
+              skippedNonPieceCount += 1;
+              return;
+            }
+          } else {
+            skippedNonPieceCount += 1;
+            return;
+          }
+        }
+
+        if (!(pieceQty > 0)) return;
+        autoShippingLogs.push({
+          id: 'auto-s-' + key,
+          source: sourceLabel,
+          date: g.shipDate,
+          destination: g.destination,
+          partnerId: g.partnerId,
+          category: g.category,
+          crop: g.crop,
+          workers: workersCount,
+          hours: hoursPerWorker,
+          personHours: ph > 0 ? hspRound2_(ph) : null,
+          quantity: Math.round(pieceQty * 10) / 10,
+          note: sourceLabel === 'slip_auto'
+            ? ('出荷伝票 ' + g.slips.length + '枚から自動集計')
+            : '作業記録の出荷数から自動集計'
+        });
+      });
+      autoShippingLogs.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
+
+      // 4) 当日の出勤人数ヒント
+      var leaveNames = {};
+      leaveRows.forEach(function (lv) {
+        var un = String(lv.user_name || '').trim();
+        if (un) leaveNames[un] = true;
+      });
+      var availableWorkersHint = null;
+      var availableHintSource = '';
+      if (shiftPlanRow && shiftPlanRow.assignments && typeof shiftPlanRow.assignments === 'object') {
+        var workingCnt = 0;
+        Object.keys(shiftPlanRow.assignments).forEach(function (uid) {
+          var cell = shiftPlanRow.assignments[uid] && shiftPlanRow.assignments[uid][targetDate];
+          if (cell && (cell.code === 'work' || cell.code === 'duty')) workingCnt += 1;
+        });
+        if (workingCnt > 0) {
+          availableWorkersHint = workingCnt;
+          availableHintSource = 'シフト表';
+        }
+      }
+      if (availableWorkersHint == null && members.length > 0) {
+        var dtParts = targetDate.split('-').map(Number);
+        var wd = new Date(Date.UTC(dtParts[0], dtParts[1] - 1, dtParts[2])).getUTCDay();
+        var estCount = 0;
+        members.forEach(function (m) {
+          var nm = String(m.display_name || '').trim();
+          if (nm && leaveNames[nm]) return;
+          var wOff = Array.isArray(m.weekly_off_days) ? m.weekly_off_days : [];
+          var exc = Array.isArray(m.work_day_exceptions) ? m.work_day_exceptions : [];
+          if (wOff.indexOf(wd) >= 0 && exc.indexOf(targetDate) < 0) return;
+          estCount += 1;
+        });
+        if (estCount > 0) {
+          availableWorkersHint = estCount;
+          availableHintSource = 'メンバー定休・休暇から推定';
+        }
+      }
+
+      var todayHarvestHint = {
+        date: targetDate,
+        lotQty: Math.round(todayLotQty * 10) / 10,
+        lotCount: todayLotCount,
+        workRecordQty: Math.round(todayWorkHarvQty * 10) / 10,
+        recommendedQty: Math.round((todayLotQty > 0 ? todayLotQty : todayWorkHarvQty) * 10) / 10,
+        byField: todayLotByField
+      };
+
+      return {
+        today: todayYmd,
+        date: targetDate,
+        config: configVal,
+        plan: plansByDate[targetDate] || null,
+        latestPrevPlan: latestPrevPlan ? { date: latestPrevDate, plan: latestPrevPlan } : null,
+        manualHarvestLogs: manualHarvestLogs,
+        manualShippingLogs: manualShippingLogs,
+        autoHarvestLogs: autoHarvestLogs,
+        autoShippingLogs: autoShippingLogs,
+        skippedNonPieceCount: skippedNonPieceCount,
+        fields: fields,
+        partners: partners,
+        masterDestinations: masterDests,
+        crops: crops,
+        todayHarvestHint: todayHarvestHint,
+        shipMasterPlanHint: shipMasterPlanHint,
+        availableWorkersHint: availableWorkersHint,
+        availableHintSource: availableHintSource
+      };
+    });
+
+    registerAction('hsp_savePlan', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var planDate = shipAccYmd_(params.date) || formatJstNowParts_().dateDash;
+      var plan = (params.plan && typeof params.plan === 'object') ? params.plan : {};
+      var nowIso = new Date().toISOString();
+      var value = Object.assign({}, plan, {
+        date: planDate,
+        updatedAt: nowIso,
+        updatedBy: userName
+      });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: 'hsp.plan.' + planDate,
+        value: value,
+        updated_by: userName
+      });
+      var destCount = Array.isArray(value.destinations) ? value.destinations.length : 0;
+      await invWriteAudit_(orgId, userName, '収穫出荷人員計画保存', planDate, '売り先' + destCount + '件');
+      return { success: true, date: planDate, plan: value };
+    });
+
+    registerAction('hsp_saveConfig', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var userName = String(params.userName || '').trim();
+      var cfg = (params.config && typeof params.config === 'object') ? params.config : {};
+      var value = Object.assign({}, cfg, {
+        updatedAt: new Date().toISOString(),
+        updatedBy: userName
+      });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: 'hsp.config',
+        value: value,
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, '収穫出荷基準設定保存', 'hsp.config', '');
+      return { success: true, config: value };
+    });
+
+    registerAction('hsp_saveHarvestLog', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var userName = String(params.userName || '').trim();
+      var entry = (params.entry && typeof params.entry === 'object') ? params.entry : {};
+      var recDate = shipAccYmd_(entry.date) || formatJstNowParts_().dateDash;
+      var ym = recDate.slice(0, 7);
+      var settingKey = 'hsp.hlog.' + ym;
+      var qty = Number(entry.quantity);
+      var workers = Number(entry.workers);
+      if (!isFinite(qty) || qty <= 0) throw new Error('収穫個数は0より大きい数値で入力してください');
+      if (!isFinite(workers) || workers <= 0) throw new Error('収穫人数は0より大きい数値で入力してください');
+      var hours = Number(entry.hours);
+      var existing = await restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(settingKey) + '&select=value&limit=1').catch(function () { return []; });
+      var items = (Array.isArray(existing) && existing.length && existing[0].value && Array.isArray(existing[0].value.items))
+        ? existing[0].value.items.slice()
+        : [];
+      var nowIso = new Date().toISOString();
+      var recId = String(entry.id || '').trim() || hspGenId_('hl');
+      var normalized = {
+        id: recId,
+        source: 'manual',
+        date: recDate,
+        crop: String(entry.crop || '').trim(),
+        fieldId: String(entry.fieldId || '').trim(),
+        fieldName: String(entry.fieldName || '').trim(),
+        fieldSnapshot: (entry.fieldSnapshot && typeof entry.fieldSnapshot === 'object') ? entry.fieldSnapshot : null,
+        workers: hspRound2_(workers),
+        hours: (isFinite(hours) && hours > 0) ? hspRound2_(hours) : null,
+        personHours: (isFinite(hours) && hours > 0) ? hspRound2_(workers * hours) : null,
+        quantity: Math.round(qty * 10) / 10,
+        conditionTags: Array.isArray(entry.conditionTags) ? entry.conditionTags.filter(Boolean).map(String) : [],
+        note: String(entry.note || '').trim().slice(0, 300),
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
+      var idx = items.findIndex(function (it) { return it && it.id === recId; });
+      if (idx >= 0) {
+        normalized.createdAt = items[idx].createdAt || nowIso;
+        items[idx] = normalized;
+      } else {
+        normalized.createdAt = nowIso;
+        items.push(normalized);
+      }
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: { items: items, updatedAt: nowIso, updatedBy: userName },
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, '収穫実績保存', normalized.fieldName || normalized.crop || recDate, normalized.workers + '人 / ' + normalized.quantity + '個');
+      return { success: true, entry: normalized };
+    });
+
+    registerAction('hsp_deleteHarvestLog', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var userName = String(params.userName || '').trim();
+      var id = String(params.id || '').trim();
+      var recDate = shipAccYmd_(params.date || '');
+      if (!id || !recDate) throw new Error('削除対象が特定できません');
+      var settingKey = 'hsp.hlog.' + recDate.slice(0, 7);
+      var existing = await restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(settingKey) + '&select=value&limit=1').catch(function () { return []; });
+      var items = (Array.isArray(existing) && existing.length && existing[0].value && Array.isArray(existing[0].value.items))
+        ? existing[0].value.items.slice()
+        : [];
+      var next = items.filter(function (it) { return !it || it.id !== id; });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: { items: next, updatedAt: new Date().toISOString(), updatedBy: userName },
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, '収穫実績削除', id, recDate);
+      return { success: true, deletedId: id };
+    });
+
+    registerAction('hsp_saveShippingLog', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var userName = String(params.userName || '').trim();
+      var entry = (params.entry && typeof params.entry === 'object') ? params.entry : {};
+      var recDate = shipAccYmd_(entry.date) || formatJstNowParts_().dateDash;
+      var ym = recDate.slice(0, 7);
+      var settingKey = 'hsp.slog.' + ym;
+      var qty = Number(entry.quantity);
+      var workers = Number(entry.workers);
+      var dest = String(entry.destination || '').trim();
+      if (!dest) throw new Error('出荷先（売り先）を入力してください');
+      if (!isFinite(qty) || qty <= 0) throw new Error('出荷個数は0より大きい数値で入力してください');
+      if (!isFinite(workers) || workers <= 0) throw new Error('出荷人数は0より大きい数値で入力してください');
+      var hours = Number(entry.hours);
+      var existing = await restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(settingKey) + '&select=value&limit=1').catch(function () { return []; });
+      var items = (Array.isArray(existing) && existing.length && existing[0].value && Array.isArray(existing[0].value.items))
+        ? existing[0].value.items.slice()
+        : [];
+      var nowIso = new Date().toISOString();
+      var recId = String(entry.id || '').trim() || hspGenId_('sl');
+      var normalized = {
+        id: recId,
+        source: 'manual',
+        date: recDate,
+        destination: dest,
+        partnerId: String(entry.partnerId || '').trim(),
+        category: String(entry.category || '').trim(),
+        crop: String(entry.crop || '').trim(),
+        workers: hspRound2_(workers),
+        hours: (isFinite(hours) && hours > 0) ? hspRound2_(hours) : null,
+        personHours: (isFinite(hours) && hours > 0) ? hspRound2_(workers * hours) : null,
+        quantity: Math.round(qty * 10) / 10,
+        note: String(entry.note || '').trim().slice(0, 300),
+        updatedAt: nowIso,
+        updatedBy: userName
+      };
+      var idx = items.findIndex(function (it) { return it && it.id === recId; });
+      if (idx >= 0) {
+        normalized.createdAt = items[idx].createdAt || nowIso;
+        items[idx] = normalized;
+      } else {
+        normalized.createdAt = nowIso;
+        items.push(normalized);
+      }
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: { items: items, updatedAt: nowIso, updatedBy: userName },
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, '出荷実績保存', dest, normalized.workers + '人 / ' + normalized.quantity + '個');
+      return { success: true, entry: normalized };
+    });
+
+    registerAction('hsp_deleteShippingLog', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var encOrg = encodeURIComponent(orgId);
+      var userName = String(params.userName || '').trim();
+      var id = String(params.id || '').trim();
+      var recDate = shipAccYmd_(params.date || '');
+      if (!id || !recDate) throw new Error('削除対象が特定できません');
+      var settingKey = 'hsp.slog.' + recDate.slice(0, 7);
+      var existing = await restFetch('rest/v1/org_settings?org_id=eq.' + encOrg + '&setting_key=eq.' + encodeURIComponent(settingKey) + '&select=value&limit=1').catch(function () { return []; });
+      var items = (Array.isArray(existing) && existing.length && existing[0].value && Array.isArray(existing[0].value.items))
+        ? existing[0].value.items.slice()
+        : [];
+      var next = items.filter(function (it) { return !it || it.id !== id; });
+      await shipAccUpsertSettings_(orgId, {
+        setting_key: settingKey,
+        value: { items: next, updatedAt: new Date().toISOString(), updatedBy: userName },
+        updated_by: userName
+      });
+      await invWriteAudit_(orgId, userName, '出荷実績削除', id, recDate);
+      return { success: true, deletedId: id };
+    });
+  }
+
+  registerHarvestShippingPlannerHandlers_();
+
+  // ========================================================================
   // 写真仕分けボックス（Android Web Share Target 等からの一時保管・仕分け）
   //   既存 public.org_settings (setting_key = 'photoinbox.item.<id>') + R2
   // ========================================================================
@@ -26043,7 +27091,7 @@
 
       for (var i = 0; i < rawList.length; i++) {
         var raw = rawList[i] || {};
-        var id = 'pi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        var id = String(raw.id || '').trim() || ('pi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
         var url = String(raw.url || '').trim();
         var r2Key = String(raw.r2Key || '').trim();
         var assetId = String(raw.assetId || '').trim();
@@ -26094,7 +27142,13 @@
       }
 
       if (!upsertBatch.length) throw new Error('有効なデータがありませんでした');
-      await shipAccUpsertSettings_(orgId, upsertBatch);
+      try {
+        await runWithRetry_(function () {
+          return shipAccUpsertSettings_(orgId, upsertBatch);
+        }, 3, 800);
+      } catch (saveErr) {
+        throw formatR2UploadError_(saveErr, 'データの保存');
+      }
       return { success: true, items: created, count: created.length };
     });
 
@@ -29690,6 +30744,78 @@
     };
   }
 
+  function isRetryableNetworkError_(err) {
+    if (!err) return false;
+    if (err.retryable === true || err.isTimeout === true || err.name === 'AbortError') {
+      return true;
+    }
+    var msg = String(err.message || '');
+    return /failed to fetch|load failed|networkerror|network request failed|fetch/i.test(msg);
+  }
+
+  async function fetchWithTimeout_(url, fetchOpts, timeoutMs) {
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = null;
+    var opts = Object.assign({}, fetchOpts || {});
+    if (ctrl) {
+      opts.signal = ctrl.signal;
+      if (timeoutMs > 0) {
+        timer = setTimeout(function () {
+          try { ctrl.abort(); } catch (e) {}
+        }, timeoutMs);
+      }
+    }
+    try {
+      return await fetch(url, opts);
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        var timeoutErr = new Error('通信がタイムアウトしました');
+        timeoutErr.isTimeout = true;
+        timeoutErr.retryable = true;
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      if (timer != null) clearTimeout(timer);
+    }
+  }
+
+  async function runWithRetry_(fn, maxAttempts, baseDelayMs, onRetry) {
+    var total = Math.max(1, Number(maxAttempts) || 1);
+    var delayBase = Math.max(0, Number(baseDelayMs) || 0);
+    var lastErr = null;
+    for (var attempt = 1; attempt <= total; attempt++) {
+      try {
+        return await fn(attempt);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < total && isRetryableNetworkError_(err)) {
+          if (typeof onRetry === 'function') {
+            try { onRetry(attempt, total, err); } catch (cbErr) {}
+          }
+          if (delayBase > 0) {
+            await new Promise(function (resolve) {
+              setTimeout(resolve, delayBase * attempt);
+            });
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  }
+
+  function formatR2UploadError_(err, stageLabel) {
+    if (err && err.isTimeout) {
+      return new Error('通信がタイムアウトしました（' + stageLabel + '）。電波の良い場所でもう一度お試しください');
+    }
+    if (isRetryableNetworkError_(err) && !(err && err.httpStatus)) {
+      return new Error('通信が不安定で' + stageLabel + 'に失敗しました。電波の良い場所でもう一度お試しください');
+    }
+    return err;
+  }
+
   async function uploadToR2(input, opts) {
     opts = opts || {};
     var baseUrl = String(opts.supabaseUrl || config_.supabaseUrl || '').replace(/\/+$/, '');
@@ -29707,6 +30833,19 @@
     }
     if (!token) {
       throw new Error('Supabase ログインセッションがありません');
+    }
+
+    var maxRetries = (opts.maxRetries != null && isFinite(Number(opts.maxRetries)))
+      ? Math.max(0, Math.floor(Number(opts.maxRetries)))
+      : 2;
+    var maxAttempts = maxRetries + 1;
+
+    function notifyRetry_(stage, attempt, total) {
+      if (typeof opts.onRetry === 'function') {
+        try {
+          opts.onRetry({ stage: stage, attempt: attempt, maxAttempts: total });
+        } catch (cbErr) {}
+      }
     }
 
     var uploadBlob = null;
@@ -29759,59 +30898,124 @@
       linkedTable: opts.linkedTable || undefined,
       linkedRecordId: opts.linkedRecordId || undefined
     });
-    var presignRes = await fetch(presignEndpoint, {
-      method: 'POST',
-      headers: commonHeaders,
-      body: presignBody
-    });
-    if (presignRes.status === 401 && !opts.accessToken) {
-      var refreshedToken = await refreshSession();
-      if (!refreshedToken) {
-        refreshedToken = await ensureAutoLoginSession_(true);
-      }
-      if (refreshedToken) {
-        token = refreshedToken;
-        commonHeaders.Authorization = 'Bearer ' + token;
-        presignRes = await fetch(presignEndpoint, {
+    var presignJson;
+    var presignedAt = 0;
+    try {
+      presignJson = await runWithRetry_(async function () {
+        var presignRes = await fetchWithTimeout_(presignEndpoint, {
           method: 'POST',
           headers: commonHeaders,
           body: presignBody
-        });
-      }
-    }
-    var presignJson = await presignRes.json().catch(function () { return null; });
-    if (!presignRes.ok || !presignJson || !presignJson.uploadUrl) {
-      throw new Error((presignJson && presignJson.error) || ('署名URLの発行に失敗しました (' + presignRes.status + ')'));
+        }, 25000);
+        if (presignRes.status === 401 && !opts.accessToken) {
+          var refreshedToken = await refreshSession();
+          if (!refreshedToken) {
+            refreshedToken = await ensureAutoLoginSession_(true);
+          }
+          if (refreshedToken) {
+            token = refreshedToken;
+            commonHeaders.Authorization = 'Bearer ' + token;
+            presignRes = await fetchWithTimeout_(presignEndpoint, {
+              method: 'POST',
+              headers: commonHeaders,
+              body: presignBody
+            }, 25000);
+          }
+        }
+        var parsedPresign = await presignRes.json().catch(function () { return null; });
+        if (!presignRes.ok || !parsedPresign || !parsedPresign.uploadUrl) {
+          var pErr = new Error((parsedPresign && parsedPresign.error) || ('署名URLの発行に失敗しました (' + presignRes.status + ')'));
+          pErr.httpStatus = presignRes.status;
+          if (presignRes.status >= 500 || presignRes.status === 408 || presignRes.status === 429) {
+            pErr.retryable = true;
+          }
+          throw pErr;
+        }
+        return parsedPresign;
+      }, maxAttempts, 800, function (attempt, total) {
+        notifyRetry_('presign', attempt, total);
+      });
+      presignedAt = Date.now();
+    } catch (presignErr) {
+      throw formatR2UploadError_(presignErr, 'アップロード準備');
     }
 
-    var putRes = await fetch(presignJson.uploadUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': mimeType
-      },
-      body: uploadBlob
-    });
-    if (!putRes.ok) {
-      throw new Error('R2 へのアップロードに失敗しました (' + putRes.status + ')');
+    try {
+      await runWithRetry_(async function (attempt) {
+        if (attempt > 1 && (Date.now() - presignedAt) > 50000) {
+          var expErr = new Error('署名URLの有効期限に近づいたためアップロードを中断しました。もう一度お試しください');
+          expErr.httpStatus = 408;
+          expErr.retryable = false;
+          throw expErr;
+        }
+        var putRes = await fetchWithTimeout_(presignJson.uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': mimeType
+          },
+          body: uploadBlob
+        }, 45000);
+        if (!putRes.ok) {
+          var putErr = new Error('R2 へのアップロードに失敗しました (' + putRes.status + ')');
+          putErr.httpStatus = putRes.status;
+          if (putRes.status >= 500 || putRes.status === 408 || putRes.status === 429) {
+            putErr.retryable = true;
+          }
+          throw putErr;
+        }
+      }, maxAttempts, 900, function (attempt, total) {
+        notifyRetry_('put', attempt, total);
+      });
+    } catch (putCatchErr) {
+      throw formatR2UploadError_(putCatchErr, '写真のアップロード');
     }
 
-    var confirmRes = await fetch(presignEndpoint, {
-      method: 'POST',
-      headers: commonHeaders,
-      body: JSON.stringify({
-        op: 'confirm',
-        orgId: resolvedOrgId || undefined,
-        assetId: presignJson.assetId,
-        r2Key: presignJson.r2Key,
-        linkedTable: opts.linkedTable || undefined,
-        linkedRecordId: opts.linkedRecordId || undefined,
-        width: width,
-        height: height
-      })
+    var confirmBody = JSON.stringify({
+      op: 'confirm',
+      orgId: resolvedOrgId || undefined,
+      assetId: presignJson.assetId,
+      r2Key: presignJson.r2Key,
+      linkedTable: opts.linkedTable || undefined,
+      linkedRecordId: opts.linkedRecordId || undefined,
+      width: width,
+      height: height
     });
-    if (!confirmRes.ok) {
-      var cErr = await confirmRes.json().catch(function () { return null; });
-      throw new Error((cErr && cErr.error) || ('アップロード確定に失敗しました (' + confirmRes.status + ')'));
+    try {
+      await runWithRetry_(async function () {
+        var confirmRes = await fetchWithTimeout_(presignEndpoint, {
+          method: 'POST',
+          headers: commonHeaders,
+          body: confirmBody
+        }, 25000);
+        if (confirmRes.status === 401 && !opts.accessToken) {
+          var refreshedConfirmToken = await refreshSession();
+          if (!refreshedConfirmToken) {
+            refreshedConfirmToken = await ensureAutoLoginSession_(true);
+          }
+          if (refreshedConfirmToken) {
+            token = refreshedConfirmToken;
+            commonHeaders.Authorization = 'Bearer ' + token;
+            confirmRes = await fetchWithTimeout_(presignEndpoint, {
+              method: 'POST',
+              headers: commonHeaders,
+              body: confirmBody
+            }, 25000);
+          }
+        }
+        if (!confirmRes.ok) {
+          var cErrJson = await confirmRes.json().catch(function () { return null; });
+          var cErr = new Error((cErrJson && cErrJson.error) || ('アップロード確定に失敗しました (' + confirmRes.status + ')'));
+          cErr.httpStatus = confirmRes.status;
+          if (confirmRes.status >= 500 || confirmRes.status === 408 || confirmRes.status === 429) {
+            cErr.retryable = true;
+          }
+          throw cErr;
+        }
+      }, maxAttempts, 800, function (attempt, total) {
+        notifyRetry_('confirm', attempt, total);
+      });
+    } catch (confirmErr) {
+      throw formatR2UploadError_(confirmErr, 'アップロード確定');
     }
 
     return {

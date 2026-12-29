@@ -19,14 +19,15 @@
 
   <link rel="stylesheet" href="admin.css?v=1788600000718">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
-  <link rel="stylesheet" href="map-filter.css?v=1788600000593">
+  <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
-  <link rel="stylesheet" href="notifications.css?v=1788600000725">
+  <link rel="stylesheet" href="notifications.css?v=1788600000736">
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000715">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000728">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000736">
+  <script src="ui-icons.js?v=1788600000736"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -52,13 +53,13 @@
   <button id="btnCurrentLocation"
     style="position: fixed; bottom: 194px; right: 10px; width: 50px; height: 50px; background: white; color: #4285F4; border: none; border-radius: 50%; font-weight: bold; font-size: 24px; box-shadow: 0 3px 8px rgba(0,0,0,0.3); z-index: 2000; display: flex; justify-content: center; align-items: center; cursor: pointer; padding: 0; transition: all 0.3s ease;"
     title="現在地" aria-label="現在地">
-    📍
+    <span class="pm-ni pm-ni--fab" data-ni="location" aria-hidden="true"></span>
   </button>
 
   <button id="btnToggleViewpoint" type="button" onclick="cycleNextViewpoint()"
     style="position: fixed; bottom: 136px; right: 10px; width: 50px; height: 50px; background: white; color: #6A1B9A; border: none; border-radius: 50%; font-weight: bold; font-size: 24px; box-shadow: 0 3px 8px rgba(0,0,0,0.3); z-index: 2000; display: flex; justify-content: center; align-items: center; cursor: pointer; padding: 0; transition: all 0.3s ease;"
     title="視野切替（ピン拡大 / 空き地タップで登録）" aria-label="視野切替（ピン拡大 / 空き地タップで登録）">
-    🔭
+    <span class="pm-ni pm-ni--fab" data-ni="eye" aria-hidden="true"></span>
   </button>
 
   <!-- 🔭 視野切替トースト表示 -->
@@ -71,52 +72,52 @@
   <button id="btnAdminMaster" type="button" onclick="openMasterModal()"
     style="position: fixed; bottom: 252px; right: 10px; width: 50px; height: 50px; background: white; color: #1565C0; border: none; border-radius: 50%; font-weight: bold; font-size: 22px; box-shadow: 0 3px 8px rgba(0,0,0,0.3); z-index: 2000; display: flex; justify-content: center; align-items: center; cursor: pointer; padding: 0;"
     title="マスタ" aria-label="マスタ">
-    ⚙️
+    <span class="pm-ni pm-ni--fab" data-ni="settings" aria-hidden="true"></span>
   </button>
 
   <div class="admin-reg-plus-wrap is-fab" id="adminRegPlusWrap">
     <button type="button" id="btnAdminRegPlus" class="admin-reg-plus-btn" onclick="toggleAdminRegPlusMenu_(event)"
-      title="登録" aria-label="登録">＋</button>
+      title="登録" aria-label="登録"><span class="pm-ni pm-ni--fab" data-ni="plus" aria-hidden="true"></span></button>
   </div>
   <button type="button" id="btnTracking" class="admin-clock-fab"
     data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
     aria-label="出退勤切替" aria-pressed="false">
-    <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
+    <span class="clock-btn-icon"><span class="pm-ni pm-ni--clock" data-ni="clock" aria-hidden="true"></span></span><span class="clock-btn-label">退勤中</span>
   </button>
   <div id="adminRegPlusMenu" class="admin-reg-plus-menu" style="display:none;" onclick="closeAdminRegPlusMenu_()">
     <div class="admin-reg-plus-sheet" onclick="event.stopPropagation()">
       <div class="admin-reg-plus-title" id="adminRegPlusTitle">登録メニュー</div>
       <div class="admin-reg-plus-list" id="adminRegPlusMainList">
         <button type="button" onclick="pickAdminRegPlus_('draw')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">✏️</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="edit" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">圃場を登録</span>
             <span class="admin-reg-plus-desc">地図上を囲んで畑・ハウスを登録</span>
           </span>
         </button>
         <button type="button" onclick="showAdminRegPlusSignChoice_()">
-          <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="flag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">看板を登録</span>
             <span class="admin-reg-plus-desc">小看板（個別の目印）か大看板（まとめる目印）を選んで登録</span>
           </span>
         </button>
         <button type="button" onclick="pickAdminRegPlus_('location')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">🏢</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="home" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">拠点を登録</span>
             <span class="admin-reg-plus-desc">本社や農場などの拠点ピンを地図に登録</span>
           </span>
         </button>
         <button type="button" onclick="pickAdminRegPlus_('place')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">📍</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="location" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">地点を登録</span>
             <span class="admin-reg-plus-desc">出荷先店舗など看板以外の場所を目印登録</span>
           </span>
         </button>
         <button type="button" class="is-danger" onclick="pickAdminRegPlus_('batchDelete')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">🗑️</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="trash" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">一括削除</span>
             <span class="admin-reg-plus-desc">地図上で選んだ圃場や看板をまとめて削除</span>
@@ -125,21 +126,21 @@
       </div>
       <div class="admin-reg-plus-list" id="adminRegPlusSignList" style="display:none;">
         <button type="button" onclick="pickAdminRegPlus_('marker_child')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">🏷️</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="tag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">小看板を登録</span>
             <span class="admin-reg-plus-desc">給水口・倉庫・注意など個別の目印を登録</span>
           </span>
         </button>
         <button type="button" onclick="pickAdminRegPlus_('marker_parent')">
-          <span class="admin-reg-plus-icon" aria-hidden="true">🪧</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="flag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">大看板を登録</span>
             <span class="admin-reg-plus-desc">周辺の小看板を束ねてまとめる目印を登録</span>
           </span>
         </button>
         <button type="button" onclick="showAdminRegPlusMain_()">
-          <span class="admin-reg-plus-icon" aria-hidden="true">↩️</span>
+          <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="undo" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">戻る</span>
             <span class="admin-reg-plus-desc">登録メニューに戻る</span>
@@ -159,7 +160,7 @@
         style="background:#fff; padding:12px 16px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-shrink:0;">
         <h3 id="viewpointManageTitle"
           style="margin:0; color:#5E35B1; font-size:17px; display:flex; align-items:center; gap:6px;">
-          🔭 視野地点の登録
+          <span class="pm-ni pm-ni--menu" data-ni="eye" aria-hidden="true"></span>視野地点の登録
         </h3>
         <button type="button" onclick="closeViewpointManageModal()"
           style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる
@@ -176,7 +177,7 @@
       style="background:#f5f7fa; width:96%; max-width:1100px; height:92%; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 8px 32px rgba(0,0,0,0.35);">
       <div
         style="background:#fff; padding:12px 16px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-shrink:0;">
-        <h3 style="margin:0; color:#e65100; font-size:17px; display:flex; align-items:center; gap:6px;">🚜 機械管理</h3>
+        <h3 style="margin:0; color:#e65100; font-size:17px; display:flex; align-items:center; gap:6px;"><span class="pm-ni pm-ni--menu" data-ni="truck" aria-hidden="true"></span>機械管理</h3>
         <button type="button" onclick="closeEquipmentManageModal()"
           style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる
           ×</button>
@@ -184,17 +185,13 @@
       <div id="equipmentManageTabs"
         style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; background:#fff; border-bottom:1px solid #e0e0e0; flex-shrink:0;">
         <button type="button" id="equipmentTab_machine" onclick="switchEquipmentManageTab('machine')"
-          style="border:none; border-bottom:3px solid #43A047; background:#e8f5e9; color:#2e7d32; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;">🚜
-          機械</button>
+          style="border:none; border-bottom:3px solid #43A047; background:#e8f5e9; color:#2e7d32; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>機械</button>
         <button type="button" id="equipmentTab_vehicle" onclick="switchEquipmentManageTab('vehicle')"
-          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;">🛻
-          車両</button>
+          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="car" aria-hidden="true"></span>車両</button>
         <button type="button" id="equipmentTab_tool" onclick="switchEquipmentManageTab('tool')"
-          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;">🔧
-          道具</button>
+          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="wrench" aria-hidden="true"></span>道具</button>
         <button type="button" id="equipmentTab_inspection" onclick="switchEquipmentManageTab('inspection')"
-          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;">📋
-          点検項目</button>
+          style="border:none; border-bottom:3px solid transparent; background:#fff; color:#666; padding:11px 4px; font-weight:bold; font-size:clamp(11px, 3.2vw, 14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>点検項目</button>
       </div>
       <div id="equipmentManageBody" style="flex:1; min-height:0; overflow:auto; padding:12px; box-sizing:border-box;">
       </div>
@@ -203,18 +200,15 @@
 
   <div id="cadOverlay">
     <div id="cadHeader">
-      <div style="font-weight:bold; font-size:16px;">🚜 畝CAD <span id="cadTargetName"
+      <div style="font-weight:bold; font-size:16px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>畝CAD <span id="cadTargetName"
           style="font-size:12px; color:#aaa; margin-left:10px;"></span></div>
       <div style="display:flex; gap:8px; align-items:center;">
         <button type="button" onclick="openCadPlantingModal()"
-          style="background:#2E7D32; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🌱
-          栽植</button>
+          style="background:#2E7D32; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>栽植</button>
         <button type="button" onclick="openCadFertilizerModal()"
-          style="background:#E65100; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🧪
-          施肥</button>
+          style="background:#E65100; color:#fff; border:none; padding:8px 11px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="drop" aria-hidden="true"></span>施肥</button>
         <button type="button" onclick="openCad3DPreview()"
-          style="background:#1565C0; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;">🧊
-          3D</button>
+          style="background:#1565C0; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span>3D</button>
         <button onclick="closeCADMode()"
           style="background:#f44336; color:#fff; border:none; padding:8px 15px; border-radius:4px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる</button>
       </div>
@@ -447,11 +441,9 @@
         </details>
         <div style="display:flex; gap:5px; margin:8px 0 4px;">
           <button type="button" class="cad-undo-btn" onclick="cadUndoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↩️
-            戻す</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="undo" aria-hidden="true"></span>戻す</button>
           <button type="button" class="cad-redo-btn" onclick="cadRedoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↪️
-            進む</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="redo" aria-hidden="true"></span>進む</button>
         </div>
         <button type="button" onclick="cadGoNextTab(1)"
           style="width:100%; margin-top:6px; background:#2196F3; color:#fff; border:none; padding:12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">次へ：②
@@ -496,11 +488,9 @@
 
         <div style="display:flex; gap:5px; margin-bottom:10px;">
           <button id="cadUndoBtn" class="cad-undo-btn" onclick="cadUndoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↩️
-            戻す</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="undo" aria-hidden="true"></span>戻す</button>
           <button id="cadRedoBtn" class="cad-redo-btn" onclick="cadRedoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↪️
-            進む</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="redo" aria-hidden="true"></span>進む</button>
         </div>
         <button type="button" onclick="cadGoNextTab(2)"
           style="width:100%; margin-top:2px; background:#0277BD; color:#fff; border:none; padding:12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">次へ：③
@@ -513,24 +503,18 @@
         </div>
         <div style="display:flex; gap:4px; margin-bottom:6px; flex-wrap:wrap;">
           <button onclick="cadSetPinMode('water_in')"
-            style="flex:1; background:#03A9F4; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;">🚰
-            給水口</button>
+            style="flex:1; background:#03A9F4; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="drop" aria-hidden="true"></span>給水口</button>
           <button onclick="cadSetPinMode('water_out')"
-            style="flex:1.25; background:#8D6E63; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;">🚩
-            排水口/水落口</button>
+            style="flex:1.25; background:#8D6E63; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="flag" aria-hidden="true"></span>排水口/水落口</button>
           <button onclick="cadSetPinMode('valve')"
-            style="flex:1; background:#00897B; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;">⛲
-            ポンプ</button>
+            style="flex:1; background:#00897B; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="sliders" aria-hidden="true"></span>ポンプ</button>
           <button onclick="cadSetPinMode('machine_entry')"
-            style="flex:1; background:#FF5722; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;">🚜
-            侵入口</button>
+            style="flex:1; background:#FF5722; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="truck" aria-hidden="true"></span>侵入口</button>
           <button onclick="cadSetPinMode('parking_truck')"
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;">🅿️
-            駐車場</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px 2px; border-radius:4px; font-weight:bold; font-size:11px; white-space:nowrap;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="pin" aria-hidden="true"></span>駐車場</button>
         </div>
         <button type="button" onclick="cadToggleGpsMenu('cadGpsBar')"
-          style="width:100%; background:#1565C0; color:#fff; border:none; padding:8px; border-radius:4px; font-size:12px; font-weight:bold; margin-bottom:8px; cursor:pointer;">📡
-          GPSでピンを置く... ▾</button>
+          style="width:100%; background:#1565C0; color:#fff; border:none; padding:8px; border-radius:4px; font-size:12px; font-weight:bold; margin-bottom:8px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="compass" aria-hidden="true"></span>GPSでピンを置く... ▾</button>
         <div id="cadGpsBar"
           style="display:none; background:#1a237e; border:1px solid #3949ab; border-radius:6px; padding:8px; margin-bottom:10px;">
           <div style="font-size:11px; color:#9fa8da; margin-bottom:6px;">📡 GPSで正確に置く</div>
@@ -546,11 +530,9 @@
         </div>
         <div style="display:flex; gap:5px; margin-top:4px;">
           <button type="button" class="cad-undo-btn" onclick="cadUndoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↩️
-            戻す</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="undo" aria-hidden="true"></span>戻す</button>
           <button type="button" class="cad-redo-btn" onclick="cadRedoAction()" disabled
-            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;">↪️
-            進む</button>
+            style="flex:1; background:#607D8B; color:white; border:none; padding:8px; border-radius:4px; font-weight:bold; font-size:12px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="redo" aria-hidden="true"></span>進む</button>
         </div>
         <button type="button" onclick="cadGoNextTab(3)"
           style="width:100%; margin-top:8px; background:#7B1FA2; color:#fff; border:none; padding:12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">次へ：④
@@ -639,20 +621,16 @@
       <div id="cadMode5" style="display:none;">
         <div style="display:flex; gap:8px; width:100%; margin-top:5px; flex-wrap:wrap;">
           <button onclick="saveUneSim()"
-            style="flex:2; min-width:140px; background:#2196F3; color:white; border:none; padding:14px; border-radius:6px; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);">💾
-            描画図面を保存</button>
+            style="flex:2; min-width:140px; background:#2196F3; color:white; border:none; padding:14px; border-radius:6px; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>描画図面を保存</button>
           <button onclick="cadUserClearRidgesOnly()"
             style="flex:1; min-width:100px; background:#FF9800; color:white; border:none; padding:14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);"
-            title="生成畝・自由畝だけ消します。ピンや中道は残ります">🌾
-            畝だけ消す</button>
+            title="生成畝・自由畝だけ消します。ピンや中道は残ります"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>畝だけ消す</button>
           <button onclick="cadUserClearRidgesKeepMakura()"
             style="flex:1; min-width:120px; background:#E65100; color:white; border:none; padding:14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);"
-            title="枕畝は残して、それ以外の畝を消します">🛏️
-            枕を残して畝を消す</button>
+            title="枕畝は残して、それ以外の畝を消します"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="bed" aria-hidden="true"></span>枕を残して畝を消す</button>
           <button onclick="cadUserClearLines()"
             style="flex:1; min-width:90px; background:#f44336; color:white; border:none; padding:14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);"
-            title="畝・ピン・中道など全部消します">🗑️
-            全部クリア</button>
+            title="畝・ピン・中道など全部消します"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="trash" aria-hidden="true"></span>全部クリア</button>
         </div>
       </div>
     </div>
@@ -660,7 +638,7 @@
 
   <div id="cad3dOverlay" style="display:none;">
     <div id="cad3dHeader">
-      <div style="font-weight:bold; font-size:15px;">🧊 3Dプレビュー <span id="cad3dHint"
+      <div style="font-weight:bold; font-size:15px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span>3Dプレビュー <span id="cad3dHint"
           style="font-size:11px; color:#90CAF9; font-weight:normal; margin-left:8px;"></span></div>
       <button type="button" onclick="closeCad3DPreview()"
         style="background:#f44336; color:#fff; border:none; padding:8px 14px; border-radius:4px; font-weight:bold; cursor:pointer;">閉じる</button>
@@ -683,8 +661,7 @@
           🌱 苗・マルチ表示
         </label>
         <button type="button" onclick="openCadPlantingModal({ from3D: true })"
-          style="background:#2E7D32; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">🌱
-          栽植設定</button>
+          style="background:#2E7D32; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>栽植設定</button>
         <button type="button" onclick="resetCad3DCamera()"
           style="background:#455A64; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">視点リセット</button>
         <span style="font-size:11px; color:#90A4AE;">ドラッグで回転 / ピンチ・ホイールでズーム</span>
@@ -696,7 +673,7 @@
     style="display:none; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); width:90%; max-width:300px; z-index:999999;">
     <div
       style="background:#fff; color:#333; padding:15px; border-radius:12px; text-align:center; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-      <h3 style="margin-top:0; border-bottom:2px solid #8BC34A; padding-bottom:10px; font-size:16px;">🛠 ポリゴンの操作</h3>
+      <h3 style="margin-top:0; border-bottom:2px solid #8BC34A; padding-bottom:10px; font-size:16px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sliders" aria-hidden="true"></span>ポリゴンの操作</h3>
       <input type="hidden" id="cadEditIndex">
       <div style="font-size:13px; margin-bottom:10px; color:#33691E; font-weight:bold;">畝の長さ: <span
           id="cadEditLengthM">—</span></div>
@@ -783,11 +760,9 @@
 
       <div style="display:flex; gap:10px;">
         <button onclick="window.cadDeletePoly()"
-          style="flex:1; background:#F44336; color:white; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; border:none; cursor:pointer;">🗑
-          削除</button>
+          style="flex:1; background:#F44336; color:white; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; border:none; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="trash" aria-hidden="true"></span>削除</button>
         <button onclick="window.cadCancelEditPoly()"
-          style="flex:1; background:#FF9800; color:white; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; border:none; cursor:pointer;">✖
-          キャンセル</button>
+          style="flex:1; background:#FF9800; color:white; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; border:none; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="close" aria-hidden="true"></span>キャンセル</button>
         <button
           onclick="if(typeof window.cadCompleteEditPoly==='function') window.cadCompleteEditPoly(); else {document.getElementById('cadEditPolyModal').style.display='none'; document.getElementById('cadEditIndex').value='';}"
           style="flex:1; background:#ccc; color:#333; padding:12px; border-radius:8px; font-size:14px; font-weight:bold; border:none; cursor:pointer;">完了</button>
@@ -857,7 +832,7 @@
       style="background:#f4f6f8; color:#333; width:95%; max-width:720px; height:92vh; border-radius:12px; display:flex; flex-direction:column; box-shadow:0 10px 30px rgba(0,0,0,0.3); overflow:hidden;">
       <div
         style="background:#fff; padding:12px 20px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center;">
-        <h3 style="margin:0; color:#2e7d32; font-size:18px;">🏃 出退勤確認</h3>
+        <h3 style="margin:0; color:#2e7d32; font-size:18px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clock" aria-hidden="true"></span>出退勤確認</h3>
         <button onclick="closeClockBoardModal()"
           style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる
           ×</button>
@@ -877,7 +852,7 @@
             style="display:none; background:#e3f2fd; color:#1565c0; border:1px solid #90caf9; border-radius:6px; padding:6px 12px; font-weight:bold; font-size:13px; cursor:pointer;">←
             マスタ一覧に戻る</button>
           <h3 id="masterModalTitle"
-            style="margin:0; color:#d32f2f; font-size:18px; display:flex; align-items:center; gap:6px;">⚙️ マスタ項目設定</h3>
+            style="margin:0; color:#d32f2f; font-size:18px; display:flex; align-items:center; gap:6px;"><span class="pm-ni pm-ni--menu" data-ni="settings" aria-hidden="true"></span>マスタ項目設定</h3>
         </div>
         <button onclick="document.getElementById('masterModal').style.display='none'"
           style="background:#f5f5f5; color:#666; border:1px solid #ccc; border-radius:6px; padding:6px 14px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる
@@ -894,7 +869,7 @@
       style="background:#f7f8fa; color:#222; width:min(960px, 100%); height:min(86vh, 820px); border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 36px rgba(0,0,0,0.35);">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 16px; background:#fff; border-bottom:1px solid #e0e0e0;">
         <div>
-          <div style="font-weight:bold; font-size:17px; color:#37474F;">📋 ログ</div>
+          <div style="font-weight:bold; font-size:17px; color:#37474F;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>ログ</div>
           <div style="font-size:11px; color:#78909C; margin-top:2px;">操作・在庫・整備・点検・給油・道具を新しい順に表示します</div>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
@@ -922,61 +897,50 @@
       <div class="search-container">
         <input type="text" id="mapSearchInput" class="search-input" placeholder="🌍 住所・短縮URL...">
       </div>
-      <button type="button" class="admin-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新">🔄</button>
+      <button type="button" class="admin-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新"><span class="pm-ni pm-ni--fab-sm" data-ni="refresh" aria-hidden="true"></span></button>
       <button type="button" id="btnAdminAllLogs" onclick="openAdminAllLogsModal_()" title="操作・在庫・機械のログ"
-        style="background:#ECEFF1; color:#37474F; border:1px solid #90A4AE; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer;">📋
-        ログ</button>
+        style="background:#ECEFF1; color:#37474F; border:1px solid #90A4AE; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>ログ</button>
       <div class="admin-dev-wrap" data-dev-only="1" hidden>
         <button type="button" id="btnAdminDevMenu" class="admin-dev-btn" onclick="toggleAdminDevMenu(event)"
-          title="テスト中の機能" aria-haspopup="true" aria-expanded="false">🛠️ テスト中 ▾<span
+          title="テスト中の機能" aria-haspopup="true" aria-expanded="false"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="toolbox" aria-hidden="true"></span>テスト中 ▾<span
             class="invm-chip-badge" data-inventory-badge style="display:none;">0</span></button>
         <div id="adminDevMenuDropdown" onclick="event.stopPropagation()">
           <button type="button" id="btnInventory" class="admin-dev-item admin-dev-item-inv"
             onclick="closeAdminDevMenu(); window.openInventoryManager && openInventoryManager()"
-            title="在庫管理（農薬・肥料・資材）">📦 在庫管理<span class="invm-chip-badge" data-inventory-badge style="display:none;">0</span></button>
+            title="在庫管理（農薬・肥料・資材）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>在庫管理<span class="invm-chip-badge" data-inventory-badge style="display:none;">0</span></button>
           <button type="button" id="btnSheetImporter" class="admin-dev-item admin-dev-item-sheet"
             onclick="closeAdminDevMenu(); window.openSheetImporterModal && openSheetImporterModal()"
-            title="スプレッドシート取込（栽培管理・育苗管理・定植記録）">📊 シート取込</button>
+            title="スプレッドシート取込（栽培管理・育苗管理・定植記録）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="table" aria-hidden="true"></span>シート取込</button>
         </div>
       </div>
       <button type="button" id="btnFindHub" class="fh-top-btn-admin" onclick="toggleScheduleFindHubLayer()"
-        title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;">📡 Find<span id="findHubCountBadge" class="fh-top-count-badge"
+        title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="compass" aria-hidden="true"></span>Find<span id="findHubCountBadge" class="fh-top-count-badge"
           style="display:none;">0</span></button>
       <div style="position:relative; display:inline-block;">
         <button type="button" onclick="toggleAccountMenu(event)"
-          style="background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">👤
-          <span data-account-name>マイページ</span> ▾</button>
+          style="background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span><span data-account-name>マイページ</span> ▾</button>
         <div id="accountMenuDropdown" onclick="event.stopPropagation()"
           style="display:none; position:absolute; right:0; top:calc(100% + 6px); min-width:150px; background:#fff; border:1px solid #cfd8dc; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:6000; padding:6px;">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
-            style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">👤
-            マイページ</button>
+            style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span>マイページ</button>
           <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
-            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
-            通知設定</button>
+            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="notification" aria-hidden="true"></span>通知設定</button>
           <button type="button" id="accountMenuFindStartBtn" data-find-start hidden
             onclick="closeAccountMenu(); if (window.startFindHubSetup) startFindHubSetup();"
-            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📡
-            Findを使い始める</button>
+            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="compass" aria-hidden="true"></span>Findを使い始める</button>
           <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
-            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🆕
-            更新情報<span data-release-notes-badge
+            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sparkles" aria-hidden="true"></span>更新情報<span data-release-notes-badge
               style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
           <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
-            style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📅
-            マネジメント</button>
+            style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
-            style="display:none; width:100%; background:#FFF3E0; color:#E65100; border:1px solid #FB8C00; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🚜
-            作業画面</button>
+            style="display:none; width:100%; background:#FFF3E0; color:#E65100; border:1px solid #FB8C00; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>作業画面</button>
           <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
-            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🏠
-            総合案内所</button>
+            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
           <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
-            style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🛠️
-            <span data-dev-org-label>カンパニー切替</span></button>
+            style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span><span data-dev-org-label>カンパニー切替</span></button>
           <button type="button" onclick="closeAccountMenu(); executeLogout();"
-            style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;">🚪
-            ログアウト</button>
+            style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="logout" aria-hidden="true"></span>ログアウト</button>
         </div>
       </div>
     </div>
@@ -1006,14 +970,14 @@
           <button id="exitDrawModeBtn" type="button" class="draw-step1-exit" onclick="exitAdminDrawMode_()">✕ 終了</button>
         </div>
         <div class="draw-step1-actions">
-          <button id="btnManualDraw" type="button" class="draw-btn draw-btn-mode" title="手動で頂点を打つモードに切り替え">👆 手動</button>
+          <button id="btnManualDraw" type="button" class="draw-btn draw-btn-mode" title="手動で頂点を打つモードに切り替え"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="edit" aria-hidden="true"></span>手動</button>
           <button id="btnLoadFude" type="button" style="display:none;" aria-hidden="true">✏️ 筆ポリから</button>
-          <button id="undoDrawBtn" type="button" class="draw-btn draw-btn-undo" style="display:none;" disabled>↩️ 1つ戻す</button>
+          <button id="undoDrawBtn" type="button" class="draw-btn draw-btn-undo" style="display:none;" disabled><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="undo" aria-hidden="true"></span>1つ戻す</button>
           <button id="step1SaveBtn" type="button" class="draw-btn draw-btn-primary" style="display:none;" disabled>✓ 形を決定</button>
         </div>
         <div id="drawRegModeRow" class="draw-step1-multi" style="display:none;">
-          <button id="btnDrawMergeMode" type="button" class="draw-btn draw-btn-merge" onclick="proceedAdminDrawReg_('merge')">🔗 合体する</button>
-          <button id="btnDrawMultiMode" type="button" class="draw-btn draw-btn-multi" onclick="proceedAdminDrawReg_('multi')">📑 複数登録する</button>
+          <button id="btnDrawMergeMode" type="button" class="draw-btn draw-btn-merge" onclick="proceedAdminDrawReg_('merge')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="link" aria-hidden="true"></span>合体する</button>
+          <button id="btnDrawMultiMode" type="button" class="draw-btn draw-btn-multi" onclick="proceedAdminDrawReg_('multi')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="files" aria-hidden="true"></span>複数登録する</button>
         </div>
         <div id="drawRegModeHint" class="draw-step1-hint" style="display:none;"></div>
       </div>
@@ -1028,7 +992,7 @@
           <button type="button" class="draw-step1-exit" onclick="exitAdminDrawMode_()">✕ 終了</button>
         </div>
         <div class="draw-step1-actions">
-          <button type="button" class="draw-btn draw-btn-undo" onclick="revertSplitPreview_()">↩️ 戻す</button>
+          <button type="button" class="draw-btn draw-btn-undo" onclick="revertSplitPreview_()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="undo" aria-hidden="true"></span>戻す</button>
           <button type="button" class="draw-btn draw-btn-primary" onclick="confirmSplitPreview_()">✓ これで決定</button>
         </div>
         <div class="draw-step1-hint">地図上で切り分け結果を確認してください（拡大・移動できます）</div>
@@ -1051,9 +1015,9 @@
         </div>
         <div id="fieldNameModeToggle" style="display:flex; gap:6px; margin-bottom:8px;">
           <button type="button" id="btnFieldNameManual" onclick="setFieldNameInputMode_('manual')" aria-pressed="true"
-            style="flex:1; padding:7px 8px; border-radius:8px; border:1.5px solid #2E7D32; background:#E8F5E9; color:#1B5E20; font-size:12px; font-weight:bold; cursor:pointer;">✏️ 手動で入力</button>
+            style="flex:1; padding:7px 8px; border-radius:8px; border:1.5px solid #2E7D32; background:#E8F5E9; color:#1B5E20; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="edit" aria-hidden="true"></span>手動で入力</button>
           <button type="button" id="btnFieldNameFromAddress" onclick="setFieldNameInputMode_('address')" aria-pressed="false"
-            style="flex:1; padding:7px 8px; border-radius:8px; border:1.5px solid #CFD8DC; background:#fff; color:#455A64; font-size:12px; font-weight:bold; cursor:pointer;">📍 住所から入れる</button>
+            style="flex:1; padding:7px 8px; border-radius:8px; border:1.5px solid #CFD8DC; background:#fff; color:#455A64; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="location" aria-hidden="true"></span>住所から入れる</button>
         </div>
         <div id="fieldNameAddressPicker" style="display:none; margin-bottom:8px;"></div>
         <input type="text" id="fieldName" class="form-input" placeholder="圃場の名前を入力..." oninput="onFieldNameInputChange_()" style="margin-bottom:8px;">
@@ -1152,6 +1116,39 @@
           </div>
         </div>
         <div style="margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:4px; margin-bottom:2px;">
+            <label class="form-label" for="fieldHasWaterInlet" style="margin:0;">💧 給水口・稼働期間</label>
+            <button type="button" onclick="openFieldFormHelp_('waterInlet')" aria-label="給水口・稼働期間の説明" title="給水口・稼働期間の説明"
+              style="width:16px; height:16px; border-radius:50%; border:1.5px solid #1976d2; background:#E3F2FD; color:#1565C0; font-size:10px; font-weight:bold; line-height:1; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">?</button>
+          </div>
+          <select id="fieldHasWaterInlet" class="form-input" onchange="toggleFieldWaterInletMonthRow_('fieldHasWaterInlet','fieldWaterInletPeriodWrap')" style="margin-bottom:6px;">
+            <option value="">未設定</option>
+            <option value="true">あり</option>
+            <option value="false">なし</option>
+          </select>
+          <div id="fieldWaterInletPeriodWrap" style="display:none; padding:7px 9px; background:#E3F2FD; border:1px solid #90CAF9; border-radius:6px; font-size:12px;">
+            <div style="font-size:11px; font-weight:bold; color:#1565C0; margin-bottom:4px;">稼働期間（何月〜何月）</div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <select id="fieldWaterInletStartMonth" class="form-input" style="flex:1; margin-bottom:0; padding:6px;">
+                <option value="">未設定</option>
+                <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
+                <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
+                <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
+                <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+              </select>
+              <span style="color:#1565C0; font-weight:bold;">〜</span>
+              <select id="fieldWaterInletEndMonth" class="form-input" style="flex:1; margin-bottom:0; padding:6px;">
+                <option value="">未設定</option>
+                <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
+                <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
+                <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
+                <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+              </select>
+            </div>
+            <div style="font-size:10px; color:#546E7A; margin-top:4px;">例: 4月〜9月（年またぎ 10月〜3月 も設定可）</div>
+          </div>
+        </div>
+        <div style="margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">
             <span style="display:inline-flex; align-items:center; gap:4px;">
               <label class="form-label" for="fieldGoogleMapsUrl" style="margin:0;">共有GoogleマップURL</label>
@@ -1160,11 +1157,9 @@
             </span>
             <div style="display:flex; gap:4px;">
               <button type="button" id="fieldMapOpenBtn" onclick="openDrawingFieldInGoogleMaps_()"
-                style="background:#1565C0; color:#fff; border:none; border-radius:4px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;">🗺️
-                Googleマップ</button>
+                style="background:#1565C0; color:#fff; border:none; border-radius:4px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="map" aria-hidden="true"></span>Googleマップ</button>
               <button type="button" id="fieldMapPasteBtn" onclick="pasteDrawingFieldGoogleMapsUrl_()"
-                style="background:#2E7D32; color:#fff; border:none; border-radius:4px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;">📋
-                貼付</button>
+                style="background:#2E7D32; color:#fff; border:none; border-radius:4px; padding:3px 7px; font-size:11px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>貼付</button>
             </div>
           </div>
           <input type="url" id="fieldGoogleMapsUrl" class="form-input" placeholder="https://maps.app.goo.gl/..."
@@ -1181,12 +1176,11 @@
   </div>
   <div id="editShapePanel"
     style="display:none; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#ffeb3b; color:#000; padding:10px; font-weight:bold; text-align:center; z-index:2000; width:90%; max-width:400px; border-radius:8px; box-shadow:0 4px 15px rgba(0,0,0,0.3);">
-    ⚠️ 形状変更中
+    <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="alert-triangle" aria-hidden="true"></span>形状変更中
     <div id="editFudeHint" style="font-size:11px; margin-top:6px; color:#5d4037; font-weight:normal;"></div>
     <div style="margin-top:10px;">
       <button id="editLoadFudeBtn"
-        style="display:none; background:#673AB7; color:white; margin:0 5px; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; cursor:pointer;">✏️
-        筆ポリから</button>
+        style="display:none; background:#673AB7; color:white; margin:0 5px; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>筆ポリから</button>
       <button id="saveShapeBtn"
         style="background:#d32f2f; color:white; margin:0 5px; border:none; padding:8px 12px; border-radius:4px; font-weight:bold; cursor:pointer;">確定</button>
       <button id="cancelShapeBtn"
@@ -1195,7 +1189,7 @@
   </div>
   <div id="batchDeleteModePanel"
     style="display:none; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#d32f2f; color:#fff; padding:10px; font-weight:bold; text-align:center; z-index:2000; width:90%; max-width:400px; border-radius:8px; box-shadow:0 4px 15px rgba(0,0,0,0.3);">
-    🗑️ 一括削除モード中（<span id="batchDeleteCount">0</span>件選択）
+    <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="trash" aria-hidden="true"></span>一括削除モード中（<span id="batchDeleteCount">0</span>件選択）
     <div style="font-size:11px; margin-top:5px; color:#ffcdd2;">削除する圃場をタップしてください</div>
     <div style="margin-top:10px; display:flex; gap:10px;">
       <button onclick="execBatchDelete()"
@@ -1206,7 +1200,7 @@
   </div>
   <div id="mergeModePanel"
     style="display:none; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#FF9800; color:#fff; padding:10px; font-weight:bold; text-align:center; z-index:2000; width:90%; max-width:400px; border-radius:8px; box-shadow:0 4px 15px rgba(0,0,0,0.3);">
-    🚜 統合モード中：もう一つの圃場をクリックして統合
+    <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="link" aria-hidden="true"></span>統合モード中：もう一つの圃場をクリックして統合
     <div style="margin-top:10px;">
       <button onclick="cancelMerge()"
         style="background:#666; color:#fff; border:none; padding:8px 15px; border-radius:4px; font-weight:bold; cursor:pointer;">キャンセル</button>
@@ -1222,24 +1216,25 @@
 
   <script src="api-client.js?v=1788600000726" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000725" defer></script>
+  <script src="supabase-bridge.js?v=1788600000736" defer></script>
   <script src="org-invite.js?v=1788600000718" defer></script>
   <script src="tutorial.js?v=1788600000711" defer></script>
   <script src="location-pin.js?v=1788600000711" defer></script>
-  <script src="map-filter.js?v=1788600000621" defer></script>
-  <script src="map-print-guide.js?v=1788600000621" defer></script>
+  <script src="map-filter.js?v=1788600000736" defer></script>
+  <script src="map-print-guide.js?v=1788600000736" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
-  <script src="admin.js?v=1788600000725" defer></script>
-  <script src="find-hub.js?v=1788600000728" defer></script>
+  <script src="cultivation-alerts.js?v=1788600000736" defer></script>
+  <script src="admin.js?v=1788600000736" defer></script>
+  <script src="find-hub.js?v=1788600000736" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
-  <script src="notifications.js?v=1788600000725" defer></script>
+  <script src="notifications.js?v=1788600000736" defer></script>
   <script src="weather-gear-advisor.js?v=1788600000715" defer></script>
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000728" defer></script>
-  <script src="tracking.js?v=1788600000726" defer></script>
+  <script src="release-notes.js?v=1788600000736" defer></script>
+  <script src="tracking.js?v=1788600000736" defer></script>
   <script src="cad.js?v=1788600000718" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>
@@ -1265,7 +1260,7 @@
     style="display:none; position:fixed; inset:0; z-index:1000000; background:rgba(0,0,0,0.45); align-items:center; justify-content:center;">
     <div
       style="background:#fff; color:#333; width:92%; max-width:420px; max-height:80vh; border-radius:12px; padding:14px; display:flex; flex-direction:column; box-shadow:0 8px 28px rgba(0,0,0,0.28);">
-      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;">🚜 畝CADの登録 <span id="cadRegistryFieldName"
+      <div style="font-weight:bold; font-size:16px; margin-bottom:8px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>畝CADの登録 <span id="cadRegistryFieldName"
           style="font-size:13px; color:#666;"></span></div>
       <div id="cadRegistryList" style="overflow:auto; flex:1; min-height:80px;"></div>
       <div style="display:flex; gap:6px; margin-top:10px;">
@@ -1283,7 +1278,7 @@
       style="background:#fff; color:#333; padding:15px; border-radius:12px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); max-height:80vh; display:flex; flex-direction:column;">
       <h3
         style="margin-top:0; border-bottom:2px solid #2196F3; padding-bottom:10px; font-size:16px; text-align:center;">
-        📅 過去の図面を復元</h3>
+        <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>過去の図面を復元</h3>
       <div id="cadHistoryList" style="flex:1; overflow-y:auto; margin-bottom:15px;"></div>
       <button onclick="document.getElementById('cadHistoryModal').style.display='none'"
         style="width:100%; background:#f44336; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px; cursor:pointer;">閉じる</button>
@@ -1291,7 +1286,7 @@
   </div>
   <div id="splitPolygonPanel"
     style="display:none; position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#00695C; color:#fff; padding:12px; text-align:left; z-index:2000; width:92%; max-width:420px; max-height:78vh; overflow:auto; border-radius:12px; box-shadow:0 4px 18px rgba(0,0,0,0.35); box-sizing:border-box;">
-    <div style="text-align:center; font-size:15px; font-weight:bold; line-height:1.35;">✂️ この形を同じ大きさに分けますか？</div>
+    <div style="text-align:center; font-size:15px; font-weight:bold; line-height:1.35;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sliders" aria-hidden="true"></span>この形を同じ大きさに分けますか？</div>
     <div style="text-align:center; font-size:11px; font-weight:normal; opacity:0.92; margin:2px 0 10px;">切り口の向きを選んでください
     </div>
     <div style="display:flex; flex-direction:column; gap:6px;">
@@ -1357,7 +1352,7 @@
       style="background:#fff; color:#333; padding:15px; border-radius:12px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); display:flex; flex-direction:column;">
       <h3 id="splitModalTitle"
         style="margin-top:0; border-bottom:2px solid #009688; padding-bottom:10px; font-size:16px; text-align:center;">
-        ✂️ 分割数の指定</h3>
+        <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sliders" aria-hidden="true"></span>分割数の指定</h3>
       <div style="margin-bottom:15px;">
         <div id="splitAngleRow" style="display:none; margin-bottom:12px;">
           <label style="font-size:12px; font-weight:bold; color:#555;">切り口の向き（北が0°・時計回り。この角度と平行に切ります）</label>

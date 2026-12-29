@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "1.12",
-  "apkUrl": "downloads/jounetsu-map.apk?v=1.12",
-  "fileName": "jounetsu-map-v1.12.apk",
-  "notes": "退勤時刻を未来の時刻で登録したとき、画面を閉じていてもその時刻までGPSの記録を続け、自動で止めるようにしました。"
+  "versionCode": 14,
+  "versionName": "1.13",
+  "apkUrl": "downloads/jounetsu-map.apk?v=1.13",
+  "fileName": "jounetsu-map-v1.13.apk",
+  "notes": "Androidの共有メニューに「情熱MAP / 写真を追加」を表示し、他アプリから直接写真を送れるようにしました。"
 }

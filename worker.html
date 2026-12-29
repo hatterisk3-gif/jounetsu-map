@@ -39,13 +39,14 @@
 
   <link rel="stylesheet" href="worker.css?v=1788600000718">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
-  <link rel="stylesheet" href="map-filter.css?v=1788600000593">
+  <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000608">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
-  <link rel="stylesheet" href="notifications.css?v=1788600000725">
+  <link rel="stylesheet" href="notifications.css?v=1788600000736">
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000715">
   <link rel="stylesheet" href="photo-manual.css?v=1788600000687">
-  <link rel="stylesheet" href="find-hub.css?v=1788600000728">
+  <link rel="stylesheet" href="find-hub.css?v=1788600000736">
+  <link rel="stylesheet" href="field-water-pump.css?v=1788600000736">
   <style>
     @keyframes workerBootSpin {
       to {
@@ -178,6 +179,7 @@
       line-height: 1.2 !important;
     }
   </style>
+  <script src="ui-icons.js?v=1788600000736"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -305,31 +307,29 @@
   <div id="mapActionBar" class="map-action-bar">
     <button id="btnToggleViewpoint" class="map-action-btn" onclick="cycleNextViewpoint()" title="視野切替（拠点地点）"
       style="color: #6A1B9A;">
-      🔭
+      <span class="pm-ni pm-ni--fab" data-ni="eye" aria-hidden="true"></span>
     </button>
     <button id="btnCurrentLocation" class="map-action-btn" style="color: #4285F4;">
-      📍
+      <span class="pm-ni pm-ni--fab" data-ni="location" aria-hidden="true"></span>
     </button>
     <button id="btnMeasureRidge" class="map-action-btn" onclick="toggleMeasureToolMenu()" title="計測（距離・面積）"
       style="color: #00838F;">
-      📏
+      <span class="pm-ni pm-ni--fab" data-ni="expand" aria-hidden="true"></span>
     </button>
     <button id="btnGpsWorkRecord" class="map-action-btn map-action-btn--plus"
       onclick="openRecordTypeSelectModal_()" title="記録を追加"
       style="color: #fff; background: #4285F4;">
-      ＋
+      <span class="pm-ni pm-ni--fab" data-ni="plus" aria-hidden="true"></span>
     </button>
     <button id="btnMapPrintGuideWorker" type="button" class="map-action-btn map-action-btn--print"
       onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_()" title="地図拡大表示・道案内印刷"
       aria-label="地図拡大表示・道案内印刷">
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path fill="currentColor" d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/>
-      </svg>
+      <span class="pm-ni pm-ni--fab" data-ni="printer" aria-hidden="true"></span>
     </button>
     <button type="button" id="btnTracking" class="map-action-btn map-action-btn--clock"
       data-simple-clock="1" onclick="toggleTracking()" title="退勤中（押すと出勤中に切替）"
       aria-label="出退勤切替" aria-pressed="false">
-      <span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>
+      <span class="clock-btn-icon"><span class="pm-ni pm-ni--clock" data-ni="clock" aria-hidden="true"></span></span><span class="clock-btn-label">退勤中</span>
     </button>
   </div>
 
@@ -344,7 +344,7 @@
   <div id="measureToolChooser"
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.96); color:#fff; padding:14px; border-radius:12px; z-index:10000; width:92%; max-width:420px; box-shadow:0 8px 24px rgba(0,0,0,0.4); box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-      <div style="font-weight:bold; font-size:15px; color:#4DD0E1;">📏 計測メニュー</div>
+      <div style="font-weight:bold; font-size:15px; color:#4DD0E1;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="expand" aria-hidden="true"></span>計測メニュー</div>
       <button type="button" onclick="closeMeasureToolChooser()"
         style="background:none; border:none; color:#ccc; font-size:20px; cursor:pointer; line-height:1;">×</button>
     </div>
@@ -352,12 +352,12 @@
     <div style="display:flex; flex-direction:column; gap:8px;">
       <button type="button" onclick="startMeasureToolMode_('distance')"
         style="width:100%; box-sizing:border-box; text-align:left; background:#00838F; color:#fff; border:none; border-radius:10px; padding:12px 14px; font-weight:bold; font-size:14px; cursor:pointer; line-height:1.35;">
-        📐 地図の距離を測る<br>
+        <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="expand" aria-hidden="true"></span>地図の距離を測る<br>
         <span style="font-size:11px; font-weight:normal; opacity:0.9;">2点タップで畝長・距離を計測</span>
       </button>
       <button type="button" onclick="startMeasureToolMode_('area')"
         style="width:100%; box-sizing:border-box; text-align:left; background:#2E7D32; color:#fff; border:none; border-radius:10px; padding:12px 14px; font-weight:bold; font-size:14px; cursor:pointer; line-height:1.35;">
-        🟩 圃場面積を算出する<br>
+        <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>圃場面積を算出する<br>
         <span style="font-size:11px; font-weight:normal; opacity:0.9;">複数圃場を選んで合計面積を表示</span>
       </button>
     </div>
@@ -368,7 +368,7 @@
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.94); color:#fff; padding:14px; border-radius:12px; z-index:10000; width:92%; max-width:420px; box-shadow:0 8px 24px rgba(0,0,0,0.4); box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <div style="font-weight:bold; font-size:15px; color:#4DD0E1; display:flex; align-items:center; gap:6px;">
-        📏 畝の長さを計測
+        <span class="pm-ni pm-ni--menu" data-ni="expand" aria-hidden="true"></span>畝の長さを計測
       </div>
       <button type="button" onclick="closeRidgeMeasureTool()"
         style="background:none; border:none; color:#ccc; font-size:20px; cursor:pointer; line-height:1;">×</button>
@@ -386,20 +386,16 @@
 
     <div style="display:flex; flex-wrap:wrap; gap:6px;">
       <button type="button" onclick="setRidgeMeasurePointFromGPS('start')"
-        style="flex:1; min-width:120px; background:#0288D1; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">📍
-        現在地を起点</button>
+        style="flex:1; min-width:120px; background:#0288D1; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="location" aria-hidden="true"></span>現在地を起点</button>
       <button type="button" onclick="setRidgeMeasurePointFromGPS('end')"
-        style="flex:1; min-width:120px; background:#0097A7; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">📍
-        現在地を終点</button>
+        style="flex:1; min-width:120px; background:#0097A7; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="location" aria-hidden="true"></span>現在地を終点</button>
       <button type="button" onclick="resetRidgeMeasurePoints()"
-        style="background:#546E7A; color:#fff; border:none; padding:8px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🔄
-        リセット</button>
+        style="background:#546E7A; color:#fff; border:none; padding:8px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="refresh" aria-hidden="true"></span>リセット</button>
     </div>
 
     <div id="ridgeMeasureApplyRow" style="display:none; margin-top:8px; gap:6px;">
       <button type="button" onclick="applyRidgeMeasureResultToRecord()"
-        style="width:100%; background:#2E7D32; color:#fff; border:none; padding:10px; border-radius:6px; font-size:13px; font-weight:bold; cursor:pointer;">📋
-        計測長を作業記録に適用・コピー</button>
+        style="width:100%; background:#2E7D32; color:#fff; border:none; padding:10px; border-radius:6px; font-size:13px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>計測長を作業記録に適用・コピー</button>
     </div>
   </div>
 
@@ -408,7 +404,7 @@
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.94); color:#fff; padding:14px; border-radius:12px; z-index:10000; width:92%; max-width:420px; box-shadow:0 8px 24px rgba(0,0,0,0.4); box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <div style="font-weight:bold; font-size:15px; color:#81C784; display:flex; align-items:center; gap:6px;">
-        🟩 圃場面積を算出
+        <span class="pm-ni pm-ni--menu" data-ni="grid" aria-hidden="true"></span>圃場面積を算出
       </div>
       <button type="button" onclick="closeFieldAreaMeasureTool()"
         style="background:none; border:none; color:#ccc; font-size:20px; cursor:pointer; line-height:1;">×</button>
@@ -426,8 +422,7 @@
       まだ圃場が選ばれていません</div>
     <div style="display:flex; gap:6px;">
       <button type="button" onclick="clearFieldAreaMeasureSelection_()"
-        style="flex:1; background:#546E7A; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🔄
-        選択解除</button>
+        style="flex:1; background:#546E7A; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="refresh" aria-hidden="true"></span>選択解除</button>
       <button type="button" onclick="closeFieldAreaMeasureTool()"
         style="flex:1; background:#2E7D32; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">完了</button>
     </div>
@@ -440,7 +435,7 @@
       style="background: #fff; color: #333; border-radius: 12px; width: 92%; max-width: 520px; box-shadow: 0 4px 20px rgba(0,0,0,0.4); max-height: 85vh; display: flex; flex-direction: column; overflow: hidden;">
       <div
         style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #2e7d32; color: white; font-weight: bold;">
-        <h3 style="margin: 0; font-size: 16px;">🌳 スキルツリー ・免許・資格</h3>
+        <h3 style="margin: 0; font-size: 16px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="tree" aria-hidden="true"></span>スキルツリー ・免許・資格</h3>
         <span style="cursor: pointer; font-size: 24px; line-height: 1; color: #ccc;"
           onclick="document.getElementById('skillTreeModal').style.display='none'">×</span>
       </div>
@@ -498,7 +493,7 @@
     <div
       style="background: #fff; color: #333; padding: 20px; border-radius: 8px; width: 85%; max-width: 400px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-height: 80vh; display: flex; flex-direction: column;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-        <h3 style="margin: 0; color: #2196F3;">⛅ 週間天気予報</h3>
+        <h3 style="margin: 0; color: #2196F3;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="cloud" aria-hidden="true"></span>週間天気予報</h3>
         <span style="cursor: pointer; font-size: 24px; line-height: 1; color: #999;"
           onclick="document.getElementById('weatherModal').style.display='none'">×</span>
       </div>
@@ -513,7 +508,7 @@
     <div
       style="background: #fff; color: #333; padding: 20px; border-radius: 8px; width: 85%; max-width: 400px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); max-height: 80vh; display: flex; flex-direction: column;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-        <h3 style="margin: 0; color: #d32f2f;">🌀 台風情報</h3>
+        <h3 style="margin: 0; color: #d32f2f;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="wind" aria-hidden="true"></span>台風情報</h3>
         <span style="cursor: pointer; font-size: 24px; line-height: 1; color: #999;"
           onclick="document.getElementById('typhoonModal').style.display='none'">×</span>
       </div>
@@ -529,7 +524,7 @@
       style="background: #fff; color: #333; padding: 18px; border-radius: 12px; width: 90%; max-width: 360px; max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,0.35); box-sizing: border-box;">
       <div
         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #eee; flex-shrink: 0;">
-        <div style="font-size: 16px; font-weight: bold; color: #2E7D32;">📝 記録方法を選んでください</div>
+        <div style="font-size: 16px; font-weight: bold; color: #2E7D32;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="edit" aria-hidden="true"></span>記録方法を選んでください</div>
         <button type="button" onclick="closeRecordTypeSelectModal_()"
           style="background: #f5f5f5; border: 1px solid #ccc; border-radius: 50%; width: 32px; height: 32px; font-size: 18px; font-weight: bold; color: #666; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; transition: background 0.2s;"
           title="閉じる">×</button>
@@ -539,16 +534,13 @@
         style="overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; padding-right: 4px; display: flex; flex-direction: column; gap: 10px;">
         <button
           onclick="closeRecordTypeSelectModal_(); openWorkRecordFromMenu_()"
-          style="background: #FF9800; color: #fff; padding: 15px; border-radius: 8px; border: none; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">🚜
-          作業記録</button>
+          style="background: #FF9800; color: #fff; padding: 15px; border-radius: 8px; border: none; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>作業記録</button>
         <button
           onclick="closeRecordTypeSelectModal_(); openBulkWorkMemoModal_()"
-          style="background: #FFF3E0; color: #E65100; padding: 15px; border-radius: 8px; border: 2px solid #FFB74D; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">📋
-          メモから一括入力</button>
+          style="background: #FFF3E0; color: #E65100; padding: 15px; border-radius: 8px; border: 2px solid #FFB74D; font-weight: bold; font-size: 16px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>メモから一括入力</button>
         <button type="button" id="btnRecordTestingMenu" data-dev-only="1" hidden onclick="toggleRecordTestingMenu_()"
           aria-expanded="false" aria-controls="recordTestingMenuPanel"
-          style="position:relative; background:#FFF8E1; color:#E65100; padding:15px; border-radius:8px; border:2px solid #FFCC80; font-weight:bold; font-size:16px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🧪
-          テスト中 ▾<span id="recordTestingMenuBadge"
+          style="position:relative; background:#FFF8E1; color:#E65100; padding:15px; border-radius:8px; border:2px solid #FFCC80; font-weight:bold; font-size:16px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.2);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="toolbox" aria-hidden="true"></span>テスト中 ▾<span id="recordTestingMenuBadge"
             style="display:none; position:absolute; top:8px; right:12px; background:#d32f2f; color:#fff; font-size:11px; min-width:18px; height:18px; line-height:18px; border-radius:9px; padding:0 5px;"></span></button>
         <div id="recordTestingMenuPanel" style="display:none; background:#F3E5F5; border:1px solid #CE93D8; border-radius:8px; padding:10px; text-align:left;">
           <div style="font-size:12px; font-weight:bold; color:#6A1B9A; margin-bottom:8px;">🌱 専用記録（保存後に作業記録へ続けられます）
@@ -556,31 +548,24 @@
           <div style="display:flex; flex-direction:column; gap:8px;">
             <button
               onclick="closeRecordTypeSelectModal_(); openInspectionRecord()"
-              style="background:#00897B; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;">📋
-              点検記録 <span id="inspPeriodicAlertBadge"
+              style="background:#00897B; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>点検記録 <span id="inspPeriodicAlertBadge"
                 style="display:none; position:absolute; top:6px; right:10px; background:#FB8C00; color:#fff; font-size:11px; height:18px; line-height:18px; border-radius:9px; padding:0 7px;"></span></button>
             <button onclick="closeRecordTypeSelectModal_(); openSowingRecord()"
-              style="background:#7B1FA2; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🌱
-              播種記録</button>
+              style="background:#7B1FA2; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="flower" aria-hidden="true"></span>播種記録</button>
             <button
               onclick="closeRecordTypeSelectModal_(); openPlantingRecord()"
-              style="background:#558B2F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🌿
-              定植記録</button>
+              style="background:#558B2F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>定植記録</button>
             <button
               onclick="closeRecordTypeSelectModal_(); openRidgeMakeRecord()"
-              style="background:#00838F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">🛤️
-              畝立て記録</button>
+              style="background:#00838F; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>畝立て記録</button>
             <button onclick="closeRecordTypeSelectModal_(); openGlobalHarvest()"
-              style="background:#66BB6A; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;">🚜
-              収穫記録 <span class="harvest-pending-badge"
+              style="background:#66BB6A; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); position:relative;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>収穫記録 <span class="harvest-pending-badge"
                 style="display:none; position:absolute; top:6px; right:10px; background:#d32f2f; color:#fff; font-size:11px; min-width:18px; height:18px; line-height:18px; border-radius:9px; padding:0 5px;"></span></button>
             <button
               onclick="closeRecordTypeSelectModal_(); openGlobalShipping()"
-              style="background:#FB8C00; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">📦
-              出荷記録</button>
+              style="background:#FB8C00; color:#fff; padding:12px; border-radius:8px; border:none; font-weight:bold; font-size:15px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>出荷記録</button>
             <button onclick="closeRecordTypeSelectModal_(); openLotList()"
-              style="background: #43A047; color: #fff; padding: 12px; border-radius: 8px; border: none; font-weight: bold; font-size: 15px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.15);">📋
-              ロット一覧</button>
+              style="background: #43A047; color: #fff; padding: 12px; border-radius: 8px; border: none; font-weight: bold; font-size: 15px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.15);"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="list" aria-hidden="true"></span>ロット一覧</button>
           </div>
         </div>
         <button onclick="closeRecordTypeSelectModal_()"
@@ -597,7 +582,7 @@
       <div
         style="padding:12px 16px; background:#00897B; color:#fff; display:flex; justify-content:space-between; align-items:center; flex-shrink:0;">
         <div style="font-weight:bold; font-size:16px; display:flex; align-items:center; gap:6px;">
-          📋 点検記録
+          <span class="pm-ni pm-ni--menu" data-ni="clipboard" aria-hidden="true"></span>点検記録
         </div>
         <button type="button" onclick="closeInspectionRecordModal()"
           style="background:rgba(255,255,255,0.2); border:none; color:#fff; border-radius:50%; width:30px; height:30px; font-size:18px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center;">×</button>
@@ -605,15 +590,12 @@
 
       <div style="display:flex; background:#fff; border-bottom:1px solid #dcedc8; flex-shrink:0;">
         <button type="button" id="inspTypeTab_pre" onclick="switchInspectionTypeTab('始動前点検')"
-          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid #00897B; background:#e0f2f1; color:#00695c; font-weight:bold; font-size:13px; cursor:pointer;">🌅
-          始動前点検</button>
+          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid #00897B; background:#e0f2f1; color:#00695c; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sun" aria-hidden="true"></span>始動前点検</button>
         <button type="button" id="inspTypeTab_periodic" onclick="switchInspectionTypeTab('定期点検')"
-          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid transparent; background:#fff; color:#555; font-weight:bold; font-size:13px; cursor:pointer;">🗓️
-          定期点検 <span id="inspTabPeriodicBadge"
+          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid transparent; background:#fff; color:#555; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>定期点検 <span id="inspTabPeriodicBadge"
             style="display:none; background:#e65100; color:#fff; font-size:10px; padding:1px 6px; border-radius:10px; margin-left:4px;"></span></button>
         <button type="button" id="inspTypeTab_fuel" onclick="switchInspectionTypeTab('給油時点検')"
-          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid transparent; background:#fff; color:#555; font-weight:bold; font-size:13px; cursor:pointer;">⛽
-          給油時点検</button>
+          style="flex:1; padding:10px 6px; border:none; border-bottom:3px solid transparent; background:#fff; color:#555; font-weight:bold; font-size:13px; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="drop" aria-hidden="true"></span>給油時点検</button>
       </div>
 
       <div id="inspectionRecordBody"
@@ -701,7 +683,7 @@
           style="flex:1; background:#f5f5f5; color:#444; border:1px solid #ccc; border-radius:8px; padding:12px; font-weight:bold; font-size:14px; cursor:pointer;">キャンセル</button>
         <button type="button" id="btnSaveInspection" onclick="saveInspectionRecord_()"
           style="flex:2; background:#00897B; color:#fff; border:none; border-radius:8px; padding:12px; font-weight:bold; font-size:16px; cursor:pointer; box-shadow:0 2px 6px rgba(0,137,123,0.35);">
-          💾 点検記録を保存
+          <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>点検記録を保存
         </button>
       </div>
     </div>
@@ -719,7 +701,7 @@
       <div
         style="padding:14px 16px; border-bottom:1px solid #e0e0e0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-shrink:0;">
         <div>
-          <div style="font-weight:bold; font-size:16px; color:#2e7d32;">📋 作業記録（全期間）</div>
+          <div style="font-weight:bold; font-size:16px; color:#2e7d32;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>作業記録（全期間）</div>
           <div id="myWorkHistorySub" style="font-size:12px; color:#666; margin-top:2px;">読み込み中...</div>
         </div>
         <button type="button" onclick="closeMyWorkHistoryDetail()"
@@ -780,73 +762,63 @@
       <div class="search-container">
         <input type="text" id="mapSearchInput" placeholder="🌍 住所・短縮URL...">
       </div>
-      <button type="button" class="worker-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新">🔄</button>
+      <button type="button" class="worker-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新"><span class="pm-ni pm-ni--fab-sm" data-ni="refresh" aria-hidden="true"></span></button>
       <div class="worker-account-wrap" style="position:relative; display:inline-block;">
         <button type="button" class="worker-account-btn" onclick="toggleAccountMenu(event)"
-          style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;">👤
-          <span data-account-name>マイページ</span> ▾<span id="accountActivityNoticeBadge"
+          style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span><span data-account-name>マイページ</span> ▾<span id="accountActivityNoticeBadge"
             style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box; text-align:center; pointer-events:none;">0</span></button>
         <div id="accountMenuDropdown" onclick="event.stopPropagation()"
           style="display:none; position:absolute; right:0; top:calc(100% + 6px); min-width:150px; background:#fff; border:1px solid #cfd8dc; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:6000; padding:6px;">
           <button type="button" onclick="closeAccountMenu(); openMyPage();"
-            style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">👤
-            マイページ</button>
+            style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span>マイページ</button>
           <button type="button" id="btnActivityNotice" onclick="closeAccountMenu(); openWorkerActivityNoticeModal_();"
             title="お知らせ"
-            style="position:relative; width:100%; background:#EDE7F6; color:#5E35B1; border:1px solid #7E57C2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
-            お知らせ<span id="activityNoticeBadge"
+            style="position:relative; width:100%; background:#EDE7F6; color:#5E35B1; border:1px solid #7E57C2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="megaphone" aria-hidden="true"></span>お知らせ<span id="activityNoticeBadge"
               style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
           <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
-            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🔔
-            通知設定</button>
+            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="notification" aria-hidden="true"></span>通知設定</button>
           <button type="button" id="accountMenuFindStartBtn" data-find-start hidden
             onclick="closeAccountMenu(); if (window.startFindHubSetup) startFindHubSetup();"
-            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📡
-            Findを使い始める</button>
+            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="compass" aria-hidden="true"></span>Findを使い始める</button>
           <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
-            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🆕
-            更新情報<span data-release-notes-badge
+            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sparkles" aria-hidden="true"></span>更新情報<span data-release-notes-badge
               style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
           <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
-            style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">📅
-            マネジメント</button>
+            style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
           <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
-            style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🗺️管理画面</button>
+            style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>管理画面</button>
           <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
-            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;">🏠
-            総合案内所</button>
+            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
           <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
-            style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🛠️
-            <span data-dev-org-label>カンパニー切替</span></button>
+            style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span><span data-dev-org-label>カンパニー切替</span></button>
           <button type="button" onclick="closeAccountMenu(); executeLogout();"
-            style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;">🚪
-            ログアウト</button>
+            style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="logout" aria-hidden="true"></span>ログアウト</button>
         </div>
       </div>
     </div>
     <div id="workerTopBar" class="worker-top-bar">
       <button id="btnWeather" class="map-action-btn" onclick="openWeatherModal()" title="天気"
         style="color:#E65100; background:#FFF3E0; border:2px solid #FF9800;">
-        <span class="worker-top-chip-emoji">☁️</span><span class="worker-top-chip-label">天気</span>
+        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud" aria-hidden="true"></span></span><span class="worker-top-chip-label">天気</span>
       </button>
       <button type="button" id="btnRainRadar" class="map-action-btn" onclick="toggleMainMapRainRadar()" title="雨雲レーダー"
         style="color:#0277BD; background:#E1F5FE; border:2px solid #29B6F6;">
-        <span class="worker-top-chip-emoji">🌧️</span><span class="worker-top-chip-label">雨雲</span>
+        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud-rain" aria-hidden="true"></span></span><span class="worker-top-chip-label">雨雲</span>
       </button>
       <button type="button" id="btnFindHub" class="map-action-btn fh-top-btn-worker" onclick="toggleScheduleFindHubLayer()"
         title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;">
-        <span class="worker-top-chip-emoji">📡</span><span class="worker-top-chip-label">Find</span><span
+        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="compass" aria-hidden="true"></span></span><span class="worker-top-chip-label">Find</span><span
           id="findHubCountBadge" class="fh-top-count-badge" style="display:none;">0</span>
       </button>
       <button id="btnTyphoon" class="map-action-btn map-action-btn--typhoon" onclick="openTyphoonModal()" title="台風"
         style="display:none;">
-        <span class="worker-top-chip-emoji">🌀</span><span class="worker-top-chip-label">台風</span>
+        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="wind" aria-hidden="true"></span></span><span class="worker-top-chip-label">台風</span>
       </button>
       <div class="worker-more-menu-wrap">
         <button type="button" id="btnWorkerMoreMenu" class="map-action-btn" onclick="toggleWorkerMoreMenu_(event)"
           title="服装・在庫・マニュアル・予定" aria-haspopup="true" aria-expanded="false"
           style="position:relative; color:#37474F; background:#ECEFF1; border:2px solid #78909C;">
-          <span class="worker-top-chip-emoji" aria-hidden="true">☰</span><span class="worker-top-chip-label">メニュー</span><span
+          <span class="worker-top-chip-emoji" aria-hidden="true"><span class="pm-ni pm-ni--chip" data-ni="menu" aria-hidden="true"></span></span><span class="worker-top-chip-label">メニュー</span><span
             id="workerMoreMenuBadge"
             style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
         </button>
@@ -855,25 +827,25 @@
           <button type="button" id="btnWeatherGearPrep" class="worker-more-menu-item" role="menuitem"
             onclick="closeWorkerMoreMenu_(); window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
             title="服装・装備＆明日の作業準備" style="color:#01579B; background:#E1F5FE; border:1px solid #0288D1;">
-            <span>🧥 服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
+            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="shirt" aria-hidden="true"></span>服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
           </button>
           <button type="button" id="btnInventory" class="worker-more-menu-item" role="menuitem"
             data-dev-only="1" hidden
             data-inventory-settings="false"
             onclick="closeWorkerMoreMenu_(); window.openInventoryManager && openInventoryManager()"
             title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:1px solid #43A047;">
-            <span>📦 在庫</span><span class="invm-chip-badge worker-more-menu-badge" data-inventory-badge
+            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>在庫</span><span class="invm-chip-badge worker-more-menu-badge" data-inventory-badge
               style="display:none;">0</span>
           </button>
           <button type="button" id="btnWorkerManuals" class="worker-more-menu-item" role="menuitem"
             onclick="closeWorkerMoreMenu_(); window.openWorkerManualViewer && openWorkerManualViewer()"
             title="現場マニュアル（閲覧・印刷）" style="color:#BF360C; background:#FFF3E0; border:1px solid #FB8C00;">
-            <span>📖 マニュアル</span>
+            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="book-open" aria-hidden="true"></span>マニュアル</span>
           </button>
           <button type="button" id="btnScheduleList" class="worker-more-menu-item" role="menuitem"
             onclick="closeWorkerMoreMenu_(); openScheduleList()" title="予定"
             style="color:#E65100; background:#FFF8E1; border:1px solid #FFB300;">
-            <span>📅 予定</span>
+            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>予定</span>
           </button>
         </div>
       </div>
@@ -904,12 +876,11 @@
   <!-- 個人スケジュール（全画面） -->
   <div id="personalSchedulePanel" aria-hidden="true">
     <div class="ps-panel-header">
-      <span class="ps-header-title">🗓️マイ・スケジュール</span>
+      <span class="ps-header-title"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マイ・スケジュール</span>
       <div class="ps-main-tabs">
         <button type="button" id="psTabCalendar" class="ps-main-tab active"
-          onclick="setPersonalScheduleMainTab_('calendar')">📅 カレンダー</button>
-        <button type="button" id="psTabTasks" class="ps-main-tab" onclick="setPersonalScheduleMainTab_('tasks')">✅
-          タスク内容</button>
+          onclick="setPersonalScheduleMainTab_('calendar')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>カレンダー</button>
+        <button type="button" id="psTabTasks" class="ps-main-tab" onclick="setPersonalScheduleMainTab_('tasks')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>タスク内容</button>
       </div>
       <span style="cursor:pointer; font-size:24px; padding-left:8px; flex-shrink:0;" onclick="closePersonalSchedule()"
         title="閉じる">×</span>
@@ -929,9 +900,8 @@
       </div>
       <div style="display:flex; gap:6px; margin-bottom:12px;">
         <button type="button" id="psGanttAddTypeDay" class="ps-gantt-add-type active"
-          onclick="setPsGanttAddType_('dayplan')">⏰ 時間予定</button>
-        <button type="button" id="psGanttAddTypeTask" class="ps-gantt-add-type" onclick="setPsGanttAddType_('task')">✅
-          タスク内容</button>
+          onclick="setPsGanttAddType_('dayplan')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clock" aria-hidden="true"></span>時間予定</button>
+        <button type="button" id="psGanttAddTypeTask" class="ps-gantt-add-type" onclick="setPsGanttAddType_('task')"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>タスク内容</button>
       </div>
       <div id="psGanttAddDayFields">
         <label style="display:block; font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">日付</label>
@@ -978,7 +948,7 @@
       style="width:96%; height:92%; background:#fff; border-radius:12px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 8px 28px rgba(0,0,0,0.35);">
       <div
         style="padding:10px 12px; background:#f5f5f5; border-bottom:1px solid #ddd; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <div id="adminCadModalTitle" style="font-weight:bold; color:#E65100;">🚜 畝CAD（吸水ピン設定）</div>
+        <div id="adminCadModalTitle" style="font-weight:bold; color:#E65100;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>畝CAD（吸水ピン設定）</div>
         <div id="adminCadModalActions" style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
           <button type="button" id="adminCadReturnToBulkBtn" onclick="returnToBulkWorkMemoFromCad_()"
             style="display:none; background:#FF9800; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">←
@@ -998,23 +968,25 @@
   <script src="weather-agri.js?v=1788600000625"></script>
   <script src="api-client.js?v=1788600000726"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000725"></script>
+  <script src="supabase-bridge.js?v=1788600000736"></script>
   <script src="org-invite.js?v=1788600000718"></script>
   <script src="tutorial.js?v=1788600000711"></script>
   <script src="vehicle-dispatch.js?v=1788600000586"></script>
   <script src="location-pin.js?v=1788600000711"></script>
-  <script src="map-filter.js?v=1788600000621"></script>
-  <script src="map-print-guide.js?v=1788600000621"></script>
-  <script src="worker.js?v=1788600000726"></script>
+  <script src="map-filter.js?v=1788600000736"></script>
+  <script src="map-print-guide.js?v=1788600000736"></script>
+  <script src="cultivation-alerts.js?v=1788600000736"></script>
+  <script src="field-water-pump.js?v=1788600000736"></script>
+  <script src="worker.js?v=1788600000736"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
-  <script src="find-hub.js?v=1788600000728"></script>
+  <script src="find-hub.js?v=1788600000736"></script>
   <script src="inventory.js?v=1788600000659"></script>
-  <script src="notifications.js?v=1788600000725"></script>
+  <script src="notifications.js?v=1788600000736"></script>
   <script src="weather-gear-advisor.js?v=1788600000715"></script>
-  <script src="photo-manual.js?v=1788600000563"></script>
+  <script src="photo-manual.js?v=1788600000736"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000728"></script>
-  <script src="tracking.js?v=1788600000726"></script>
+  <script src="release-notes.js?v=1788600000736"></script>
+  <script src="tracking.js?v=1788600000736"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {
@@ -1070,7 +1042,7 @@
       style="background: #fff; width: 95%; height: 90vh; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden;">
       <div
         style="display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; background: #2196F3; color: white;">
-        <h3 style="margin: 0; font-size: 18px;">🌧️雨雲レーダー</h3>
+        <h3 style="margin: 0; font-size: 18px;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="cloud-rain" aria-hidden="true"></span>雨雲レーダー</h3>
         <span style="cursor: pointer; font-size: 28px; line-height: 1;" onclick="closeRadarModal()">×</span>
       </div>
       <div id="radarContent" style="flex: 1; position: relative; -webkit-overflow-scrolling: touch;"></div>

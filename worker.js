@@ -1977,6 +1977,9 @@ window.computeFieldMapDeltaFp_ = (f) => {
     String(f.soilType || ''),
     String(f.water_status || ''),
     String(f.drainage_status || ''),
+    String(f.hasWaterInlet == null ? '' : f.hasWaterInlet),
+    String(f.waterInletStartMonth || ''),
+    String(f.waterInletEndMonth || ''),
     String(f.uneSimData || ''),
     coordsKey
   ].join('\u0001');
@@ -2029,6 +2032,9 @@ window.patchInitCacheMapDelta_ = (delta) => {
         uneSimData: it.uneSimData != null ? it.uneSimData : (prev.uneSimData || ''),
         water_status: it.water_status || prev.water_status || 'stopped',
         drainage_status: it.drainage_status || prev.drainage_status || '',
+        hasWaterInlet: it.hasWaterInlet !== undefined ? it.hasWaterInlet : (prev.hasWaterInlet !== undefined ? prev.hasWaterInlet : null),
+        waterInletStartMonth: it.waterInletStartMonth !== undefined ? it.waterInletStartMonth : (prev.waterInletStartMonth !== undefined ? prev.waterInletStartMonth : null),
+        waterInletEndMonth: it.waterInletEndMonth !== undefined ? it.waterInletEndMonth : (prev.waterInletEndMonth !== undefined ? prev.waterInletEndMonth : null),
         soilType: it.soilType || prev.soilType || '',
         photos: Array.isArray(prev.photos) ? prev.photos : []
       });
@@ -2213,6 +2219,9 @@ window.applyMapDeltaFields_ = (delta) => {
           : (existing && existing.uneSimData) || '';
         loadedPolygons[id].water_status = f.water_status || (existing && existing.water_status) || 'stopped';
         loadedPolygons[id].drainage_status = f.drainage_status || (existing && existing.drainage_status) || '';
+        loadedPolygons[id].hasWaterInlet = f.hasWaterInlet !== undefined ? f.hasWaterInlet : (existing && existing.hasWaterInlet !== undefined ? existing.hasWaterInlet : null);
+        loadedPolygons[id].waterInletStartMonth = f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : (existing && existing.waterInletStartMonth !== undefined ? existing.waterInletStartMonth : null);
+        loadedPolygons[id].waterInletEndMonth = f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : (existing && existing.waterInletEndMonth !== undefined ? existing.waterInletEndMonth : null);
         loadedPolygons[id].soilType = f.soilType || (existing && existing.soilType) || '';
         loadedPolygons[id].toukiId = f.toukiId || (existing && existing.toukiId) || '';
         loadedPolygons[id]._mapDeltaFp = fp;
@@ -2245,6 +2254,9 @@ window.applyMapDeltaFields_ = (delta) => {
         soilType: p.soilType,
         water_status: p.water_status,
         drainage_status: p.drainage_status,
+        hasWaterInlet: p.hasWaterInlet,
+        waterInletStartMonth: p.waterInletStartMonth,
+        waterInletEndMonth: p.waterInletEndMonth,
         uneSimData: p.uneSimData,
         coords: coords
       });
@@ -2502,6 +2514,9 @@ function renderInitData(data, opts) {
   }
   pdlPastReports = data.pdl.pastReports || [];
   window.pdlProblemReports = Array.isArray(data.pdl.problemReports) ? data.pdl.problemReports : [];
+  if (window.PassionMapAlerts && typeof window.PassionMapAlerts.setReports === 'function') {
+    window.PassionMapAlerts.setReports(window.pdlProblemReports, { force: !data._light, notify: false });
+  }
   activeLots = data.activeLots || [];
   pdlTools = data.pdl.tools || [];
   window.pdlTools = pdlTools;
@@ -2655,6 +2670,9 @@ function renderInitData(data, opts) {
           loadedPolygons[f.id].uneSimData = f.uneSimData || '';
           loadedPolygons[f.id].water_status = f.water_status || 'stopped';
           loadedPolygons[f.id].drainage_status = f.drainage_status || '';
+          loadedPolygons[f.id].hasWaterInlet = f.hasWaterInlet !== undefined ? f.hasWaterInlet : null;
+          loadedPolygons[f.id].waterInletStartMonth = f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : null;
+          loadedPolygons[f.id].waterInletEndMonth = f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : null;
           loadedPolygons[f.id].soilType = f.soilType || '';
           if (typeof window.computeFieldMapDeltaFp_ === 'function') {
             loadedPolygons[f.id]._mapDeltaFp = window.computeFieldMapDeltaFp_({
@@ -2666,6 +2684,9 @@ function renderInitData(data, opts) {
               soilType: f.soilType,
               water_status: f.water_status || 'stopped',
               drainage_status: f.drainage_status || '',
+              hasWaterInlet: f.hasWaterInlet !== undefined ? f.hasWaterInlet : null,
+              waterInletStartMonth: f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : null,
+              waterInletEndMonth: f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : null,
               uneSimData: f.uneSimData || '',
               coords: Array.isArray(f.coords) ? f.coords : []
             });
@@ -2676,7 +2697,17 @@ function renderInitData(data, opts) {
       }
     });
     if (renderGen === _workerRenderInitGen) {
+      if (typeof window.refreshWorkerProblemFieldBlink_ === 'function') {
+        try { window.refreshWorkerProblemFieldBlink_(); } catch (eBlk) { }
+      }
       try { updateWorkerLegend(); } catch (eLeg) { }
+      try {
+        if (typeof window.updateWorkerFieldLabel_ === 'function') {
+          Object.keys(loadedPolygons || {}).forEach(pid => {
+            if (loadedPolygons[pid] && !loadedPolygons[pid].isMarker) window.updateWorkerFieldLabel_(pid);
+          });
+        }
+      } catch (eLbl) { }
       try { if (window.SignGroup) window.SignGroup.refreshMarkers(); } catch (eSg) { }
     }
   }
@@ -2790,14 +2821,16 @@ function getCurrentCrop(photos) {
 
 window._workerFieldColorMode = (() => {
   try {
-    return localStorage.getItem('workerFieldColorMode') === 'status' ? 'status' : 'crop';
+    const m = localStorage.getItem('workerFieldColorMode');
+    return (m === 'status' || m === 'water') ? m : 'crop';
   } catch (e) {
     return 'crop';
   }
 })();
 
 window.getWorkerFieldColorMode_ = () => {
-  return window._workerFieldColorMode === 'status' ? 'status' : 'crop';
+  const m = window._workerFieldColorMode;
+  return (m === 'status' || m === 'water') ? m : 'crop';
 };
 
 const workerStatusColors = {};
@@ -2816,10 +2849,19 @@ function getWorkerStatusColor_(statusStr) {
 
 window.getWorkerFieldBaseColor_ = (p) => {
   if (!p) return '#8BC34A';
+  const mode = window.getWorkerFieldColorMode_();
+  if (mode === 'water') {
+    if (window.FieldWaterPump && typeof window.FieldWaterPump.getWaterFieldColor === 'function') {
+      const statusStr = String(p.status || '').trim();
+      const isUnused = (statusStr === '未使用（返却）' || statusStr === '未使用' || statusStr.includes('未使用'));
+      if (isUnused && !window.FieldWaterPump.isWaterSupplying(p)) return '#9E9E9E';
+      return window.FieldWaterPump.getWaterFieldColor(p);
+    }
+  }
   const statusStr = String(p.status || '').trim();
   const isUnused = (statusStr === '未使用（返却）' || statusStr === '未使用' || statusStr.includes('未使用'));
   if (isUnused) return '#9E9E9E';
-  if (window.getWorkerFieldColorMode_() === 'status') {
+  if (mode === 'status') {
     return getWorkerStatusColor_(statusStr);
   }
   const currentCrop = getCurrentCrop(p.photos);
@@ -2828,7 +2870,7 @@ window.getWorkerFieldBaseColor_ = (p) => {
 
 window.setWorkerFieldColorMode_ = (mode, ev) => {
   if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-  const next = (mode === 'status') ? 'status' : 'crop';
+  const next = (mode === 'status' || mode === 'water') ? mode : 'crop';
   window._workerFieldColorMode = next;
   try { localStorage.setItem('workerFieldColorMode', next); } catch (e) { }
   if (typeof isMapSelecting !== 'undefined' && isMapSelecting && typeof window.updateMapSelectVisuals === 'function') {
@@ -2836,6 +2878,9 @@ window.setWorkerFieldColorMode_ = (mode, ev) => {
   } else {
     for (let id in loadedPolygons) {
       updatePolygonColor(id, true);
+    }
+    if (typeof window.refreshWorkerProblemFieldBlink_ === 'function') {
+      window.refreshWorkerProblemFieldBlink_();
     }
   }
   updateWorkerLegend();
@@ -2846,24 +2891,35 @@ function updateWorkerLegend() {
   if (!legendDiv) {
     legendDiv = document.createElement('div');
     legendDiv.id = 'workerLegendUI';
-    legendDiv.style.cssText = 'position:absolute; bottom:38px; left:12px; background:rgba(255,255,255,0.94); padding:8px 10px; border-radius:10px; z-index:1000; box-shadow:0 2px 10px rgba(0,0,0,0.22); max-height: 230px; overflow-y: auto; font-size:12px; pointer-events:auto; max-width:210px;';
+    legendDiv.style.cssText = 'position:absolute; bottom:38px; left:12px; background:rgba(255,255,255,0.94); padding:8px 10px; border-radius:10px; z-index:1000; box-shadow:0 2px 10px rgba(0,0,0,0.22); max-height: 245px; overflow-y: auto; font-size:12px; pointer-events:auto; max-width:236px;';
     legendDiv.addEventListener('click', (e) => { e.stopPropagation(); });
     legendDiv.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
     document.getElementById('map').appendChild(legendDiv);
   }
   const mode = window.getWorkerFieldColorMode_();
   const btnStyle = (active, bg) =>
-    `flex:1; border:none; border-radius:6px; padding:4px 6px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap; ` +
+    `flex:1; border:none; border-radius:6px; padding:4px 5px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap; ` +
     (active
       ? `background:${bg}; color:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.2);`
       : `background:#eceff1; color:#555;`);
 
-  let html = `<div style="display:flex; gap:4px; margin-bottom:7px; background:#eceff1; padding:3px; border-radius:8px;">
+  let html = `<div style="display:flex; gap:3px; margin-bottom:7px; background:#eceff1; padding:3px; border-radius:8px;">
     <button type="button" onclick="window.setWorkerFieldColorMode_('crop', event)" style="${btnStyle(mode === 'crop', '#2E7D32')}">🌾 作物</button>
-    <button type="button" onclick="window.setWorkerFieldColorMode_('status', event)" style="${btnStyle(mode === 'status', '#1565C0')}">🚜 稼働状況</button>
+    <button type="button" onclick="window.setWorkerFieldColorMode_('status', event)" style="${btnStyle(mode === 'status', '#1565C0')}">🚜 稼働</button>
+    <button type="button" onclick="window.setWorkerFieldColorMode_('water', event)" style="${btnStyle(mode === 'water', '#0288D1')}">💧 給水</button>
   </div>`;
 
-  if (mode === 'status') {
+  if (mode === 'water') {
+    const curM = (window.FieldWaterPump && typeof window.FieldWaterPump.getCurrentJstMonth === 'function')
+      ? window.FieldWaterPump.getCurrentJstMonth()
+      : (new Date(Date.now() + 9 * 3600000).getUTCMonth() + 1);
+    html += `<div style="font-weight:bold; margin-bottom:5px; font-size:12px; color:#333;">💧 給水状況（${curM}月）</div>`;
+    if (window.FieldWaterPump && typeof window.FieldWaterPump.buildWaterLegendSummaryHtml === 'function') {
+      html += window.FieldWaterPump.buildWaterLegendSummaryHtml(loadedPolygons)
+        .replace(/class="leg-item"/g, 'style="display:flex; align-items:center; margin-bottom:3px;"')
+        .replace(/class="leg-color" style="background:([^"]+);"/g, 'style="width:12px; height:12px; background:$1; border-radius:50%; margin-right:5px; flex-shrink:0;"');
+    }
+  } else if (mode === 'status') {
     html += '<div style="font-weight:bold; margin-bottom:5px; font-size:12px; color:#333;">🚜 稼働状況の色分け</div>';
     const statusMap = new Map();
     let hasUnused = false;
@@ -2892,6 +2948,12 @@ function updateWorkerLegend() {
       html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:${cropColors[crop]}; border-radius:50%; margin-right:5px; flex-shrink:0;"></div><span style="color:#333;">${crop}</span></div>`;
     }
   }
+  const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
+    ? window.PassionMapAlerts.getBlinkingFieldCount()
+    : 0;
+  if (blinkCnt > 0) {
+    html += `<div style="display:flex; align-items:center; margin-top:4px; padding-top:4px; border-top:1px solid #e0e0e0; cursor:pointer; font-weight:bold; color:#C62828;" onclick="window.PassionMapAlerts.openFieldAlertsListModal()"><span class="pm-alert-blink-swatch" style="margin-right:5px;"></span><span>問題あり（点滅 ${blinkCnt}）</span></div>`;
+  }
   legendDiv.innerHTML = html;
   if (typeof window.syncBulkWorkMemoMapSelectOffset_ === 'function') {
     window.syncBulkWorkMemoMapSelectOffset_();
@@ -2912,7 +2974,57 @@ function updatePolygonColor(id, skipLegend) {
     strokeWeight: 3,
     zIndex: 1
   });
+  if (typeof window.updateWorkerFieldLabel_ === 'function') window.updateWorkerFieldLabel_(id);
   if (!skipLegend) updateWorkerLegend();
+}
+
+window.updateWorkerFieldLabel_ = (id) => {
+  const p = loadedPolygons[id];
+  if (!p || p.isMarker || !p.marker) return;
+  try {
+    const baseText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+      ? window.formatMapFieldLabelWithArea_(p.name, p.area, p.coords)
+      : `${p.name} / ${p.area}a`;
+    const prefix = (window.FieldWaterPump && typeof window.FieldWaterPump.getFieldLabelPrefix === 'function')
+      ? window.FieldWaterPump.getFieldLabelPrefix(p)
+      : '';
+    p.marker.setLabel({
+      text: prefix + baseText,
+      color: 'white',
+      fontSize: '14px',
+      fontWeight: 'bold',
+      className: 'polygon-label'
+    });
+  } catch (e) { }
+};
+
+window.refreshWorkerProblemFieldBlink_ = () => {
+  if (!window.PassionMapAlerts || typeof window.PassionMapAlerts.syncFieldBlinkOnMap !== 'function') return;
+  window.PassionMapAlerts.syncFieldBlinkOnMap({
+    keepBaseOnOff: true,
+    getBaseStyle: (p) => {
+      const isUnused = (p.status === '未使用（返却）' || p.status === '未使用');
+      const c = window.getWorkerFieldBaseColor_(p);
+      return { fillColor: c, strokeColor: c, fillOpacity: isUnused ? 0.5 : 0.5, strokeOpacity: 1, strokeWeight: 3, zIndex: 1 };
+    },
+    shouldPause: () => !!(
+      window.selectingSignForRefuel ||
+      window._fieldPhotoTargetMapSelectMode ||
+      window._deliveryDestMapSelectMode ||
+      window._deliveryOriginMapSelectMode ||
+      window.selectingMachineIdForLoc ||
+      (typeof isMapSelecting !== 'undefined' && isMapSelecting)
+    )
+  });
+};
+
+if (window.PassionMapAlerts && typeof window.PassionMapAlerts.registerRefreshCallback === 'function' && !window._workerAlertsRefreshBound) {
+  window._workerAlertsRefreshBound = true;
+  window.PassionMapAlerts.registerRefreshCallback(() => {
+    window.pdlProblemReports = window.PassionMapAlerts.getReports();
+    if (typeof window.refreshWorkerProblemFieldBlink_ === 'function') window.refreshWorkerProblemFieldBlink_();
+    if (typeof updateWorkerLegend === 'function') updateWorkerLegend();
+  });
 }
 
 /** 作業記録のマップ選択モード／黄ハイライトを解除して通常色に戻す */
@@ -2945,6 +3057,9 @@ window.resetWorkMapSelectionVisuals = (opts) => {
     // 選択中の色分けモードで通常表示に戻す（選択黄・太い枠線・高opacityを除去）
     for (let id in loadedPolygons) {
       if (typeof updatePolygonColor === 'function') updatePolygonColor(id, true);
+    }
+    if (typeof window.refreshWorkerProblemFieldBlink_ === 'function') {
+      window.refreshWorkerProblemFieldBlink_();
     }
     if (typeof updateWorkerLegend === 'function') updateWorkerLegend();
   } catch (e) {
@@ -3553,7 +3668,11 @@ async function fetchWeatherAndUpdateUI(options) {
     let tomorrowEmoji = getWeatherEmoji(tomorrowCode);
     let btnWeather = document.getElementById('btnWeather');
     if (placeId === 'here' && btnWeather) {
-      btnWeather.innerHTML = `<span class="worker-top-chip-emoji">${emoji}</span><span class="worker-top-chip-label">明${tomorrowEmoji}</span>`;
+      if (typeof window.pmWeatherIconHtml === 'function') {
+        btnWeather.innerHTML = `<span class="worker-top-chip-emoji">${window.pmWeatherIconHtml(currentCode, 'chip')}</span><span class="worker-top-chip-label" style="display:inline-flex;align-items:center;gap:2px;">明${window.pmWeatherIconHtml(tomorrowCode, 14)}</span>`;
+      } else {
+        btnWeather.innerHTML = `<span class="worker-top-chip-emoji">${emoji}</span><span class="worker-top-chip-label">明${tomorrowEmoji}</span>`;
+      }
     }
     if (placeId === 'here') {
       updateWorkerMapWeatherHudFromWeatherData_(data, lat, lng);
@@ -3832,6 +3951,7 @@ function initMap() {
 
   map = new google.maps.Map(document.getElementById('map'), { center: centerPos, zoom: zoomLevel, maxZoom: 45, mapTypeId: 'hybrid', gestureHandling: 'greedy', mapTypeControl: false, fullscreenControl: false, streetViewControl: true, rotateControl: false, cameraControl: true, zoomControl: false, styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }] });
   window.map = map;
+  if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
   if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
 
   if (typeof window.setupStretchedZoom === 'function') {
@@ -4844,9 +4964,14 @@ function createSignboardMarker(name, pos, icon, id, signFunc) {
 function createLabelMarker(n, c, col, a, id) {
   const b = new google.maps.LatLngBounds();
   c.forEach(pt => b.extend(pt));
-  const labelText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
+  const baseLabelText = (typeof window.formatMapFieldLabelWithArea_ === 'function')
     ? window.formatMapFieldLabelWithArea_(n, a, c)
     : `${n} / ${a}a`;
+  const existingPoly = (id && typeof loadedPolygons !== 'undefined' && loadedPolygons) ? loadedPolygons[id] : null;
+  const labelPrefix = (existingPoly && window.FieldWaterPump && typeof window.FieldWaterPump.getFieldLabelPrefix === 'function')
+    ? window.FieldWaterPump.getFieldLabelPrefix(existingPoly)
+    : '';
+  const labelText = labelPrefix + baseLabelText;
   const marker = new google.maps.Marker({ position: b.getCenter(), map, visible: map.getZoom() >= 16, clickable: true, /* ← ★ここの「14」を変更 */ label: { text: labelText, color: 'white', fontSize: '14px', fontWeight: 'bold', className: 'polygon-label' }, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, zIndex: 2 });
   if (id) {
     google.maps.event.addListener(marker, 'click', (e) => {
@@ -5220,13 +5345,21 @@ window.openMainMenu = (id) => {
   const safePrintId = String(id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
   if (!p.isMarker && !isWorker2) {
     window._activeMainMenuFieldId = String(id);
+    const fieldAlertHtml = (window.PassionMapAlerts && typeof window.PassionMapAlerts.buildFieldPopupAlertHtml === 'function')
+      ? window.PassionMapAlerts.buildFieldPopupAlertHtml(id, p.name)
+      : '';
     const cultSchedHtml = window.buildFieldMenuCultivationHtml_(id);
     const cultSchedWrap = `<div id="fieldMenuCultSchedWrap" data-field-id="${escapeFieldMenuHtml_(id)}" class="field-menu-cult-wrap" style="${cultSchedHtml ? '' : 'display:none;'}">${cultSchedHtml}</div>`;
     const lotRateWrap = `<div id="fieldMenuLotRateWrap" data-field-id="${escapeFieldMenuHtml_(id)}" style="display:none; margin-bottom:8px;"></div>`;
-    // 圃場の場合：栽培歴作業予定（あれば）＋出荷率・販売率（あれば）＋2列×3行のグリッド配置（端末サイズに応じてCSSで自動調整）
+    const waterPumpHtml = (window.FieldWaterPump && typeof window.FieldWaterPump.buildFieldPopupControlsHtml === 'function')
+      ? window.FieldWaterPump.buildFieldPopupControlsHtml(p, { page: 'worker' })
+      : '';
+    // 圃場の場合：栽培歴作業予定（あれば）＋出荷率・販売率（あれば）＋給水/ポンプ＋2列グリッド配置（端末サイズに応じてCSSで自動調整）
     bodyHtml = `
+            ${fieldAlertHtml}
             ${cultSchedWrap}
             ${lotRateWrap}
+            ${waterPumpHtml}
             <div class="field-infowindow-grid">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
               <button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>
@@ -15508,6 +15641,9 @@ window.deleteRecord = async (recordId) => {
     if (typeof window.invalidateFieldPhotoFingerprints_ === 'function') {
       window.invalidateFieldPhotoFingerprints_([activePolyId]);
     }
+    if (typeof window.refreshWorkMapPins_ === 'function') {
+      try { window.refreshWorkMapPins_(); } catch (ePins) { }
+    }
 
     customAlert("記録を削除しました。");
     renderHistoryList(); // 履歴リストを再描画して元に戻す
@@ -16806,6 +16942,9 @@ window.updateMapSelectVisuals = () => {
         p.polygon.setOptions(window.getWorkMapSelectFieldStyle_('normal', baseColor));
       }
     }
+  }
+  if (!isMapSelecting && typeof window.refreshWorkerProblemFieldBlink_ === 'function') {
+    window.refreshWorkerProblemFieldBlink_();
   }
 };
 
@@ -45604,6 +45743,9 @@ window.pumpRecordSyncQueue_ = async () => {
   if (typeof window.refreshOpenRecordViews_ === 'function') {
     window.refreshOpenRecordViews_();
   }
+  if (typeof window.refreshWorkMapPins_ === 'function') {
+    try { window.refreshWorkMapPins_(); } catch (ePins) { }
+  }
 };
 
 window.canBatchRecordSyncJob_ = (job) => {
@@ -50065,6 +50207,9 @@ window.submitReport = async () => {
         author: currentUser,
         photos: []
       });
+    }
+    if (window.PassionMapAlerts && typeof window.PassionMapAlerts.setReports === 'function') {
+      window.PassionMapAlerts.setReports(window.pdlProblemReports, { force: true, notify: true });
     }
     closeRightPanel();
   } catch (e) { customAlert("エラーが発生しました: " + e.message); btn.disabled = false; btn.innerText = "報告を送信"; }
@@ -70623,6 +70768,9 @@ window.deleteBulkWorkMemoHistoryEntry_ = async (batchId) => {
     if (typeof window.updateInitDataCacheWithLocalRecords_ === 'function') {
       try { window.updateInitDataCacheWithLocalRecords_(); } catch (e) { }
     }
+    if (typeof window.refreshWorkMapPins_ === 'function') {
+      try { window.refreshWorkMapPins_(); } catch (ePins) { }
+    }
     if (typeof window.refreshMyPageListsLocally_ === 'function') {
       try { window.refreshMyPageListsLocally_(); } catch (e) { }
     }
@@ -71939,7 +72087,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.style.color = '#ffffff';
             btn.setAttribute('aria-pressed', 'true');
             btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
-            btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+            btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
           } else {
             btn.style.backgroundColor = '#4CAF50';
             btn.style.color = 'white';
@@ -72790,6 +72938,9 @@ window.deleteRecordFromMyPageSilent_ = async function (polyId, recordId, opts) {
   // 失敗時は画面を消さない（シートに残ったまま tombstone だけ付く事故を防ぐ）
   if (deleted && !skipLocalRemove) {
     window.removeWorkRecordLocally_(recordId, polyId, rec);
+  }
+  if (deleted && typeof window.refreshWorkMapPins_ === 'function') {
+    try { window.refreshWorkMapPins_(); } catch (ePins) { }
   }
   return deleted;
 };
@@ -75886,7 +76037,7 @@ window.syncTrackingUI = function () {
         btn.style.color = '#ffffff';
         btn.setAttribute('aria-pressed', 'true');
         btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
-        btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">出勤中</span>';
+        btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
       } else {
         btn.style.backgroundColor = '#4CAF50';
         btn.style.color = 'white';
@@ -75929,7 +76080,7 @@ window.syncTrackingUI = function () {
         btn.style.color = '#546E7A';
         btn.setAttribute('aria-pressed', 'false');
         btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
-        btn.innerHTML = '<span class="clock-btn-icon">🏃‍♂️</span><span class="clock-btn-label">退勤中</span>';
+        btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">退勤中</span>';
       } else {
         btn.style.backgroundColor = 'white';
         btn.style.color = '#4CAF50';
@@ -79833,7 +79984,11 @@ window.deleteQualification = async function (userName, index) {
     } finally {
       if (btnSave) {
         btnSave.disabled = false;
-        btnSave.textContent = '💾 点検記録を保存';
+        if (typeof window.pmIconHtml === 'function') {
+          btnSave.innerHTML = window.pmIconHtml('check-circle', 'menu', 'pm-ni--lead') + '点検記録を保存';
+        } else {
+          btnSave.textContent = '💾 点検記録を保存';
+        }
       }
     }
   };

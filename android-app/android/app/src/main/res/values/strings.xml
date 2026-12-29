@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">情熱MAP</string>
     <string name="title_activity_main">情熱MAP</string>
+    <string name="share_add_photo_label">写真を追加</string>
     <string name="package_name">com.jounetsumap.worker</string>
     <string name="custom_url_scheme">com.jounetsumap.worker</string>
 </resources>

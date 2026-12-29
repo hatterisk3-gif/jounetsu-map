@@ -208,3 +208,12 @@ html.in-app-gmap-open #adminLegendUI {
 body.ridge-measuring-mode .map-layer-filter-root {
   display: none !important;
 }
+
+.work-map-pin-label {
+  background: rgba(255, 255, 255, 0.94);
+  color: #B71C1C !important;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #EF9A9A;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}

@@ -516,7 +516,7 @@ button {
   pointer-events: auto;
   box-sizing: border-box;
   max-height: 240px;
-  max-width: 240px;
+  max-width: 280px;
   overflow-y: auto;
 }
 
@@ -556,6 +556,12 @@ button {
 
 .sched-legend-tab.is-active[data-mode="status"] {
   background: #1565C0;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.sched-legend-tab.is-active[data-mode="water"] {
+  background: #0288D1;
   color: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }

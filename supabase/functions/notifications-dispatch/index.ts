@@ -70,6 +70,23 @@ import {
   PHOTO_ANOMALY_RULE_KEY,
   type PhotoAnomalyAlertRule,
 } from "./photo-anomaly.ts";
+import {
+  ATTENDANCE_MISSING_RULE_KEY,
+  type AttendanceMissingRule,
+  buildDefaultAttendanceMissingRule,
+  buildDefaultClockOutMissingRule,
+  CLOCK_OUT_MISSING_RULE_KEY,
+  type ClockOutMissingRule,
+  composeAttendanceMissingManagerContent,
+  composeAttendanceMissingSelfContent,
+  composeClockOutMissingManagerContent,
+  composeClockOutMissingSelfContent,
+  evaluateAttendanceMissing,
+  evaluateClockOutMissing,
+  normalizeAttendanceMissingRule,
+  normalizeClockOutMissingRule,
+  type OpenClockInMember,
+} from "./attendance-missing.ts";
 
 const SETTINGS_KEY = "notification_settings";
 const PERSONAL_SETTINGS_PREFIX = "notification_personal:";
@@ -84,6 +101,8 @@ const APP_URL_GROWTH = "/worker.html?openNotice=growth";
 const APP_URL_DAILY_MORNING = "/schedule.html";
 const APP_URL_DAILY_EVENING = "/worker.html?openNotice=daily_report";
 const APP_URL_PHOTO_ANOMALY = "/worker.html?openNotice=photo_anomaly";
+const APP_URL_ATTENDANCE_MISSING = "/worker.html?openNotice=attendance_missing";
+const APP_URL_CLOCK_OUT_MISSING = "/worker.html?openNotice=clock_out_missing";
 const FCM_ENDPOINT_PREFIX = "fcm:";
 const EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 
@@ -98,7 +117,11 @@ function rewritePushUrlForApp(rawUrl: string, appId: string, ruleKey?: string): 
   if (url.startsWith("/schedule.html")) {
     return ruleKey === DAILY_MORNING_BRIEF_RULE_KEY
       ? "/jmguide.html?openNotice=daily_report"
-      : "/jmguide.html?openNotice=reminder";
+      : (ruleKey === ATTENDANCE_MISSING_RULE_KEY
+        ? "/jmguide.html?openNotice=attendance_missing"
+        : (ruleKey === CLOCK_OUT_MISSING_RULE_KEY
+          ? "/jmguide.html?openNotice=clock_out_missing"
+          : "/jmguide.html?openNotice=reminder"));
   }
   return url;
 }
@@ -227,7 +250,9 @@ type NotificationRule =
   | GrowthAlertRule
   | DailyMorningBriefRule
   | DailyEveningSummaryRule
-  | PhotoAnomalyAlertRule;
+  | PhotoAnomalyAlertRule
+  | AttendanceMissingRule
+  | ClockOutMissingRule;
 
 function isHouseVentilationRule(rule: NotificationRule): rule is HouseVentilationRule {
   return rule.key === "house_ventilation";
@@ -257,13 +282,23 @@ function isPhotoAnomalyAlertRule(rule: NotificationRule): rule is PhotoAnomalyAl
   return rule.key === PHOTO_ANOMALY_RULE_KEY;
 }
 
+function isAttendanceMissingRule(rule: NotificationRule): rule is AttendanceMissingRule {
+  return rule.key === ATTENDANCE_MISSING_RULE_KEY;
+}
+
+function isClockOutMissingRule(rule: NotificationRule): rule is ClockOutMissingRule {
+  return rule.key === CLOCK_OUT_MISSING_RULE_KEY;
+}
+
 function isRainRule(rule: NotificationRule): rule is RainNotificationRule {
   return rule.key !== "house_ventilation" && rule.key !== "market_price_surge" &&
     rule.key !== FIND_HUB_MOVE_RULE_KEY &&
     rule.key !== GROWTH_ALERT_RULE_KEY &&
     rule.key !== DAILY_MORNING_BRIEF_RULE_KEY &&
     rule.key !== DAILY_EVENING_SUMMARY_RULE_KEY &&
-    rule.key !== PHOTO_ANOMALY_RULE_KEY;
+    rule.key !== PHOTO_ANOMALY_RULE_KEY &&
+    rule.key !== ATTENDANCE_MISSING_RULE_KEY &&
+    rule.key !== CLOCK_OUT_MISSING_RULE_KEY;
 }
 
 type ReminderCategory = "shipping" | "work" | "meeting" | "other";
@@ -1021,6 +1056,8 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
   const dmRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_MORNING_BRIEF_RULE_KEY);
   const deRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === DAILY_EVENING_SUMMARY_RULE_KEY);
   const paRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === PHOTO_ANOMALY_RULE_KEY);
+  const amRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === ATTENDANCE_MISSING_RULE_KEY);
+  const coRaw = rawRules.find((x) => x && typeof x === "object" && (x as Record<string, unknown>).key === CLOCK_OUT_MISSING_RULE_KEY);
   const normalizedRain = normalizeRainRule(rainRaw, defaultRain);
   const normalizedHv = normalizeHouseVentilationRule(hvRaw, defaultHv);
   const normalizedMs = normalizeMarketSurgeRule(
@@ -1047,6 +1084,20 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
     oneLine,
   );
   const normalizedPa = normalizePhotoAnomalyRule(paRaw, normalizeRecipientsAndChannels, oneLine);
+  const normalizedAm = normalizeAttendanceMissingRule(
+    amRaw,
+    normalizeRecipientsAndChannels,
+    normalizeHHMM,
+    normalizeDaysOfWeek,
+    oneLine,
+  );
+  const normalizedCo = normalizeClockOutMissingRule(
+    coRaw,
+    normalizeRecipientsAndChannels,
+    normalizeHHMM,
+    normalizeDaysOfWeek,
+    oneLine,
+  );
 
   const extraRules = rawRules
     .filter((x) => {
@@ -1057,7 +1108,9 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
         k !== GROWTH_ALERT_RULE_KEY &&
         k !== DAILY_MORNING_BRIEF_RULE_KEY &&
         k !== DAILY_EVENING_SUMMARY_RULE_KEY &&
-        k !== PHOTO_ANOMALY_RULE_KEY;
+        k !== PHOTO_ANOMALY_RULE_KEY &&
+        k !== ATTENDANCE_MISSING_RULE_KEY &&
+        k !== CLOCK_OUT_MISSING_RULE_KEY;
     })
     .slice(0, 10)
     .map((x) => normalizeRainRule(x, defaultRain));
@@ -1082,7 +1135,7 @@ function normalizeNotificationSettings(raw: unknown): NotificationSettings {
       lng: lngNum != null && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? round4(lngNum) : null,
     },
     emailSenderName: oneLine(obj.emailSenderName, 80) || DEFAULT_SENDER_NAME,
-    rules: [normalizedRain, normalizedHv, normalizedMs, normalizedFh, normalizedGa, normalizedDm, normalizedDe, normalizedPa, ...extraRules],
+    rules: [normalizedRain, normalizedHv, normalizedMs, normalizedFh, normalizedGa, normalizedDm, normalizedDe, normalizedPa, normalizedAm, normalizedCo, ...extraRules],
     reminders,
     futureChannels: {
       lineEnabled: Boolean(futRaw.lineEnabled),
@@ -3159,6 +3212,864 @@ async function dispatchDailyEveningForOrg(opts: {
   return summary;
 }
 
+async function dispatchAttendanceMissingForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: AttendanceMissingRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch } = opts;
+  const evaluation = await evaluateAttendanceMissing({
+    admin,
+    orgId: org.id,
+    orgName: org.name,
+    rule,
+  });
+  const summary = {
+    ruleKey: rule.key,
+    evaluation,
+    matched: evaluation.matched,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+  if (!dispatch) return summary;
+  if (!evaluation.matched) {
+    summary.skippedReason = evaluation.scheduledCount === 0 ? "no_scheduled_staff" : "all_clocked_in";
+    return summary;
+  }
+
+  const baseSlot = slotKey || `manual_${crypto.randomUUID()}`;
+  const isManual = baseSlot.startsWith("manual_");
+  const selfSlot = isManual ? baseSlot : `${baseSlot}_self`;
+  const mgrSlot = isManual ? baseSlot : `${baseSlot}_mgr`;
+  const vapid = resolveVapidConfig();
+  const fcm = resolveFcmConfig();
+  const mailProvider = resolveMailProvider();
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  // 1. 未出勤の本人への通知
+  if (rule.condition.notifySelf) {
+    const missingIds = evaluation.missingMembers.map((m) => m.id);
+    const selfSubsByMember = new Map<string, Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>>();
+    if (rule.channels.webPush && (vapid || fcm) && missingIds.length > 0) {
+      const { data: subs } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", missingIds);
+      for (const s of (subs || []) as Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>) {
+        if (!selfSubsByMember.has(s.member_id)) selfSubsByMember.set(s.member_id, []);
+        selfSubsByMember.get(s.member_id)!.push(s);
+      }
+    }
+
+    for (const mm of evaluation.missingMembers) {
+      const selfContent = composeAttendanceMissingSelfContent(org.name, mm, evaluation.dateLabel);
+      const selfPayload = {
+        kind: "attendance_missing",
+        scope: "self",
+        targetDate: evaluation.targetDate,
+        memberId: mm.id,
+        memberName: mm.displayName,
+        shiftLabel: mm.shiftLabel,
+      };
+      if (rule.channels.inApp) {
+        const target = `member:${mm.id}`;
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "in_app", target);
+        if (!dup) {
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: selfSlot,
+            channel: "in_app",
+            recipient_member_id: mm.id,
+            recipient_target: target,
+            title: selfContent.title,
+            body: selfContent.inAppBody,
+            payload: selfPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      }
+      if (rule.channels.email && mailProvider && mm.email && isEmail(mm.email)) {
+        const toEmail = mm.email.trim();
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "email", toEmail);
+        if (!dup) {
+          try {
+            await sendMail(mailProvider, {
+              fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+              to: [toEmail],
+              subject: selfContent.emailSubject,
+              text: selfContent.emailText,
+            });
+            emailSent++;
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "email",
+              recipient_member_id: mm.id,
+              recipient_target: toEmail,
+              title: selfContent.title,
+              body: selfContent.emailText,
+              payload: selfPayload,
+              status: "sent",
+            });
+          } catch (err) {
+            emailFailed++;
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "email",
+              recipient_member_id: mm.id,
+              recipient_target: toEmail,
+              title: selfContent.title,
+              body: selfContent.emailText,
+              payload: selfPayload,
+              status: "failed",
+              error_message: errorMessage(err),
+            });
+          }
+        }
+      }
+      if (rule.channels.webPush && (vapid || fcm)) {
+        const mSubs = selfSubsByMember.get(mm.id) || [];
+        for (const sub of mSubs) {
+          const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "web_push", sub.id);
+          if (dup) continue;
+          const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
+            title: selfContent.title,
+            body: selfContent.pushBody,
+            icon: "/icon.png",
+            badge: "/icon.png",
+            tag: `att-missing-self-${evaluation.targetDate}-${mm.id}`,
+            url: APP_URL_ATTENDANCE_MISSING,
+            renotify: true,
+            data: { ruleKey: rule.key, scope: "self", targetDate: evaluation.targetDate },
+          });
+          if (pushRes.skipped) continue;
+          if (pushRes.ok) {
+            pushSent++;
+            await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "web_push",
+              recipient_member_id: sub.member_id,
+              recipient_target: sub.id,
+              title: selfContent.title,
+              body: selfContent.pushBody,
+              payload: selfPayload,
+              status: "sent",
+            });
+          } else {
+            pushFailed++;
+            if (pushRes.expired) {
+              await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+            }
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "web_push",
+              recipient_member_id: sub.member_id,
+              recipient_target: sub.id,
+              title: selfContent.title,
+              body: selfContent.pushBody,
+              payload: selfPayload,
+              status: "failed",
+              error_message: pushRes.error || `HTTP ${pushRes.status}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. 管理者・指定メンバーへの未出勤一覧まとめ通知
+  if (rule.condition.notifyManagers) {
+    const activeMembers = await loadActiveMembers(admin, org.id);
+    const rawTargets = resolveTargetMembers(activeMembers, rule);
+    const singleMissingId = (rule.condition.notifySelf && evaluation.missingMembers.length === 1)
+      ? evaluation.missingMembers[0].id
+      : "";
+    // 本人通知がONで未出勤者がその1名だけの場合は、本人への二重Push/inAppを避ける
+    const mgrTargets = singleMissingId
+      ? rawTargets.filter((m) => m.id !== singleMissingId)
+      : rawTargets;
+
+    const mgrContent = composeAttendanceMissingManagerContent(org.name, evaluation);
+    const mgrPayload = {
+      kind: "attendance_missing",
+      scope: "manager",
+      targetDate: evaluation.targetDate,
+      scheduledCount: evaluation.scheduledCount,
+      clockedInCount: evaluation.clockedInCount,
+      missingCount: evaluation.missingMembers.length,
+      missingNames: evaluation.missingMembers.map((m) => m.displayName),
+      recipientMode: rule.recipients.mode,
+      memberIds: mgrTargets.map((m) => m.id),
+    };
+
+    if (rule.channels.inApp && (mgrTargets.length > 0 || rule.recipients.mode === "all")) {
+      if (rule.recipients.mode === "all") {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "in_app", "all");
+        if (!dup) {
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "in_app",
+            recipient_target: "all",
+            title: mgrContent.title,
+            body: mgrContent.inAppBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      } else {
+        for (const tm of mgrTargets) {
+          const target = `member:${tm.id}`;
+          const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "in_app", target);
+          if (dup) continue;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "in_app",
+            recipient_member_id: tm.id,
+            recipient_target: target,
+            title: mgrContent.title,
+            body: mgrContent.inAppBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      }
+    }
+
+    if (rule.channels.email && mailProvider) {
+      const emailTargets = new Set<string>();
+      for (const tm of mgrTargets) {
+        if (tm.email && isEmail(tm.email)) emailTargets.add(tm.email.trim());
+      }
+      for (const extra of rule.recipients.extraEmails || []) {
+        if (isEmail(extra)) emailTargets.add(extra.trim());
+      }
+      for (const toEmail of emailTargets) {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "email", toEmail);
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [toEmail],
+            subject: mgrContent.emailSubject,
+            text: mgrContent.emailText,
+          });
+          emailSent++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "email",
+            recipient_target: toEmail,
+            title: mgrContent.title,
+            body: mgrContent.emailText,
+            payload: mgrPayload,
+            status: "sent",
+          });
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "email",
+            recipient_target: toEmail,
+            title: mgrContent.title,
+            body: mgrContent.emailText,
+            payload: mgrPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+
+    if (rule.channels.webPush && (vapid || fcm) && mgrTargets.length > 0) {
+      const targetIds = mgrTargets.map((m) => m.id);
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetIds);
+      if (subErr) throw new Error(subErr.message);
+      for (const sub of (subs || []) as Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>) {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "web_push", sub.id);
+        if (dup) continue;
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
+          title: mgrContent.title,
+          body: mgrContent.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: `att-missing-mgr-${evaluation.targetDate}`,
+          url: APP_URL_ATTENDANCE_MISSING,
+          renotify: true,
+          data: { ruleKey: rule.key, scope: "manager", targetDate: evaluation.targetDate },
+        });
+        if (pushRes.skipped) continue;
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: mgrContent.title,
+            body: mgrContent.pushBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: mgrContent.title,
+            body: mgrContent.pushBody,
+            payload: mgrPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  summary.dispatched = true;
+  summary.inAppSent = inAppSent;
+  summary.emailSent = emailSent;
+  summary.emailFailed = emailFailed;
+  summary.pushSent = pushSent;
+  summary.pushFailed = pushFailed;
+  return summary;
+}
+
+async function deliverClockOutMissingBatch(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: ClockOutMissingRule;
+  evaluation: Awaited<ReturnType<typeof evaluateClockOutMissing>>;
+  targetMembersMissing: OpenClockInMember[];
+  baseSlot: string;
+}) {
+  const { admin, org, settings, rule, evaluation, targetMembersMissing, baseSlot } = opts;
+  const isManual = baseSlot.startsWith("manual_");
+  const selfSlot = isManual ? baseSlot : `${baseSlot}_self`;
+  const mgrSlot = isManual ? baseSlot : `${baseSlot}_mgr`;
+  const vapid = resolveVapidConfig();
+  const fcm = resolveFcmConfig();
+  const mailProvider = resolveMailProvider();
+
+  let inAppSent = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+
+  if (targetMembersMissing.length === 0) {
+    return { inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+  }
+
+  // 1. 未退勤の本人への通知
+  if (rule.condition.notifySelf) {
+    const missingIds = targetMembersMissing.map((m) => m.id);
+    const selfSubsByMember = new Map<string, Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>>();
+    if (rule.channels.webPush && (vapid || fcm) && missingIds.length > 0) {
+      const { data: subs } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", missingIds);
+      for (const s of (subs || []) as Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>) {
+        if (!selfSubsByMember.has(s.member_id)) selfSubsByMember.set(s.member_id, []);
+        selfSubsByMember.get(s.member_id)!.push(s);
+      }
+    }
+
+    for (const mm of targetMembersMissing) {
+      const selfContent = composeClockOutMissingSelfContent(org.name, mm, evaluation.dateLabel);
+      const selfPayload = {
+        kind: "clock_out_missing",
+        scope: "self",
+        targetDate: evaluation.targetDate,
+        memberId: mm.id,
+        memberName: mm.displayName,
+        clockInTime: mm.clockInTime,
+        workEnd: mm.workEnd,
+      };
+      if (rule.channels.inApp) {
+        const target = `member:${mm.id}`;
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "in_app", target);
+        if (!dup) {
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: selfSlot,
+            channel: "in_app",
+            recipient_member_id: mm.id,
+            recipient_target: target,
+            title: selfContent.title,
+            body: selfContent.inAppBody,
+            payload: selfPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      }
+      if (rule.channels.email && mailProvider && mm.email && isEmail(mm.email)) {
+        const toEmail = mm.email.trim();
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "email", toEmail);
+        if (!dup) {
+          try {
+            await sendMail(mailProvider, {
+              fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+              to: [toEmail],
+              subject: selfContent.emailSubject,
+              text: selfContent.emailText,
+            });
+            emailSent++;
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "email",
+              recipient_member_id: mm.id,
+              recipient_target: toEmail,
+              title: selfContent.title,
+              body: selfContent.emailText,
+              payload: selfPayload,
+              status: "sent",
+            });
+          } catch (err) {
+            emailFailed++;
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "email",
+              recipient_member_id: mm.id,
+              recipient_target: toEmail,
+              title: selfContent.title,
+              body: selfContent.emailText,
+              payload: selfPayload,
+              status: "failed",
+              error_message: errorMessage(err),
+            });
+          }
+        }
+      }
+      if (rule.channels.webPush && (vapid || fcm)) {
+        const mSubs = selfSubsByMember.get(mm.id) || [];
+        for (const sub of mSubs) {
+          const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, selfSlot, "web_push", sub.id);
+          if (dup) continue;
+          const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
+            title: selfContent.title,
+            body: selfContent.pushBody,
+            icon: "/icon.png",
+            badge: "/icon.png",
+            tag: `co-missing-self-${evaluation.targetDate}-${mm.id}`,
+            url: APP_URL_CLOCK_OUT_MISSING,
+            renotify: true,
+            data: { ruleKey: rule.key, scope: "self", targetDate: evaluation.targetDate },
+          });
+          if (pushRes.skipped) continue;
+          if (pushRes.ok) {
+            pushSent++;
+            await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "web_push",
+              recipient_member_id: sub.member_id,
+              recipient_target: sub.id,
+              title: selfContent.title,
+              body: selfContent.pushBody,
+              payload: selfPayload,
+              status: "sent",
+            });
+          } else {
+            pushFailed++;
+            if (pushRes.expired) {
+              await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+            }
+            await recordDelivery(admin, {
+              org_id: org.id,
+              rule_key: rule.key,
+              target_date: evaluation.targetDate,
+              slot_key: selfSlot,
+              channel: "web_push",
+              recipient_member_id: sub.member_id,
+              recipient_target: sub.id,
+              title: selfContent.title,
+              body: selfContent.pushBody,
+              payload: selfPayload,
+              status: "failed",
+              error_message: pushRes.error || `HTTP ${pushRes.status}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. 管理者・指定メンバーへの未退勤一覧まとめ通知
+  if (rule.condition.notifyManagers) {
+    const activeMembers = await loadActiveMembers(admin, org.id);
+    const rawTargets = resolveTargetMembers(activeMembers, rule);
+    const singleMissingId = (rule.condition.notifySelf && targetMembersMissing.length === 1)
+      ? targetMembersMissing[0].id
+      : "";
+    const mgrTargets = singleMissingId
+      ? rawTargets.filter((m) => m.id !== singleMissingId)
+      : rawTargets;
+
+    const mgrContent = composeClockOutMissingManagerContent(org.name, evaluation, targetMembersMissing);
+    const mgrPayload = {
+      kind: "clock_out_missing",
+      scope: "manager",
+      targetDate: evaluation.targetDate,
+      clockedInCount: evaluation.clockedInCount,
+      clockedOutCount: evaluation.clockedOutCount,
+      missingCount: targetMembersMissing.length,
+      missingNames: targetMembersMissing.map((m) => m.displayName),
+      recipientMode: rule.recipients.mode,
+      memberIds: mgrTargets.map((m) => m.id),
+    };
+
+    if (rule.channels.inApp && (mgrTargets.length > 0 || rule.recipients.mode === "all")) {
+      if (rule.recipients.mode === "all") {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "in_app", "all");
+        if (!dup) {
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "in_app",
+            recipient_target: "all",
+            title: mgrContent.title,
+            body: mgrContent.inAppBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      } else {
+        for (const tm of mgrTargets) {
+          const target = `member:${tm.id}`;
+          const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "in_app", target);
+          if (dup) continue;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "in_app",
+            recipient_member_id: tm.id,
+            recipient_target: target,
+            title: mgrContent.title,
+            body: mgrContent.inAppBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+          inAppSent++;
+        }
+      }
+    }
+
+    if (rule.channels.email && mailProvider) {
+      const emailTargets = new Set<string>();
+      for (const tm of mgrTargets) {
+        if (tm.email && isEmail(tm.email)) emailTargets.add(tm.email.trim());
+      }
+      for (const extra of rule.recipients.extraEmails || []) {
+        if (isEmail(extra)) emailTargets.add(extra.trim());
+      }
+      for (const toEmail of emailTargets) {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "email", toEmail);
+        if (dup) continue;
+        try {
+          await sendMail(mailProvider, {
+            fromName: settings.emailSenderName || DEFAULT_SENDER_NAME,
+            to: [toEmail],
+            subject: mgrContent.emailSubject,
+            text: mgrContent.emailText,
+          });
+          emailSent++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "email",
+            recipient_target: toEmail,
+            title: mgrContent.title,
+            body: mgrContent.emailText,
+            payload: mgrPayload,
+            status: "sent",
+          });
+        } catch (err) {
+          emailFailed++;
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "email",
+            recipient_target: toEmail,
+            title: mgrContent.title,
+            body: mgrContent.emailText,
+            payload: mgrPayload,
+            status: "failed",
+            error_message: errorMessage(err),
+          });
+        }
+      }
+    }
+
+    if (rule.channels.webPush && (vapid || fcm) && mgrTargets.length > 0) {
+      const targetIds = mgrTargets.map((m) => m.id);
+      const { data: subs, error: subErr } = await admin
+        .from("push_subscriptions")
+        .select("id, member_id, endpoint, p256dh, auth_secret")
+        .eq("org_id", org.id)
+        .eq("is_active", true)
+        .in("member_id", targetIds);
+      if (subErr) throw new Error(subErr.message);
+      for (const sub of (subs || []) as Array<{ id: string; member_id: string; endpoint: string; p256dh: string; auth_secret: string }>) {
+        const dup = await wasAlreadyDelivered(admin, org.id, rule.key, evaluation.targetDate, mgrSlot, "web_push", sub.id);
+        if (dup) continue;
+        const pushRes = await sendPushToSubscription(vapid, fcm, sub, {
+          title: mgrContent.title,
+          body: mgrContent.pushBody,
+          icon: "/icon.png",
+          badge: "/icon.png",
+          tag: `co-missing-mgr-${evaluation.targetDate}`,
+          url: APP_URL_CLOCK_OUT_MISSING,
+          renotify: true,
+          data: { ruleKey: rule.key, scope: "manager", targetDate: evaluation.targetDate },
+        });
+        if (pushRes.skipped) continue;
+        if (pushRes.ok) {
+          pushSent++;
+          await admin.from("push_subscriptions").update({ last_used_at: new Date().toISOString() }).eq("id", sub.id);
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: mgrContent.title,
+            body: mgrContent.pushBody,
+            payload: mgrPayload,
+            status: "sent",
+          });
+        } else {
+          pushFailed++;
+          if (pushRes.expired) {
+            await admin.from("push_subscriptions").update({ is_active: false }).eq("id", sub.id);
+          }
+          await recordDelivery(admin, {
+            org_id: org.id,
+            rule_key: rule.key,
+            target_date: evaluation.targetDate,
+            slot_key: mgrSlot,
+            channel: "web_push",
+            recipient_member_id: sub.member_id,
+            recipient_target: sub.id,
+            title: mgrContent.title,
+            body: mgrContent.pushBody,
+            payload: mgrPayload,
+            status: "failed",
+            error_message: pushRes.error || `HTTP ${pushRes.status}`,
+          });
+        }
+      }
+    }
+  }
+
+  return { inAppSent, emailSent, emailFailed, pushSent, pushFailed };
+}
+
+async function dispatchClockOutMissingForOrg(opts: {
+  admin: SupabaseClient;
+  org: { id: string; name: string };
+  settings: NotificationSettings;
+  rule: ClockOutMissingRule;
+  slotKey: string;
+  dispatch: boolean;
+  forceIgnoreThreshold?: boolean;
+  nowMs?: number;
+}) {
+  const { admin, org, settings, rule, slotKey, dispatch, forceIgnoreThreshold, nowMs = Date.now() } = opts;
+  const evaluation = await evaluateClockOutMissing({
+    admin,
+    orgId: org.id,
+    orgName: org.name,
+    rule,
+    nowMs,
+  });
+  const summary = {
+    ruleKey: rule.key,
+    evaluation,
+    matched: evaluation.matched,
+    dispatched: false,
+    inAppSent: 0,
+    emailSent: 0,
+    emailFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    skippedReason: "",
+  };
+  if (!dispatch) return summary;
+  if (!evaluation.matched) {
+    summary.skippedReason = evaluation.clockedInCount === 0 ? "no_clock_in" : "all_clocked_out";
+    return summary;
+  }
+
+  const isManual = !slotKey || slotKey.startsWith("manual_") || forceIgnoreThreshold === true;
+  if (isManual) {
+    const res = await deliverClockOutMissingBatch({
+      admin,
+      org,
+      settings,
+      rule,
+      evaluation,
+      targetMembersMissing: evaluation.openMembers,
+      baseSlot: slotKey || `manual_${crypto.randomUUID()}`,
+    });
+    summary.dispatched = true;
+    summary.inAppSent = res.inAppSent;
+    summary.emailSent = res.emailSent;
+    summary.emailFailed = res.emailFailed;
+    summary.pushSent = res.pushSent;
+    summary.pushFailed = res.pushFailed;
+    return summary;
+  }
+
+  // Cron 実行: シフト退勤時刻一致分 + 固定追加時刻一致分
+  let dispatchedAny = false;
+  if (rule.condition.useShiftWorkEnd) {
+    const byFire = new Map<string, OpenClockInMember[]>();
+    for (const m of evaluation.openMembers) {
+      const diff = evaluation.nowTotalMin - m.fireTotalMin;
+      if (diff >= 0 && diff < 10) {
+        if (!byFire.has(m.fireHHMM)) byFire.set(m.fireHHMM, []);
+        byFire.get(m.fireHHMM)!.push(m);
+      }
+    }
+    for (const [fireHHMM, group] of byFire.entries()) {
+      const res = await deliverClockOutMissingBatch({
+        admin,
+        org,
+        settings,
+        rule,
+        evaluation,
+        targetMembersMissing: group,
+        baseSlot: `co_shift_${fireHHMM.replace(":", "")}`,
+      });
+      dispatchedAny = true;
+      summary.inAppSent += res.inAppSent;
+      summary.emailSent += res.emailSent;
+      summary.emailFailed += res.emailFailed;
+      summary.pushSent += res.pushSent;
+      summary.pushFailed += res.pushFailed;
+    }
+  }
+
+  if (Array.isArray(rule.schedule.times) && rule.schedule.times.length > 0) {
+    const hits = computeDailyTimeMatchesInWindow(rule.schedule.times, rule.schedule.daysOfWeek, nowMs, 10);
+    if (hits.length > 0) {
+      const targets = rule.condition.useShiftWorkEnd ? evaluation.pastEndMembers : evaluation.openMembers;
+      if (targets.length > 0) {
+        const res = await deliverClockOutMissingBatch({
+          admin,
+          org,
+          settings,
+          rule,
+          evaluation,
+          targetMembersMissing: targets,
+          baseSlot: `co_fixed_${hits[0].slotKey}`,
+        });
+        dispatchedAny = true;
+        summary.inAppSent += res.inAppSent;
+        summary.emailSent += res.emailSent;
+        summary.emailFailed += res.emailFailed;
+        summary.pushSent += res.pushSent;
+        summary.pushFailed += res.pushFailed;
+      }
+    }
+  }
+
+  summary.dispatched = dispatchedAny;
+  if (!dispatchedAny) {
+    summary.skippedReason = "outside_time_window";
+  }
+  return summary;
+}
+
 async function handleSendGrowthAlert(
   admin: SupabaseClient,
   membership: Membership,
@@ -3315,6 +4226,28 @@ async function dispatchRuleForOrg(opts: {
   }
   if (isDailyEveningSummaryRule(rule)) {
     return await dispatchDailyEveningForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+  if (isAttendanceMissingRule(rule)) {
+    return await dispatchAttendanceMissingForOrg({
+      admin,
+      org,
+      settings,
+      rule,
+      slotKey,
+      dispatch,
+      forceIgnoreThreshold,
+    });
+  }
+  if (isClockOutMissingRule(rule)) {
+    return await dispatchClockOutMissingForOrg({
       admin,
       org,
       settings,
@@ -4524,6 +5457,8 @@ async function handleSendTest(
   const isDmTest = ruleKey === DAILY_MORNING_BRIEF_RULE_KEY;
   const isDeTest = ruleKey === DAILY_EVENING_SUMMARY_RULE_KEY;
   const isPaTest = ruleKey === PHOTO_ANOMALY_RULE_KEY;
+  const isAmTest = ruleKey === ATTENDANCE_MISSING_RULE_KEY;
+  const isCoTest = ruleKey === CLOCK_OUT_MISSING_RULE_KEY;
   const wantInApp = channelReq === "all" || channelReq === "inApp" || channelReq === "in_app";
   const wantEmail = channelReq === "all" || channelReq === "email";
   const wantPush = channelReq === "all" || channelReq === "webPush" || channelReq === "web_push";
@@ -4543,7 +5478,7 @@ async function handleSendTest(
             : (isDeTest
               ? "本日の作業まとめを集計中..."
               : "サンプル: 明日 12.5mm の雨予報")))));
-  let targetDate = (isHvTest || isMsTest || isFhTest || isGaTest || isDmTest || isDeTest || isPaTest)
+  let targetDate = (isHvTest || isMsTest || isFhTest || isGaTest || isDmTest || isDeTest || isPaTest || isAmTest || isCoTest)
     ? getJstNowParts().ymd
     : addDaysYmd(getJstNowParts().ymd, 1);
   let testCustomTitle = "";
@@ -4622,6 +5557,83 @@ async function handleSendTest(
       testCustomPayload = { isTest: true, ruleKey, kind: "daily_report", reportKind: "evening" };
     } catch {
       forecastSummary = "サンプル: 本日の作業実績 5件（6時間30分）";
+    }
+  } else if (isCoTest) {
+    try {
+      const coRule = settings.rules.find(isClockOutMissingRule) || buildDefaultClockOutMissingRule();
+      const ev = await evaluateClockOutMissing({
+        admin,
+        orgId: membership.org_id,
+        orgName: org.name,
+        rule: coRule,
+      });
+      targetDate = ev.targetDate;
+      if (ev.matched) {
+        const c = composeClockOutMissingManagerContent(org.name, ev, ev.openMembers);
+        testCustomTitle = `【テスト】${c.title}`;
+        testCustomBody = c.inAppBody;
+        testCustomPushBody = c.pushBody;
+        forecastSummary = c.pushBody;
+      } else {
+        const sampleMember: OpenClockInMember = {
+          id: membership.id,
+          loginId: "",
+          displayName: membership.display_name || "テストユーザー",
+          role: membership.role,
+          email: membership.email,
+          department: membership.department || "",
+          clockInTime: "08:00",
+          workEnd: ev.defaultWorkEnd,
+          fireHHMM: ev.defaultWorkEnd,
+          fireTotalMin: 0,
+          isPastWorkEnd: true,
+        };
+        const c = composeClockOutMissingSelfContent(org.name, sampleMember, ev.dateLabel);
+        testCustomTitle = `【テスト】${c.title}`;
+        testCustomBody = `${ev.reasonText}\n\n（未退勤時の通知サンプル）\n${c.inAppBody}`;
+        testCustomPushBody = `${ev.reasonText}｜サンプル: まだ退勤打刻されていません`;
+        forecastSummary = ev.reasonText;
+      }
+      testCustomPayload = { isTest: true, ruleKey, kind: "clock_out_missing", scope: "manager" };
+    } catch {
+      forecastSummary = "サンプル: 未退勤のスタッフがいます";
+    }
+  } else if (isAmTest) {
+    try {
+      const amRule = settings.rules.find(isAttendanceMissingRule) || buildDefaultAttendanceMissingRule();
+      const ev = await evaluateAttendanceMissing({
+        admin,
+        orgId: membership.org_id,
+        orgName: org.name,
+        rule: amRule,
+      });
+      targetDate = ev.targetDate;
+      if (ev.matched) {
+        const c = composeAttendanceMissingManagerContent(org.name, ev);
+        testCustomTitle = `【テスト】${c.title}`;
+        testCustomBody = c.inAppBody;
+        testCustomPushBody = c.pushBody;
+        forecastSummary = c.pushBody;
+      } else {
+        const sampleMember = {
+          id: membership.id,
+          loginId: "",
+          displayName: membership.display_name || "テストユーザー",
+          role: membership.role,
+          email: membership.email,
+          department: membership.department || "",
+          shiftLabel: "出勤予定",
+          source: "calendar" as const,
+        };
+        const c = composeAttendanceMissingSelfContent(org.name, sampleMember, ev.dateLabel);
+        testCustomTitle = `【テスト】${c.title}`;
+        testCustomBody = `${ev.reasonText}\n\n（未出勤時の通知サンプル）\n${c.inAppBody}`;
+        testCustomPushBody = `${ev.reasonText}｜サンプル: まだ出勤打刻されていません`;
+        forecastSummary = ev.reasonText;
+      }
+      testCustomPayload = { isTest: true, ruleKey, kind: "attendance_missing", scope: "manager" };
+    } catch {
+      forecastSummary = "サンプル: 本日未出勤のスタッフがいます";
     }
   } else if (isMsTest) {
     try {
@@ -4702,7 +5714,7 @@ async function handleSendTest(
         ? APP_URL_GROWTH
         : (isPaTest
           ? APP_URL_PHOTO_ANOMALY
-          : (isDmTest ? APP_URL_DAILY_MORNING : (isDeTest ? APP_URL_DAILY_EVENING : APP_URL_FALLBACK)))));
+          : (isDmTest ? APP_URL_DAILY_MORNING : (isDeTest ? APP_URL_DAILY_EVENING : (isAmTest ? APP_URL_ATTENDANCE_MISSING : (isCoTest ? APP_URL_CLOCK_OUT_MISSING : APP_URL_FALLBACK)))))));
   const results: Record<string, unknown> = { forecastSummary, ruleKey };
 
   if (wantInApp) {
@@ -4881,7 +5893,35 @@ async function handleCronDispatch(admin: SupabaseClient, params: Record<string, 
             if (!isWithinActiveHours(jst.hour, rule.schedule.activeStartHour, rule.schedule.activeEndHour)) continue;
             if ((jst.minute % rule.schedule.checkIntervalMinutes) >= 5) continue;
           }
-        } else if (isDailyMorningBriefRule(rule) || isDailyEveningSummaryRule(rule)) {
+        } else if (isClockOutMissingRule(rule)) {
+          const forced = forceRuleKey === rule.key;
+          if (forced) {
+            slotKeyForDispatch = `manual_forced_${jst.hhmm}`;
+          } else {
+            const hasFixedHit = Array.isArray(rule.schedule.times) && rule.schedule.times.length > 0 &&
+              computeDailyTimeMatchesInWindow(rule.schedule.times, rule.schedule.daysOfWeek, nowMs, 10).length > 0;
+            if (!rule.condition.useShiftWorkEnd && !hasFixedHit) continue;
+            slotKeyForDispatch = `co_cron_${jst.hhmm}`;
+          }
+          try {
+            const res = await dispatchClockOutMissingForOrg({
+              admin,
+              org,
+              settings,
+              rule,
+              slotKey: slotKeyForDispatch,
+              dispatch: true,
+              forceIgnoreThreshold: forced,
+              nowMs,
+            });
+            if (res.dispatched || forced) {
+              processed.push({ orgId: org.id, orgName: org.name, ...res });
+            }
+          } catch (err) {
+            processed.push({ orgId: org.id, orgName: org.name, ruleKey: rule.key, error: errorMessage(err) });
+          }
+          continue;
+        } else if (isDailyMorningBriefRule(rule) || isDailyEveningSummaryRule(rule) || isAttendanceMissingRule(rule)) {
           const forced = forceRuleKey === rule.key;
           if (forced) {
             slotKeyForDispatch = `daily_forced_${jst.hhmm}`;
