@@ -72086,7 +72086,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.style.backgroundColor = '#4CAF50';
             btn.style.color = '#ffffff';
             btn.setAttribute('aria-pressed', 'true');
-            btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+            btn.title = '出勤中（押すと退勤中に切替）';
             btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
           } else {
             btn.style.backgroundColor = '#4CAF50';
@@ -76036,7 +76036,7 @@ window.syncTrackingUI = function () {
         btn.style.backgroundColor = '#4CAF50';
         btn.style.color = '#ffffff';
         btn.setAttribute('aria-pressed', 'true');
-        btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+        btn.title = '出勤中（押すと退勤中に切替）';
         btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
       } else {
         btn.style.backgroundColor = '#4CAF50';
@@ -76079,7 +76079,7 @@ window.syncTrackingUI = function () {
         btn.style.backgroundColor = '#ffffff';
         btn.style.color = '#546E7A';
         btn.setAttribute('aria-pressed', 'false');
-        btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+        btn.title = '退勤中（押すと出勤中に切替）';
         btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">退勤中</span>';
       } else {
         btn.style.backgroundColor = 'white';

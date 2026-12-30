@@ -1211,22 +1211,22 @@
           btn.style.color = '';
           btn.classList.toggle('is-clocked-in', active);
           btn.title = active
-            ? '出勤中（押すと退勤中に切替・GPS移動記録ON）'
-            : '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+            ? '出勤中（押すと退勤中に切替）'
+            : '退勤中（押すと出勤中に切替）';
           btn.setAttribute('aria-pressed', active ? 'true' : 'false');
           btn.innerHTML = '<span class="pg-clock-dot" aria-hidden="true"></span><span class="clock-btn-label">' + (active ? '出勤中' : '退勤中') + '</span>';
         } else if (active) {
           btn.classList.add('is-clocked-in');
           btn.style.backgroundColor = '#4CAF50';
           btn.style.color = '#ffffff';
-          btn.title = '出勤中（押すと退勤中に切替・GPS移動記録ON）';
+          btn.title = '出勤中（押すと退勤中に切替）';
           btn.setAttribute('aria-pressed', 'true');
           btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">出勤中</span>';
         } else {
           btn.classList.remove('is-clocked-in');
           btn.style.backgroundColor = '#ffffff';
           btn.style.color = '#546E7A';
-          btn.title = '退勤中（押すと出勤中に切替・GPS移動記録ON）';
+          btn.title = '退勤中（押すと出勤中に切替）';
           btn.setAttribute('aria-pressed', 'false');
           btn.innerHTML = '<span class="clock-btn-icon">' + (typeof window.pmIconHtml === 'function' ? window.pmIconHtml('clock', 'clock') : '🏃‍♂️') + '</span><span class="clock-btn-label">退勤中</span>';
         }
@@ -4857,7 +4857,7 @@
       try { startNativeBgTracking_({ promptPermission: true }); } catch (eBg) {}
       try { startMovementTracking_(); } catch (eTrack) {}
 
-      showSimpleClockToast_('🟢 ' + timeStr + ' で出勤中にしました（GPS移動記録ON）', true);
+      showSimpleClockToast_('🟢 ' + timeStr + ' で出勤中にしました', true);
 
       if (user && typeof callGAS === 'function') {
         let sent = false;
@@ -4946,7 +4946,7 @@
       showSimpleClockToast_(
         gpsUntil
           ? '⚪ ' + timeStr + ' で退勤にしました（GPSは' + formatGpsUntil_(gpsUntil) + 'までON）'
-          : '⚪ ' + timeStr + ' で退勤中にしました（GPS移動記録OFF）',
+          : '⚪ ' + timeStr + ' で退勤中にしました',
         false
       );
 
