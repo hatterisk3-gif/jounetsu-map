@@ -7620,22 +7620,6 @@ function getTodayJstYmd_() {
   return `${y}-${m}-${day}`;
 }
 
-function formatAiWorkInstructionNote_(ins) {
-  if (!ins || typeof ins !== 'object') return '';
-  const parts = [];
-  if (ins.title && ins.title !== ins.workName) parts.push(`【指示】${ins.title}`);
-  if (ins.targetArea) parts.push(`場所: ${ins.targetArea}`);
-  if (ins.reason) parts.push(`理由: ${ins.reason}`);
-  if (Array.isArray(ins.steps) && ins.steps.length) {
-    parts.push('手順: ' + ins.steps.map((s, i) => `${i + 1}.${s}`).join(' / '));
-  }
-  if (Array.isArray(ins.materials) && ins.materials.length) {
-    parts.push('資材: ' + ins.materials.join('、'));
-  }
-  if (ins.caution) parts.push(`注意: ${ins.caution}`);
-  return parts.join('\n');
-}
-
 window.normalizeFieldPhotoAnalysisResult_ = (raw) => {
   const src = (raw && typeof raw === 'object') ? raw : {};
   const sevRaw = String(src.severity || '').trim();
@@ -7743,10 +7727,9 @@ window.formatFieldPhotoAnalysisPlainText_ = (analysis, meta) => {
     lines.push('');
   }
   if (a.workInstructions.length) {
-    lines.push('■ AIからの作業指示');
+    lines.push('■ AIからの作業提案（参考）');
     a.workInstructions.forEach((ins, idx) => {
-      const dateStr = [ins.suggestedDate, ins.deadlineDate].filter(Boolean).join('〜');
-      lines.push(`${idx + 1}. [優先度:${ins.priority} / ${ins.urgency}] ${ins.workName}${ins.title && ins.title !== ins.workName ? `（${ins.title}）` : ''}${dateStr ? ` [${dateStr}]` : ''}`);
+      lines.push(`${idx + 1}. [優先度:${ins.priority} / ${ins.urgency}] ${ins.title || ins.workName}${ins.estimatedHours ? `（目安:${ins.estimatedHours}）` : ''}`);
       if (ins.targetArea) lines.push(`   対象: ${ins.targetArea}`);
       if (ins.reason) lines.push(`   理由: ${ins.reason}`);
       if (ins.steps.length) lines.push(`   手順: ${ins.steps.map((s, si) => `${si + 1}.${s}`).join(' / ')}`);
@@ -7826,24 +7809,12 @@ function copyFieldPhotoTextToClipboard_(text) {
   }
 }
 
-window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => {
+window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos) => {
   const a = window.normalizeFieldPhotoAnalysisResult_(analysis);
   const sev = window.getFieldPhotoSeverityStyle_(a.severity);
   const dec = window.getFieldPhotoWorkDecisionStyle_(a.workDecision);
   const esc = escapeHtmlFieldPhoto_;
   const photos = Array.isArray(analyzedPhotos) ? analyzedPhotos : [];
-  const o = (opts && typeof opts === 'object') ? opts : {};
-  const mode = o.mode === 'saved' ? 'saved' : 'current';
-  const polyId = String(o.polyId || activePolyId || '');
-  const recordId = String(o.recordId || '');
-  const jsPid = escapeJsSingleFieldPhoto_(polyId);
-  const jsRecId = escapeJsSingleFieldPhoto_(recordId);
-  const p = loadedPolygons[polyId] || null;
-  const fieldCtx = getFieldContextForAiAnalysis_(p);
-  const defaultCrop = a.cropGuessed || fieldCtx.crop || '';
-  const todayYmd = getTodayJstYmd_();
-  const workNamesList = getFieldWorkMasterNames_();
-  const staffNamesList = getFieldStaffNamesForAi_(p);
 
   const levelBadge = (lvl, prefix) => {
     const l = String(lvl || '中');
@@ -7852,11 +7823,11 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
       : (l === '低'
         ? 'background:#ECEFF1; color:#455A64; border:1px solid #CFD8DC;'
         : 'background:#FFF3E0; color:#E65100; border:1px solid #FFCC80;');
-    return `<span style="display:inline-flex; align-items:center; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:10px; ${st}">${esc(prefix + l)}</span>`;
+    return `<span style="display:inline-flex; align-items:center; white-space:nowrap; flex-shrink:0; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:10px; ${st}">${esc(prefix + l)}</span>`;
   };
 
   let html = `
-    <div style="background:#fff; border:2px solid ${sev.border}; border-radius:12px; padding:14px; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
+    <div style="background:#fff; border:1.5px solid ${sev.border}; border-radius:12px; padding:12px; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
           <span style="display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:bold; padding:4px 10px; border-radius:14px; background:${sev.bg}; color:${sev.color}; border:1px solid ${sev.border};">
@@ -7870,7 +7841,7 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
         ${a.analyzedAt ? `<span style="font-size:11px; color:#777;">🕒 ${esc(a.analyzedAt)}</span>` : ''}
       </div>
 
-      <div style="font-size:16px; font-weight:bold; color:#1A237E; margin-bottom:10px; line-height:1.4;">${esc(a.title)}</div>
+      <div style="font-size:15.5px; font-weight:bold; color:#1A237E; margin-bottom:10px; line-height:1.45; word-break:break-word;">${esc(a.title)}</div>
 
       ${a.summary ? `
         <div style="background:#F5F7FA; border-left:4px solid #5E35B1; border-radius:6px; padding:10px 12px; font-size:13px; color:#222; line-height:1.6; white-space:pre-wrap; margin-bottom:12px;">
@@ -7879,21 +7850,10 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
       ` : ''}
   `;
 
-  // AI作業指示セクション
-  const unregisteredCount = a.workInstructions.filter(ins => !ins.registeredAt).length;
-  const registeredCount = a.workInstructions.length - unregisteredCount;
+  // AI作業提案（参考）セクション
   html += `
-    <div style="margin-bottom:14px; background:linear-gradient(180deg, #F8F5FF 0%, #FFFFFF 100%); border:2px solid #B39DDB; border-radius:12px; padding:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-        <div style="font-size:13px; font-weight:bold; color:#4527A0;">📋 AIからの作業指示 (${a.workInstructions.length}件)</div>
-        ${registeredCount > 0 ? `<span style="font-size:11px; font-weight:bold; background:#E8F5E9; color:#2E7D32; border:1px solid #A5D6A7; border-radius:10px; padding:2px 8px;">✅ ${registeredCount}件 予定登録済</span>` : ''}
-      </div>
-      <datalist id="field_photo_ai_work_datalist">
-        ${workNamesList.map(n => `<option value="${esc(n)}"></option>`).join('')}
-      </datalist>
-      <datalist id="field_photo_ai_staff_datalist">
-        ${staffNamesList.map(n => `<option value="${esc(n)}"></option>`).join('')}
-      </datalist>
+    <div style="margin-bottom:12px; background:linear-gradient(180deg, #F8F5FF 0%, #FFFFFF 100%); border:1.5px solid #D1C4E9; border-radius:10px; padding:10px;">
+      <div style="font-size:13px; font-weight:bold; color:#4527A0; margin-bottom:8px;">📋 AIからの作業提案（参考・${a.workInstructions.length}件）</div>
   `;
 
   if (a.workInstructions.length === 0) {
@@ -7904,38 +7864,22 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
     `;
   } else {
     html += `<div style="display:flex; flex-direction:column; gap:10px;">`;
-    a.workInstructions.forEach((ins, idx) => {
-      const isReg = !!ins.registeredAt;
-      const defaultChecked = !isReg && (a.workInstructions.length === 1 || ins.priority !== '低');
-      const sugDate = ins.suggestedDate || todayYmd;
-      const ddlDate = ins.deadlineDate || sugDate;
-      const notePrefill = formatAiWorkInstructionNote_(ins);
+    a.workInstructions.forEach((ins) => {
       const urgStyle = ins.urgency === '今日中'
         ? 'background:#FFEBEE; color:#C62828; border:1px solid #EF9A9A;'
         : (ins.urgency === '3日以内'
           ? 'background:#FFF3E0; color:#E65100; border:1px solid #FFCC80;'
           : 'background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9;');
       html += `
-        <div style="background:${isReg ? '#F1F8E9' : '#fff'}; border:1.5px solid ${isReg ? '#81C784' : '#D1C4E9'}; border-radius:10px; padding:10px 11px;">
-          <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; margin-bottom:6px;">
-            <label style="display:flex; align-items:flex-start; gap:7px; cursor:${isReg ? 'default' : 'pointer'}; flex:1; min-width:0;">
-              <input type="checkbox" id="fpai_wi_${idx}_check" ${defaultChecked ? 'checked' : ''} ${isReg ? 'disabled' : ''} style="margin-top:3px; width:17px; height:17px; accent-color:#5E35B1; flex-shrink:0;">
-              <div style="min-width:0; flex:1;">
-                <div style="font-size:13.5px; font-weight:bold; color:#311B92; line-height:1.35;">${esc(ins.title || ins.workName)}</div>
-                ${ins.workName && ins.title && ins.workName !== ins.title ? `<div style="font-size:11px; color:#5E35B1; margin-top:2px;">作業名候補: ${esc(ins.workName)}</div>` : ''}
-              </div>
-            </label>
-            <div style="display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; flex-shrink:0;">
+        <div style="background:#fff; border:1px solid #D1C4E9; border-radius:8px; padding:10px 11px;">
+          <div style="margin-bottom:7px;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-bottom:5px;">
               ${levelBadge(ins.priority, '優先度: ')}
-              <span style="display:inline-flex; align-items:center; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:10px; ${urgStyle}">⏰ ${esc(ins.urgency)}</span>
+              <span style="display:inline-flex; align-items:center; white-space:nowrap; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:10px; ${urgStyle}">⏰ ${esc(ins.urgency)}</span>
+              ${ins.estimatedHours ? `<span style="display:inline-flex; align-items:center; white-space:nowrap; font-size:10px; font-weight:bold; padding:2px 7px; border-radius:10px; background:#F3E5F5; color:#6A1B9A; border:1px solid #CE93D8;">⏱️ 目安 ${esc(ins.estimatedHours)}</span>` : ''}
             </div>
+            <div style="font-size:14px; font-weight:bold; color:#311B92; line-height:1.45; word-break:break-word; overflow-wrap:anywhere;">${esc(ins.title || ins.workName)}</div>
           </div>
-
-          ${isReg ? `
-            <div style="background:#E8F5E9; border:1px solid #A5D6A7; border-radius:6px; padding:6px 9px; font-size:11.5px; font-weight:bold; color:#1B5E20; margin-bottom:6px;">
-              ✅ 作業予定へ登録済み${ins.registeredDate ? `（予定日: ${esc(ins.registeredDate)}${ins.registeredDeadline ? ` 〜 期限: ${esc(ins.registeredDeadline)}` : ''}）` : ''}${ins.registeredAssignee ? ` ／ 担当: ${esc(ins.registeredAssignee)}` : ''}
-            </div>
-          ` : ''}
 
           ${ins.targetArea ? `<div style="font-size:11.5px; color:#37474F; margin-bottom:4px;"><b>📍 対象箇所:</b> ${esc(ins.targetArea)}</div>` : ''}
           ${ins.reason ? `<div style="font-size:12px; color:#333; line-height:1.45; margin-bottom:6px;"><b>💡 判断根拠:</b> ${esc(ins.reason)}</div>` : ''}
@@ -7957,66 +7901,13 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
           ` : ''}
 
           ${ins.caution ? `
-            <div style="background:#FFF8E1; border:1px solid #FFE082; border-radius:6px; padding:6px 8px; font-size:11.5px; color:#E65100; line-height:1.45; margin-bottom:6px;">
+            <div style="background:#FFF8E1; border:1px solid #FFE082; border-radius:6px; padding:6px 8px; font-size:11.5px; color:#E65100; line-height:1.45;">
               ⚠️ ${esc(ins.caution)}
-            </div>
-          ` : ''}
-
-          ${!isReg ? `
-            <div style="background:#F8F9FB; border:1px solid #E0E4EA; border-radius:8px; padding:8px; margin-top:6px;">
-              <div style="font-size:11px; font-weight:bold; color:#455A64; margin-bottom:6px;">📅 作業予定登録の内容（編集できます）</div>
-              <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; margin-bottom:6px;">
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">作業名 <span style="color:#c62828;">*</span></label>
-                  <input type="text" id="fpai_wi_${idx}_work" list="field_photo_ai_work_datalist" value="${esc(ins.workName || ins.title)}" class="form-input" style="margin:0; padding:6px 8px; font-size:12px; font-weight:bold;">
-                </div>
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">作物名</label>
-                  <input type="text" id="fpai_wi_${idx}_crop" value="${esc(ins.cropName || defaultCrop)}" class="form-input" style="margin:0; padding:6px 8px; font-size:12px;">
-                </div>
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">担当者（カンマ区切り可）</label>
-                  <input type="text" id="fpai_wi_${idx}_person" list="field_photo_ai_staff_datalist" value="" placeholder="未指定" class="form-input" style="margin:0; padding:6px 8px; font-size:12px;">
-                </div>
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">目安時間 (h)</label>
-                  <input type="text" id="fpai_wi_${idx}_hours" value="${esc(ins.estimatedHours)}" placeholder="例: 1" class="form-input" style="margin:0; padding:6px 8px; font-size:12px;">
-                </div>
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">予定日</label>
-                  <input type="date" id="fpai_wi_${idx}_date" value="${esc(sugDate)}" class="form-input" style="margin:0; padding:5px 7px; font-size:12px;">
-                </div>
-                <div>
-                  <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">期限日</label>
-                  <input type="date" id="fpai_wi_${idx}_deadline" value="${esc(ddlDate)}" class="form-input" style="margin:0; padding:5px 7px; font-size:12px;">
-                </div>
-              </div>
-              <label style="display:block; font-size:10px; color:#555; margin-bottom:2px;">指示メモ（作業予定に表示）</label>
-              <textarea id="fpai_wi_${idx}_notes" rows="2" class="form-input" style="margin:0; padding:6px 8px; font-size:11.5px; line-height:1.45; resize:vertical;">${esc(notePrefill)}</textarea>
             </div>
           ` : ''}
         </div>
       `;
     });
-    html += `</div>`;
-  }
-
-  if (polyId && (unregisteredCount > 0 || registeredCount > 0)) {
-    html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">`;
-    if (unregisteredCount > 0) {
-      html += `
-        <button type="button" id="fpaiRegisterScheduleBtn" onclick="registerFieldPhotoAiWorkInstructions_('${mode}', '${jsRecId}', '${jsPid}')" style="flex:1; min-width:180px; background:linear-gradient(135deg, #5E35B1 0%, #3949AB 100%); color:#fff; border:none; border-radius:8px; padding:11px 12px; font-size:13.5px; font-weight:bold; cursor:pointer; box-shadow:0 2px 5px rgba(94,53,177,0.3);">
-          📅 チェックした指示を作業予定へ登録
-        </button>
-      `;
-    }
-    if (registeredCount > 0) {
-      html += `
-        <button type="button" onclick="openScheduleList()" style="background:#E8F5E9; color:#2E7D32; border:1px solid #A5D6A7; border-radius:8px; padding:10px 12px; font-size:12.5px; font-weight:bold; cursor:pointer;">
-          📅 作業予定一覧を見る
-        </button>
-      `;
-    }
     html += `</div>`;
   }
 
@@ -8056,7 +7947,7 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
       html += `
         <div style="background:#FFFBF7; border:1px solid #FFE0B2; border-radius:8px; padding:9px 11px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
-            <span style="font-size:13px; font-weight:bold; color:#333;">${esc(c.name || '要因')}</span>
+            <span style="font-size:13px; font-weight:bold; color:#333; word-break:break-word;">${esc(c.name || '要因')}</span>
             ${levelBadge(c.likelihood, '可能性: ')}
           </div>
           ${c.reason ? `<div style="font-size:12px; color:#444; line-height:1.5; white-space:pre-wrap;">${esc(c.reason)}</div>` : ''}
@@ -8076,7 +7967,7 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
       html += `
         <div style="background:#F4FBF5; border:1px solid #C8E6C9; border-radius:8px; padding:9px 11px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
-            <span style="font-size:13px; font-weight:bold; color:#1B5E20;">${esc(r.action || '対策')}</span>
+            <span style="font-size:13px; font-weight:bold; color:#1B5E20; word-break:break-word;">${esc(r.action || '対策')}</span>
             ${levelBadge(r.priority, '優先度: ')}
           </div>
           ${r.detail ? `<div style="font-size:12px; color:#333; line-height:1.5; white-space:pre-wrap;">${esc(r.detail)}</div>` : ''}
@@ -8115,154 +8006,6 @@ window.buildFieldPhotoAnalysisResultHtml_ = (analysis, analyzedPhotos, opts) => 
   return html;
 };
 
-window.registerFieldPhotoAiWorkInstructions_ = async (mode, recordId, polyId) => {
-  const pid = polyId || activePolyId;
-  const p = loadedPolygons[pid];
-  if (!p) {
-    customAlert('圃場が見つかりません。');
-    return;
-  }
-  let targetAnalysis = null;
-  let savedItem = null;
-  if (mode === 'saved') {
-    savedItem = Array.isArray(p.photos) ? p.photos.find(x => x && String(x.id) === String(recordId)) : null;
-    if (!savedItem || !savedItem.data || !savedItem.data.photoAnalysis) {
-      customAlert('保存済みのAI分析結果が見つかりません。');
-      return;
-    }
-    targetAnalysis = window.normalizeFieldPhotoAnalysisResult_(savedItem.data.photoAnalysis);
-  } else {
-    syncFieldPhotoAnalysisInputsFromDom_();
-    const st = window.fieldPhotoAnalysisState;
-    if (!st || !st.result) {
-      customAlert('AI分析結果が見つかりません。');
-      return;
-    }
-    targetAnalysis = window.normalizeFieldPhotoAnalysisResult_(st.result);
-  }
-
-  const list = Array.isArray(targetAnalysis.workInstructions) ? targetAnalysis.workInstructions : [];
-  const tasksToRegister = [];
-  list.forEach((ins, idx) => {
-    if (ins.registeredAt) return;
-    const chk = document.getElementById(`fpai_wi_${idx}_check`);
-    if (!chk || !chk.checked) return;
-    const workName = (document.getElementById(`fpai_wi_${idx}_work`)?.value || ins.workName || ins.title || '').trim();
-    if (!workName) return;
-    const cropName = (document.getElementById(`fpai_wi_${idx}_crop`)?.value || '').trim();
-    const person = (document.getElementById(`fpai_wi_${idx}_person`)?.value || '').trim();
-    const hours = (document.getElementById(`fpai_wi_${idx}_hours`)?.value || '').trim();
-    const schedDate = document.getElementById(`fpai_wi_${idx}_date`)?.value || getTodayJstYmd_();
-    const deadline = document.getElementById(`fpai_wi_${idx}_deadline`)?.value || schedDate;
-    const notes = (document.getElementById(`fpai_wi_${idx}_notes`)?.value || '').trim();
-    tasksToRegister.push({ idx, ins, workName, cropName, person, hours, schedDate, deadline, notes });
-  });
-
-  if (!tasksToRegister.length) {
-    customAlert('作業予定へ登録する指示を1件以上チェックしてください（作業名は必須です）。');
-    return;
-  }
-
-  const btn = document.getElementById('fpaiRegisterScheduleBtn');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '⏳ 作業予定へ登録中...';
-  }
-  if (typeof showLoader === 'function') showLoader('AI作業指示を作業予定へ登録中...');
-
-  let okCount = 0;
-  const errors = [];
-  const nowStr = new Date().toLocaleString('ja-JP');
-
-  try {
-    for (const t of tasksToRegister) {
-      try {
-        const res = await callGAS('addWorkSchedule', {
-          workName: t.workName,
-          fieldName: p.name || '',
-          cropName: t.cropName,
-          dept: findWorkMasterCategory_(t.workName),
-          person: t.person,
-          schedDate: t.schedDate,
-          deadline: t.deadline,
-          hours: t.hours,
-          notes: t.notes,
-          polyId: pid,
-          userName: currentUser,
-          isAiInstruction: true,
-          aiInstruction: {
-            isAiInstruction: true,
-            priority: t.ins.priority,
-            urgency: t.ins.urgency,
-            title: t.ins.title,
-            reason: t.ins.reason,
-            targetArea: t.ins.targetArea,
-            steps: t.ins.steps,
-            materials: t.ins.materials,
-            caution: t.ins.caution,
-            analysisTitle: targetAnalysis.title
-          }
-        });
-        t.ins.registeredAt = nowStr;
-        t.ins.registeredScheduleId = String((res && res.id) || '');
-        t.ins.registeredAssignee = t.person;
-        t.ins.registeredDate = t.schedDate;
-        t.ins.registeredDeadline = t.deadline;
-        okCount++;
-      } catch (itemErr) {
-        errors.push(`${t.workName}: ${(itemErr && itemErr.message) || itemErr}`);
-      }
-    }
-
-    if (okCount > 0) {
-      window._psCachedSchedules = null;
-      if (mode === 'saved' && savedItem) {
-        const mergedAnalysis = Object.assign({}, savedItem.data.photoAnalysis, targetAnalysis);
-        const updatedData = Object.assign({}, savedItem.data, { photoAnalysis: mergedAnalysis });
-        try {
-          const updatedItems = await callGAS('updateRecordItem', {
-            id: pid,
-            recordId: recordId,
-            recordType: savedItem.type || 'report',
-            data: updatedData,
-            photos: [],
-            keptUrls: [],
-            userName: currentUser
-          });
-          if (Array.isArray(updatedItems)) {
-            loadedPolygons[pid].photos = updatedItems;
-          } else {
-            savedItem.data = updatedData;
-          }
-          if (typeof window.updateInitDataCacheWithLocalRecords_ === 'function') {
-            window.updateInitDataCacheWithLocalRecords_();
-          }
-        } catch (saveErr) {
-          console.warn('登録済み状態の分析レコード更新に失敗:', saveErr);
-          savedItem.data = updatedData;
-        }
-      } else if (window.fieldPhotoAnalysisState) {
-        window.fieldPhotoAnalysisState.result = targetAnalysis;
-      }
-    }
-
-    if (mode === 'saved') {
-      window.openSavedFieldPhotoAnalysis_(recordId, pid);
-    } else {
-      window.renderFieldPhotoAnalysisView_(pid);
-    }
-
-    if (okCount > 0 && typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast(`✅ ${okCount}件のAI作業指示を作業予定へ登録しました！`, 'ok');
-    }
-    if (errors.length) {
-      customAlert(`一部の登録に失敗しました:\n${errors.join('\n')}`);
-    }
-  } finally {
-    if (typeof hideLoader === 'function') hideLoader();
-  }
-};
-
 window.buildSavedFieldPhotoAnalysisCardHtml_ = (item, polyId) => {
   const esc = escapeHtmlFieldPhoto_;
   const jsRecId = escapeJsSingleFieldPhoto_(item.id || '');
@@ -8279,7 +8022,6 @@ window.buildSavedFieldPhotoAnalysisCardHtml_ = (item, polyId) => {
   const topCause = pa.possibleCauses[0] ? pa.possibleCauses[0].name : '';
   const topAction = pa.recommendedActions[0] ? pa.recommendedActions[0].action : '';
   const wiTotal = pa.workInstructions.length;
-  const wiReg = pa.workInstructions.filter(x => x.registeredAt).length;
 
   const thumbHtml = analyzedPhotos.length
     ? `<div style="display:flex; gap:6px; overflow-x:auto; padding:4px 0 8px;">${analyzedPhotos.map((ph, idx) => {
@@ -8313,7 +8055,7 @@ window.buildSavedFieldPhotoAnalysisCardHtml_ = (item, polyId) => {
         ${pa.summary ? `<div style="font-size:12.5px; color:#333; line-height:1.5; margin-bottom:8px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">${esc(pa.summary)}</div>` : ''}
         ${(wiTotal > 0 || topCause || topAction || pa.cropGuessed) ? `
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-            ${wiTotal > 0 ? `<span style="font-size:11px; font-weight:bold; background:#EDE7F6; color:#4527A0; border:1px solid #B39DDB; border-radius:10px; padding:2px 8px;">📋 作業指示 ${wiTotal}件${wiReg > 0 ? `（✅${wiReg}件予定済）` : ''}</span>` : ''}
+            ${wiTotal > 0 ? `<span style="font-size:11px; font-weight:bold; background:#EDE7F6; color:#4527A0; border:1px solid #B39DDB; border-radius:10px; padding:2px 8px;">📋 作業提案 ${wiTotal}件</span>` : ''}
             ${pa.cropGuessed ? `<span style="font-size:11px; font-weight:bold; background:#E8F5E9; color:#2E7D32; border:1px solid #A5D6A7; border-radius:10px; padding:2px 8px;">🌱 ${esc(pa.cropGuessed)}</span>` : ''}
             ${topCause ? `<span style="font-size:11px; font-weight:bold; background:#FFF3E0; color:#E65100; border:1px solid #FFCC80; border-radius:10px; padding:2px 8px;">🔎 ${esc(topCause)}</span>` : ''}
             ${topAction ? `<span style="font-size:11px; font-weight:bold; background:#E8F5E9; color:#1B5E20; border:1px solid #A5D6A7; border-radius:10px; padding:2px 8px;">🛠️ ${esc(topAction)}</span>` : ''}
@@ -8552,41 +8294,6 @@ function getFieldWorkMasterForAi_() {
   return out.slice(0, 60);
 }
 
-function getFieldWorkMasterNames_() {
-  return getFieldWorkMasterForAi_().map(w => w.name);
-}
-
-function findWorkMasterCategory_(workName) {
-  const target = String(workName || '').trim();
-  if (!target) return '';
-  const hit = getFieldWorkMasterForAi_().find(w => w.name === target);
-  return hit ? hit.category : '';
-}
-
-function getFieldStaffNamesForAi_(p) {
-  const seen = new Set();
-  const out = [];
-  const addName = (n) => {
-    const clean = String(n || '').trim();
-    if (clean && clean !== 'システム' && !seen.has(clean)) {
-      seen.add(clean);
-      out.push(clean);
-    }
-  };
-  if (typeof currentUser !== 'undefined') addName(currentUser);
-  if (Array.isArray(window.pdlUserLocations)) {
-    window.pdlUserLocations.forEach(u => {
-      if (u) addName(u.userName || u.name);
-    });
-  }
-  if (p && Array.isArray(p.photos)) {
-    p.photos.slice(0, 30).forEach(ph => {
-      if (ph && ph.author) addName(ph.author);
-    });
-  }
-  return out.slice(0, 40);
-}
-
 function getFieldRecentWorksForAi_(p) {
   if (!p || !Array.isArray(p.photos)) return [];
   const sorted = sortFieldPhotoRecordsDesc_(p.photos.filter(item => {
@@ -8782,7 +8489,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
     const saveTitle = st.editTitle || st.result.title || 'AI写真分析';
     resultSectionHtml = `
       <div id="field_photo_ai_result_box" style="margin-top:14px;">
-        ${window.buildFieldPhotoAnalysisResultHtml_(st.result, st.items, { mode: 'current', polyId: pid, recordId: '' })}
+        ${window.buildFieldPhotoAnalysisResultHtml_(st.result, st.items)}
 
         <div style="margin-top:12px; background:#fff; border:2px solid #A5D6A7; border-radius:12px; padding:14px; box-shadow:0 2px 6px rgba(0,0,0,0.05);">
           <div style="font-size:13px; font-weight:bold; color:#2E7D32; margin-bottom:10px;">💾 この分析結果を写真一覧へ保存</div>
@@ -8809,7 +8516,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
   const contentEl = document.getElementById('rightPanelContent');
   if (contentEl) {
     contentEl.innerHTML = `
-      <div id="field_photo_analysis_root" style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">
+      <div id="field_photo_analysis_root" style="margin:-15px; padding:10px; background:#f4f6f8; min-height:calc(100% + 30px); box-sizing:border-box;">
         <div style="background:#fff; border-radius:12px; border:1px solid #D1C4E9; padding:14px; box-shadow:0 1px 4px rgba(0,0,0,0.06);">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
             <div style="font-size:13px; font-weight:bold; color:#4527A0;">📷 選択した写真 (${st.items.length}/${FIELD_PHOTO_MAX_AI_PHOTOS_}枚)</div>
@@ -8830,7 +8537,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
           </label>
           ${memoPreviewHtml}
           <div style="margin-top:8px; font-size:11px; color:#5E35B1; background:#F5F0FF; border:1px solid #D1C4E9; border-radius:6px; padding:5px 8px;">
-            🧠 圃場の直近履歴 (${getFieldRecentWorksForAi_(p).length}件) と作業名マスター (${getFieldWorkMasterForAi_().length}件) も自動参照して作業指示を作成します
+            🧠 圃場の直近履歴 (${getFieldRecentWorksForAi_(p).length}件) も自動参照して分析します
           </div>
 
           <div style="margin-top:12px;">
@@ -9206,7 +8913,7 @@ window.openSavedFieldPhotoAnalysis_ = (recordId, polyId) => {
   const contentEl = document.getElementById('rightPanelContent');
   if (contentEl) {
     contentEl.innerHTML = `
-      <div id="field_photo_analysis_root" style="padding:14px; background:#f4f6f8; min-height:100%; box-sizing:border-box;">
+      <div id="field_photo_analysis_root" style="margin:-15px; padding:10px; background:#f4f6f8; min-height:calc(100% + 30px); box-sizing:border-box;">
         <div style="background:#fff; border:1px solid #D1C4E9; border-radius:12px; padding:12px; margin-bottom:12px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
             <div style="font-size:12px; color:#555;">📅 ${esc(item.date || '-')} ${esc(item.time || '')} ／ 👤 ${esc(item.author || '-')}</div>
@@ -9216,7 +8923,7 @@ window.openSavedFieldPhotoAnalysis_ = (recordId, polyId) => {
           ${thumbsHtml}
         </div>
 
-        ${window.buildFieldPhotoAnalysisResultHtml_(pa, analyzedPhotos, { mode: 'saved', polyId: pid, recordId: item.id })}
+        ${window.buildFieldPhotoAnalysisResultHtml_(pa, analyzedPhotos)}
 
         <div style="margin-top:12px; background:#fff; border:1px solid #CFD8DC; border-radius:12px; padding:12px;">
           <div style="font-size:12px; font-weight:bold; color:#333; margin-bottom:8px;">📝 保存タイトル・メモ</div>
