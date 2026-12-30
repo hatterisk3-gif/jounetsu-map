@@ -2886,17 +2886,57 @@ window.setWorkerFieldColorMode_ = (mode, ev) => {
   updateWorkerLegend();
 };
 
+window.isWorkerLegendCollapsed_ = () => {
+  if (typeof window._workerLegendCollapsed === 'boolean') return window._workerLegendCollapsed;
+  try {
+    const saved = localStorage.getItem('workerLegendCollapsed');
+    if (saved === '0') return false;
+  } catch (e) { }
+  return true;
+};
+
+window.setWorkerLegendCollapsed_ = (collapsed) => {
+  const next = !!collapsed;
+  window._workerLegendCollapsed = next;
+  try { localStorage.setItem('workerLegendCollapsed', next ? '1' : '0'); } catch (e) { }
+  updateWorkerLegend();
+};
+
+window.toggleWorkerLegendCollapsed_ = (ev) => {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  window.setWorkerLegendCollapsed_(!window.isWorkerLegendCollapsed_());
+};
+
 function updateWorkerLegend() {
   let legendDiv = document.getElementById('workerLegendUI');
   if (!legendDiv) {
     legendDiv = document.createElement('div');
     legendDiv.id = 'workerLegendUI';
-    legendDiv.style.cssText = 'position:absolute; bottom:38px; left:12px; background:rgba(255,255,255,0.94); padding:8px 10px; border-radius:10px; z-index:1000; box-shadow:0 2px 10px rgba(0,0,0,0.22); max-height: 245px; overflow-y: auto; font-size:12px; pointer-events:auto; max-width:236px;';
     legendDiv.addEventListener('click', (e) => { e.stopPropagation(); });
     legendDiv.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
     document.getElementById('map').appendChild(legendDiv);
   }
   const mode = window.getWorkerFieldColorMode_();
+  const collapsed = window.isWorkerLegendCollapsed_();
+  legendDiv.classList.toggle('is-collapsed', collapsed);
+  const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
+    ? window.PassionMapAlerts.getBlinkingFieldCount()
+    : 0;
+
+  if (collapsed) {
+    const pillLabel = mode === 'water'
+      ? '💧 給水・色分け'
+      : (mode === 'status' ? '🚜 稼働・色分け' : '🌾 作物・色分け');
+    const blinkHtml = blinkCnt > 0
+      ? `<span class="pm-alert-blink-swatch" style="width:9px;height:9px;"></span><span style="color:#C62828;font-size:11px;">${blinkCnt}</span>`
+      : '';
+    legendDiv.innerHTML = `<button type="button" class="worker-legend-toggle-pill" onclick="window.toggleWorkerLegendCollapsed_(event)" title="色分け凡例を開く" aria-expanded="false"><span>${pillLabel}</span>${blinkHtml}<span aria-hidden="true" style="font-size:10px;color:#546E7A;">▴</span></button>`;
+    if (typeof window.syncBulkWorkMemoMapSelectOffset_ === 'function') {
+      window.syncBulkWorkMemoMapSelectOffset_();
+    }
+    return;
+  }
+
   const btnStyle = (active, bg) =>
     `flex:1; border:none; border-radius:6px; padding:4px 5px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap; ` +
     (active
@@ -2909,18 +2949,20 @@ function updateWorkerLegend() {
     <button type="button" onclick="window.setWorkerFieldColorMode_('water', event)" style="${btnStyle(mode === 'water', '#0288D1')}">💧 給水</button>
   </div>`;
 
+  const collapseBtnHtml = `<button type="button" class="worker-legend-collapse-btn" onclick="window.toggleWorkerLegendCollapsed_(event)" title="凡例を格納" aria-label="凡例を格納">格納 ▾</button>`;
+
   if (mode === 'water') {
     const curM = (window.FieldWaterPump && typeof window.FieldWaterPump.getCurrentJstMonth === 'function')
       ? window.FieldWaterPump.getCurrentJstMonth()
       : (new Date(Date.now() + 9 * 3600000).getUTCMonth() + 1);
-    html += `<div style="font-weight:bold; margin-bottom:5px; font-size:12px; color:#333;">💧 給水状況（${curM}月）</div>`;
+    html += `<div class="worker-legend-header-row"><div class="worker-legend-title">💧 給水状況（${curM}月）</div>${collapseBtnHtml}</div>`;
     if (window.FieldWaterPump && typeof window.FieldWaterPump.buildWaterLegendSummaryHtml === 'function') {
       html += window.FieldWaterPump.buildWaterLegendSummaryHtml(loadedPolygons)
         .replace(/class="leg-item"/g, 'style="display:flex; align-items:center; margin-bottom:3px;"')
         .replace(/class="leg-color" style="background:([^"]+);"/g, 'style="width:12px; height:12px; background:$1; border-radius:50%; margin-right:5px; flex-shrink:0;"');
     }
   } else if (mode === 'status') {
-    html += '<div style="font-weight:bold; margin-bottom:5px; font-size:12px; color:#333;">🚜 稼働状況の色分け</div>';
+    html += `<div class="worker-legend-header-row"><div class="worker-legend-title">🚜 稼働状況の色分け</div>${collapseBtnHtml}</div>`;
     const statusMap = new Map();
     let hasUnused = false;
     for (let id in loadedPolygons) {
@@ -2942,15 +2984,12 @@ function updateWorkerLegend() {
       html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:${col}; border-radius:50%; margin-right:5px; flex-shrink:0;"></div><span style="color:#333;">${label}</span></div>`;
     });
   } else {
-    html += '<div style="font-weight:bold; margin-bottom:5px; font-size:12px; color:#333;">🌾 作物色分け</div>';
+    html += `<div class="worker-legend-header-row"><div class="worker-legend-title">🌾 作物色分け</div>${collapseBtnHtml}</div>`;
     html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:#8D6E63; border-radius:50%; margin-right:5px; flex-shrink:0;"></div><span style="color:#333;">未定植</span></div>`;
     for (let crop in cropColors) {
       html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:${cropColors[crop]}; border-radius:50%; margin-right:5px; flex-shrink:0;"></div><span style="color:#333;">${crop}</span></div>`;
     }
   }
-  const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
-    ? window.PassionMapAlerts.getBlinkingFieldCount()
-    : 0;
   if (blinkCnt > 0) {
     html += `<div style="display:flex; align-items:center; margin-top:4px; padding-top:4px; border-top:1px solid #e0e0e0; cursor:pointer; font-weight:bold; color:#C62828;" onclick="window.PassionMapAlerts.openFieldAlertsListModal()"><span class="pm-alert-blink-swatch" style="margin-right:5px;"></span><span>問題あり（点滅 ${blinkCnt}）</span></div>`;
   }
@@ -16080,17 +16119,95 @@ window.setMapSelectingMode_ = (isSelecting) => {
   isMapSelecting = !!isSelecting;
   const bar = document.getElementById('mapActionBar');
   const topBar = document.getElementById('workerTopBar');
+  const panel = document.getElementById('mainControlPanel');
   if (bar) {
     if (isSelecting) bar.classList.add('map-selecting-mode');
     else bar.classList.remove('map-selecting-mode');
   }
+  if (panel) panel.classList.toggle('is-map-selecting', !!isSelecting);
   if (topBar) topBar.classList.toggle('is-hidden', !!isSelecting);
-  if (isSelecting && typeof window.closeWorkerMoreMenu_ === 'function') {
-    window.closeWorkerMoreMenu_();
+  if (isSelecting) {
+    if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
+    if (typeof window.closeAccountMenu === 'function') window.closeAccountMenu();
   }
   if (typeof window.syncWorkerMapSelectPlusBtn_ === 'function') {
     window.syncWorkerMapSelectPlusBtn_(!!isSelecting);
   }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      try { window.dispatchEvent(new Event('resize')); } catch (e) { }
+    });
+  }
+};
+
+window.isWorkerTopDrawerCollapsed_ = () => {
+  if (typeof window._workerTopDrawerCollapsed === 'boolean') return window._workerTopDrawerCollapsed;
+  try {
+    return localStorage.getItem('workerTopDrawerCollapsed') !== '0';
+  } catch (e) { }
+  return true;
+};
+
+window.syncWorkerTopDrawerBadge_ = () => {
+  const badge = document.getElementById('workerTopDrawerBadge');
+  const toggleBtn = document.getElementById('btnToggleWorkerTopDrawer');
+  const accCount = window.parseWorkerBadgeCount_(document.getElementById('accountActivityNoticeBadge'));
+  const moreCount = window.parseWorkerBadgeCount_(document.getElementById('workerMoreMenuBadge'));
+  const total = accCount + moreCount;
+  if (badge) {
+    if (total > 0) {
+      badge.style.display = 'inline-block';
+      badge.textContent = total > 99 ? '99+' : String(total);
+    } else {
+      badge.style.display = 'none';
+      badge.textContent = '';
+    }
+  }
+  if (toggleBtn) {
+    const typhoonBtn = document.getElementById('btnTyphoon');
+    const rainBtn = document.getElementById('btnRainRadar');
+    const findBtn = document.getElementById('btnFindHub');
+    const hasTyphoon = !!(typhoonBtn && !typhoonBtn.hidden && typhoonBtn.style.display !== 'none');
+    const hasActiveLayer = !!(
+      (rainBtn && rainBtn.classList.contains('is-radar-active')) ||
+      (findBtn && findBtn.classList.contains('is-find-active'))
+    );
+    toggleBtn.classList.toggle('has-typhoon', hasTyphoon);
+    toggleBtn.classList.toggle('has-active-layer', hasActiveLayer);
+  }
+  return total;
+};
+
+window.setWorkerTopDrawerCollapsed_ = (collapsed, opts) => {
+  const next = !!collapsed;
+  window._workerTopDrawerCollapsed = next;
+  if (!opts || opts.persist !== false) {
+    try { localStorage.setItem('workerTopDrawerCollapsed', next ? '1' : '0'); } catch (e) { }
+  }
+  const panel = document.getElementById('mainControlPanel');
+  const toggleBtn = document.getElementById('btnToggleWorkerTopDrawer');
+  const drawer = document.getElementById('workerTopDrawer');
+  if (panel) panel.classList.toggle('is-top-drawer-collapsed', next);
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
+  if (drawer) drawer.setAttribute('aria-hidden', next ? 'true' : 'false');
+  if (next) {
+    if (typeof window.closeAccountMenu === 'function') window.closeAccountMenu();
+    if (typeof window.closeWorkerMoreMenu_ === 'function') window.closeWorkerMoreMenu_();
+  }
+  window.syncWorkerTopDrawerBadge_();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      try { window.dispatchEvent(new Event('resize')); } catch (e) { }
+    });
+  }
+};
+
+window.toggleWorkerTopDrawer_ = (ev) => {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  window.setWorkerTopDrawerCollapsed_(!window.isWorkerTopDrawerCollapsed_());
 };
 
 window.parseWorkerBadgeCount_ = (el) => {
@@ -16106,7 +16223,10 @@ window.parseWorkerBadgeCount_ = (el) => {
 
 window.syncWorkerMoreMenuBadge_ = () => {
   const badge = document.getElementById('workerMoreMenuBadge');
-  if (!badge) return 0;
+  if (!badge) {
+    if (typeof window.syncWorkerTopDrawerBadge_ === 'function') window.syncWorkerTopDrawerBadge_();
+    return 0;
+  }
   const gear = document.getElementById('weatherGearBadge');
   const invBtn = document.getElementById('btnInventory');
   const invVisible = !!(invBtn && !invBtn.hidden && invBtn.style.display !== 'none');
@@ -16123,6 +16243,7 @@ window.syncWorkerMoreMenuBadge_ = () => {
     badge.style.display = 'none';
     badge.textContent = '';
   }
+  if (typeof window.syncWorkerTopDrawerBadge_ === 'function') window.syncWorkerTopDrawerBadge_();
   return total;
 };
 
@@ -16190,18 +16311,32 @@ window.toggleWorkerMoreMenu_ = (ev) => {
 
 window.bindWorkerMoreMenuBadgeWatch_ = () => {
   if (window._workerMoreMenuBadgeWatchBound) {
+    window.setWorkerTopDrawerCollapsed_(window.isWorkerTopDrawerCollapsed_(), { persist: false });
     window.syncWorkerMoreMenuBadge_();
     return;
   }
   window._workerMoreMenuBadgeWatchBound = true;
   const sync = () => window.syncWorkerMoreMenuBadge_();
+  const syncDrawer = () => window.syncWorkerTopDrawerBadge_();
   const gear = document.getElementById('weatherGearBadge');
   const inv = document.querySelector('#btnInventory [data-inventory-badge]');
+  const accBadge = document.getElementById('accountActivityNoticeBadge');
+  const moreBadge = document.getElementById('workerMoreMenuBadge');
+  const rainBtn = document.getElementById('btnRainRadar');
+  const findBtn = document.getElementById('btnFindHub');
+  const typhoonBtn = document.getElementById('btnTyphoon');
   if (typeof MutationObserver === 'function') {
     const obs = new MutationObserver(sync);
     if (gear) obs.observe(gear, { attributes: true, childList: true, characterData: true, subtree: true });
     if (inv) obs.observe(inv, { attributes: true, childList: true, characterData: true, subtree: true, attributeFilter: ['style', 'class'] });
+    const drawerObs = new MutationObserver(syncDrawer);
+    if (accBadge) drawerObs.observe(accBadge, { attributes: true, childList: true, characterData: true, subtree: true, attributeFilter: ['style', 'class', 'hidden'] });
+    if (moreBadge) drawerObs.observe(moreBadge, { attributes: true, childList: true, characterData: true, subtree: true, attributeFilter: ['style', 'class', 'hidden'] });
+    if (rainBtn) drawerObs.observe(rainBtn, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    if (findBtn) drawerObs.observe(findBtn, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    if (typhoonBtn) drawerObs.observe(typhoonBtn, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
   }
+  window.setWorkerTopDrawerCollapsed_(window.isWorkerTopDrawerCollapsed_(), { persist: false });
   sync();
   setTimeout(sync, 400);
   setTimeout(sync, 1600);
@@ -71140,6 +71275,7 @@ window.refreshActivityNoticeBadge_ = () => {
   };
   applyBadge(document.getElementById('activityNoticeBadge'));
   applyBadge(document.getElementById('accountActivityNoticeBadge'));
+  if (typeof window.syncWorkerTopDrawerBadge_ === 'function') window.syncWorkerTopDrawerBadge_();
   return count;
 };
 

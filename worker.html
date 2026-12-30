@@ -37,7 +37,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000747">
+  <link rel="stylesheet" href="worker.css?v=1788600000748">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
@@ -747,113 +747,127 @@
       style="flex:1; background:#666; color:white; border:none; padding:10px; border-radius:6px; font-weight:bold; font-size:14px;">キャンセル</button>
   </div>
 
-  <div class="control-panel" id="mainControlPanel">
+  <div class="control-panel is-top-drawer-collapsed" id="mainControlPanel">
     <div class="control-row" id="mainControlRow">
-      <div class="search-container">
-        <input type="text" id="searchInput" placeholder="🔍 圃場・看板を検索...">
+      <div class="search-container worker-search-half">
+        <input type="text" id="searchInput" placeholder="🔍 圃場・看板">
         <div id="searchSuggestions"></div>
       </div>
-      <div class="search-container">
-        <input type="text" id="mapSearchInput" placeholder="🌍 住所・短縮URL...">
+      <div class="search-container worker-search-half">
+        <input type="text" id="mapSearchInput" placeholder="🌍 住所・URL">
       </div>
-      <button type="button" class="worker-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新"><span class="pm-ni pm-ni--fab-sm" data-ni="refresh" aria-hidden="true"></span></button>
-      <div class="worker-account-wrap" style="position:relative; display:inline-block;">
-        <button type="button" class="worker-account-btn" onclick="toggleAccountMenu(event)"
-          style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span><span data-account-name>マイページ</span> ▾<span id="accountActivityNoticeBadge"
-            style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box; text-align:center; pointer-events:none;">0</span></button>
-        <div id="accountMenuDropdown" onclick="event.stopPropagation()"
-          style="display:none; position:absolute; right:0; top:calc(100% + 6px); min-width:150px; background:#fff; border:1px solid #cfd8dc; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:6000; padding:6px;">
-          <button type="button" onclick="closeAccountMenu(); openMyPage();"
-            style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span>マイページ</button>
-          <button type="button" id="btnActivityNotice" onclick="closeAccountMenu(); openWorkerActivityNoticeModal_();"
-            title="お知らせ"
-            style="position:relative; width:100%; background:#EDE7F6; color:#5E35B1; border:1px solid #7E57C2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="megaphone" aria-hidden="true"></span>お知らせ<span id="activityNoticeBadge"
-              style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
-          <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
-            style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="notification" aria-hidden="true"></span>通知設定</button>
-          <button type="button" id="accountMenuFindStartBtn" data-find-start hidden
-            onclick="closeAccountMenu(); if (window.startFindHubSetup) startFindHubSetup();"
-            style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="compass" aria-hidden="true"></span>Findを使い始める</button>
-          <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
-            style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sparkles" aria-hidden="true"></span>更新情報<span data-release-notes-badge
-              style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
-          <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
-            style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
-          <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
-            style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>管理画面</button>
-          <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
-            style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
-          <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
-            style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span><span data-dev-org-label>カンパニー切替</span></button>
-          <button type="button" onclick="closeAccountMenu(); executeLogout();"
-            style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="logout" aria-hidden="true"></span>ログアウト</button>
+      <button type="button" id="btnToggleWorkerTopDrawer" class="worker-top-drawer-toggle"
+        onclick="toggleWorkerTopDrawer_(event)"
+        title="マイページ・メニューを開閉"
+        aria-label="マイページ・メニューを開閉"
+        aria-expanded="false"
+        aria-controls="workerTopDrawer">
+        <span class="worker-top-drawer-toggle-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="menu" aria-hidden="true"></span></span>
+        <span class="worker-top-drawer-toggle-chevron" aria-hidden="true">▾</span>
+        <span id="workerTopDrawerBadge" class="worker-top-drawer-badge" style="display:none;">0</span>
+      </button>
+    </div>
+    <div id="workerTopDrawer" class="worker-top-drawer" aria-hidden="true">
+      <div class="worker-top-drawer-account-row">
+        <button type="button" class="worker-reload-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新"><span class="pm-ni pm-ni--fab-sm" data-ni="refresh" aria-hidden="true"></span></button>
+        <div class="worker-account-wrap" style="position:relative; display:inline-block;">
+          <button type="button" class="worker-account-btn" onclick="toggleAccountMenu(event)"
+            style="position:relative; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; font-weight:bold; font-size:11px; padding:8px 12px; border-radius:5px; cursor:pointer; max-width:160px; overflow:visible; text-overflow:ellipsis; white-space:nowrap;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span><span data-account-name>マイページ</span> ▾<span id="accountActivityNoticeBadge"
+              style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box; text-align:center; pointer-events:none;">0</span></button>
+          <div id="accountMenuDropdown" onclick="event.stopPropagation()"
+            style="display:none; position:absolute; right:0; top:calc(100% + 6px); min-width:150px; background:#fff; border:1px solid #cfd8dc; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:6000; padding:6px;">
+            <button type="button" onclick="closeAccountMenu(); openMyPage();"
+              style="width:100%; background:#F3E5F5; color:#7B1FA2; border:1px solid #7B1FA2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="user" aria-hidden="true"></span>マイページ</button>
+            <button type="button" id="btnActivityNotice" onclick="closeAccountMenu(); openWorkerActivityNoticeModal_();"
+              title="お知らせ"
+              style="position:relative; width:100%; background:#EDE7F6; color:#5E35B1; border:1px solid #7E57C2; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="megaphone" aria-hidden="true"></span>お知らせ<span id="activityNoticeBadge"
+                style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
+            <button type="button" onclick="closeAccountMenu(); if (window.openNotificationSettingsModal) openNotificationSettingsModal();"
+              style="width:100%; background:#E1F5FE; color:#0277BD; border:1px solid #0288D1; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="notification" aria-hidden="true"></span>通知設定</button>
+            <button type="button" id="accountMenuFindStartBtn" data-find-start hidden
+              onclick="closeAccountMenu(); if (window.startFindHubSetup) startFindHubSetup();"
+              style="display:none; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="compass" aria-hidden="true"></span>Findを使い始める</button>
+            <button type="button" id="btnReleaseNotes" onclick="closeAccountMenu(); openReleaseNotesModal_();" title="更新情報"
+              style="position:relative; width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="sparkles" aria-hidden="true"></span>更新情報<span data-release-notes-badge
+                style="display:none; margin-left:6px; vertical-align:middle; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span></button>
+            <button type="button" id="accountMenuScheduleBtn" onclick="closeAccountMenu(); openScheduleFromWorker();"
+              style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
+            <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
+              style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>管理画面</button>
+            <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
+              style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
+            <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
+              style="display:none; width:100%; background:#EDE7F6; color:#4A148C; border:1px solid #B39DDB; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layers" aria-hidden="true"></span><span data-dev-org-label>カンパニー切替</span></button>
+            <button type="button" onclick="closeAccountMenu(); executeLogout();"
+              style="width:100%; background:#F44336; color:#fff; border:none; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="logout" aria-hidden="true"></span>ログアウト</button>
+          </div>
         </div>
       </div>
-    </div>
-    <div id="workerTopBar" class="worker-top-bar">
-      <button id="btnWeather" class="map-action-btn" onclick="openWeatherModal()" title="天気"
-        style="color:#E65100; background:#FFF3E0; border:2px solid #FF9800;">
-        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud" aria-hidden="true"></span></span><span class="worker-top-chip-label">天気</span>
-      </button>
-      <button type="button" id="btnRainRadar" class="map-action-btn" onclick="toggleMainMapRainRadar()" title="雨雲レーダー"
-        style="color:#0277BD; background:#E1F5FE; border:2px solid #29B6F6;">
-        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud-rain" aria-hidden="true"></span></span><span class="worker-top-chip-label">雨雲</span>
-      </button>
-      <button type="button" id="btnFindHub" class="map-action-btn fh-top-btn-worker" onclick="toggleScheduleFindHubLayer()"
-        title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;">
-        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="compass" aria-hidden="true"></span></span><span class="worker-top-chip-label">Find</span><span
-          id="findHubCountBadge" class="fh-top-count-badge" style="display:none;">0</span>
-      </button>
-      <button id="btnTyphoon" class="map-action-btn map-action-btn--typhoon" onclick="openTyphoonModal()" title="台風"
-        style="display:none;">
-        <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="wind" aria-hidden="true"></span></span><span class="worker-top-chip-label">台風</span>
-      </button>
-      <div class="worker-more-menu-wrap">
-        <button type="button" id="btnWorkerMoreMenu" class="map-action-btn" onclick="toggleWorkerMoreMenu_(event)"
-          title="服装・在庫・マニュアル・予定" aria-haspopup="true" aria-expanded="false"
-          style="position:relative; color:#37474F; background:#ECEFF1; border:2px solid #78909C;">
-          <span class="worker-top-chip-emoji" aria-hidden="true"><span class="pm-ni pm-ni--chip" data-ni="menu" aria-hidden="true"></span></span><span class="worker-top-chip-label">メニュー</span><span
-            id="workerMoreMenuBadge"
-            style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
+      <div id="workerTopBar" class="worker-top-bar">
+        <button id="btnWeather" class="map-action-btn" onclick="openWeatherModal()" title="天気"
+          style="color:#E65100; background:#FFF3E0; border:2px solid #FF9800;">
+          <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud" aria-hidden="true"></span></span><span class="worker-top-chip-label">天気</span>
         </button>
-        <div id="workerMoreMenuDropdown" onclick="event.stopPropagation()" role="menu"
-          aria-labelledby="btnWorkerMoreMenu">
-          <button type="button" id="btnWeatherGearPrep" class="worker-more-menu-item" role="menuitem"
-            onclick="closeWorkerMoreMenu_(); window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
-            title="服装・装備＆明日の作業準備" style="color:#01579B; background:#E1F5FE; border:1px solid #0288D1;">
-            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="shirt" aria-hidden="true"></span>服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
+        <button type="button" id="btnRainRadar" class="map-action-btn" onclick="toggleMainMapRainRadar()" title="雨雲レーダー"
+          style="color:#0277BD; background:#E1F5FE; border:2px solid #29B6F6;">
+          <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="cloud-rain" aria-hidden="true"></span></span><span class="worker-top-chip-label">雨雲</span>
+        </button>
+        <button type="button" id="btnFindHub" class="map-action-btn fh-top-btn-worker" onclick="toggleScheduleFindHubLayer()"
+          title="Find Hub 位置表示（タップでON/OFF）" hidden style="display:none;">
+          <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="compass" aria-hidden="true"></span></span><span class="worker-top-chip-label">Find</span><span
+            id="findHubCountBadge" class="fh-top-count-badge" style="display:none;">0</span>
+        </button>
+        <button id="btnTyphoon" class="map-action-btn map-action-btn--typhoon" onclick="openTyphoonModal()" title="台風"
+          style="display:none;">
+          <span class="worker-top-chip-emoji"><span class="pm-ni pm-ni--chip" data-ni="wind" aria-hidden="true"></span></span><span class="worker-top-chip-label">台風</span>
+        </button>
+        <div class="worker-more-menu-wrap">
+          <button type="button" id="btnWorkerMoreMenu" class="map-action-btn" onclick="toggleWorkerMoreMenu_(event)"
+            title="服装・在庫・マニュアル・予定" aria-haspopup="true" aria-expanded="false"
+            style="position:relative; color:#37474F; background:#ECEFF1; border:2px solid #78909C;">
+            <span class="worker-top-chip-emoji" aria-hidden="true"><span class="pm-ni pm-ni--chip" data-ni="menu" aria-hidden="true"></span></span><span class="worker-top-chip-label">メニュー</span><span
+              id="workerMoreMenuBadge"
+              style="display:none; position:absolute; top:-6px; right:-4px; background:#d32f2f; color:#fff; font-size:10px; min-width:16px; height:16px; line-height:16px; border-radius:8px; padding:0 4px; font-weight:bold; box-sizing:border-box;">0</span>
           </button>
-          <button type="button" id="btnInventory" class="worker-more-menu-item" role="menuitem"
-            data-dev-only="1" hidden
-            data-inventory-settings="false"
-            onclick="closeWorkerMoreMenu_(); window.openInventoryManager && openInventoryManager()"
-            title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:1px solid #43A047;">
-            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>在庫</span><span class="invm-chip-badge worker-more-menu-badge" data-inventory-badge
-              style="display:none;">0</span>
-          </button>
-          <button type="button" id="btnWorkerManuals" class="worker-more-menu-item" role="menuitem"
-            onclick="closeWorkerMoreMenu_(); window.openWorkerManualViewer && openWorkerManualViewer()"
-            title="現場マニュアル（閲覧・印刷）" style="color:#BF360C; background:#FFF3E0; border:1px solid #FB8C00;">
-            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="book-open" aria-hidden="true"></span>マニュアル</span>
-          </button>
-          <button type="button" id="btnScheduleList" class="worker-more-menu-item" role="menuitem"
-            onclick="closeWorkerMoreMenu_(); openScheduleList()" title="予定"
-            style="color:#E65100; background:#FFF8E1; border:1px solid #FFB300;">
-            <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>予定</span>
-          </button>
+          <div id="workerMoreMenuDropdown" onclick="event.stopPropagation()" role="menu"
+            aria-labelledby="btnWorkerMoreMenu">
+            <button type="button" id="btnWeatherGearPrep" class="worker-more-menu-item" role="menuitem"
+              onclick="closeWorkerMoreMenu_(); window.openWeatherGearAdvisorModal && openWeatherGearAdvisorModal('tomorrow')"
+              title="服装・装備＆明日の作業準備" style="color:#01579B; background:#E1F5FE; border:1px solid #0288D1;">
+              <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="shirt" aria-hidden="true"></span>服装</span><span id="weatherGearBadge" class="worker-more-menu-badge" style="display:none;">0</span>
+            </button>
+            <button type="button" id="btnInventory" class="worker-more-menu-item" role="menuitem"
+              data-dev-only="1" hidden
+              data-inventory-settings="false"
+              onclick="closeWorkerMoreMenu_(); window.openInventoryManager && openInventoryManager()"
+              title="在庫管理（農薬・肥料・資材）" style="color:#1B5E20; background:#E8F5E9; border:1px solid #43A047;">
+              <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>在庫</span><span class="invm-chip-badge worker-more-menu-badge" data-inventory-badge
+                style="display:none;">0</span>
+            </button>
+            <button type="button" id="btnWorkerManuals" class="worker-more-menu-item" role="menuitem"
+              onclick="closeWorkerMoreMenu_(); window.openWorkerManualViewer && openWorkerManualViewer()"
+              title="現場マニュアル（閲覧・印刷）" style="color:#BF360C; background:#FFF3E0; border:1px solid #FB8C00;">
+              <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="book-open" aria-hidden="true"></span>マニュアル</span>
+            </button>
+            <button type="button" id="btnScheduleList" class="worker-more-menu-item" role="menuitem"
+              onclick="closeWorkerMoreMenu_(); openScheduleList()" title="予定"
+              style="color:#E65100; background:#FFF8E1; border:1px solid #FFB300;">
+              <span><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>予定</span>
+            </button>
+          </div>
         </div>
       </div>
+      <button type="button" id="workerMapWeatherHud" class="worker-map-weather-hud" onclick="openWeatherModal()"
+        title="地図で表示中の地点の天気（気温・湿度・風速・降水量）※タップで詳細予報" aria-live="polite">
+        <span class="wmw-item wmw-item--temp"><span class="wmw-icon" aria-hidden="true">🌡️</span><span class="wmw-label">気温</span><span class="wmw-val" id="wmwTemp">--℃</span></span>
+        <span class="wmw-sep" aria-hidden="true"></span>
+        <span class="wmw-item wmw-item--hum"><span class="wmw-icon" aria-hidden="true">💧</span><span class="wmw-label">湿度</span><span class="wmw-val" id="wmwHum">--%</span></span>
+        <span class="wmw-sep" aria-hidden="true"></span>
+        <span class="wmw-item wmw-item--wind"><span class="wmw-icon" aria-hidden="true">💨</span><span class="wmw-label">風</span><span class="wmw-val" id="wmwWind">--m/s</span></span>
+        <span class="wmw-sep" aria-hidden="true"></span>
+        <span class="wmw-item wmw-item--rain"><span class="wmw-icon" aria-hidden="true">☔</span><span class="wmw-label">雨</span><span class="wmw-val" id="wmwRain">--mm</span></span>
+      </button>
     </div>
-    <button type="button" id="workerMapWeatherHud" class="worker-map-weather-hud" onclick="openWeatherModal()"
-      title="地図で表示中の地点の天気（気温・湿度・風速・降水量）※タップで詳細予報" aria-live="polite">
-      <span class="wmw-item wmw-item--temp"><span class="wmw-icon" aria-hidden="true">🌡️</span><span class="wmw-label">気温</span><span class="wmw-val" id="wmwTemp">--℃</span></span>
-      <span class="wmw-sep" aria-hidden="true"></span>
-      <span class="wmw-item wmw-item--hum"><span class="wmw-icon" aria-hidden="true">💧</span><span class="wmw-label">湿度</span><span class="wmw-val" id="wmwHum">--%</span></span>
-      <span class="wmw-sep" aria-hidden="true"></span>
-      <span class="wmw-item wmw-item--wind"><span class="wmw-icon" aria-hidden="true">💨</span><span class="wmw-label">風</span><span class="wmw-val" id="wmwWind">--m/s</span></span>
-      <span class="wmw-sep" aria-hidden="true"></span>
-      <span class="wmw-item wmw-item--rain"><span class="wmw-icon" aria-hidden="true">☔</span><span class="wmw-label">雨</span><span class="wmw-val" id="wmwRain">--mm</span></span>
-    </button>
   </div>
 
   <div id="map"></div>
@@ -970,7 +984,7 @@
   <script src="map-filter.js?v=1788600000736"></script>
   <script src="cultivation-alerts.js?v=1788600000736"></script>
   <script src="field-water-pump.js?v=1788600000736"></script>
-  <script src="worker.js?v=1788600000747"></script>
+  <script src="worker.js?v=1788600000748"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000736"></script>
   <script src="inventory.js?v=1788600000659"></script>
@@ -978,7 +992,7 @@
   <script src="weather-gear-advisor.js?v=1788600000715"></script>
   <script src="photo-manual.js?v=1788600000736"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000747"></script>
+  <script src="release-notes.js?v=1788600000748"></script>
   <script src="tracking.js?v=1788600000746"></script>
   <script>
     if ('serviceWorker' in navigator) {
