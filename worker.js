@@ -5666,12 +5666,11 @@ window.openMainMenu = (id) => {
     const waterPumpHtml = (window.FieldWaterPump && typeof window.FieldWaterPump.buildFieldPopupControlsHtml === 'function')
       ? window.FieldWaterPump.buildFieldPopupControlsHtml(p, { page: 'worker' })
       : '';
-    // 圃場の場合：栽培歴作業予定（あれば）＋出荷率・販売率（あれば）＋給水/ポンプ＋2列グリッド配置（端末サイズに応じてCSSで自動調整）
+    // 圃場の場合：栽培歴作業予定（あれば）＋出荷率・販売率（あれば）＋2列グリッド配置＋給水/ポンプ（端末サイズに応じてCSSで自動調整）
     bodyHtml = `
             ${fieldAlertHtml}
             ${cultSchedWrap}
             ${lotRateWrap}
-            ${waterPumpHtml}
             <div class="field-infowindow-grid">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4; grid-column: 1 / -1;">🚗 ナビ開始</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
@@ -5679,7 +5678,8 @@ window.openMainMenu = (id) => {
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openAdminCadForField('${id}')" style="background:#E65100;">🛤️ 畝CADを確認</button>
               <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f; grid-column: 1 / -1;">⚠️ 問題を報告</button>
-            </div>`;
+            </div>
+            ${waterPumpHtml}`;
     setTimeout(() => {
       window.refreshFieldMenuCultivationSchedules_(id, false);
       if (typeof window.refreshFieldMenuLotRate_ === 'function') {

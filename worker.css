@@ -2783,6 +2783,11 @@ body.map-selecting-mode #clockOutNudgeBanner {
   box-sizing: border-box;
 }
 
+.field-infowindow-grid + .fwp-card {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
 /* 圃場ボタン */
 .field-infowindow-btn {
   width: 100%;
