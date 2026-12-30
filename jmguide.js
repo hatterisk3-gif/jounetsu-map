@@ -1200,7 +1200,6 @@
     // AI Decision (Gemini Decision 2)
     html += '<section class="pg-cp-card pg-dec-home-card">';
     html += '<div class="pg-cp-card-head">';
-    html += '<span class="pg-une3d-ico pg-dec-home-ico" aria-hidden="true">🤖</span>';
     html += '<span><b>AI 自動判定</b><small>写真から病害虫・収穫適期・等級・生育を判定</small></span></div>';
     html += '<div class="pg-cp-card-actions">';
     html += '<button type="button" class="pg-btn" data-home="decision-judge">📷 自動判定</button>';

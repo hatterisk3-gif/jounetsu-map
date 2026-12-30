@@ -2933,7 +2933,7 @@ function showPopup(p, latLng) {
     const tagPart = (t.tag || t.person) ? ` / <span style="color:#e91e63;font-weight:bold;">${t.tag || t.person}</span>` : '';
     const traysPart = (t.trays || t.hours) ? ` · ${t.trays || t.hours}` : '';
     const kindBadge = t.isAiInstruction
-      ? '<span style="background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;padding:0 5px;border-radius:4px;font-size:10px;margin-right:4px;font-weight:bold;">🤖AI指示</span>'
+      ? '<span style="background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;padding:0 5px;border-radius:4px;font-size:10px;margin-right:4px;font-weight:bold;">AI指示</span>'
       : t.isCultivationHistory
       ? '<span style="background:#f1f8e9;color:#2e7d32;border:1px solid #c5e1a5;padding:0 5px;border-radius:4px;font-size:10px;margin-right:4px;">📒栽培歴</span>'
       : t.cpKind === 'work'
@@ -4777,7 +4777,7 @@ function renderScheduleTasksTable_() {
         : '';
       const aiUrgency = t.aiInstruction && t.aiInstruction.urgency ? `（${t.aiInstruction.urgency}）` : '';
       const aiBadgeHtml = t.isAiInstruction
-        ? `<div style="margin-top:4px;"><span class="sched-chip" style="background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;">🤖 AI作業指示${escHtml_(aiUrgency)}</span></div>`
+        ? `<div style="margin-top:4px;"><span class="sched-chip" style="background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;">AI作業指示${escHtml_(aiUrgency)}</span></div>`
         : '';
       const aiNotesHtml = (t.isAiInstruction && t.notes)
         ? `<div class="sched-subtext" style="color:#4527a0;margin-top:3px;line-height:1.4;white-space:pre-wrap;">${escHtml_(t.notes)}</div>`

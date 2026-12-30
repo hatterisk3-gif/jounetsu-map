@@ -8299,7 +8299,7 @@ window.buildSavedFieldPhotoAnalysisCardHtml_ = (item, polyId) => {
         </div>
         <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
           ${item._isSaving ? '<span style="font-size:11px; font-weight:bold; background:#E3F2FD; color:#1565C0; padding:2px 8px; border-radius:10px; border:1px solid #90CAF9;">⏳ 保存中...</span>' : ''}
-          <span style="display:inline-flex; align-items:center; font-size:11px; font-weight:bold; background:#EDE7F6; color:#5E35B1; padding:2px 8px; border-radius:10px; border:1px solid #B39DDB;">🤖 AI分析</span>
+          <span style="display:inline-flex; align-items:center; font-size:11px; font-weight:bold; background:#EDE7F6; color:#5E35B1; padding:2px 8px; border-radius:10px; border:1px solid #B39DDB;">AI分析</span>
           <span style="display:inline-flex; align-items:center; font-size:11px; font-weight:bold; background:${sev.bg}; color:${sev.color}; padding:2px 8px; border-radius:10px; border:1px solid ${sev.border};">${sev.icon} ${esc(pa.severity)}</span>
           <span style="display:inline-flex; align-items:center; font-size:11px; font-weight:bold; background:${dec.bg}; color:${dec.color}; padding:2px 8px; border-radius:10px; border:1px solid ${dec.border};">${dec.icon} ${esc(pa.workDecision)}</span>
           ${!item._isSaving ? `<button type="button" onclick="openSavedFieldPhotoAnalysis_('${jsRecId}', '${jsPolyId}')" style="background:#5E35B1; color:#fff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:bold; cursor:pointer;">📄 詳細</button>` : ''}
@@ -8308,7 +8308,7 @@ window.buildSavedFieldPhotoAnalysisCardHtml_ = (item, polyId) => {
       </div>
 
       <div onclick="${!item._isSaving ? `openSavedFieldPhotoAnalysis_('${jsRecId}', '${jsPolyId}')` : ''}" style="cursor:${!item._isSaving ? 'pointer' : 'default'};">
-        <div style="font-size:15px; font-weight:bold; color:#4527A0; margin-bottom:6px; padding:6px 10px; background:#F5F0FF; border-radius:6px; line-height:1.4;">🤖 ${esc(titleText)}</div>
+        <div style="font-size:15px; font-weight:bold; color:#4527A0; margin-bottom:6px; padding:6px 10px; background:#F5F0FF; border-radius:6px; line-height:1.4;">${esc(titleText)}</div>
         ${thumbHtml}
         ${pa.summary ? `<div style="font-size:12.5px; color:#333; line-height:1.5; margin-bottom:8px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">${esc(pa.summary)}</div>` : ''}
         ${(wiTotal > 0 || topCause || topAction || pa.cropGuessed) ? `
@@ -8715,7 +8715,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
   const jsPid = escapeJsSingleFieldPhoto_(pid);
 
   const titleEl = document.getElementById('rightPanelTitle');
-  if (titleEl) titleEl.innerText = `${p.name} - 🤖 写真AI分析`;
+  if (titleEl) titleEl.innerText = `${p.name} - 写真AI分析`;
 
   const thumbsHtml = st.items.map((it, idx) => {
     const thumb = String(it.url || it.fullUrl || '').replace('sz=w1600', 'sz=w800');
@@ -8763,7 +8763,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
   if (st.loading) {
     statusHtml = `
       <div style="margin-top:12px; background:#EDE7F6; border:1px solid #B39DDB; border-radius:10px; padding:14px; text-align:center; color:#4527A0;">
-        <div style="font-size:22px; margin-bottom:6px;">🤖⏳</div>
+        <div style="font-size:22px; margin-bottom:6px;">⏳</div>
         <div id="field_photo_ai_progress_text" style="font-size:13px; font-weight:bold;">${esc(st.progressText || 'Gemini AI が写真を分析しています...')}</div>
         <div style="font-size:11px; color:#5E35B1; margin-top:4px;">数十秒かかる場合があります。画面を閉じずにお待ちください。</div>
       </div>
@@ -8839,7 +8839,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
           </div>
 
           <button type="button" onclick="runFieldPhotoAiAnalysis_('${jsPid}')" ${st.loading ? 'disabled' : ''} style="width:100%; background:${st.loading ? '#9E9E9E' : 'linear-gradient(135deg, #5E35B1 0%, #3949AB 100%)'}; color:#fff; border:none; border-radius:8px; padding:12px; font-size:15px; font-weight:bold; cursor:${st.loading ? 'wait' : 'pointer'}; box-shadow:0 2px 6px rgba(94,53,177,0.3);">
-            ${st.loading ? '⏳ 分析中...' : (st.result ? '🔄 条件を変えて再分析する' : '🤖 AIで分析する')}
+            ${st.loading ? '⏳ 分析中...' : (st.result ? '🔄 条件を変えて再分析する' : 'AIで分析する')}
           </button>
 
           ${statusHtml}
@@ -8854,7 +8854,7 @@ window.renderFieldPhotoAnalysisView_ = (polyId) => {
   if (footerEl) {
     const primaryBtn = (st.result && !st.loading)
       ? `<button type="button" onclick="saveFieldPhotoAnalysisResult_('${jsPid}')" style="background:#2E7D32; color:#fff; flex:1; padding:14px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:15px;">💾 分析結果を保存する</button>`
-      : `<button type="button" onclick="runFieldPhotoAiAnalysis_('${jsPid}')" ${st.loading ? 'disabled' : ''} style="background:${st.loading ? '#9E9E9E' : '#5E35B1'}; color:#fff; flex:1; padding:14px; border-radius:8px; border:none; font-weight:bold; cursor:${st.loading ? 'wait' : 'pointer'}; font-size:15px;">${st.loading ? '⏳ 分析中...' : '🤖 AIで分析する'}</button>`;
+      : `<button type="button" onclick="runFieldPhotoAiAnalysis_('${jsPid}')" ${st.loading ? 'disabled' : ''} style="background:${st.loading ? '#9E9E9E' : '#5E35B1'}; color:#fff; flex:1; padding:14px; border-radius:8px; border:none; font-weight:bold; cursor:${st.loading ? 'wait' : 'pointer'}; font-size:15px;">${st.loading ? '⏳ 分析中...' : 'AIで分析する'}</button>`;
     footerEl.innerHTML = `
       <div style="display:flex; gap:10px;">
         ${primaryBtn}
@@ -9185,7 +9185,7 @@ window.openSavedFieldPhotoAnalysis_ = (recordId, polyId) => {
   const userMemo = String(d.notes || d.memo || '').trim();
 
   const titleEl = document.getElementById('rightPanelTitle');
-  if (titleEl) titleEl.innerText = `${p.name} - 🤖 AI分析結果`;
+  if (titleEl) titleEl.innerText = `${p.name} - AI分析結果`;
 
   const thumbsHtml = analyzedPhotos.length
     ? `<div style="display:flex; gap:8px; overflow-x:auto; padding:4px 0;">${analyzedPhotos.map((ph, idx) => {
@@ -9583,7 +9583,7 @@ function buildRpRecordCalendarSectionHtml_(scopeKey, polyId, items, renderCardFn
         if (info.thumbUrl) {
           const badgeBits = [];
           if (info.totalPhotos > 1) badgeBits.push(`${info.totalPhotos}枚`);
-          if (info.hasAnalysis) badgeBits.push('🤖');
+          if (info.hasAnalysis) badgeBits.push('AI');
           const overlayText = badgeBits.join(' ');
           cellBodyHtml = `
             <div class="rp-cal-thumb-wrap">
@@ -9592,7 +9592,7 @@ function buildRpRecordCalendarSectionHtml_(scopeKey, polyId, items, renderCardFn
             </div>
           `;
         } else if (info.hasAnalysis) {
-          cellBodyHtml = `<div class="rp-cal-chip" style="background:#5E35B1;">🤖 AI</div>`;
+          cellBodyHtml = `<div class="rp-cal-chip" style="background:#5E35B1;">AI</div>`;
         }
       } else if (scopeKey === 'growth') {
         const info = getRpCalCellPhotoInfo_(dayItems, scopeKey, false, null);
@@ -9723,7 +9723,7 @@ window.renderFieldPhotosTable = (id) => {
   const titleEl = document.getElementById('rightPanelTitle');
   if (titleEl) {
     titleEl.innerText = selectMode
-      ? `${p.name} - 🤖 分析する写真を選択`
+      ? `${p.name} - 分析する写真を選択`
       : `${p.name} - 📷 写真一覧`;
   }
 
@@ -9815,7 +9815,7 @@ window.renderFieldPhotosTable = (id) => {
       <div style="background:linear-gradient(135deg, #EDE7F6 0%, #E8EAF6 100%); border:2px solid #B39DDB; border-radius:12px; padding:11px 12px; margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <div>
-            <div style="font-size:13px; font-weight:bold; color:#4527A0;">🤖 分析する写真を選択 (${selCount}/${FIELD_PHOTO_MAX_AI_PHOTOS_}枚)</div>
+            <div style="font-size:13px; font-weight:bold; color:#4527A0;">分析する写真を選択 (${selCount}/${FIELD_PHOTO_MAX_AI_PHOTOS_}枚)</div>
             <div style="font-size:11px; color:#5E35B1; margin-top:2px;">分析したい写真をタップ（別日の投稿からも一緒に選べます）</div>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
@@ -9844,7 +9844,7 @@ window.renderFieldPhotosTable = (id) => {
       const aiSel = activeFilter === FIELD_PHOTO_AI_FILTER_KEY_;
       filterHtml += `
         <button type="button" onclick="setFieldPhotoFilterTag('${FIELD_PHOTO_AI_FILTER_KEY_}', '${jsPolyId}')" style="flex-shrink:0; padding:6px 12px; border-radius:16px; font-size:12px; font-weight:bold; cursor:pointer; border:1px solid ${aiSel ? '#5E35B1' : '#D1C4E9'}; background:${aiSel ? '#5E35B1' : '#fff'}; color:${aiSel ? '#fff' : '#5E35B1'};">
-          🤖 AI分析 (${allAnalysisRecords.length})
+          AI分析 (${allAnalysisRecords.length})
         </button>
       `;
     }
@@ -9911,7 +9911,7 @@ window.renderFieldPhotosTable = (id) => {
 
     const safeRecId = escapeJsSingleFieldPhoto_(item.id || '');
     const analyzeBtnHtml = (!selectMode && !item._isSaving)
-      ? `<button type="button" onclick="startFieldPhotoAnalysisFromRecord_('${safeRecId}', '${jsPolyId}')" style="background:#EDE7F6; color:#5E35B1; border:1px solid #B39DDB; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;" title="この写真を選んでAI分析">🤖 分析</button>`
+      ? `<button type="button" onclick="startFieldPhotoAnalysisFromRecord_('${safeRecId}', '${jsPolyId}')" style="background:#EDE7F6; color:#5E35B1; border:1px solid #B39DDB; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;" title="この写真を選んでAI分析">AI分析</button>`
       : '';
     const editBtnHtml = (!selectMode && !item._isSaving)
       ? `<button type="button" onclick="editFieldPhotoRecord('${safeRecId}', '${jsPolyId}')" style="background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:bold; cursor:pointer;" title="写真・タグ・メモを編集">✏️ 編集</button>`
@@ -10079,7 +10079,7 @@ window.renderFieldPhotosTable = (id) => {
       footerEl.innerHTML = `
         <div style="display:flex; gap:10px;">
           <button type="button" onclick="openFieldPhotoAnalysisSetup_('${jsPolyId}')" style="background:${selCount > 0 ? '#5E35B1' : '#B39DDB'}; color:white; flex:1; padding:14px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:15px; box-shadow:0 2px 5px rgba(94,53,177,0.3);">
-            🤖 選んだ写真で分析へ進む (${selCount}枚)
+            選んだ写真で分析へ進む (${selCount}枚)
           </button>
           <button type="button" onclick="exitFieldPhotoSelectMode_('${jsPolyId}')" style="background:#eee; color:#333; padding:14px 18px; border-radius:8px; border:none; cursor:pointer; font-weight:bold; font-size:14px;">
             キャンセル
@@ -10088,7 +10088,7 @@ window.renderFieldPhotosTable = (id) => {
       `;
     } else {
       const analyzeFooterBtn = allPhotoRecords.length > 0
-        ? `<button type="button" onclick="enterFieldPhotoSelectMode_('${jsPolyId}')" style="background:#5E35B1; color:white; padding:14px 14px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 2px 5px rgba(94,53,177,0.3); white-space:nowrap;">🤖 写真分析</button>`
+        ? `<button type="button" onclick="enterFieldPhotoSelectMode_('${jsPolyId}')" style="background:#5E35B1; color:white; padding:14px 14px; border-radius:8px; border:none; font-weight:bold; cursor:pointer; font-size:14px; box-shadow:0 2px 5px rgba(94,53,177,0.3); white-space:nowrap;">写真AI分析</button>`
         : '';
       footerEl.innerHTML = `
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -50438,7 +50438,7 @@ window.openScheduleList = () => {
           : '';
         const aiUrg = (t.aiInstruction && t.aiInstruction.urgency) ? `（${t.aiInstruction.urgency}）` : '';
         const aiBadge = t.isAiInstruction
-          ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:bold;background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;">🤖 AI作業指示${escapeHtmlFieldPhoto_(aiUrg)}</span>`
+          ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:bold;background:#ede7f6;color:#5e35b1;border:1px solid #b39ddb;">AI作業指示${escapeHtmlFieldPhoto_(aiUrg)}</span>`
           : '';
         if (stBadge || aiBadge) h += `<div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${stBadge}${aiBadge}</div>`;
       }
