@@ -54,6 +54,7 @@
   ];
   const VALID_TAB_KEYS = [
     'personal_reminders',
+    'personal_prefs',
     'org_reminders',
     'shipping_deadlines',
     'broadcast',
@@ -66,7 +67,56 @@
     'rain_tomorrow',
     'house_ventilation',
     'market_price_surge',
-    'find_hub_sudden_move'
+    'find_hub_sudden_move',
+    'device_status'
+  ];
+  const NOTIFY_NAV_GROUPS = [
+    {
+      key: 'personal',
+      label: '自分の通知',
+      items: [
+        { key: 'personal_reminders', label: '個人リマインダー' },
+        { key: 'personal_prefs', label: '通知音・受け取り方' }
+      ]
+    },
+    {
+      key: 'reminders',
+      label: 'リマインダー',
+      items: [
+        { key: 'org_reminders', label: '一斉リマインダー' },
+        { key: 'shipping_deadlines', label: '出荷締切' },
+        { key: 'broadcast', label: '今すぐ一斉送信' }
+      ]
+    },
+    {
+      key: 'ops',
+      label: '現場の自動通知',
+      items: [
+        { key: 'growth_alert', label: '生育チェック' },
+        { key: 'photo_anomaly_alert', label: 'AI写真異常' },
+        { key: 'daily_morning_brief', label: '朝の予定連絡' },
+        { key: 'daily_evening_summary', label: '夕方のまとめ' },
+        { key: 'attendance_missing', label: '未出勤' },
+        { key: 'clock_out_missing', label: '未退勤' }
+      ]
+    },
+    {
+      key: 'weather',
+      label: '天候と設備',
+      items: [
+        { key: 'rain_tomorrow', label: '雨予報' },
+        { key: 'house_ventilation', label: 'ハウス換気' },
+        { key: 'market_price_surge', label: '相場高騰' },
+        { key: 'find_hub_sudden_move', label: 'Find急移動', findOnly: true }
+      ]
+    },
+    {
+      key: 'system',
+      label: '端末と履歴',
+      items: [
+        { key: 'device_status', label: '端末と履歴' }
+      ]
+    }
   ];
   const PHOTO_ANOMALY_ISSUE_OPTIONS = [
     { key: 'pest_disease', label: '病害虫・病斑', icon: '🐛' },
@@ -452,6 +502,9 @@
     personalDraft: buildDefaultPersonalSettings(),
     broadcastDraft: buildDefaultBroadcastDraft(),
     activeRuleKey: getDefaultRuleKey(),
+    expandedReminderIds: { personal: {}, org: {} },
+    expandedDeadlineIds: {},
+    expandedFolds: { location: false, test: false },
     memberSearch: '',
     hvShowAllFields: false,
     hvFieldSearch: '',
@@ -3781,6 +3834,172 @@
     if (el) el.style.display = 'none';
   }
 
+  function ensureExpandedMaps() {
+    if (!state.expandedReminderIds || typeof state.expandedReminderIds !== 'object') {
+      state.expandedReminderIds = { personal: {}, org: {} };
+    }
+    if (!state.expandedReminderIds.personal) state.expandedReminderIds.personal = {};
+    if (!state.expandedReminderIds.org) state.expandedReminderIds.org = {};
+    if (!state.expandedDeadlineIds || typeof state.expandedDeadlineIds !== 'object') state.expandedDeadlineIds = {};
+    if (!state.expandedFolds || typeof state.expandedFolds !== 'object') {
+      state.expandedFolds = { location: false, test: false };
+    }
+  }
+
+  function isReminderExpanded(scope, id) {
+    ensureExpandedMaps();
+    return Boolean(state.expandedReminderIds[scope] && state.expandedReminderIds[scope][id]);
+  }
+
+  function setReminderExpanded(scope, id, on) {
+    ensureExpandedMaps();
+    if (on) state.expandedReminderIds[scope][id] = true;
+    else delete state.expandedReminderIds[scope][id];
+  }
+
+  function isDeadlineExpanded(id) {
+    ensureExpandedMaps();
+    return Boolean(state.expandedDeadlineIds[id]);
+  }
+
+  function setDeadlineExpanded(id, on) {
+    ensureExpandedMaps();
+    if (on) state.expandedDeadlineIds[id] = true;
+    else delete state.expandedDeadlineIds[id];
+  }
+
+  function formatDaysSummary(days) {
+    const list = Array.isArray(days) ? days.slice() : [];
+    if (list.length === 7) return '毎日';
+    if (!list.length) return '曜日未設定';
+    return list.sort(function (a, b) { return a - b; }).map(function (d) {
+      return WEEKDAY_LABELS[d] || '';
+    }).filter(Boolean).join('・');
+  }
+
+  function getNotifyNavGroups(showFindTab) {
+    return NOTIFY_NAV_GROUPS.map(function (g) {
+      return {
+        key: g.key,
+        label: g.label,
+        items: g.items.filter(function (it) { return !it.findOnly || showFindTab; })
+      };
+    }).filter(function (g) { return g.items.length; });
+  }
+
+  function getNavCategoryForKey(ruleKey, showFindTab) {
+    const groups = getNotifyNavGroups(showFindTab);
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].items.some(function (it) { return it.key === ruleKey; })) return groups[i].key;
+    }
+    return groups[0] ? groups[0].key : 'personal';
+  }
+
+  function getNavItemBadge(itemKey, ctx) {
+    const draft = ctx.draft || {};
+    const ps = ctx.ps || { reminders: [] };
+    if (itemKey === 'personal_reminders') {
+      const n = (ps.reminders || []).filter(function (r) { return r && r.enabled; }).length;
+      return { text: n + '件', on: n > 0 };
+    }
+    if (itemKey === 'org_reminders') {
+      const n = (draft.reminders || []).filter(function (r) { return r && r.enabled; }).length;
+      return { text: n + '件', on: n > 0 };
+    }
+    if (itemKey === 'shipping_deadlines') {
+      const n = (ctx.deadlines || []).filter(function (r) { return r && r.enabled; }).length;
+      return { text: n + '件', on: n > 0 };
+    }
+    if (itemKey === 'personal_prefs') {
+      return { text: ps.soundEnabled === false ? '音OFF' : '音ON', on: ps.soundEnabled !== false };
+    }
+    if (itemKey === 'device_status') {
+      return { text: ctx.pushOn ? 'ON' : 'OFF', on: Boolean(ctx.pushOn) };
+    }
+    if (itemKey === 'broadcast') return null;
+    const rule = getRuleByKey(draft, itemKey);
+    if (!rule) return null;
+    return { text: rule.enabled ? 'ON' : 'OFF', on: Boolean(rule.enabled) };
+  }
+
+  function renderNotifyNavHtml(activeKey, showFindTab, ctx) {
+    const groups = getNotifyNavGroups(showFindTab);
+    const activeCat = getNavCategoryForKey(activeKey, showFindTab);
+    const catChips = groups.map(function (g) {
+      return '<button type="button" class="pm-notify-cat' + (g.key === activeCat ? ' is-active' : '') + '" data-pm-nav-cat="' + g.key + '">' + esc(g.label) + '</button>';
+    }).join('');
+    const sideHtml = groups.map(function (g) {
+      const items = g.items.map(function (it) {
+        const badge = getNavItemBadge(it.key, ctx);
+        return (
+          '<button type="button" class="pm-notify-nav-item' + (it.key === activeKey ? ' is-active' : '') + '" data-pm-rule-tab="' + it.key + '">' +
+          '  <span>' + esc(it.label) + '</span>' +
+          (badge ? '<span class="pm-notify-tab-dot ' + (badge.on ? 'is-on' : 'is-off') + '">' + esc(badge.text) + '</span>' : '') +
+          '</button>'
+        );
+      }).join('');
+      return (
+        '<div class="pm-notify-nav-group' + (g.key === activeCat ? ' is-current' : '') + '">' +
+        '  <div class="pm-notify-nav-group-label">' + esc(g.label) + '</div>' +
+        items +
+        '</div>'
+      );
+    }).join('');
+    const currentGroup = groups.filter(function (g) { return g.key === activeCat; })[0] || groups[0];
+    const mobileItems = (currentGroup && currentGroup.items || []).map(function (it) {
+      const badge = getNavItemBadge(it.key, ctx);
+      return (
+        '<button type="button" class="pm-notify-nav-item' + (it.key === activeKey ? ' is-active' : '') + '" data-pm-rule-tab="' + it.key + '">' +
+        '  <span>' + esc(it.label) + '</span>' +
+        (badge ? '<span class="pm-notify-tab-dot ' + (badge.on ? 'is-on' : 'is-off') + '">' + esc(badge.text) + '</span>' : '') +
+        '</button>'
+      );
+    }).join('');
+    return (
+      '<nav class="pm-notify-nav" aria-label="通知設定の分類">' +
+      '  <div class="pm-notify-cats">' + catChips + '</div>' +
+      '  <div class="pm-notify-nav-side">' + sideHtml + '</div>' +
+      '  <div class="pm-notify-nav-mobile-items">' + mobileItems + '</div>' +
+      '</nav>'
+    );
+  }
+
+  function getDevicePushSummary() {
+    const androidBridge = getAndroidPushBridge();
+    if (androidBridge) {
+      return {
+        on: Boolean(state.localPushSubscribed),
+        text: state.localPushSubscribed ? 'この端末の通知: ON' : 'この端末の通知: OFF'
+      };
+    }
+    if (isInOlderAndroidApk()) {
+      return { on: false, text: 'この端末の通知: アプリ更新が必要' };
+    }
+    const pushSupported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+    if (!pushSupported) return { on: false, text: 'この端末の通知: 非対応' };
+    if (isIosNonStandalone()) return { on: false, text: 'この端末の通知: ホーム画面追加が必要' };
+    return {
+      on: Boolean(state.localPushSubscribed),
+      text: state.localPushSubscribed ? 'この端末の通知: ON' : 'この端末の通知: OFF'
+    };
+  }
+
+  function renderFoldSection(foldKey, title, innerHtml) {
+    ensureExpandedMaps();
+    const open = Boolean(state.expandedFolds[foldKey]);
+    return (
+      '<details class="pm-notify-fold" data-pm-fold="' + foldKey + '"' + (open ? ' open' : '') + '>' +
+      '  <summary class="pm-notify-fold-summary">' + title + '</summary>' +
+      '  <div class="pm-notify-fold-body">' + innerHtml + '</div>' +
+      '</details>'
+    );
+  }
+
+  function orgReadonlyNote(isAdmin) {
+    if (isAdmin) return '';
+    return '<div class="pm-notify-readonly-note">この設定は管理者が変更できます。内容の確認はできます。</div>';
+  }
+
   function renderReminderEditorCard(rem, opts) {
     const scope = opts.scope;
     const isOrg = scope === 'org';
@@ -3853,18 +4072,24 @@
     }
 
     const ch = rem.channels || { inApp: true, email: false, webPush: true };
+    const expanded = isReminderExpanded(scope, rem.id);
+    const firePreview = fireTimes.length ? fireTimes.slice(0, 3).join(' / ') : '通知時刻なし';
     return (
-      '<div class="pm-notify-rem-card' + (rem.enabled ? '' : ' is-disabled') + '" data-pm-rem-card data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">' +
+      '<div class="pm-notify-rem-card' + (rem.enabled ? '' : ' is-disabled') + (expanded ? ' is-open' : '') + '" data-pm-rem-card data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">' +
       '  <div class="pm-notify-rem-head">' +
       '    <label class="pm-notify-switch">' +
       '      <input type="checkbox" data-pm-rem-field="enabled" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (rem.enabled ? ' checked' : '') + disabledAttr + '>' +
-      '      <span>' + meta.icon + ' ' + esc(rem.title || 'リマインダー') + '</span>' +
       '    </label>' +
-      '    <div style="display:flex; gap:6px; align-items:center;">' +
-      '      <button type="button" class="pm-notify-btn is-sm" data-pm-rem-test data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">🔔 試し鳴らし</button>' +
+      '    <button type="button" class="pm-notify-rem-summary" data-pm-rem-toggle data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">' +
+      '      <span class="pm-notify-rem-summary-title">' + meta.icon + ' ' + esc(rem.title || 'リマインダー') + '</span>' +
+      '      <span class="pm-notify-rem-summary-meta">' + esc(normalizeHHMMClient(rem.targetTime, '11:00')) + ' ／ ' + esc(formatDaysSummary(rem.daysOfWeek)) + ' ／ ' + esc(firePreview) + '</span>' +
+      '    </button>' +
+      '    <div class="pm-notify-rem-actions">' +
+      '      <button type="button" class="pm-notify-btn is-sm" data-pm-rem-test data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">試し鳴らし</button>' +
       (!opts.disabled ? '      <button type="button" class="pm-notify-btn is-danger is-sm" data-pm-rem-del data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '">削除</button>' : '') +
       '    </div>' +
       '  </div>' +
+      '  <div class="pm-notify-rem-editor"' + (expanded ? '' : ' hidden') + '>' +
       '  <div class="pm-notify-field-grid" style="margin-bottom:8px;">' +
       '    <div>' +
       '      <label class="pm-notify-label">タイトル</label>' +
@@ -3893,7 +4118,7 @@
       '    <div class="pm-notify-chips">' +
       '      <label class="pm-notify-chip' + (ch.inApp ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chInApp" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.inApp ? ' checked' : '') + disabledAttr + '> 🔔 アプリ内</label>' +
       '      <label class="pm-notify-chip' + (ch.email ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chEmail" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.email ? ' checked' : '') + disabledAttr + '> 📧 メール</label>' +
-      '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chPush" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.webPush ? ' checked' : '') + disabledAttr + '> 📱 Web Push</label>' +
+      '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="chPush" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (ch.webPush ? ' checked' : '') + disabledAttr + '> 📱 Push</label>' +
       '      <label class="pm-notify-chip' + (rem.sound !== false ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-rem-field="sound" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '"' + (rem.sound !== false ? ' checked' : '') + disabledAttr + '> 🔊 音</label>' +
       '    </div>' +
       '  </div>' +
@@ -3902,6 +4127,7 @@
       '    <textarea class="pm-notify-textarea" rows="2" data-pm-rem-field="message" data-pm-rem-scope="' + scope + '" data-pm-rem-id="' + esc(rem.id) + '" maxlength="240" placeholder="例: 軽トラ積込・ラベル確認をお願いします"' + disabledAttr + '>' + esc(rem.message || '') + '</textarea>' +
       '  </div>' +
       recipientsHtml +
+      '  </div>' +
       '</div>'
     );
   }
@@ -3929,6 +4155,8 @@
     const bc = state.broadcastDraft || (state.broadcastDraft = buildDefaultBroadcastDraft());
     const tab = state.activeRuleKey;
     const isPersonalTab = tab === 'personal_reminders';
+    const isPersonalPrefsTab = tab === 'personal_prefs';
+    const isDeviceTab = tab === 'device_status';
     const isOrgRemTab = tab === 'org_reminders';
     const isSdTab = tab === 'shipping_deadlines';
     const isBroadcastTab = tab === 'broadcast';
@@ -3981,21 +4209,21 @@
 
     const statusBadgesHtml =
       '<div class="pm-notify-badges">' +
-      '  <span class="pm-notify-badge is-ok">① アプリ内通知：有効</span>' +
+      '  <span class="pm-notify-badge is-ok">アプリ内通知：有効</span>' +
       (ch.emailConfigured
-        ? '  <span class="pm-notify-badge is-ok">② メール送信：準備OK (' + esc(ch.emailProvider || 'SMTP') + ')</span>'
-        : '  <span class="pm-notify-badge is-warn">② メール送信：Secrets未設定</span>') +
+        ? '  <span class="pm-notify-badge is-ok">メール送信：準備OK (' + esc(ch.emailProvider || 'SMTP') + ')</span>'
+        : '  <span class="pm-notify-badge is-warn">メール送信：Secrets未設定</span>') +
       (androidBridge
         ? (ch.fcmConfigured
-          ? '  <span class="pm-notify-badge is-ok">③ アプリPush (FCM)：準備OK</span>'
-          : '  <span class="pm-notify-badge is-warn">③ アプリPush (FCM)：Firebase未設定</span>')
+          ? '  <span class="pm-notify-badge is-ok">アプリPush (FCM)：準備OK</span>'
+          : '  <span class="pm-notify-badge is-warn">アプリPush (FCM)：Firebase未設定</span>')
         : (ch.pushConfigured
-          ? '  <span class="pm-notify-badge is-ok">③ Web Push：サーバー準備OK' + (ch.fcmConfigured ? ' ＋ Android FCM対応' : '') + '</span>'
+          ? '  <span class="pm-notify-badge is-ok">Web Push：サーバー準備OK' + (ch.fcmConfigured ? ' ＋ Android FCM対応' : '') + '</span>'
           : (ch.fcmConfigured
-            ? '  <span class="pm-notify-badge is-ok">③ Android Push (FCM)：準備OK（Web Push鍵未設定）</span>'
-            : '  <span class="pm-notify-badge is-warn">③ Web Push：VAPID鍵未設定</span>'))) +
+            ? '  <span class="pm-notify-badge is-ok">Android Push (FCM)：準備OK（Web Push鍵未設定）</span>'
+            : '  <span class="pm-notify-badge is-warn">Web Push：VAPID鍵未設定</span>'))) +
       (!cfg.edgeDeployed
-        ? '  <span class="pm-notify-badge is-warn">Edge Function未デプロイ（①のみローカル動作）</span>'
+        ? '  <span class="pm-notify-badge is-warn">サーバー配信が未設定（アプリ内通知のみ）</span>'
         : '') +
       '</div>';
 
@@ -4063,66 +4291,13 @@
       }
     }
 
-    const tabsHtml =
-      '<div class="pm-notify-tabs">' +
-      '  <button type="button" class="pm-notify-tab' + (isPersonalTab ? ' is-active' : '') + '" data-pm-rule-tab="personal_reminders">' +
-      '    <span>⏰ 個人リマインダー</span>' +
-      '    <span class="pm-notify-tab-dot ' + (ps.reminders.some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + ps.reminders.filter(function (r) { return r.enabled; }).length + '件</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isOrgRemTab ? ' is-active' : '') + '" data-pm-rule-tab="org_reminders">' +
-      '    <span>📢 一斉リマインダー</span>' +
-      '    <span class="pm-notify-tab-dot ' + (draft.reminders.some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + draft.reminders.filter(function (r) { return r.enabled; }).length + '件</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isSdTab ? ' is-active' : '') + '" data-pm-rule-tab="shipping_deadlines">' +
-      '    <span>🚚 出荷締切</span>' +
-      '    <span class="pm-notify-tab-dot ' + ((state.shippingDeadlinesDraft || []).some(function (r) { return r.enabled; }) ? 'is-on' : 'is-off') + '">' + (state.shippingDeadlinesDraft || []).filter(function (r) { return r.enabled; }).length + '件</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isBroadcastTab ? ' is-active' : '') + '" data-pm-rule-tab="broadcast">' +
-      '    <span>📣 今すぐ一斉送信</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isGaTab ? ' is-active' : '') + '" data-pm-rule-tab="growth_alert">' +
-      '    <span>🌱 生育チェック</span>' +
-      '    <span class="pm-notify-tab-dot ' + (gaRule.enabled ? 'is-on' : 'is-off') + '">' + (gaRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isPaTab ? ' is-active' : '') + '" data-pm-rule-tab="photo_anomaly_alert">' +
-      '    <span>🚨 AI写真異常</span>' +
-      '    <span class="pm-notify-tab-dot ' + (paRule.enabled ? 'is-on' : 'is-off') + '">' + (paRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isDmTab ? ' is-active' : '') + '" data-pm-rule-tab="daily_morning_brief">' +
-      '    <span>🌅 朝の予定連絡</span>' +
-      '    <span class="pm-notify-tab-dot ' + (dmRule.enabled ? 'is-on' : 'is-off') + '">' + (dmRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isDeTab ? ' is-active' : '') + '" data-pm-rule-tab="daily_evening_summary">' +
-      '    <span>🌇 夕方のまとめ</span>' +
-      '    <span class="pm-notify-tab-dot ' + (deRule.enabled ? 'is-on' : 'is-off') + '">' + (deRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isAttMissingTab ? ' is-active' : '') + '" data-pm-rule-tab="attendance_missing">' +
-      '    <span>⏰ 未出勤</span>' +
-      '    <span class="pm-notify-tab-dot ' + (amRule.enabled ? 'is-on' : 'is-off') + '">' + (amRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isClockOutTab ? ' is-active' : '') + '" data-pm-rule-tab="clock_out_missing">' +
-      '    <span>🏠 未退勤</span>' +
-      '    <span class="pm-notify-tab-dot ' + (coRule.enabled ? 'is-on' : 'is-off') + '">' + (coRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isRainTab ? ' is-active' : '') + '" data-pm-rule-tab="rain_tomorrow">' +
-      '    <span>☔ 雨予報</span>' +
-      '    <span class="pm-notify-tab-dot ' + (rainRule.enabled ? 'is-on' : 'is-off') + '">' + (rainRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isHvTab ? ' is-active' : '') + '" data-pm-rule-tab="house_ventilation">' +
-      '    <span>🌡️ ハウス換気</span>' +
-      '    <span class="pm-notify-tab-dot ' + (hvRule.enabled ? 'is-on' : 'is-off') + '">' + (hvRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      '  <button type="button" class="pm-notify-tab' + (isMsTab ? ' is-active' : '') + '" data-pm-rule-tab="market_price_surge">' +
-      '    <span>📈 相場高騰</span>' +
-      '    <span class="pm-notify-tab-dot ' + (msRule.enabled ? 'is-on' : 'is-off') + '">' + (msRule.enabled ? 'ON' : 'OFF') + '</span>' +
-      '  </button>' +
-      (showFindTab
-        ? ('  <button type="button" class="pm-notify-tab' + (isFindTab ? ' is-active' : '') + '" data-pm-rule-tab="find_hub_sudden_move">' +
-          '    <span>📡 Find急移動</span>' +
-          '    <span class="pm-notify-tab-dot ' + (fhRule.enabled ? 'is-on' : 'is-off') + '">' + (fhRule.enabled ? 'ON' : 'OFF') + '</span>' +
-          '  </button>')
-        : '') +
-      '</div>';
+    const pushSummary = getDevicePushSummary();
+    const navHtml = renderNotifyNavHtml(tab, showFindTab, {
+      draft: draft,
+      ps: ps,
+      deadlines: state.shippingDeadlinesDraft || [],
+      pushOn: pushSummary.on
+    });
 
     let statusBoxHtml = '';
     if (state.statusBox) {
@@ -4138,44 +4313,58 @@
     if (isPersonalTab) {
       const presetBar =
         '<div class="pm-notify-preset-bar">' +
-        '  <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-add-preset="shipping" data-pm-rem-scope="personal">🚚 出荷前を追加</button>' +
-        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="morning" data-pm-rem-scope="personal">🌅 朝礼・開始前</button>' +
-        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="watering" data-pm-rem-scope="personal">💧 灌水・見回り</button>' +
-        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="custom" data-pm-rem-scope="personal">＋ カスタム追加</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm is-primary" data-pm-add-preset="shipping" data-pm-rem-scope="personal">出荷前を追加</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="morning" data-pm-rem-scope="personal">朝礼・開始前</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="watering" data-pm-rem-scope="personal">灌水・見回り</button>' +
+        '  <button type="button" class="pm-notify-btn is-sm" data-pm-add-preset="custom" data-pm-rem-scope="personal">カスタム追加</button>' +
         '</div>';
       const cardsHtml = ps.reminders.length
         ? ps.reminders.map(function (r) { return renderReminderEditorCard(r, { scope: 'personal', disabled: false, members: [] }); }).join('')
-        : '<div class="pm-notify-subbox pm-notify-note" style="text-align:center; padding:16px;">個人リマインダーはまだ登録されていません。<br>上の「🚚 出荷前を追加」からかんたんに登録できます。</div>';
-
-      let bootSplashBoxHtml = '';
-      if (global.PassionMapChime && typeof global.PassionMapChime.isWebBootEnabled === 'function') {
-        const webBootEnabled = Boolean(global.PassionMapChime.isWebBootEnabled());
-        bootSplashBoxHtml =
-          '  <div class="pm-notify-subbox" style="margin-bottom:12px;">' +
-          '    <div class="pm-notify-label" style="margin-bottom:6px;">🎬 アプリ起動画面</div>' +
-          '    <label class="pm-notify-switch" style="margin-bottom:8px;"><input type="checkbox" id="pmWebBootEnabled" data-pm-web-boot-toggle' + (webBootEnabled ? ' checked' : '') + '> 🌐 Web / PWA でも起動画面を表示する（初回のみ）</label>' +
-          '    <button type="button" class="pm-notify-btn is-sm" data-pm-act="preview-boot-splash">🎬 起動画面をプレビュー</button>' +
-          '    <div class="pm-notify-note" style="margin-top:6px;">Androidアプリでは毎回、Web / PWA では上の設定が ON のとき初回だけ表示します。設定はこの端末に保存されます。</div>' +
-          '  </div>';
-      }
+        : '<div class="pm-notify-subbox pm-notify-note pm-notify-empty">個人リマインダーはまだありません。上の追加ボタンから登録できます。</div>';
 
       mainTabHtml =
         '<div class="pm-notify-card">' +
-        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">⏰ 個人通知設定（あなた専用）</div><div class="pm-notify-note">作業者ご自身で出荷前や休憩前などの通知時刻を自由に設定できます。画面を開いている間は1分精度で音＋バナーでお知らせします。</div></div></div>' +
-        '  <div class="pm-notify-subbox" style="margin-bottom:12px; display:flex; flex-direction:column; gap:8px;">' +
-        '    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">' +
-        '      <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalSound"' + (ps.soundEnabled ? ' checked' : '') + '> 🔊 通知音を鳴らす</label>' +
-        '      <button type="button" class="pm-notify-btn is-sm" data-pm-act="test-sound">🔊 音テスト</button>' +
-        '    </div>' +
-        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalBrowserNotif"' + (ps.browserNotifEnabled ? ' checked' : '') + '> 🖥️ 画面表示中もブラウザ通知（OS通知）を出す</label>' +
-        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalMuteOrg"' + (ps.muteOrgReminders ? ' checked' : '') + '> 🔕 組織の一斉リマインダーをミュートする（※緊急の「今すぐ一斉送信」は届きます）</label>' +
-        '  </div>' +
-        bootSplashBoxHtml +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">個人リマインダー</div><div class="pm-notify-note">自分用の通知時刻です。行を押すと詳細を編集できます。</div></div></div>' +
         '  <div class="pm-notify-label">リマインダーを追加</div>' +
         presetBar +
         '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
         statusBoxHtml +
         '</div>';
+    } else if (isPersonalPrefsTab) {
+      mainTabHtml =
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">通知音・受け取り方</div><div class="pm-notify-note">このアカウントでの鳴らし方と、組織リマインダーの受け取りを設定します。</div></div></div>' +
+        '  <div class="pm-notify-subbox pm-notify-prefs">' +
+        '    <div class="pm-notify-pref-row">' +
+        '      <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalSound"' + (ps.soundEnabled ? ' checked' : '') + '> 通知音を鳴らす</label>' +
+        '      <button type="button" class="pm-notify-btn is-sm" data-pm-act="test-sound">音を試す</button>' +
+        '    </div>' +
+        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalBrowserNotif"' + (ps.browserNotifEnabled ? ' checked' : '') + '> 画面を開いている間も端末の通知を出す</label>' +
+        '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalMuteOrg"' + (ps.muteOrgReminders ? ' checked' : '') + '> 組織の一斉リマインダーを受け取らない</label>' +
+        '    <div class="pm-notify-note">緊急の「今すぐ一斉送信」は、ミュートしていても届きます。</div>' +
+        '  </div>' +
+        statusBoxHtml +
+        '</div>';
+    } else if (isDeviceTab) {
+      let bootSplashBoxHtml = '';
+      if (global.PassionMapChime && typeof global.PassionMapChime.isWebBootEnabled === 'function') {
+        const webBootEnabled = Boolean(global.PassionMapChime.isWebBootEnabled());
+        bootSplashBoxHtml =
+          '<div class="pm-notify-card">' +
+          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">起動画面</div></div>' +
+          '  <label class="pm-notify-switch" style="margin-bottom:8px;"><input type="checkbox" id="pmWebBootEnabled" data-pm-web-boot-toggle' + (webBootEnabled ? ' checked' : '') + '> Web / PWA でも起動画面を表示する（初回のみ）</label>' +
+          '  <button type="button" class="pm-notify-btn is-sm" data-pm-act="preview-boot-splash">起動画面をプレビュー</button>' +
+          '  <div class="pm-notify-note" style="margin-top:6px;">Androidアプリでは毎回、Web / PWA では上の設定が ON のとき初回だけ表示します。設定はこの端末に保存されます。</div>' +
+          '</div>';
+      }
+      mainTabHtml =
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">この端末の通知</div><div class="pm-notify-note">プッシュ通知の受け取りと、配信経路の準備状況です。</div></div></div>' +
+        statusBadgesHtml +
+        '<div class="pm-notify-device-detail">' + pushCardBody + '</div>' +
+        statusBoxHtml +
+        '</div>' +
+        bootSplashBoxHtml;
     } else if (isOrgRemTab) {
       const presetBar = isAdmin
         ? (
@@ -4193,7 +4382,8 @@
 
       mainTabHtml =
         '<div class="pm-notify-card">' +
-        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">📢 一斉リマインダー（組織全体／選択メンバー）</div><div class="pm-notify-note">' + (isAdmin ? '出荷前・朝礼などの定期通知を一括設定し、全員または選択メンバーへ配信します。' : '管理者によって設定された一斉リマインダーの一覧です（編集は管理者のみ）。') + '</div></div></div>' +
+        '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">一斉リマインダー</div><div class="pm-notify-note">' + (isAdmin ? '出荷前・朝礼などの定期通知を、全員または選択メンバーへ送ります。行を押すと詳細を編集できます。' : '管理者によって設定された一斉リマインダーの一覧です。') + '</div></div></div>' +
+        orgReadonlyNote(isAdmin) +
         presetBar +
         '  <div class="pm-notify-rem-list">' + cardsHtml + '</div>' +
         statusBoxHtml +
@@ -4204,7 +4394,8 @@
       if (!isAdmin) {
         mainTabHtml =
           '<div class="pm-notify-card">' +
-          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">📣 今すぐ一斉送信</div></div>' +
+          '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">今すぐ一斉送信</div></div>' +
+          orgReadonlyNote(false) +
           '  <div class="pm-notify-note">一斉通知の送信は管理者のみ実行できます。</div>' +
           '</div>';
       } else {
@@ -4219,7 +4410,7 @@
         }).join('');
         mainTabHtml =
           '<div class="pm-notify-card">' +
-          '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">📣 今すぐ一斉送信</div><div class="pm-notify-note">出荷時間の変更や緊急連絡などを、全員または選択メンバーへ即座に配信します。</div></div></div>' +
+          '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">今すぐ一斉送信</div><div class="pm-notify-note">出荷時間の変更や緊急連絡などを、全員または選択メンバーへすぐに送ります。</div></div></div>' +
           '  <div class="pm-notify-preset-bar">' +
           '    <button type="button" class="pm-notify-btn is-sm" data-pm-bc-tpl="shipping">🚚 出荷時間の変更</button>' +
           '    <button type="button" class="pm-notify-btn is-sm" data-pm-bc-tpl="weather">⚠️ 悪天候による作業変更</button>' +
@@ -4242,9 +4433,9 @@
           '  <div style="margin-bottom:10px;">' +
           '    <div class="pm-notify-label">通知方法</div>' +
           '    <div class="pm-notify-chips">' +
-          '      <label class="pm-notify-chip' + (bc.channels.inApp ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChInApp" style="display:none;"' + (bc.channels.inApp ? ' checked' : '') + '> 🔔 ① アプリ内通知</label>' +
-          '      <label class="pm-notify-chip' + (bc.channels.email ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChEmail" style="display:none;"' + (bc.channels.email ? ' checked' : '') + '> 📧 ② メール</label>' +
-          '      <label class="pm-notify-chip' + (bc.channels.webPush ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChPush" style="display:none;"' + (bc.channels.webPush ? ' checked' : '') + '> 📱 ③ Web Push</label>' +
+          '      <label class="pm-notify-chip' + (bc.channels.inApp ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChInApp" style="display:none;"' + (bc.channels.inApp ? ' checked' : '') + '> アプリ内</label>' +
+          '      <label class="pm-notify-chip' + (bc.channels.email ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChEmail" style="display:none;"' + (bc.channels.email ? ' checked' : '') + '> メール</label>' +
+          '      <label class="pm-notify-chip' + (bc.channels.webPush ? ' is-active' : '') + '"><input type="checkbox" id="pmBcChPush" style="display:none;"' + (bc.channels.webPush ? ' checked' : '') + '> Push</label>' +
           '    </div>' +
           '  </div>' +
           '  <div style="margin-bottom:12px;">' +
@@ -4290,7 +4481,7 @@
           statusBoxHtml +
           '</div>';
       }
-    } else {
+    } else if (isWeatherTab) {
       // 気象ルールタブ（rain_tomorrow / house_ventilation）
       const query = String(state.memberSearch || '').trim().toLowerCase();
       const filteredMembers = members.filter(function (m) {
@@ -4834,27 +5025,27 @@
         '<div class="pm-notify-card">' +
         '  <div class="pm-notify-card-head">' +
         '    <div>' +
-        '      <div class="pm-notify-card-title">' + ruleIcon + ' ルール：' + esc(rule.name) + '</div>' +
+        '      <div class="pm-notify-card-title">' + esc(rule.name) + '</div>' +
         '      <div class="pm-notify-note">' + esc(rule.description) + '</div>' +
         '    </div>' +
         '    <label class="pm-notify-switch">' +
         '      <input type="checkbox" id="pmRuleEnabled"' + (rule.enabled ? ' checked' : '') + disabledAttr + '> 有効' +
         '    </label>' +
         '  </div>' +
+        orgReadonlyNote(isAdmin) +
         ruleConditionHtml +
         '  <div style="margin-bottom:12px;">' +
-        '    <div class="pm-notify-label">通知方法（何で送るか）</div>' +
+        '    <div class="pm-notify-label">通知方法</div>' +
         '    <div class="pm-notify-chips">' +
-        '      <label class="pm-notify-chip' + (rule.channels.inApp ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-        '        <input type="checkbox" id="pmChInApp"' + (rule.channels.inApp ? ' checked' : '') + disabledAttr + ' style="display:none;"> 🔔 ① アプリ内通知' +
+        '      <label class="pm-notify-chip' + (rule.channels.inApp ? ' is-active' : '') + '">' +
+        '        <input type="checkbox" id="pmChInApp"' + (rule.channels.inApp ? ' checked' : '') + disabledAttr + ' style="display:none;"> アプリ内' +
         '      </label>' +
-        '      <label class="pm-notify-chip' + (rule.channels.email ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-        '        <input type="checkbox" id="pmChEmail"' + (rule.channels.email ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📧 ② メール' +
+        '      <label class="pm-notify-chip' + (rule.channels.email ? ' is-active' : '') + '">' +
+        '        <input type="checkbox" id="pmChEmail"' + (rule.channels.email ? ' checked' : '') + disabledAttr + ' style="display:none;"> メール' +
         '      </label>' +
-        '      <label class="pm-notify-chip' + (rule.channels.webPush ? ' is-active' : '') + '" style="display:inline-flex; align-items:center; gap:5px;">' +
-        '        <input type="checkbox" id="pmChPush"' + (rule.channels.webPush ? ' checked' : '') + disabledAttr + ' style="display:none;"> 📱 ③ Web Push' +
+        '      <label class="pm-notify-chip' + (rule.channels.webPush ? ' is-active' : '') + '">' +
+        '        <input type="checkbox" id="pmChPush"' + (rule.channels.webPush ? ' checked' : '') + disabledAttr + ' style="display:none;"> Push' +
         '      </label>' +
-        '      <span class="pm-notify-chip is-future" title="今後対応予定">💬 ④ LINE / Webhook（準備中）</span>' +
         '    </div>' +
         '  </div>' +
         ruleScheduleHtml +
@@ -4877,16 +5068,17 @@
         '    </div>' +
         '  </div>' +
         '</div>' +
-        locationCardHtml +
-        '<div class="pm-notify-card">' +
-        '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">🧪 動作確認・テスト送信</div></div>' +
-        '  <div style="display:flex; flex-wrap:wrap; gap:8px;">' +
-        (isFindTab || isGaTab || isPaTab ? '' : '    <button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>' + checkNowLabel + '</button>') +
-        '    <button type="button" class="pm-notify-btn" data-pm-act="send-test"' + (state.busyAction ? ' disabled' : '') + '>📤 自分宛てにテスト通知</button>' +
-        (isAdmin && !isFindTab && !isGaTab && !isPaTab ? '    <button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>' + dispatchNowLabel + '</button>' : '') +
-        '  </div>' +
-        statusBoxHtml +
-        '</div>';
+        renderFoldSection('location', '判定地点・メール差出人', locationCardHtml) +
+        renderFoldSection(
+          'test',
+          '動作確認・テスト送信',
+          '<div class="pm-notify-fold-actions">' +
+          (isFindTab || isGaTab || isPaTab ? '' : '<button type="button" class="pm-notify-btn" data-pm-act="check-now"' + (state.busyAction ? ' disabled' : '') + '>' + checkNowLabel + '</button>') +
+          '<button type="button" class="pm-notify-btn" data-pm-act="send-test"' + (state.busyAction ? ' disabled' : '') + '>自分宛てにテスト通知</button>' +
+          (isAdmin && !isFindTab && !isGaTab && !isPaTab ? '<button type="button" class="pm-notify-btn is-primary" data-pm-act="dispatch-now"' + (state.busyAction ? ' disabled' : '') + '>' + dispatchNowLabel + '</button>' : '') +
+          '</div>'
+        ) +
+        statusBoxHtml;
     }
 
     const historyHtml = deliveries.length
@@ -4913,44 +5105,45 @@
       }).join('')
       : '<div class="pm-notify-note">まだ配信履歴はありません。</div>';
 
-    let footerSaveBtn = '';
-    if (isPersonalTab) {
-      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-personal"' + (state.savingPersonal || state.busyAction ? ' disabled' : '') + '>' + (state.savingPersonal ? '保存中...' : '💾 個人設定を保存') + '</button>';
-    } else if (isSdTab) {
-      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-deadlines"' + (state.savingDeadlines || state.busyAction ? ' disabled' : '') + '>' + (state.savingDeadlines ? '保存中...' : '💾 出荷締切を保存') + '</button>';
-    } else if (isAdmin && (isOrgRemTab || isWeatherTab)) {
-      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save"' + (state.saving || state.busyAction ? ' disabled' : '') + '>' + (state.saving ? '保存中...' : '💾 組織設定を保存') + '</button>';
+    if (isDeviceTab) {
+      mainTabHtml +=
+        '<div class="pm-notify-card">' +
+        '  <div class="pm-notify-card-head"><div class="pm-notify-card-title">最近の配信履歴</div></div>' +
+        '  <div class="pm-notify-history-list">' + historyHtml + '</div>' +
+        '</div>';
     }
 
-    const footerNote = isPersonalTab
-      ? '※ 画面を開いている間は1分精度、バックグラウンドでは5分間隔の自動配信（Push/メール）で届きます'
-      : '※ バックグラウンド自動配信は5分間隔で実行されます（気象アラート含む）';
+    let footerSaveBtn = '';
+    if (isPersonalTab || isPersonalPrefsTab) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-personal"' + (state.savingPersonal || state.busyAction ? ' disabled' : '') + '>' + (state.savingPersonal ? '保存中...' : '個人設定を保存') + '</button>';
+    } else if (isSdTab) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save-deadlines"' + (state.savingDeadlines || state.busyAction ? ' disabled' : '') + '>' + (state.savingDeadlines ? '保存中...' : '出荷締切を保存') + '</button>';
+    } else if (isAdmin && (isOrgRemTab || isWeatherTab)) {
+      footerSaveBtn = '<button type="button" class="pm-notify-btn is-success" data-pm-act="save"' + (state.saving || state.busyAction ? ' disabled' : '') + '>' + (state.saving ? '保存中...' : '組織設定を保存') + '</button>';
+    }
+
+    const footerNote = (isPersonalTab || isPersonalPrefsTab)
+      ? '画面を開いている間はすぐに届き、閉じている間は約5分おきに届きます'
+      : '閉じている間の自動配信は約5分おきです';
 
     root.innerHTML =
       '<div class="pm-notify-dialog" onclick="event.stopPropagation()">' +
       '  <div class="pm-notify-header">' +
       '    <div>' +
-      '      <h3 class="pm-notify-title">🔔 通知・リマインダー設定</h3>' +
-      '      <div class="pm-notify-subtitle">出荷前の定時リマインダー（個人／一斉）・即時一斉送信・気象アラートを管理できます</div>' +
+      '      <h3 class="pm-notify-title">通知・リマインダー設定</h3>' +
+      '      <div class="pm-notify-subtitle">自分の通知、リマインダー、現場と天候の自動通知を分けて設定できます</div>' +
       '    </div>' +
-      '    <button type="button" class="pm-notify-close" onclick="PassionMapNotifications.closeSettings()">閉じる ×</button>' +
+      '    <button type="button" class="pm-notify-close" onclick="PassionMapNotifications.closeSettings()">閉じる</button>' +
       '  </div>' +
 
       '  <div class="pm-notify-body">' +
-      '    <div class="pm-notify-card">' + statusBadgesHtml + '</div>' +
-
-      '    <div class="pm-notify-card">' +
-      '      <div class="pm-notify-card-head"><div class="pm-notify-card-title">📱 この端末のプッシュ通知（Web Push）</div></div>' +
-      pushCardBody +
-      '    </div>' +
-
-      tabsHtml +
-
-      mainTabHtml +
-
-      '    <div class="pm-notify-card">' +
-      '      <div class="pm-notify-card-head"><div class="pm-notify-card-title">📜 最近の配信履歴（直近10件）</div></div>' +
-      '      <div style="display:flex; flex-direction:column; gap:6px;">' + historyHtml + '</div>' +
+      '    <button type="button" class="pm-notify-device-strip' + (pushSummary.on ? ' is-on' : '') + '" data-pm-rule-tab="device_status">' +
+      '      <span>' + esc(pushSummary.text) + '</span>' +
+      '      <span class="pm-notify-device-strip-link">詳細</span>' +
+      '    </button>' +
+      '    <div class="pm-notify-layout">' +
+      navHtml +
+      '      <div class="pm-notify-main">' + mainTabHtml + '</div>' +
       '    </div>' +
       '  </div>' +
 
@@ -5035,20 +5228,25 @@
           return (String(m.displayName || '') + ' ' + String(m.department || '') + ' ' + String(m.email || '')).toLowerCase().indexOf(mq) >= 0;
         });
 
+        const expanded = isDeadlineExpanded(it.id);
+        const firePreview = fireTimes.length ? fireTimes.slice(0, 3).join(' / ') : '通知なし';
         return (
-          '<div class="pm-notify-rem-card pm-sd-card' + (it.enabled ? '' : ' is-disabled') + '" data-pm-sd-card data-pm-sd-id="' + esc(it.id) + '" style="border-left:4px solid ' + esc(it.color) + ';">' +
+          '<div class="pm-notify-rem-card pm-sd-card' + (it.enabled ? '' : ' is-disabled') + (expanded ? ' is-open' : '') + '" data-pm-sd-card data-pm-sd-id="' + esc(it.id) + '" style="border-left:4px solid ' + esc(it.color) + ';">' +
           '  <div class="pm-notify-rem-head">' +
           '    <label class="pm-notify-switch">' +
           '      <input type="checkbox" data-pm-sd-field="enabled" data-pm-sd-id="' + esc(it.id) + '"' + (it.enabled ? ' checked' : '') + '>' +
-          '      <span class="pm-sd-dot" style="background:' + esc(it.color) + ';"></span>' +
-          '      <span>' + esc(it.deadlineTime) + ' ｜ ' + esc(enriched.displayLabel) + '</span>' +
           '    </label>' +
-          '    <div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-          '      <button type="button" class="pm-notify-btn is-sm" data-pm-sd-test data-pm-sd-id="' + esc(it.id) + '">🔔 試し通知</button>' +
+          '    <button type="button" class="pm-notify-rem-summary" data-pm-sd-toggle data-pm-sd-id="' + esc(it.id) + '">' +
+          '      <span class="pm-notify-rem-summary-title"><span class="pm-sd-dot" style="background:' + esc(it.color) + ';"></span> ' + esc(it.deadlineTime) + ' ｜ ' + esc(enriched.displayLabel) + '</span>' +
+          '      <span class="pm-notify-rem-summary-meta">' + esc(formatDaysSummary(it.daysOfWeek)) + (it.notifyEnabled ? (' ／ ' + esc(firePreview)) : ' ／ 通知OFF') + '</span>' +
+          '    </button>' +
+          '    <div class="pm-notify-rem-actions">' +
+          '      <button type="button" class="pm-notify-btn is-sm" data-pm-sd-test data-pm-sd-id="' + esc(it.id) + '">試し通知</button>' +
           '      <button type="button" class="pm-notify-btn is-sm" data-pm-sd-dup data-pm-sd-id="' + esc(it.id) + '">複製</button>' +
           '      <button type="button" class="pm-notify-btn is-danger is-sm" data-pm-sd-del data-pm-sd-id="' + esc(it.id) + '">削除</button>' +
           '    </div>' +
           '  </div>' +
+          '  <div class="pm-notify-rem-editor"' + (expanded ? '' : ' hidden') + '>' +
           '  <div class="pm-sd-field-grid">' +
           '    <div>' +
           '      <label class="pm-notify-label">作物名（空欄＝全作物）</label>' +
@@ -5104,7 +5302,7 @@
               '    <div class="pm-notify-chips">' +
               '      <label class="pm-notify-chip' + (ch.inApp ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chInApp" data-pm-sd-id="' + esc(it.id) + '"' + (ch.inApp ? ' checked' : '') + '> 🔔 アプリ内</label>' +
               '      <label class="pm-notify-chip' + (ch.email ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chEmail" data-pm-sd-id="' + esc(it.id) + '"' + (ch.email ? ' checked' : '') + '> 📧 メール</label>' +
-              '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chPush" data-pm-sd-id="' + esc(it.id) + '"' + (ch.webPush ? ' checked' : '') + '> 📱 Web Push</label>' +
+              '      <label class="pm-notify-chip' + (ch.webPush ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="chPush" data-pm-sd-id="' + esc(it.id) + '"' + (ch.webPush ? ' checked' : '') + '> Push</label>' +
               '      <label class="pm-notify-chip' + (it.sound !== false ? ' is-active' : '') + '"><input type="checkbox" style="display:none;" data-pm-sd-field="sound" data-pm-sd-id="' + esc(it.id) + '"' + (it.sound !== false ? ' checked' : '') + '> 🔊 音</label>' +
               '    </div>' +
               '    <div class="pm-notify-label" style="margin-top:8px;">送信先</div>' +
@@ -5146,6 +5344,7 @@
             )
             : '<div class="pm-notify-note">※ 通知はOFFですが、予定表・作業割振の締切ラインには引き続き表示されます。</div>') +
           '  </div>' +
+          '  </div>' +
           '</div>'
         );
       }).join('')
@@ -5155,7 +5354,7 @@
 
     return (
       '<div class="pm-notify-card">' +
-      '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">🚚 出荷締め切り時間管理（作物・出荷先別）</div><div class="pm-notify-note">設定した締切は、①通知（アプリ内・音・Push・メール）と ②予定表（自分の予定・作業割振・マイスケジュール）の両方に自動反映されます。</div></div></div>' +
+      '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">出荷締切</div><div class="pm-notify-note">締切は通知と予定表の両方に反映されます。行を押すと詳細を編集できます。</div></div></div>' +
       '  <div class="pm-notify-subbox" style="margin-bottom:12px;">' +
       '    <div class="pm-notify-label" style="margin-bottom:6px;">📅 本日（' + esc(formatShortDateJa(jstNow.ymd)) + '）の出荷締切</div>' +
       todaySummaryHtml +
@@ -5184,11 +5383,21 @@
     return list.find(function (r) { return r && r.id === remId; }) || null;
   }
 
+  function syncFoldStateFromDom(root) {
+    if (!root) return;
+    ensureExpandedMaps();
+    root.querySelectorAll('details[data-pm-fold]').forEach(function (el) {
+      const key = el.getAttribute('data-pm-fold');
+      if (key) state.expandedFolds[key] = Boolean(el.open);
+    });
+  }
+
   function syncDraftFromDom(root) {
     if (!state.draft || !root) return;
+    syncFoldStateFromDom(root);
     const tab = state.activeRuleKey;
 
-    if (tab === 'personal_reminders') {
+    if (tab === 'personal_prefs') {
       const ps = ensurePersonalDraft(state.personalDraft);
       const elSnd = root.querySelector('#pmPersonalSound');
       if (elSnd) ps.soundEnabled = elSnd.checked;
@@ -5196,6 +5405,14 @@
       if (elBn) ps.browserNotifEnabled = elBn.checked;
       const elMute = root.querySelector('#pmPersonalMuteOrg');
       if (elMute) ps.muteOrgReminders = elMute.checked;
+      return;
+    }
+
+    if (tab === 'device_status') {
+      return;
+    }
+
+    if (tab === 'personal_reminders') {
       syncReminderCardsFromDom(root, 'personal');
       return;
     }
@@ -5466,6 +5683,49 @@
         state.activeRuleKey = nextKey;
         state.statusBox = null;
         renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-nav-cat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const catKey = btn.getAttribute('data-pm-nav-cat');
+        const groups = getNotifyNavGroups(isFindNotifyVisible_());
+        const group = groups.filter(function (g) { return g.key === catKey; })[0];
+        if (!group || !group.items.length) return;
+        const nextKey = group.items[0].key;
+        if (nextKey === state.activeRuleKey) return;
+        syncDraftFromDom(root);
+        state.activeRuleKey = nextKey;
+        state.statusBox = null;
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-rem-toggle]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const scope = btn.getAttribute('data-pm-rem-scope');
+        const remId = btn.getAttribute('data-pm-rem-id');
+        syncDraftFromDom(root);
+        setReminderExpanded(scope, remId, !isReminderExpanded(scope, remId));
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sd-toggle]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const sdId = btn.getAttribute('data-pm-sd-id');
+        syncDraftFromDom(root);
+        setDeadlineExpanded(sdId, !isDeadlineExpanded(sdId));
+        renderModal();
+      });
+    });
+
+    root.querySelectorAll('details[data-pm-fold]').forEach(function (el) {
+      el.addEventListener('toggle', function () {
+        const key = el.getAttribute('data-pm-fold');
+        if (!key) return;
+        ensureExpandedMaps();
+        state.expandedFolds[key] = Boolean(el.open);
       });
     });
 
@@ -5890,7 +6150,9 @@
           renderModal();
           return;
         }
-        targetList.unshift(buildReminderPreset(presetKey, scope === 'org'));
+        const added = buildReminderPreset(presetKey, scope === 'org');
+        targetList.unshift(added);
+        setReminderExpanded(scope === 'org' ? 'org' : 'personal', added.id, true);
         state.statusBox = null;
         renderModal();
       });
@@ -6045,7 +6307,9 @@
           renderModal();
           return;
         }
-        state.shippingDeadlinesDraft.unshift(sdBuildPreset(btn.getAttribute('data-pm-sd-add')));
+        const addedSd = sdBuildPreset(btn.getAttribute('data-pm-sd-add'));
+        state.shippingDeadlinesDraft.unshift(addedSd);
+        setDeadlineExpanded(addedSd.id, true);
         state.statusBox = null;
         renderModal();
       });
@@ -6070,6 +6334,7 @@
         copy.id = sdNewId();
         const idx = state.shippingDeadlinesDraft.findIndex(function (x) { return x.id === id; });
         state.shippingDeadlinesDraft.splice(idx + 1, 0, copy);
+        setDeadlineExpanded(copy.id, true);
         renderModal();
       });
     });
