@@ -5672,12 +5672,12 @@ window.openMainMenu = (id) => {
             ${cultSchedWrap}
             ${lotRateWrap}
             <div class="field-infowindow-grid">
-              <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4; grid-column: 1 / -1;">🚗 ナビ開始</button>
+              <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFieldPhotosList('${id}')" style="background:#2E7D32;">📷 写真追加 (${photoCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openAdminCadForField('${id}')" style="background:#E65100;">🛤️ 畝CADを確認</button>
-              <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f; grid-column: 1 / -1;">⚠️ 問題を報告</button>
+              <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f;">⚠️ 問題を報告</button>
             </div>
             ${waterPumpHtml}`;
     setTimeout(() => {
