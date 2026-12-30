@@ -2575,20 +2575,67 @@ function schedGetWorkerModeColor_(p) {
   return schedGetCropColor_(schedGetCurrentCrop_(meta.photos));
 }
 
+window.isScheduleLegendCollapsed_ = () => {
+  if (typeof window._scheduleLegendCollapsed === 'boolean') return window._scheduleLegendCollapsed;
+  try {
+    return localStorage.getItem('scheduleLegendCollapsed') !== '0';
+  } catch (e) { }
+  return true;
+};
+
+window.setScheduleLegendCollapsed_ = (collapsed) => {
+  const next = !!collapsed;
+  window._scheduleLegendCollapsed = next;
+  try { localStorage.setItem('scheduleLegendCollapsed', next ? '1' : '0'); } catch (e) { }
+  updateScheduleLegend_();
+};
+
+window.toggleScheduleLegendCollapsed_ = (ev) => {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  window.setScheduleLegendCollapsed_(!window.isScheduleLegendCollapsed_());
+};
+
 function updateScheduleLegend_() {
   const legendDiv = document.getElementById('scheduleLegendUI');
   const bodyEl = document.getElementById('scheduleLegendBody');
   if (!legendDiv || !bodyEl) return;
   const mode = window.getScheduleFieldColorMode_();
+  const collapsed = window.isScheduleLegendCollapsed_();
+  legendDiv.classList.toggle('is-collapsed', collapsed);
   const tabs = legendDiv.querySelectorAll('.sched-legend-tab');
   tabs.forEach(btn => {
     btn.classList.toggle('is-active', btn.getAttribute('data-mode') === mode);
   });
 
+  const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
+    ? window.PassionMapAlerts.getBlinkingFieldCount()
+    : 0;
+
+  const pillBtn = document.getElementById('scheduleLegendTogglePill');
+  const pillLabel = document.getElementById('scheduleLegendPillLabel');
+  const pillBlink = document.getElementById('scheduleLegendPillBlink');
+  if (pillBtn) {
+    pillBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  }
+  if (pillLabel) {
+    pillLabel.textContent = mode === 'crop'
+      ? '🌾 作物・色分け'
+      : (mode === 'status' ? '🚜 稼働・色分け' : (mode === 'water' ? '💧 給水・色分け' : '📅 状況・色分け'));
+  }
+  if (pillBlink) {
+    if (blinkCnt > 0) {
+      pillBlink.style.display = 'inline-flex';
+      pillBlink.innerHTML = `<span class="pm-alert-blink-swatch" style="width:9px;height:9px;"></span><span style="color:#C62828;font-size:11px;">${blinkCnt}</span>`;
+    } else {
+      pillBlink.style.display = 'none';
+      pillBlink.innerHTML = '';
+    }
+  }
+
+  const headerRowHtml_ = (title) =>
+    `<div class="sched-legend-header-row"><div class="sched-legend-title">${title}</div><button type="button" class="sched-legend-collapse-btn" onclick="window.toggleScheduleLegendCollapsed_(event)" title="凡例を格納" aria-label="凡例を格納">格納 ▾</button></div>`;
+
   const appendBlinkLegend_ = (html) => {
-    const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
-      ? window.PassionMapAlerts.getBlinkingFieldCount()
-      : 0;
     if (blinkCnt > 0) {
       return html + `<div class="leg-item" style="cursor:pointer;font-weight:bold;color:#C62828;margin-top:3px;padding-top:3px;border-top:1px solid #eee;" onclick="window.PassionMapAlerts.openFieldAlertsListModal()"><span class="pm-alert-blink-swatch" style="margin-right:5px;"></span>問題あり（点滅 ${blinkCnt}）</div>`;
     }
@@ -2597,7 +2644,7 @@ function updateScheduleLegend_() {
 
   if (mode === 'schedule') {
     bodyEl.innerHTML = appendBlinkLegend_(
-      '<div class="sched-legend-title">📅 状況色分け</div>' +
+      headerRowHtml_('📅 状況色分け') +
       '<div class="leg-item"><div class="leg-color" style="background:#4CAF50;"></div>平和</div>' +
       '<div class="leg-item"><div class="leg-color" style="background:#FFEB3B;"></div>予定有</div>' +
       '<div class="leg-item"><div class="leg-color" style="background:#F44336;"></div>問題/遅延</div>' +
@@ -2615,7 +2662,7 @@ function updateScheduleLegend_() {
       ? window.FieldWaterPump.buildWaterLegendSummaryHtml(loadedPolygons)
       : '';
     bodyEl.innerHTML = appendBlinkLegend_(
-      `<div class="sched-legend-title">💧 給水状況（${curM}月）</div>` + itemsHtml
+      headerRowHtml_(`💧 給水状況（${curM}月）`) + itemsHtml
     );
     return;
   }
@@ -2636,7 +2683,7 @@ function updateScheduleLegend_() {
         statusMap.set(statusStr, schedGetStatusColor_(statusStr));
       }
     }
-    let html = '<div class="sched-legend-title">🚜 稼働状況の色分け</div>';
+    let html = headerRowHtml_('🚜 稼働状況の色分け');
     if (hasUnused || statusMap.size === 0) {
       html += '<div class="leg-item"><div class="leg-color" style="background:#9E9E9E;"></div>未使用</div>';
     }
@@ -2651,7 +2698,7 @@ function updateScheduleLegend_() {
   }
 
   // crop モード
-  let html = '<div class="sched-legend-title">🌾 作物色分け</div>';
+  let html = headerRowHtml_('🌾 作物色分け');
   html += '<div class="leg-item"><div class="leg-color" style="background:#8D6E63;"></div>未定植</div>';
   for (let crop in window._schedCropColors) {
     html += `<div class="leg-item"><div class="leg-color" style="background:${window._schedCropColors[crop]};"></div>${crop}</div>`;
@@ -2660,6 +2707,18 @@ function updateScheduleLegend_() {
     html += '<div style="font-size:10px; color:#777;">作物データ読込中…</div>';
   }
   bodyEl.innerHTML = appendBlinkLegend_(html);
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      try { updateScheduleLegend_(); } catch (e) { }
+    });
+  } else {
+    setTimeout(() => {
+      try { updateScheduleLegend_(); } catch (e) { }
+    }, 0);
+  }
 }
 
 window.setScheduleFieldColorMode_ = (mode, ev) => {

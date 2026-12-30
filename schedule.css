@@ -569,7 +569,7 @@ button {
 .sched-legend-body {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 4px;
 }
 
@@ -578,6 +578,79 @@ button {
   font-size: 12px;
   color: #333;
   margin-bottom: 1px;
+}
+
+#scheduleLegendUI.is-collapsed {
+  background: transparent;
+  padding: 0;
+  border-radius: 999px;
+  box-shadow: none;
+  max-height: none;
+  max-width: none;
+  overflow: visible;
+  gap: 0;
+}
+
+#scheduleLegendUI.is-collapsed .sched-legend-tabs,
+#scheduleLegendUI.is-collapsed .sched-legend-body {
+  display: none;
+}
+
+#scheduleLegendUI:not(.is-collapsed) .sched-legend-toggle-pill {
+  display: none;
+}
+
+.sched-legend-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(55, 71, 79, 0.25);
+  background: rgba(255, 255, 255, 0.95);
+  color: #263238;
+  font-size: 12px;
+  font-weight: bold;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.sched-legend-toggle-pill:active {
+  transform: scale(0.97);
+}
+
+.sched-legend-pill-blink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sched-legend-header-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 1px;
+}
+
+.sched-legend-collapse-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #cfd8dc;
+  background: #eceff1;
+  color: #455a64;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+  line-height: 1.3;
 }
 
 .leg-item {

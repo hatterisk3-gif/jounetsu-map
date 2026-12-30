@@ -3140,23 +3140,53 @@ if (window.PassionMapAlerts && typeof window.PassionMapAlerts.registerRefreshCal
     });
 }
 
+window.isAdminLegendCollapsed_ = () => {
+    if (typeof window._adminLegendCollapsed === 'boolean') return window._adminLegendCollapsed;
+    try {
+        return localStorage.getItem('adminLegendCollapsed') !== '0';
+    } catch (e) { }
+    return true;
+};
+
+window.setAdminLegendCollapsed_ = (collapsed) => {
+    const next = !!collapsed;
+    window._adminLegendCollapsed = next;
+    try { localStorage.setItem('adminLegendCollapsed', next ? '1' : '0'); } catch (e) { }
+    updateAdminLegend();
+};
+
+window.toggleAdminLegendCollapsed_ = (ev) => {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    window.setAdminLegendCollapsed_(!window.isAdminLegendCollapsed_());
+};
+
 function updateAdminLegend() {
     let legendDiv = document.getElementById('adminLegendUI');
     if (!legendDiv) {
         legendDiv = document.createElement('div');
         legendDiv.id = 'adminLegendUI';
-        legendDiv.style.cssText = 'position:absolute; bottom:20px; left:20px; background:rgba(255,255,255,0.9); padding:10px; border-radius:8px; z-index:1000; box-shadow:0 2px 10px rgba(0,0,0,0.2); max-height: 200px; overflow-y: auto; font-size:12px; pointer-events:none;';
+        legendDiv.addEventListener('click', (e) => { e.stopPropagation(); });
+        legendDiv.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
         document.getElementById('map').appendChild(legendDiv);
     }
-    let html = '<div style="font-weight:bold; margin-bottom:5px; font-size:13px; color:#333;">🚜 稼働状況</div>';
+    const collapsed = window.isAdminLegendCollapsed_();
+    legendDiv.classList.toggle('is-collapsed', collapsed);
+    const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
+        ? window.PassionMapAlerts.getBlinkingFieldCount()
+        : 0;
+    if (collapsed) {
+        const blinkHtml = blinkCnt > 0
+            ? `<span class="pm-alert-blink-swatch" style="width:9px;height:9px;"></span><span style="color:#C62828;font-size:11px;">${blinkCnt}</span>`
+            : '';
+        legendDiv.innerHTML = `<button type="button" class="admin-legend-toggle-pill" onclick="window.toggleAdminLegendCollapsed_(event)" title="色分け凡例を開く" aria-expanded="false"><span>🚜 稼働・色分け</span>${blinkHtml}<span aria-hidden="true" style="font-size:10px;color:#546E7A;">▴</span></button>`;
+        return;
+    }
+    let html = '<div class="admin-legend-header-row"><div class="admin-legend-title">🚜 稼働状況</div><button type="button" class="admin-legend-collapse-btn" onclick="window.toggleAdminLegendCollapsed_(event)" title="凡例を格納" aria-label="凡例を格納">格納 ▾</button></div>';
     html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:#9E9E9E; border-radius:50%; margin-right:5px;"></div><span style="color:#333;">未使用</span></div>`;
     for (let status in adminStatusColors) {
         if (status === '使用中' || status === '苗床 野菜 兼用') continue;
         html += `<div style="display:flex; align-items:center; margin-bottom:3px;"><div style="width:12px; height:12px; background:${adminStatusColors[status]}; border-radius:50%; margin-right:5px;"></div><span style="color:#333;">${status}</span></div>`;
     }
-    const blinkCnt = (window.PassionMapAlerts && typeof window.PassionMapAlerts.getBlinkingFieldCount === 'function')
-        ? window.PassionMapAlerts.getBlinkingFieldCount()
-        : 0;
     if (blinkCnt > 0) {
         html += `<div style="pointer-events:auto; cursor:pointer; display:flex; align-items:center; margin-top:4px; padding-top:4px; border-top:1px solid #e0e0e0; font-weight:bold; color:#C62828;" onclick="window.PassionMapAlerts.openFieldAlertsListModal()"><span class="pm-alert-blink-swatch" style="margin-right:5px;"></span><span>問題あり（点滅 ${blinkCnt}）</span></div>`;
     }

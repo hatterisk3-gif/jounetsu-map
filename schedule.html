@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000736">
+  <link rel="stylesheet" href="schedule.css?v=1788600000749">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
@@ -180,7 +180,14 @@
     <span style="font-size:15px;">🔭</span>
     <span id="viewpointToastText">視野切替</span>
   </div>
-  <div class="legend" id="scheduleLegendUI" onclick="event.stopPropagation();" ontouchstart="event.stopPropagation();">
+  <div class="legend is-collapsed" id="scheduleLegendUI" onclick="event.stopPropagation();" ontouchstart="event.stopPropagation();">
+    <button type="button" id="scheduleLegendTogglePill" class="sched-legend-toggle-pill"
+      onclick="window.toggleScheduleLegendCollapsed_(event)"
+      title="色分け凡例を開く" aria-expanded="false">
+      <span id="scheduleLegendPillLabel">📅 状況・色分け</span>
+      <span id="scheduleLegendPillBlink" class="sched-legend-pill-blink" style="display:none;"></span>
+      <span aria-hidden="true" style="font-size:10px;color:#546E7A;">▴</span>
+    </button>
     <div class="sched-legend-tabs">
       <button type="button" class="sched-legend-tab is-active" data-mode="schedule"
         onclick="window.setScheduleFieldColorMode_('schedule', event)"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>状況</button>
@@ -192,7 +199,12 @@
         onclick="window.setScheduleFieldColorMode_('water', event)"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="drop" aria-hidden="true"></span>給水</button>
     </div>
     <div id="scheduleLegendBody" class="sched-legend-body">
-      <div class="sched-legend-title">📅 状況色分け</div>
+      <div class="sched-legend-header-row">
+        <div class="sched-legend-title">📅 状況色分け</div>
+        <button type="button" class="sched-legend-collapse-btn"
+          onclick="window.toggleScheduleLegendCollapsed_(event)"
+          title="凡例を格納" aria-label="凡例を格納">格納 ▾</button>
+      </div>
       <div class="leg-item">
         <div class="leg-color" style="background:#4CAF50;"></div>平和
       </div>
@@ -1566,7 +1578,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000748';
+    const cacheBust = '1788600000749';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
