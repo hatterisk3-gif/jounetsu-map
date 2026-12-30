@@ -878,6 +878,10 @@
   gap: 8px;
 }
 
+.pm-notify-prefs .pm-notify-chips {
+  margin-top: 4px;
+}
+
 .pm-notify-empty {
   text-align: center;
   padding: 16px;

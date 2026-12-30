@@ -154,9 +154,35 @@
     return 'org_reminders';
   }
 
+  const DEFAULT_SOUND_PRESET = 'soft';
+  const SOUND_PRESETS = [
+    { key: 'soft', label: 'やわらかい' },
+    { key: 'wood', label: '木の音' },
+    { key: 'bell', label: 'やさしいベル' },
+    { key: 'drop', label: 'ぽん' },
+    { key: 'clear', label: 'はっきり' }
+  ];
+
+  function normalizeSoundPreset(raw) {
+    if (global.PassionMapChime && typeof global.PassionMapChime.normalizePreset === 'function') {
+      return global.PassionMapChime.normalizePreset(raw);
+    }
+    const key = String(raw == null ? '' : raw).trim();
+    return SOUND_PRESETS.some(function (item) { return item.key === key; }) ? key : DEFAULT_SOUND_PRESET;
+  }
+
+  function listSoundPresets() {
+    if (global.PassionMapChime && typeof global.PassionMapChime.listPresets === 'function') {
+      const list = global.PassionMapChime.listPresets();
+      if (Array.isArray(list) && list.length) return list;
+    }
+    return SOUND_PRESETS.slice();
+  }
+
   function buildDefaultPersonalSettings() {
     return {
       soundEnabled: true,
+      soundPreset: DEFAULT_SOUND_PRESET,
       browserNotifEnabled: true,
       muteOrgReminders: false,
       reminders: []
@@ -213,6 +239,7 @@
   function ensurePersonalDraft(ps) {
     if (!ps || typeof ps !== 'object') return buildDefaultPersonalSettings();
     if (typeof ps.soundEnabled !== 'boolean') ps.soundEnabled = true;
+    ps.soundPreset = normalizeSoundPreset(ps.soundPreset);
     if (typeof ps.browserNotifEnabled !== 'boolean') ps.browserNotifEnabled = true;
     if (typeof ps.muteOrgReminders !== 'boolean') ps.muteOrgReminders = false;
     if (!Array.isArray(ps.reminders)) ps.reminders = [];
@@ -284,6 +311,38 @@
     try {
       localStorage.setItem('pmSoundEnabled', enabled === false ? '0' : '1');
     } catch (e) {}
+  }
+
+  function syncSoundPresetPref(preset) {
+    const key = normalizeSoundPreset(preset);
+    try {
+      localStorage.setItem('pmSoundPreset', key);
+    } catch (e) {}
+    if (global.PassionMapChime && typeof global.PassionMapChime.setPreset === 'function') {
+      global.PassionMapChime.setPreset(key);
+    }
+    return key;
+  }
+
+  function applyPersonalSoundPrefs(ps) {
+    const normalized = ensurePersonalDraft(ps);
+    syncSoundEnabledPref(normalized.soundEnabled);
+    syncSoundPresetPref(normalized.soundPreset);
+    return normalized;
+  }
+
+  function currentSoundPreset() {
+    if (state.config && state.config.personalSettings) {
+      return normalizeSoundPreset(ensurePersonalDraft(state.config.personalSettings).soundPreset);
+    }
+    try {
+      const stored = localStorage.getItem('pmSoundPreset');
+      if (stored) return normalizeSoundPreset(stored);
+    } catch (e) {}
+    if (state.personalDraft && state.personalDraft.soundPreset) {
+      return normalizeSoundPreset(state.personalDraft.soundPreset);
+    }
+    return DEFAULT_SOUND_PRESET;
   }
 
   let _audioCtx = null;
@@ -370,125 +429,72 @@
     }
   }
 
-  function scheduleChimeNote(ctx, dest, startTime, freq, duration, velocity) {
-    // 1. コア音（triangle：スマホ小型スピーカーでも太く抜ける基音）
-    const coreOsc = ctx.createOscillator();
-    const coreGain = ctx.createGain();
-    coreOsc.type = 'triangle';
-    coreOsc.frequency.setValueAtTime(freq, startTime);
-    coreGain.gain.setValueAtTime(0.0001, startTime);
-    coreGain.gain.exponentialRampToValueAtTime(0.58 * velocity, startTime + 0.006);
-    coreGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-    coreOsc.connect(coreGain);
-    coreGain.connect(dest);
-    coreOsc.start(startTime);
-    coreOsc.stop(startTime + duration + 0.03);
-
-    // 2. ブリリアンス倍音（2倍音：屋外ノイズの中で輪郭を出す）
-    const overtoneFreq = freq * 2;
-    if (overtoneFreq < 9000) {
-      const ovOsc = ctx.createOscillator();
-      const ovGain = ctx.createGain();
-      ovOsc.type = 'sine';
-      ovOsc.frequency.setValueAtTime(overtoneFreq, startTime);
-      ovGain.gain.setValueAtTime(0.0001, startTime);
-      ovGain.gain.exponentialRampToValueAtTime(0.28 * velocity, startTime + 0.004);
-      ovGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.78);
-      ovOsc.connect(ovGain);
-      ovGain.connect(dest);
-      ovOsc.start(startTime);
-      ovOsc.stop(startTime + duration * 0.78 + 0.02);
-    }
-
-    // 3. ベル打音アタック（非整数倍音：出だしの気づきやすさを強化）
-    const attackFreq = freq * 2.756;
-    if (attackFreq < 9000) {
-      const atkOsc = ctx.createOscillator();
-      const atkGain = ctx.createGain();
-      atkOsc.type = 'sine';
-      atkOsc.frequency.setValueAtTime(attackFreq, startTime);
-      atkGain.gain.setValueAtTime(0.0001, startTime);
-      atkGain.gain.exponentialRampToValueAtTime(0.11 * velocity, startTime + 0.003);
-      atkGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.055);
-      atkOsc.connect(atkGain);
-      atkGain.connect(dest);
-      atkOsc.start(startTime);
-      atkOsc.stop(startTime + 0.065);
-    }
+  function scheduleFallbackTone(ctx, dest, startTime, freq, duration, velocity, type) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.36 * velocity, startTime + 0.028);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.04);
   }
 
-  function scheduleFieldChime(ctx) {
+  function scheduleFieldChime(ctx, preset) {
     try {
+      const key = normalizeSoundPreset(preset || currentSoundPreset());
       const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
+      masterGain.gain.setValueAtTime(key === 'clear' ? 0.72 : 0.58, ctx.currentTime);
       masterGain.connect(ctx.destination);
-
-      const inputNode = ctx.createGain();
-      inputNode.gain.setValueAtTime(1.0, ctx.currentTime);
-
-      try {
-        const highpass = ctx.createBiquadFilter();
-        highpass.type = 'highpass';
-        highpass.frequency.setValueAtTime(380, ctx.currentTime);
-        highpass.Q.setValueAtTime(0.7, ctx.currentTime);
-
-        const presence = ctx.createBiquadFilter();
-        presence.type = 'peaking';
-        presence.frequency.setValueAtTime(2200, ctx.currentTime);
-        presence.Q.setValueAtTime(1.1, ctx.currentTime);
-        presence.gain.setValueAtTime(4.5, ctx.currentTime);
-
-        const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-        compressor.knee.setValueAtTime(10, ctx.currentTime);
-        compressor.ratio.setValueAtTime(6, ctx.currentTime);
-        compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-        compressor.release.setValueAtTime(0.12, ctx.currentTime);
-
-        inputNode.connect(highpass);
-        highpass.connect(presence);
-        presence.connect(compressor);
-        compressor.connect(masterGain);
-      } catch (e) {
-        inputNode.connect(masterGain);
+      const base = ctx.currentTime + 0.02;
+      if (key === 'wood') {
+        scheduleFallbackTone(ctx, masterGain, base + 0.00, 349.23, 0.24, 0.78, 'triangle');
+        scheduleFallbackTone(ctx, masterGain, base + 0.13, 440.00, 0.24, 0.84, 'triangle');
+        scheduleFallbackTone(ctx, masterGain, base + 0.26, 523.25, 0.32, 0.90, 'triangle');
+      } else if (key === 'bell') {
+        scheduleFallbackTone(ctx, masterGain, base + 0.00, 440.00, 0.92, 0.80, 'sine');
+        scheduleFallbackTone(ctx, masterGain, base + 0.30, 659.25, 1.02, 0.86, 'sine');
+      } else if (key === 'drop') {
+        scheduleFallbackTone(ctx, masterGain, base, 523.25, 0.36, 0.92, 'sine');
+      } else if (key === 'clear') {
+        scheduleFallbackTone(ctx, masterGain, base + 0.00, 587.33, 0.20, 0.82, 'triangle');
+        scheduleFallbackTone(ctx, masterGain, base + 0.14, 880.00, 0.24, 0.90, 'triangle');
+        scheduleFallbackTone(ctx, masterGain, base + 0.46, 587.33, 0.20, 0.84, 'triangle');
+        scheduleFallbackTone(ctx, masterGain, base + 0.60, 880.00, 0.38, 0.96, 'triangle');
+      } else {
+        scheduleFallbackTone(ctx, masterGain, base + 0.00, 523.25, 0.36, 0.74, 'sine');
+        scheduleFallbackTone(ctx, masterGain, base + 0.16, 659.25, 0.40, 0.82, 'sine');
+        scheduleFallbackTone(ctx, masterGain, base + 0.34, 783.99, 0.56, 0.88, 'sine');
       }
-
-      // 屋外・作業現場向け：高輝度・2フレーズ上昇チャイム（約1.05秒）
-      const base = ctx.currentTime + 0.015;
-      const pattern = [
-        { offset: 0.000, freq: 880.00,  dur: 0.16, vel: 0.78 }, // A5
-        { offset: 0.105, freq: 1318.51, dur: 0.17, vel: 0.85 }, // E6
-        { offset: 0.210, freq: 1760.00, dur: 0.28, vel: 0.95 }, // A6
-        { offset: 0.480, freq: 1318.51, dur: 0.16, vel: 0.85 }, // E6
-        { offset: 0.585, freq: 1760.00, dur: 0.44, vel: 1.00 }  // A6
-      ];
-      pattern.forEach(function (note) {
-        scheduleChimeNote(ctx, inputNode, base + note.offset, note.freq, note.dur, note.vel);
-      });
     } catch (e) {}
   }
 
-  function playNotificationChime(kind) {
-    // 共通音源 PassionMapChime（boot-splash.js）の1秒通知音を優先利用
+  function playNotificationChime(kind, opts) {
+    opts = opts || {};
+    const preset = normalizeSoundPreset(opts.preset || currentSoundPreset());
+    // 共通音源 PassionMapChime（boot-splash.js）の通知音を優先利用
     if (global.PassionMapChime && typeof global.PassionMapChime.playNotification === 'function') {
-      global.PassionMapChime.playNotification({ kind: kind });
+      global.PassionMapChime.playNotification({ kind: kind, preset: preset, force: Boolean(opts.force) });
       return;
     }
     void kind;
     try {
       const nowMs = Date.now();
-      if (nowMs - _lastChimeAt < 180) return;
+      if (!opts.force && nowMs - _lastChimeAt < 180) return;
       _lastChimeAt = nowMs;
 
       const ctx = ensureAudioContext();
       if (!ctx) return;
       if (ctx.state === 'running') {
-        scheduleFieldChime(ctx);
+        scheduleFieldChime(ctx, preset);
       } else {
         Promise.resolve(ctx.resume())
           .then(function () {
             if (ctx.state === 'running') {
-              scheduleFieldChime(ctx);
+              scheduleFieldChime(ctx, preset);
             }
           })
           .catch(function () {});
@@ -2042,7 +2048,7 @@
     document.body.appendChild(backdrop);
 
     if (!opts.skipChime) {
-      const ps = ensurePersonalDraft(state.config && state.config.personalSettings);
+      const ps = applyPersonalSoundPrefs(state.config && state.config.personalSettings);
       if (ps.soundEnabled !== false) {
         const chimeKey = (!isTest && info.dismissKey) ? ('pmHouseVentChimed:' + info.dismissKey) : '';
         let alreadyChimed = false;
@@ -2775,7 +2781,7 @@
   function syncRecentInAppDeliveries(cfg, notifyLive) {
     const list = (cfg && Array.isArray(cfg.deliveries)) ? cfg.deliveries : [];
     const curId = cfg && cfg.currentMember && cfg.currentMember.id;
-    const ps = ensurePersonalDraft(cfg && cfg.personalSettings);
+    const ps = applyPersonalSoundPrefs(cfg && cfg.personalSettings);
     const cutoff = Date.now() - 72 * 3600 * 1000;
     const liveCutoff = Date.now() - 15 * 60 * 1000;
     list.forEach(function (d) {
@@ -4331,6 +4337,11 @@
         statusBoxHtml +
         '</div>';
     } else if (isPersonalPrefsTab) {
+      const soundPreset = normalizeSoundPreset(ps.soundPreset);
+      const soundPresetChips = listSoundPresets().map(function (item) {
+        const active = item.key === soundPreset;
+        return '<button type="button" class="pm-notify-chip' + (active ? ' is-active' : '') + '" data-pm-sound-preset="' + esc(item.key) + '">' + esc(item.label) + '</button>';
+      }).join('');
       mainTabHtml =
         '<div class="pm-notify-card">' +
         '  <div class="pm-notify-card-head"><div><div class="pm-notify-card-title">通知音・受け取り方</div><div class="pm-notify-note">このアカウントでの鳴らし方と、組織リマインダーの受け取りを設定します。</div></div></div>' +
@@ -4338,6 +4349,11 @@
         '    <div class="pm-notify-pref-row">' +
         '      <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalSound"' + (ps.soundEnabled ? ' checked' : '') + '> 通知音を鳴らす</label>' +
         '      <button type="button" class="pm-notify-btn is-sm" data-pm-act="test-sound">音を試す</button>' +
+        '    </div>' +
+        '    <div>' +
+        '      <div class="pm-notify-label">音の種類</div>' +
+        '      <div class="pm-notify-chips">' + soundPresetChips + '</div>' +
+        '      <div class="pm-notify-note" style="margin-top:6px;">種類を押すとその音を試せます。保存すると、画面を開いているときのアプリ内通知に使われます。アプリを閉じて届く端末通知は、端末の標準音のままです。</div>' +
         '    </div>' +
         '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalBrowserNotif"' + (ps.browserNotifEnabled ? ' checked' : '') + '> 画面を開いている間も端末の通知を出す</label>' +
         '    <label class="pm-notify-switch"><input type="checkbox" id="pmPersonalMuteOrg"' + (ps.muteOrgReminders ? ' checked' : '') + '> 組織の一斉リマインダーを受け取らない</label>' +
@@ -5405,6 +5421,9 @@
       if (elBn) ps.browserNotifEnabled = elBn.checked;
       const elMute = root.querySelector('#pmPersonalMuteOrg');
       if (elMute) ps.muteOrgReminders = elMute.checked;
+      const activePresetBtn = root.querySelector('[data-pm-sound-preset].is-active');
+      if (activePresetBtn) ps.soundPreset = normalizeSoundPreset(activePresetBtn.getAttribute('data-pm-sound-preset'));
+      else ps.soundPreset = normalizeSoundPreset(ps.soundPreset);
       return;
     }
 
@@ -5846,6 +5865,16 @@
       btn.addEventListener('click', function () {
         syncDraftFromDom(root);
         handleModalAction(btn.getAttribute('data-pm-act'));
+      });
+    });
+
+    root.querySelectorAll('[data-pm-sound-preset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        syncDraftFromDom(root);
+        const ps = ensurePersonalDraft(state.personalDraft);
+        ps.soundPreset = normalizeSoundPreset(btn.getAttribute('data-pm-sound-preset'));
+        playNotificationChime('shipping', { preset: ps.soundPreset, force: true });
+        renderModal();
       });
     });
 
@@ -6549,7 +6578,8 @@
 
   async function handleModalAction(act) {
     if (act === 'test-sound') {
-      playNotificationChime('shipping');
+      const preset = state.personalDraft ? normalizeSoundPreset(state.personalDraft.soundPreset) : currentSoundPreset();
+      playNotificationChime('shipping', { preset: preset, force: true });
       return;
     }
 
@@ -6611,9 +6641,13 @@
           memberId: state.config && state.config.currentMember && state.config.currentMember.id,
           userName: currentUserName()
         });
-        state.personalDraft = cloneJson((savedRes && savedRes.personalSettings) || ps);
+        const savedPs = ensurePersonalDraft((savedRes && savedRes.personalSettings) || ps);
+        if (!savedRes || !savedRes.personalSettings || savedRes.personalSettings.soundPreset == null) {
+          savedPs.soundPreset = ps.soundPreset;
+        }
+        state.personalDraft = cloneJson(savedPs);
         if (state.config) state.config.personalSettings = cloneJson(state.personalDraft);
-        syncSoundEnabledPref(state.personalDraft.soundEnabled);
+        applyPersonalSoundPrefs(state.personalDraft);
         state.statusBox = { kind: 'clear', html: '✅ 個人通知設定を保存しました！' };
       } catch (err) {
         state.statusBox = { kind: 'error', html: '❌ 個人設定の保存に失敗しました: ' + esc(err.message || err) };
@@ -7187,8 +7221,7 @@
       state.draft = cloneJson(cfg.settings);
       ensureDraftRules(state.draft);
       ensureDraftReminders(state.draft);
-      state.personalDraft = cloneJson(ensurePersonalDraft(cfg.personalSettings));
-      syncSoundEnabledPref(state.personalDraft.soundEnabled);
+      state.personalDraft = cloneJson(applyPersonalSoundPrefs(cfg.personalSettings));
       state.shippingDeadlinesDraft = cloneJson(state.shippingDeadlines || []);
     } catch (err) {
       state.config = { isAdmin: false, fields: [], members: [], deliveries: [], channelsStatus: {} };
@@ -7232,7 +7265,7 @@
   function evaluateLocalRemindersTick() {
     const cfg = state.config;
     if (!hasActiveSession()) return;
-    const ps = ensurePersonalDraft(cfg && cfg.personalSettings);
+    const ps = applyPersonalSoundPrefs(cfg && cfg.personalSettings);
     const orgReminders = (cfg && cfg.settings && Array.isArray(cfg.settings.reminders)) ? cfg.settings.reminders : [];
     const personalReminders = Array.isArray(ps.reminders) ? ps.reminders : [];
     const shippingDeadlines = Array.isArray(state.shippingDeadlines) ? state.shippingDeadlines : [];

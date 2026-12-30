@@ -21246,9 +21246,16 @@
       };
     }
 
+    function notifNormalizeSoundPreset_(raw) {
+      var key = String(raw == null ? '' : raw).trim();
+      if (key === 'soft' || key === 'wood' || key === 'bell' || key === 'drop' || key === 'clear') return key;
+      return 'soft';
+    }
+
     function notifDefaultPersonalSettings_() {
       return {
         soundEnabled: true,
+        soundPreset: 'soft',
         browserNotifEnabled: true,
         muteOrgReminders: false,
         reminders: []
@@ -21341,6 +21348,7 @@
       }
       return {
         soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : def.soundEnabled,
+        soundPreset: notifNormalizeSoundPreset_(raw.soundPreset != null ? raw.soundPreset : def.soundPreset),
         browserNotifEnabled: typeof raw.browserNotifEnabled === 'boolean' ? raw.browserNotifEnabled : def.browserNotifEnabled,
         muteOrgReminders: Boolean(raw.muteOrgReminders),
         reminders: reminders

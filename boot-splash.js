@@ -1,8 +1,8 @@
 /**
  * 情熱MAP 共通起動画面演出（Android APK・PWA・Web 初回起動時・約1.1秒・タップでスキップ可）＆
- * 屋外・作業現場向けカスタムチャイムエンジン (window.PassionMapChime)
+ * アプリ内通知音エンジン (window.PassionMapChime)
  *
- * - 通知音 (play / playNotification)：約1.05秒・5音上昇チャイム
+ * - 通知音 (play / playNotification)：選択可能な複数プリセット。既定は柔らかい3音
  * - 起動画面は同一セッション内で1回だけ表示し、再表示しない
  */
 (function (global) {
@@ -12,6 +12,15 @@
   var SPLASH_EL_ID = 'pmBootSplash';
   var SPLASH_SESSION_KEY = 'pmBootSplashShown';
   var WEB_BOOT_ENABLED_KEY = 'pmWebBootSplashEnabled';
+  var SOUND_PRESET_KEY = 'pmSoundPreset';
+  var DEFAULT_SOUND_PRESET = 'soft';
+  var SOUND_PRESET_LIST = [
+    { key: 'soft', label: 'やわらかい' },
+    { key: 'wood', label: '木の音' },
+    { key: 'bell', label: 'やさしいベル' },
+    { key: 'drop', label: 'ぽん' },
+    { key: 'clear', label: 'はっきり' }
+  ];
 
   var FADE_START_MS = 750;
   var FADE_DURATION_MS = 320;
@@ -113,102 +122,147 @@
     }
   }
 
-  function scheduleChimeNote(ctx, dest, startTime, freq, duration, velocity) {
-    // 1. コア音（triangle：スマホ小型スピーカーでも太く抜ける基音）
-    var coreOsc = ctx.createOscillator();
-    var coreGain = ctx.createGain();
-    coreOsc.type = 'triangle';
-    coreOsc.frequency.setValueAtTime(freq, startTime);
-    coreGain.gain.setValueAtTime(0.0001, startTime);
-    coreGain.gain.exponentialRampToValueAtTime(0.58 * velocity, startTime + 0.006);
-    coreGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-    coreOsc.connect(coreGain);
-    coreGain.connect(dest);
-    coreOsc.start(startTime);
-    coreOsc.stop(startTime + duration + 0.03);
-
-    // 2. ブリリアンス倍音（2倍音：屋外ノイズの中で輪郭を出す）
-    var overtoneFreq = freq * 2;
-    if (overtoneFreq < 9000) {
-      var ovOsc = ctx.createOscillator();
-      var ovGain = ctx.createGain();
-      ovOsc.type = 'sine';
-      ovOsc.frequency.setValueAtTime(overtoneFreq, startTime);
-      ovGain.gain.setValueAtTime(0.0001, startTime);
-      ovGain.gain.exponentialRampToValueAtTime(0.28 * velocity, startTime + 0.004);
-      ovGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.78);
-      ovOsc.connect(ovGain);
-      ovGain.connect(dest);
-      ovOsc.start(startTime);
-      ovOsc.stop(startTime + duration * 0.78 + 0.02);
+  function normalizeSoundPreset(raw) {
+    var key = String(raw == null ? '' : raw).trim();
+    for (var i = 0; i < SOUND_PRESET_LIST.length; i++) {
+      if (SOUND_PRESET_LIST[i].key === key) return key;
     }
+    return DEFAULT_SOUND_PRESET;
+  }
 
-    // 3. ベル打音アタック（非整数倍音：出だしの気づきやすさを強化）
-    var attackFreq = freq * 2.756;
-    if (attackFreq < 9000) {
-      var atkOsc = ctx.createOscillator();
-      var atkGain = ctx.createGain();
-      atkOsc.type = 'sine';
-      atkOsc.frequency.setValueAtTime(attackFreq, startTime);
-      atkGain.gain.setValueAtTime(0.0001, startTime);
-      atkGain.gain.exponentialRampToValueAtTime(0.11 * velocity, startTime + 0.003);
-      atkGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.055);
-      atkOsc.connect(atkGain);
-      atkGain.connect(dest);
-      atkOsc.start(startTime);
-      atkOsc.stop(startTime + 0.065);
+  function getSoundPreset() {
+    try {
+      return normalizeSoundPreset(localStorage.getItem(SOUND_PRESET_KEY));
+    } catch (e) {
+      return DEFAULT_SOUND_PRESET;
     }
   }
 
+  function setSoundPreset(preset) {
+    var key = normalizeSoundPreset(preset);
+    try { localStorage.setItem(SOUND_PRESET_KEY, key); } catch (e) {}
+    return key;
+  }
 
-  function scheduleNotificationChime(ctx) {
+  function listSoundPresets() {
+    return SOUND_PRESET_LIST.map(function (item) {
+      return { key: item.key, label: item.label };
+    });
+  }
+
+  function scheduleTone(ctx, dest, startTime, freq, duration, velocity, opts) {
+    opts = opts || {};
+    var attack = opts.attack != null ? opts.attack : 0.028;
+    var peak = Math.max(0.0002, (opts.peak != null ? opts.peak : 0.38) * velocity);
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = opts.type || 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    if (opts.freqEnd && opts.freqEnd > 0) {
+      osc.frequency.exponentialRampToValueAtTime(opts.freqEnd, startTime + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(peak, startTime + Math.max(0.008, attack));
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.04);
+
+    var overtone = opts.overtone != null ? opts.overtone : 0;
+    var overtoneRatio = opts.overtoneRatio || 2;
+    var ovFreq = freq * overtoneRatio;
+    if (overtone > 0 && ovFreq < 8000) {
+      var ovOsc = ctx.createOscillator();
+      var ovGain = ctx.createGain();
+      ovOsc.type = 'sine';
+      ovOsc.frequency.setValueAtTime(ovFreq, startTime);
+      ovGain.gain.setValueAtTime(0.0001, startTime);
+      ovGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, overtone * velocity), startTime + Math.max(0.006, attack * 0.7));
+      ovGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.7);
+      ovOsc.connect(ovGain);
+      ovGain.connect(dest);
+      ovOsc.start(startTime);
+      ovOsc.stop(startTime + duration * 0.7 + 0.03);
+    }
+  }
+
+  function connectToneBus(ctx, masterLevel, lowpassHz) {
+    var masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(masterLevel, ctx.currentTime);
+    masterGain.connect(ctx.destination);
+
+    var inputNode = ctx.createGain();
+    inputNode.gain.setValueAtTime(1.0, ctx.currentTime);
     try {
-      var masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
-      masterGain.connect(ctx.destination);
+      var lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(lowpassHz, ctx.currentTime);
+      lowpass.Q.setValueAtTime(0.7, ctx.currentTime);
+      inputNode.connect(lowpass);
+      lowpass.connect(masterGain);
+    } catch (e) {
+      inputNode.connect(masterGain);
+    }
+    return inputNode;
+  }
 
-      var inputNode = ctx.createGain();
-      inputNode.gain.setValueAtTime(1.0, ctx.currentTime);
+  function scheduleSoftChime(ctx) {
+    var dest = connectToneBus(ctx, 0.62, 3800);
+    var base = ctx.currentTime + 0.02;
+    var tone = { type: 'sine', attack: 0.034, peak: 0.40, overtone: 0.05 };
+    scheduleTone(ctx, dest, base + 0.00, 523.25, 0.36, 0.74, tone);
+    scheduleTone(ctx, dest, base + 0.16, 659.25, 0.40, 0.82, tone);
+    scheduleTone(ctx, dest, base + 0.34, 783.99, 0.56, 0.88, tone);
+  }
 
-      try {
-        var highpass = ctx.createBiquadFilter();
-        highpass.type = 'highpass';
-        highpass.frequency.setValueAtTime(380, ctx.currentTime);
-        highpass.Q.setValueAtTime(0.7, ctx.currentTime);
+  function scheduleWoodChime(ctx) {
+    var dest = connectToneBus(ctx, 0.58, 3200);
+    var base = ctx.currentTime + 0.015;
+    var tone = { type: 'triangle', attack: 0.01, peak: 0.34, overtone: 0.10 };
+    scheduleTone(ctx, dest, base + 0.00, 349.23, 0.24, 0.78, tone);
+    scheduleTone(ctx, dest, base + 0.13, 440.00, 0.24, 0.84, tone);
+    scheduleTone(ctx, dest, base + 0.26, 523.25, 0.32, 0.90, tone);
+  }
 
-        var presence = ctx.createBiquadFilter();
-        presence.type = 'peaking';
-        presence.frequency.setValueAtTime(2200, ctx.currentTime);
-        presence.Q.setValueAtTime(1.1, ctx.currentTime);
-        presence.gain.setValueAtTime(4.5, ctx.currentTime);
+  function scheduleBellChime(ctx) {
+    var dest = connectToneBus(ctx, 0.54, 3600);
+    var base = ctx.currentTime + 0.02;
+    var tone = { type: 'sine', attack: 0.022, peak: 0.36, overtone: 0.045, overtoneRatio: 2.76 };
+    scheduleTone(ctx, dest, base + 0.00, 440.00, 0.92, 0.80, tone);
+    scheduleTone(ctx, dest, base + 0.30, 659.25, 1.02, 0.86, tone);
+  }
 
-        var compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-        compressor.knee.setValueAtTime(10, ctx.currentTime);
-        compressor.ratio.setValueAtTime(6, ctx.currentTime);
-        compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-        compressor.release.setValueAtTime(0.12, ctx.currentTime);
+  function scheduleDropChime(ctx) {
+    var dest = connectToneBus(ctx, 0.60, 3000);
+    var base = ctx.currentTime + 0.015;
+    scheduleTone(ctx, dest, base, 523.25, 0.36, 0.92, {
+      type: 'sine',
+      attack: 0.012,
+      peak: 0.42,
+      overtone: 0.04,
+      freqEnd: 392.00
+    });
+  }
 
-        inputNode.connect(highpass);
-        highpass.connect(presence);
-        presence.connect(compressor);
-        compressor.connect(masterGain);
-      } catch (e) {
-        inputNode.connect(masterGain);
-      }
+  function scheduleClearChime(ctx) {
+    var dest = connectToneBus(ctx, 0.74, 6200);
+    var base = ctx.currentTime + 0.015;
+    var tone = { type: 'triangle', attack: 0.012, peak: 0.42, overtone: 0.14 };
+    scheduleTone(ctx, dest, base + 0.00, 587.33, 0.20, 0.82, tone);
+    scheduleTone(ctx, dest, base + 0.14, 880.00, 0.24, 0.90, tone);
+    scheduleTone(ctx, dest, base + 0.46, 587.33, 0.20, 0.84, tone);
+    scheduleTone(ctx, dest, base + 0.60, 880.00, 0.38, 0.96, tone);
+  }
 
-      // 屋外・作業現場向け：高輝度・2フレーズ上昇チャイム（約1.05秒）
-      var base = ctx.currentTime + 0.015;
-      var pattern = [
-        { offset: 0.000, freq: 880.00,  dur: 0.16, vel: 0.78 }, // A5
-        { offset: 0.105, freq: 1318.51, dur: 0.17, vel: 0.85 }, // E6
-        { offset: 0.210, freq: 1760.00, dur: 0.28, vel: 0.95 }, // A6
-        { offset: 0.480, freq: 1318.51, dur: 0.16, vel: 0.85 }, // E6
-        { offset: 0.585, freq: 1760.00, dur: 0.44, vel: 1.00 }  // A6
-      ];
-      pattern.forEach(function (note) {
-        scheduleChimeNote(ctx, inputNode, base + note.offset, note.freq, note.dur, note.vel);
-      });
+  function scheduleNotificationChime(ctx, preset) {
+    try {
+      var key = normalizeSoundPreset(preset || getSoundPreset());
+      if (key === 'wood') scheduleWoodChime(ctx);
+      else if (key === 'bell') scheduleBellChime(ctx);
+      else if (key === 'drop') scheduleDropChime(ctx);
+      else if (key === 'clear') scheduleClearChime(ctx);
+      else scheduleSoftChime(ctx);
     } catch (e) {}
   }
 
@@ -254,7 +308,11 @@
   }
 
   function playNotification(opts) {
-    return playChimeInternal(scheduleNotificationChime, opts);
+    opts = opts || {};
+    var preset = normalizeSoundPreset(opts.preset || getSoundPreset());
+    return playChimeInternal(function (ctx) {
+      scheduleNotificationChime(ctx, preset);
+    }, opts);
   }
 
 
@@ -563,8 +621,8 @@
   }
 
   function initBootSplash() {
-    if (global.__pmSkipBootSplash) return;
     unlockAudioContextOnce();
+    if (global.__pmSkipBootSplash) return;
 
     if (!shouldShowBootSplash()) return;
 
@@ -610,6 +668,10 @@
     playNotification: playNotification,
     unlock: unlockAudioContextOnce,
     ensureContext: ensureAudioContext,
+    getPreset: getSoundPreset,
+    setPreset: setSoundPreset,
+    listPresets: listSoundPresets,
+    normalizePreset: normalizeSoundPreset,
     isAndroidApkApp: isAndroidApkApp,
     isPwaStandalone: isPwaStandalone,
     isWebBootEnabled: isWebBootEnabled,

@@ -325,8 +325,11 @@ interface TimeReminder {
   };
 }
 
+type NotificationSoundPreset = "soft" | "wood" | "bell" | "drop" | "clear";
+
 interface PersonalNotificationSettings {
   soundEnabled: boolean;
+  soundPreset: NotificationSoundPreset;
   browserNotifEnabled: boolean;
   muteOrgReminders: boolean;
   reminders: TimeReminder[];
@@ -655,6 +658,12 @@ function normalizeTimeReminder(raw: unknown, includeRecipients: boolean): TimeRe
   return rem;
 }
 
+function normalizeSoundPreset(raw: unknown): NotificationSoundPreset {
+  const key = String(raw == null ? "" : raw).trim();
+  if (key === "soft" || key === "wood" || key === "bell" || key === "drop" || key === "clear") return key;
+  return "soft";
+}
+
 function normalizePersonalSettings(raw: unknown): PersonalNotificationSettings {
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const rawList = Array.isArray(obj.reminders) ? obj.reminders : [];
@@ -669,6 +678,7 @@ function normalizePersonalSettings(raw: unknown): PersonalNotificationSettings {
   }
   return {
     soundEnabled: typeof obj.soundEnabled === "boolean" ? obj.soundEnabled : true,
+    soundPreset: normalizeSoundPreset(obj.soundPreset),
     browserNotifEnabled: typeof obj.browserNotifEnabled === "boolean" ? obj.browserNotifEnabled : true,
     muteOrgReminders: Boolean(obj.muteOrgReminders),
     reminders,
