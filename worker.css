@@ -2045,8 +2045,7 @@ button.worker-map-weather-hud:active {
 .worker-top-bar.is-hidden + .worker-map-weather-hud,
 body.ridge-measuring-mode .worker-map-weather-hud,
 body.bulk-work-memo-map-picking .worker-map-weather-hud,
-html.in-app-gmap-open .worker-map-weather-hud,
-html.mp-studio-open .worker-map-weather-hud {
+html.in-app-gmap-open .worker-map-weather-hud {
   display: none !important;
 }
 
@@ -2186,12 +2185,6 @@ html.mp-studio-open .worker-map-weather-hud {
   }
 }
 
-/* 右下の地図アクションバーに印刷ボタンを集約するため、右上の常設FABは非表示（二重表示防止） */
-#mapPrintGuideFabRoot,
-html.mp-studio-open #mapActionBar {
-  display: none !important;
-}
-
 /* 地図アクションボタン群（右下・縦並び） */
 .map-action-bar {
   position: fixed;
@@ -2241,16 +2234,6 @@ body.ridge-measuring-mode #clockOutNudgeBanner {
   cursor: pointer;
   transition: all 0.3s ease;
   flex-shrink: 0;
-}
-
-.map-action-btn--print {
-  color: #1565C0;
-}
-
-.map-action-btn--print svg {
-  width: 24px;
-  height: 24px;
-  display: block;
 }
 
 .map-action-btn--typhoon {

@@ -3952,7 +3952,6 @@ function initMap() {
   map = new google.maps.Map(document.getElementById('map'), { center: centerPos, zoom: zoomLevel, maxZoom: 45, mapTypeId: 'hybrid', gestureHandling: 'greedy', mapTypeControl: false, fullscreenControl: false, streetViewControl: true, rotateControl: false, cameraControl: true, zoomControl: false, styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }] });
   window.map = map;
   if (typeof window.initMapLayerFilter_ === 'function') window.initMapLayerFilter_(map);
-  if (typeof window.initMapPrintGuide_ === 'function') window.initMapPrintGuide_(map);
 
   if (typeof window.setupStretchedZoom === 'function') {
     window.setupStretchedZoom(map, { maxZoom: 45 });
@@ -5361,8 +5360,7 @@ window.openMainMenu = (id) => {
             ${lotRateWrap}
             ${waterPumpHtml}
             <div class="field-infowindow-grid">
-              <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
-              <button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>
+              <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4; grid-column: 1 / -1;">🚗 ナビ開始</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFieldPhotosList('${id}')" style="background:#2E7D32;">📷 写真追加 (${photoCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
@@ -5380,13 +5378,12 @@ window.openMainMenu = (id) => {
     window._activeMainMenuFieldId = '';
     // 看板マーカーまたは worker2 の場合
     const isLocPin = !!(p.isMarker && typeof window.isLocationPinSign_ === 'function' && window.isLocationPinSign_(p.signFunction));
-    const secondNavBtn = isLocPin
-      ? `<button type="button" class="field-infowindow-btn" onclick="window.openLocationInGoogleMaps_('${safePrintId}')" style="background:#1A73E8;">🗺️ Googleマップを開く</button>`
-      : `<button type="button" class="field-infowindow-btn" onclick="window.openMapPrintGuide_ && window.openMapPrintGuide_({ targetId: '${safePrintId}' })" style="background:#1565C0;">🖨️ 道案内・印刷</button>`;
-    const navBtn = `<div class="field-infowindow-grid" style="margin-bottom:6px;">
+    const navBtn = isLocPin
+      ? `<div class="field-infowindow-grid" style="margin-bottom:6px;">
               <button type="button" class="field-infowindow-btn" onclick="executeNavigation('${id}')" style="background:#4285F4;">🚗 ナビ開始</button>
-              ${secondNavBtn}
-            </div>`;
+              <button type="button" class="field-infowindow-btn" onclick="window.openLocationInGoogleMaps_('${safePrintId}')" style="background:#1A73E8;">🗺️ Googleマップを開く</button>
+            </div>`
+      : `<button type="button" onclick="executeNavigation('${id}')" class="field-infowindow-btn-single" style="margin-bottom:6px; background:#4285F4;">🚗 ナビ開始</button>`;
     let actions = `<div class="field-infowindow-actions-list">`;
     actions += `<button type="button" onclick="actionManagePhotos('${id}', 'growth')" class="field-infowindow-btn-single" style="background:#4CAF50;">📷 現地写真 (${growthCount})</button>`;
     let availableWorks = pdlWorkMaster || [];
