@@ -3484,7 +3484,6 @@
       `,休${pending.midBreakMins || 0}分`;
     const typeLabel = '退勤(' + breakNote + ')';
 
-    let gpsUntil = 0;
     const applyLocalClockOutDone_ = () => {
       // 同日の退勤取り消し用にスナップショットを残す
       saveLastClockOutSnapshot(pending);
@@ -3496,7 +3495,7 @@
       hideClockModal();
       localStorage.removeItem('passionMapClockIn');
       localStorage.removeItem('passionMapClockInToday');
-      gpsUntil = applyGpsAfterClockOut_(clockAt.getTime());
+      applyGpsAfterClockOut_(clockAt.getTime());
       clearLunchBreak();
       try { window._trackingListOpenClockIn = null; } catch (e) {}
       if (window.clockInMarker) {
@@ -3511,12 +3510,7 @@
     };
 
     const alertClockOutDone_ = () => {
-      let msg = '退勤を記録しました。';
-      if (gpsUntil) {
-        msg += '\nGPSは ' + formatGpsUntil_(gpsUntil) + ' までONです。時刻になると自動でOFFになります。';
-        if (!hasNativeBgTrackingBridge_()) msg += '（ブラウザでは、この画面を開いている間だけ記録します）';
-      }
-      alertMsg(msg + '\n※同じ日のうちなら、もう一度ボタンを押して退勤を取り消せます。');
+      alertMsg('退勤を記録しました。\n※同じ日のうちなら、もう一度ボタンを押して退勤を取り消せます。');
     };
 
     const afterClockOutSaved = () => {
@@ -4930,7 +4924,7 @@
         localStorage.removeItem('passionMapClockIn');
         localStorage.removeItem('passionMapClockInToday');
       } catch (e) {}
-      const gpsUntil = applyGpsAfterClockOut_(clockAt.getTime());
+      applyGpsAfterClockOut_(clockAt.getTime());
       clearLunchBreak();
       clearPending();
       window._trackingListOpenClockIn = null;
@@ -4943,12 +4937,7 @@
       if (typeof window.syncTrackingUI === 'function') window.syncTrackingUI();
       else refreshTrackingModeUI();
 
-      showSimpleClockToast_(
-        gpsUntil
-          ? '⚪ ' + timeStr + ' で退勤にしました（GPSは' + formatGpsUntil_(gpsUntil) + 'までON）'
-          : '⚪ ' + timeStr + ' で退勤中にしました',
-        false
-      );
+      showSimpleClockToast_('⚪ ' + timeStr + ' で退勤中にしました', false);
 
       if (user && typeof callGAS === 'function') {
         let sent = false;
