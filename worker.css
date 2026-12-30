@@ -2363,6 +2363,191 @@ body.ridge-measuring-mode #clockOutNudgeBanner {
   display: none !important;
 }
 
+/* 肥料量計算バー（計測メニュー） */
+.fert-measure-bar {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.95);
+  color: #fff;
+  padding: 14px;
+  border-radius: 12px;
+  z-index: 10000;
+  width: 92%;
+  max-width: 440px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-sizing: border-box;
+}
+
+.fert-measure-collapse-btn {
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFE0B2;
+  border: 1px solid rgba(255, 204, 128, 0.4);
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.fert-measure-area-box {
+  background: rgba(109, 76, 65, 0.38);
+  border: 1px solid #A1887F;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.fert-measure-field-list {
+  font-size: 11px;
+  color: #FFE0B2;
+  line-height: 1.45;
+  max-height: 56px;
+  overflow-y: auto;
+  margin-top: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.fert-measure-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+  padding-right: 2px;
+}
+
+.fert-measure-row {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 204, 128, 0.28);
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+
+.fert-measure-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.fert-measure-name-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(15, 23, 42, 0.75);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.fert-measure-name-input::placeholder {
+  color: #94A3B8;
+}
+
+.fert-measure-remove-btn {
+  background: rgba(239, 83, 80, 0.2);
+  color: #FFCDD2;
+  border: 1px solid rgba(239, 83, 80, 0.45);
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fert-measure-row-input-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.fert-measure-rate-input {
+  flex: 1;
+  min-width: 64px;
+  background: #fff;
+  color: #111;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 15px;
+  font-weight: bold;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.fert-measure-unit-toggle {
+  display: inline-flex;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 204, 128, 0.5);
+  flex-shrink: 0;
+}
+
+.fert-measure-unit-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #CFD8DC;
+  border: none;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  line-height: 1.1;
+}
+
+.fert-measure-unit-btn.is-active {
+  background: #FF8F00;
+  color: #fff;
+}
+
+.fert-measure-result-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  background: rgba(255, 183, 77, 0.14);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.fert-measure-result-val {
+  font-size: 18px;
+  font-weight: bold;
+  color: #FFE082;
+  white-space: nowrap;
+}
+
+.fert-measure-result-sub {
+  font-size: 11px;
+  color: #FFCC80;
+  text-align: right;
+}
+
+.fert-measure-add-btn {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(255, 204, 128, 0.15);
+  color: #FFE082;
+  border: 1px dashed rgba(255, 204, 128, 0.6);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
 .map-action-btn {
   pointer-events: auto;
   width: 50px;

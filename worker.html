@@ -37,7 +37,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="worker.css?v=1788600000748">
+  <link rel="stylesheet" href="worker.css?v=1788600000751">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
@@ -311,7 +311,7 @@
     <button id="btnCurrentLocation" class="map-action-btn" style="color: #4285F4;">
       <span class="pm-ni pm-ni--fab" data-ni="location" aria-hidden="true"></span>
     </button>
-    <button id="btnMeasureRidge" class="map-action-btn" onclick="toggleMeasureToolMenu()" title="計測（距離・面積）"
+    <button id="btnMeasureRidge" class="map-action-btn" onclick="toggleMeasureToolMenu()" title="計測（距離・面積・肥料量）"
       style="color: #00838F;">
       <span class="pm-ni pm-ni--fab" data-ni="expand" aria-hidden="true"></span>
     </button>
@@ -334,7 +334,7 @@
     <span id="viewpointToastText">視野切替</span>
   </div>
 
-  <!-- 📏 計測メニュー（距離 / 面積） -->
+  <!-- 📏 計測メニュー（距離 / 面積 / 肥料量） -->
   <div id="measureToolChooser"
     style="display:none; position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.96); color:#fff; padding:14px; border-radius:12px; z-index:10000; width:92%; max-width:420px; box-shadow:0 8px 24px rgba(0,0,0,0.4); box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -353,6 +353,11 @@
         style="width:100%; box-sizing:border-box; text-align:left; background:#2E7D32; color:#fff; border:none; border-radius:10px; padding:12px 14px; font-weight:bold; font-size:14px; cursor:pointer; line-height:1.35;">
         <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="grid" aria-hidden="true"></span>圃場面積を算出する<br>
         <span style="font-size:11px; font-weight:normal; opacity:0.9;">複数圃場を選んで合計面積を表示</span>
+      </button>
+      <button type="button" onclick="startMeasureToolMode_('fertilizer')"
+        style="width:100%; box-sizing:border-box; text-align:left; background:#6D4C41; color:#fff; border:none; border-radius:10px; padding:12px 14px; font-weight:bold; font-size:14px; cursor:pointer; line-height:1.35;">
+        <span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>肥料量を計算する<br>
+        <span style="font-size:11px; font-weight:normal; opacity:0.9;">複数圃場の合計面積から必要量（袋 / kg）を並行計算</span>
       </button>
     </div>
   </div>
@@ -419,6 +424,48 @@
         style="flex:1; background:#546E7A; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="refresh" aria-hidden="true"></span>選択解除</button>
       <button type="button" onclick="closeFieldAreaMeasureTool()"
         style="flex:1; background:#2E7D32; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">完了</button>
+    </div>
+  </div>
+
+  <!-- 🧪 肥料量計算バー（複数圃場・複数肥料並行・袋/kg切替） -->
+  <div id="fieldFertilizerMeasureBar" class="fert-measure-bar" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <div style="font-weight:bold; font-size:15px; color:#FFCC80; display:flex; align-items:center; gap:6px; min-width:0;">
+        <span class="pm-ni pm-ni--menu" data-ni="package" aria-hidden="true"></span>
+        <span>肥料量を計算</span>
+        <span id="fieldFertMeasureHeaderSummary" style="font-size:12px; color:#FFE0B2; font-weight:bold; display:none;"></span>
+      </div>
+      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+        <button type="button" id="fieldFertMeasureCollapseBtn" onclick="toggleFieldFertMeasureCollapsed_()" class="fert-measure-collapse-btn">縮小</button>
+        <button type="button" onclick="closeFieldAreaMeasureTool()"
+          style="background:none; border:none; color:#ccc; font-size:20px; cursor:pointer; line-height:1;">×</button>
+      </div>
+    </div>
+
+    <div id="fieldFertMeasureBody">
+      <div id="fieldFertMeasureHint" style="font-size:12px; color:#FFF3E0; margin-bottom:8px; line-height:1.4;">
+        地図上の圃場をタップして複数選択すると、合計面積と各肥料の必要量を計算します。
+      </div>
+
+      <div class="fert-measure-area-box">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:11px; color:#FFCC80; font-weight:bold;">選択中の合計面積</span>
+          <span id="fieldFertMeasureAreaSub" style="font-size:11px; color:#FFE0B2;">0 ㎡ ／ 0件</span>
+        </div>
+        <div id="fieldFertMeasureAreaValue" style="font-size:22px; font-weight:bold; color:#FFF8E1; margin-top:2px;">0 a</div>
+        <div id="fieldFertMeasureList" class="fert-measure-field-list">まだ圃場が選ばれていません</div>
+      </div>
+
+      <div id="fieldFertMeasureRows" class="fert-measure-rows"></div>
+
+      <button type="button" onclick="addFieldFertMeasureRow_()" class="fert-measure-add-btn">＋ 肥料を追加して並行計算</button>
+
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button type="button" onclick="clearFieldAreaMeasureSelection_()"
+          style="flex:1; background:#546E7A; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="refresh" aria-hidden="true"></span>圃場選択解除</button>
+        <button type="button" onclick="closeFieldAreaMeasureTool()"
+          style="flex:1; background:#6D4C41; color:#fff; border:none; padding:10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">完了</button>
+      </div>
     </div>
   </div>
 
@@ -984,7 +1031,7 @@
   <script src="map-filter.js?v=1788600000736"></script>
   <script src="cultivation-alerts.js?v=1788600000736"></script>
   <script src="field-water-pump.js?v=1788600000750"></script>
-  <script src="worker.js?v=1788600000750"></script>
+  <script src="worker.js?v=1788600000751"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="find-hub.js?v=1788600000736"></script>
   <script src="inventory.js?v=1788600000659"></script>
@@ -992,7 +1039,7 @@
   <script src="weather-gear-advisor.js?v=1788600000715"></script>
   <script src="photo-manual.js?v=1788600000736"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000750"></script>
+  <script src="release-notes.js?v=1788600000751"></script>
   <script src="tracking.js?v=1788600000746"></script>
   <script>
     if ('serviceWorker' in navigator) {

@@ -4064,14 +4064,81 @@ function initMap() {
   map.addListener('zoom_changed', updateMarkersVisibility);
 
   // ==========================================
-  // 📏 計測メニュー（距離 / 圃場合計面積）
+  // 📏 計測メニュー（距離 / 圃場合計面積 / 肥料量計算）
   // ==========================================
+  const FIELD_FERT_MEASURE_STORAGE_KEY = 'pm_field_fert_measure_rows_v1';
   window._isRidgeMeasuring = false;
   window._ridgeMeasurePoints = [];
   window._ridgeMeasureOverlays = [];
   window._latestRidgeMeasuredLength = null;
   window._isFieldAreaMeasuring = false;
+  window._fieldAreaMeasureMode = 'area';
   window._fieldAreaMeasureBackupIds = [];
+  window._fieldFertMeasureRows = null;
+  window._fieldFertMeasureCollapsed = false;
+
+  const escFertMeasureHtml_ = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const escFertMeasureAttr_ = (s) => escFertMeasureHtml_(s).replace(/"/g, '&quot;');
+  const formatFieldFertNum_ = (n) => {
+    const val = Math.round(Number(n || 0) * 100) / 100;
+    return val.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
+  };
+  const makeFieldFertRowId_ = () => 'fert_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+
+  const loadFieldFertMeasureRows_ = () => {
+    if (Array.isArray(window._fieldFertMeasureRows) && window._fieldFertMeasureRows.length) {
+      return window._fieldFertMeasureRows;
+    }
+    let rows = null;
+    try {
+      const raw = localStorage.getItem(FIELD_FERT_MEASURE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          rows = parsed
+            .filter(r => r && typeof r === 'object')
+            .map((r, i) => ({
+              id: String(r.id || ('fert_' + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, ''),
+              name: String(r.name || ''),
+              rate: (r.rate === undefined || r.rate === null) ? '' : String(r.rate),
+              unit: r.unit === 'kg' ? 'kg' : '袋'
+            }))
+            .filter(r => !!r.id);
+        }
+      }
+    } catch (e) { }
+    if (!rows || !rows.length) {
+      rows = [{ id: 'fert_1', name: '', rate: '', unit: '袋' }];
+    }
+    window._fieldFertMeasureRows = rows;
+    return rows;
+  };
+
+  const saveFieldFertMeasureRows_ = () => {
+    try {
+      const rows = Array.isArray(window._fieldFertMeasureRows) ? window._fieldFertMeasureRows : [];
+      localStorage.setItem(FIELD_FERT_MEASURE_STORAGE_KEY, JSON.stringify(rows));
+    } catch (e) { }
+  };
+
+  const getSelectedFieldMeasureInfo_ = () => {
+    const ids = (selectedPolyIds || []).filter((id) => {
+      const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[id] : null;
+      return p && !p.isMarker;
+    });
+    const totalA = (typeof window.getPolyIdsAreaA_ === 'function')
+      ? window.getPolyIdsAreaA_(ids)
+      : ids.reduce((sum, id) => {
+        const p = loadedPolygons[id];
+        const a = Number(p && p.area);
+        return sum + ((!isNaN(a) && a > 0) ? a : 0);
+      }, 0);
+    const m2 = Math.round(Number(totalA || 0) * 100);
+    return { ids, totalA: Number(totalA || 0), m2 };
+  };
 
   window.setMeasureBtnActive_ = (active, color) => {
     const btn = document.getElementById('btnMeasureRidge');
@@ -4122,7 +4189,9 @@ function initMap() {
   window.startMeasureToolMode_ = (mode) => {
     window.closeMeasureToolChooser();
     if (mode === 'area') {
-      window.openFieldAreaMeasureTool();
+      window.openFieldAreaMeasureTool('area');
+    } else if (mode === 'fertilizer') {
+      window.openFieldAreaMeasureTool('fertilizer');
     } else {
       window.openRidgeMeasureTool();
     }
@@ -4168,30 +4237,201 @@ function initMap() {
     if (!window._isFieldAreaMeasuring) window.setMeasureBtnActive_(false);
   };
 
-  window.openFieldAreaMeasureTool = () => {
+  window.renderFieldFertMeasureRows_ = () => {
+    const box = document.getElementById('fieldFertMeasureRows');
+    if (!box) return;
+    const rows = loadFieldFertMeasureRows_();
+    const canRemove = rows.length > 1;
+    box.innerHTML = rows.map((row, idx) => {
+      const id = escFertMeasureAttr_(row.id);
+      const isBag = row.unit !== 'kg';
+      const placeholder = `肥料 ${idx + 1}（名前は任意）`;
+      return `
+        <div class="fert-measure-row" data-fert-row-id="${id}">
+          <div class="fert-measure-row-top">
+            <input type="text" class="fert-measure-name-input"
+              value="${escFertMeasureAttr_(row.name)}"
+              placeholder="${escFertMeasureAttr_(placeholder)}"
+              oninput="onFieldFertMeasureRowNameInput_('${id}', this.value)">
+            ${canRemove
+              ? `<button type="button" class="fert-measure-remove-btn" title="この肥料行を削除" onclick="removeFieldFertMeasureRow_('${id}')">×</button>`
+              : ''}
+          </div>
+          <div class="fert-measure-row-input-line">
+            <span style="font-size:11px; color:#FFE0B2; white-space:nowrap;">10aあたり</span>
+            <input type="number" inputmode="decimal" step="any" min="0" class="fert-measure-rate-input"
+              value="${escFertMeasureAttr_(row.rate)}"
+              placeholder="0"
+              oninput="onFieldFertMeasureRowRateInput_('${id}', this.value)">
+            <div class="fert-measure-unit-toggle" role="group" aria-label="単位切替">
+              <button type="button" id="fieldFertMeasureUnitBag_${id}"
+                class="fert-measure-unit-btn${isBag ? ' is-active' : ''}"
+                onclick="setFieldFertMeasureRowUnit_('${id}', '袋')">袋</button>
+              <button type="button" id="fieldFertMeasureUnitKg_${id}"
+                class="fert-measure-unit-btn${!isBag ? ' is-active' : ''}"
+                onclick="setFieldFertMeasureRowUnit_('${id}', 'kg')">kg</button>
+            </div>
+          </div>
+          <div class="fert-measure-result-line">
+            <span id="fieldFertMeasureVal_${id}" class="fert-measure-result-val">—</span>
+            <span id="fieldFertMeasureSub_${id}" class="fert-measure-result-sub">10aあたり量を入力</span>
+          </div>
+        </div>`;
+    }).join('');
+    window.updateFieldFertMeasureResults_();
+  };
+
+  window.updateFieldFertMeasureResults_ = () => {
+    const rows = loadFieldFertMeasureRows_();
+    const { totalA } = getSelectedFieldMeasureInfo_();
+    rows.forEach((row) => {
+      const valEl = document.getElementById(`fieldFertMeasureVal_${row.id}`);
+      const subEl = document.getElementById(`fieldFertMeasureSub_${row.id}`);
+      if (!valEl && !subEl) return;
+      const unit = row.unit === 'kg' ? 'kg' : '袋';
+      const rateRaw = String(row.rate == null ? '' : row.rate).trim();
+      const rateNum = parseFloat(rateRaw);
+      if (!rateRaw || isNaN(rateNum) || rateNum <= 0) {
+        if (valEl) valEl.textContent = '—';
+        if (subEl) subEl.textContent = '10aあたり量を入力';
+        return;
+      }
+      if (totalA <= 0) {
+        if (valEl) valEl.textContent = `0 ${unit}`;
+        if (subEl) subEl.textContent = '圃場をタップして選択';
+        return;
+      }
+      const raw = (totalA * rateNum) / 10;
+      const rounded = Math.round(raw * 100) / 100;
+      if (valEl) valEl.textContent = `${formatFieldFertNum_(rounded)} ${unit}`;
+      if (subEl) {
+        if (unit === '袋' && Math.abs(rounded - Math.ceil(rounded - 1e-9)) > 1e-9) {
+          subEl.textContent = `切り上げ目安 ${Math.ceil(rounded - 1e-9).toLocaleString('ja-JP')} 袋`;
+        } else {
+          subEl.textContent = `${formatFieldFertNum_(totalA)}a × ${formatFieldFertNum_(rateNum)}${unit}/10a`;
+        }
+      }
+    });
+  };
+
+  window.onFieldFertMeasureRowNameInput_ = (rowId, val) => {
+    const rows = loadFieldFertMeasureRows_();
+    const target = rows.find(r => r.id === rowId);
+    if (!target) return;
+    target.name = String(val == null ? '' : val);
+    saveFieldFertMeasureRows_();
+  };
+
+  window.onFieldFertMeasureRowRateInput_ = (rowId, val) => {
+    const rows = loadFieldFertMeasureRows_();
+    const target = rows.find(r => r.id === rowId);
+    if (!target) return;
+    target.rate = String(val == null ? '' : val);
+    saveFieldFertMeasureRows_();
+    window.updateFieldFertMeasureResults_();
+  };
+
+  window.setFieldFertMeasureRowUnit_ = (rowId, unit) => {
+    const rows = loadFieldFertMeasureRows_();
+    const target = rows.find(r => r.id === rowId);
+    if (!target) return;
+    const nextUnit = unit === 'kg' ? 'kg' : '袋';
+    if (target.unit === nextUnit) return;
+    target.unit = nextUnit;
+    saveFieldFertMeasureRows_();
+    const bagBtn = document.getElementById(`fieldFertMeasureUnitBag_${rowId}`);
+    const kgBtn = document.getElementById(`fieldFertMeasureUnitKg_${rowId}`);
+    if (bagBtn) bagBtn.classList.toggle('is-active', nextUnit === '袋');
+    if (kgBtn) kgBtn.classList.toggle('is-active', nextUnit === 'kg');
+    window.updateFieldFertMeasureResults_();
+  };
+
+  window.addFieldFertMeasureRow_ = () => {
+    const rows = loadFieldFertMeasureRows_();
+    const lastUnit = rows.length ? (rows[rows.length - 1].unit === 'kg' ? 'kg' : '袋') : '袋';
+    rows.push({ id: makeFieldFertRowId_(), name: '', rate: '', unit: lastUnit });
+    saveFieldFertMeasureRows_();
+    window.renderFieldFertMeasureRows_();
+    const box = document.getElementById('fieldFertMeasureRows');
+    if (box) box.scrollTop = box.scrollHeight;
+  };
+
+  window.removeFieldFertMeasureRow_ = (rowId) => {
+    const rows = loadFieldFertMeasureRows_();
+    if (rows.length <= 1) {
+      rows[0].name = '';
+      rows[0].rate = '';
+    } else {
+      window._fieldFertMeasureRows = rows.filter(r => r.id !== rowId);
+    }
+    saveFieldFertMeasureRows_();
+    window.renderFieldFertMeasureRows_();
+  };
+
+  window.toggleFieldFertMeasureCollapsed_ = (forceCollapsed) => {
+    const next = (typeof forceCollapsed === 'boolean')
+      ? forceCollapsed
+      : !window._fieldFertMeasureCollapsed;
+    window._fieldFertMeasureCollapsed = next;
+    const body = document.getElementById('fieldFertMeasureBody');
+    const btn = document.getElementById('fieldFertMeasureCollapseBtn');
+    const sum = document.getElementById('fieldFertMeasureHeaderSummary');
+    if (body) body.style.display = next ? 'none' : 'block';
+    if (btn) btn.textContent = next ? '展開' : '縮小';
+    if (sum) {
+      const { ids, totalA } = getSelectedFieldMeasureInfo_();
+      sum.textContent = `(${formatFieldFertNum_(totalA)}a / ${ids.length}件)`;
+      sum.style.display = next ? 'inline' : 'none';
+    }
+  };
+
+  window.openFieldAreaMeasureTool = (mode) => {
+    const targetMode = (mode === 'fertilizer') ? 'fertilizer' : 'area';
     if (window._isRidgeMeasuring) window.closeRidgeMeasureTool();
     window.closeMeasureToolChooser();
+    if (!window._isFieldAreaMeasuring) {
+      window._fieldAreaMeasureBackupIds = Array.isArray(selectedPolyIds) ? selectedPolyIds.slice() : [];
+      selectedPolyIds = [];
+    }
     window._isFieldAreaMeasuring = true;
-    window._fieldAreaMeasureBackupIds = Array.isArray(selectedPolyIds) ? selectedPolyIds.slice() : [];
-    selectedPolyIds = [];
+    window._fieldAreaMeasureMode = targetMode;
     window.setMapSelectingMode_(true);
     try { if (infoWindow && infoWindow.close) infoWindow.close(); } catch (e) { }
     const rp = document.getElementById('rightPanel');
     if (rp) rp.style.display = 'none';
     const mapUi = document.getElementById('mapSelectUI');
     if (mapUi) mapUi.style.display = 'none';
-    const bar = document.getElementById('fieldAreaMeasureBar');
-    if (bar) bar.style.display = 'block';
-    window.setMeasureBtnActive_(true, '#2E7D32');
+    const areaBar = document.getElementById('fieldAreaMeasureBar');
+    const fertBar = document.getElementById('fieldFertilizerMeasureBar');
+    if (targetMode === 'fertilizer') {
+      if (areaBar) areaBar.style.display = 'none';
+      if (fertBar) fertBar.style.display = 'block';
+      window.toggleFieldFertMeasureCollapsed_(false);
+      window.renderFieldFertMeasureRows_();
+      window.setMeasureBtnActive_(true, '#6D4C41');
+    } else {
+      if (fertBar) fertBar.style.display = 'none';
+      if (areaBar) areaBar.style.display = 'block';
+      window.setMeasureBtnActive_(true, '#2E7D32');
+    }
     window.refreshFieldAreaMeasureUI_();
     if (typeof updateMapSelectVisuals === 'function') updateMapSelectVisuals();
     if (typeof window.showRecordSyncToast === 'function') {
-      window.showRecordSyncToast('🟩 圃場面積モード: 圃場をタップして複数選択してください', 'info');
+      window.showRecordSyncToast(
+        targetMode === 'fertilizer'
+          ? '🧪 肥料量計算モード: 圃場をタップして複数選択してください'
+          : '🟩 圃場面積モード: 圃場をタップして複数選択してください',
+        'info'
+      );
     }
   };
 
+  window.openFieldFertilizerMeasureTool = () => window.openFieldAreaMeasureTool('fertilizer');
+  window.closeFieldFertilizerMeasureTool = () => window.closeFieldAreaMeasureTool();
+
   window.closeFieldAreaMeasureTool = () => {
     window._isFieldAreaMeasuring = false;
+    window._fieldAreaMeasureMode = 'area';
     selectedPolyIds = Array.isArray(window._fieldAreaMeasureBackupIds)
       ? window._fieldAreaMeasureBackupIds.slice()
       : [];
@@ -4199,6 +4439,8 @@ function initMap() {
     window.setMapSelectingMode_(false);
     const bar = document.getElementById('fieldAreaMeasureBar');
     if (bar) bar.style.display = 'none';
+    const fertBar = document.getElementById('fieldFertilizerMeasureBar');
+    if (fertBar) fertBar.style.display = 'none';
     const rp = document.getElementById('rightPanel');
     if (rp) rp.style.display = 'flex';
     if (typeof updateMapSelectVisuals === 'function') updateMapSelectVisuals();
@@ -4213,36 +4455,29 @@ function initMap() {
   };
 
   window.refreshFieldAreaMeasureUI_ = () => {
-    const ids = (selectedPolyIds || []).filter((id) => {
-      const p = (typeof loadedPolygons !== 'undefined') ? loadedPolygons[id] : null;
-      return p && !p.isMarker;
-    });
-    const totalA = (typeof window.getPolyIdsAreaA_ === 'function')
-      ? window.getPolyIdsAreaA_(ids)
-      : ids.reduce((sum, id) => {
+    const { ids, totalA, m2 } = getSelectedFieldMeasureInfo_();
+    const listHtml = !ids.length
+      ? ''
+      : ids.map((id) => {
         const p = loadedPolygons[id];
-        const a = Number(p && p.area);
-        return sum + ((!isNaN(a) && a > 0) ? a : 0);
-      }, 0);
-    const m2 = Math.round(Number(totalA || 0) * 100);
+        const name = escFertMeasureHtml_((p && p.name) ? String(p.name) : id);
+        const a = (typeof window.getPolyAreaA_ === 'function')
+          ? window.getPolyAreaA_(id)
+          : (Number(p && p.area) || 0);
+        return `・${name}（${a}a）`;
+      }).join('<br>');
+
     const valEl = document.getElementById('fieldAreaMeasureValue');
     const subEl = document.getElementById('fieldAreaMeasureSub');
     const listEl = document.getElementById('fieldAreaMeasureList');
     const hintEl = document.getElementById('fieldAreaMeasureHint');
-    if (valEl) valEl.textContent = `${Number(totalA || 0)} a`;
+    if (valEl) valEl.textContent = `${totalA} a`;
     if (subEl) subEl.textContent = `${m2.toLocaleString('ja-JP')} ㎡ ／ ${ids.length}件`;
     if (listEl) {
       if (!ids.length) {
         listEl.textContent = 'まだ圃場が選ばれていません';
       } else {
-        listEl.innerHTML = ids.map((id) => {
-          const p = loadedPolygons[id];
-          const name = (p && p.name) ? String(p.name) : id;
-          const a = (typeof window.getPolyAreaA_ === 'function')
-            ? window.getPolyAreaA_(id)
-            : (Number(p && p.area) || 0);
-          return `・${name}（${a}a）`;
-        }).join('<br>');
+        listEl.innerHTML = listHtml;
       }
     }
     if (hintEl) {
@@ -4250,6 +4485,31 @@ function initMap() {
         ? '続けて圃場をタップで追加／再タップで解除できます。'
         : '地図上の圃場をタップして複数選択すると、合計面積が分かります。';
     }
+
+    const fValEl = document.getElementById('fieldFertMeasureAreaValue');
+    const fSubEl = document.getElementById('fieldFertMeasureAreaSub');
+    const fListEl = document.getElementById('fieldFertMeasureList');
+    const fHintEl = document.getElementById('fieldFertMeasureHint');
+    const fHeadSumEl = document.getElementById('fieldFertMeasureHeaderSummary');
+    if (fValEl) fValEl.textContent = `${formatFieldFertNum_(totalA)} a`;
+    if (fSubEl) fSubEl.textContent = `${m2.toLocaleString('ja-JP')} ㎡ ／ ${ids.length}件`;
+    if (fListEl) {
+      if (!ids.length) {
+        fListEl.textContent = 'まだ圃場が選ばれていません';
+      } else {
+        fListEl.innerHTML = listHtml;
+      }
+    }
+    if (fHintEl) {
+      fHintEl.textContent = ids.length
+        ? '続けて圃場をタップで追加／再タップで解除できます。'
+        : '地図上の圃場をタップして複数選択すると、合計面積と各肥料の必要量を計算します。';
+    }
+    if (fHeadSumEl) {
+      fHeadSumEl.textContent = `(${formatFieldFertNum_(totalA)}a / ${ids.length}件)`;
+      fHeadSumEl.style.display = window._fieldFertMeasureCollapsed ? 'inline' : 'none';
+    }
+    window.updateFieldFertMeasureResults_();
   };
 
   window.handleFieldAreaMeasureTap_ = (id) => {
@@ -5417,9 +5677,8 @@ window.openMainMenu = (id) => {
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'growth')" style="background:#4CAF50;">🌱 生育記録 (${growthCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="openFieldPhotosList('${id}')" style="background:#2E7D32;">📷 写真追加 (${photoCount})</button>
               <button type="button" class="field-infowindow-btn" onclick="actionManagePhotos('${id}', 'work')" style="background:#FF9800;">🚜 作業記録履歴 (${workCount})</button>
-              <button type="button" class="field-infowindow-btn" onclick="openFertilizerCalcModal('${id}')" style="background:#6D4C41;">🧪 肥料量計算</button>
               <button type="button" class="field-infowindow-btn" onclick="openAdminCadForField('${id}')" style="background:#E65100;">🛤️ 畝CADを確認</button>
-              <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f;">⚠️ 問題を報告</button>
+              <button type="button" class="field-infowindow-btn" onclick="directOpenReportForm('${id}')" style="background:#d32f2f; grid-column: 1 / -1;">⚠️ 問題を報告</button>
             </div>`;
     setTimeout(() => {
       window.refreshFieldMenuCultivationSchedules_(id, false);
