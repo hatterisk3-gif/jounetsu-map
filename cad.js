@@ -347,13 +347,84 @@ window.screenPixelToLatLng = (x, y) => {
 
 window.cadPinsStateId_ = () => {
     const n = window.cadPinNumFontSize || 24;
-    if (!window.cadPins || !window.cadPins.length) return 'none_n' + n;
+    const hl = window.cadHighlightPinType || '';
+    const vo = window.cadViewOnly ? '1' : '0';
+    if (!window.cadPins || !window.cadPins.length) return 'none_n' + n + '_hl_' + hl + '_vo_' + vo;
     return window.cadPins.map(mk => {
         const pos = mk.getPosition ? mk.getPosition() : null;
         const t = mk.cadPinType || '';
         if (!pos) return t;
         return t + ':' + pos.lat().toFixed(6) + ',' + pos.lng().toFixed(6);
-    }).join('|') + '_n' + n;
+    }).join('|') + '_n' + n + '_hl_' + hl + '_vo_' + vo;
+};
+
+window.ensureCadHighlightPinStyle_ = () => {
+    if (document.getElementById('cadHighlightPinStyle')) return;
+    const style = document.createElement('style');
+    style.id = 'cadHighlightPinStyle';
+    style.textContent = [
+        '@keyframes cadPinPulse {',
+        '  0% { transform: scale(0.92); opacity: 0.95; }',
+        '  70% { transform: scale(1.42); opacity: 0; }',
+        '  100% { transform: scale(1.42); opacity: 0; }',
+        '}',
+        '.cad-equip-pin.is-highlighted {',
+        '  z-index: 30;',
+        '  filter: drop-shadow(0 0 8px rgba(30, 136, 229, 0.95));',
+        '}',
+        '.cad-equip-pin.is-highlighted .cad-pin-icon {',
+        '  background: rgba(30, 136, 229, 0.92);',
+        '  border: 3px solid #fff;',
+        '  border-radius: 50%;',
+        '  width: 38px !important;',
+        '  height: 38px !important;',
+        '  box-shadow: 0 2px 10px rgba(13, 71, 161, 0.75);',
+        '  position: relative;',
+        '}',
+        '.cad-equip-pin.is-highlighted .cad-pin-icon::after {',
+        '  content: "";',
+        '  position: absolute;',
+        '  inset: -8px;',
+        '  border: 3px solid #42a5f5;',
+        '  border-radius: 50%;',
+        '  pointer-events: none;',
+        '  animation: cadPinPulse 1.4s ease-out infinite;',
+        '}',
+        '.cad-pin-hl-badge {',
+        '  position: absolute;',
+        '  top: -16px;',
+        '  left: 50%;',
+        '  transform: translateX(-50%);',
+        '  background: #1565C0;',
+        '  color: #fff;',
+        '  border: 1.5px solid #fff;',
+        '  border-radius: 10px;',
+        '  padding: 1px 6px;',
+        '  font-size: 10px;',
+        '  font-weight: bold;',
+        '  white-space: nowrap;',
+        '  line-height: 1.3;',
+        '  box-shadow: 0 2px 6px rgba(0,0,0,0.35);',
+        '  pointer-events: none;',
+        '  text-shadow: none;',
+        '}'
+    ].join('\n');
+    document.head.appendChild(style);
+};
+
+window.cadApplyViewOnlyUi_ = (viewOnly) => {
+    const vo = !!viewOnly;
+    const panel = document.querySelector('#cadOverlay .cad-panel');
+    if (panel) panel.style.display = vo ? 'none' : '';
+    const header = document.getElementById('cadHeader');
+    if (header) {
+        header.querySelectorAll('button').forEach((btn) => {
+            const oc = String(btn.getAttribute('onclick') || '');
+            if (oc.includes('openCadPlantingModal') || oc.includes('openCadFertilizerModal')) {
+                btn.style.display = vo ? 'none' : '';
+            }
+        });
+    }
 };
 
 window.cadEquipPinInfo_ = (pinType) => {
@@ -416,7 +487,11 @@ window.cadPositionEquipPin = (mk, screenPt) => {
  */
 window.cadMountEquipPin = (mk, pinsGroup, numStr) => {
     if (!mk || !pinsGroup) return;
-    const info = window.cadEquipPinInfo_(mk.cadPinType || 'machine_entry');
+    if (typeof window.ensureCadHighlightPinStyle_ === 'function') window.ensureCadHighlightPinStyle_();
+    const pinType = mk.cadPinType || 'machine_entry';
+    const isHighlighted = !!(window.cadHighlightPinType && pinType === window.cadHighlightPinType);
+    const isViewOnly = !!window.cadViewOnly;
+    const info = window.cadEquipPinInfo_(pinType);
     const metrics = window.cadMeasureEquipPin_(info.name, numStr);
     mk._pinAnchorX = metrics.anchorX;
     mk._pinAnchorY = metrics.anchorY;
@@ -425,10 +500,10 @@ window.cadMountEquipPin = (mk, pinsGroup, numStr) => {
     fo.setAttribute('width', String(metrics.foW));
     fo.setAttribute('height', String(metrics.foH));
     fo.setAttribute('data-cad-pin', '1');
-    fo.setAttribute('style', 'overflow:visible; pointer-events:auto;');
+    fo.setAttribute('style', `overflow:visible; pointer-events:${isViewOnly ? 'none' : 'auto'};`);
 
     const div = document.createElement('div');
-    div.className = 'cad-equip-pin cad-equip-pin-wrap';
+    div.className = 'cad-equip-pin cad-equip-pin-wrap' + (isHighlighted ? ' is-highlighted' : '');
     div.setAttribute('data-cad-pin', '1');
     div.style.cssText = [
         'box-sizing:border-box',
@@ -441,14 +516,21 @@ window.cadMountEquipPin = (mk, pinsGroup, numStr) => {
         'justify-content:flex-start',
         `padding:${metrics.padY}px ${metrics.padX}px ${metrics.padY}px`,
         'margin:0',
-        'cursor:grab',
+        `cursor:${isViewOnly ? 'default' : 'grab'}`,
         'color:#111',
         'user-select:none',
         '-webkit-user-select:none',
         'touch-action:none',
-        'pointer-events:auto',
+        `pointer-events:${isViewOnly ? 'none' : 'auto'}`,
         'text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff'
     ].join(';');
+
+    if (isHighlighted) {
+        const badge = document.createElement('span');
+        badge.className = 'cad-pin-hl-badge';
+        badge.textContent = pinType === 'water_in' ? '📍給水栓' : '📍ここ';
+        div.appendChild(badge);
+    }
 
     if (numStr) {
         const numSpan = document.createElement('span');
@@ -679,6 +761,7 @@ window.cadMountEquipPin = (mk, pinsGroup, numStr) => {
     }
 
     div.addEventListener('pointerdown', (e) => {
+        if (window.cadViewOnly) return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         if (isDeleteTarget(e.target)) {
             e.stopPropagation();
@@ -691,6 +774,7 @@ window.cadMountEquipPin = (mk, pinsGroup, numStr) => {
     }, { passive: false });
 
     div.addEventListener('touchstart', (e) => {
+        if (window.cadViewOnly) return;
         if (isDeleteTarget(e.target)) {
             e.stopPropagation();
             return;
@@ -1828,6 +1912,7 @@ window.getPageLatLng = (pageX, pageY) => {
 
 window.handleMapClick = (pageX, pageY, tapTarget) => {
     if (document.getElementById('cadOverlay').style.display !== 'flex') return;
+    if (window.cadViewOnly) return;
 
     const latLng = window.getPageLatLng(pageX, pageY);
     if (!latLng) return;
@@ -2641,6 +2726,12 @@ window.cadParseSlimStub_ = (raw) => {
 window.openCADMode = async (id, opts) => {
     opts = opts || {};
     const blank = !!opts.blank;
+    window.cadHighlightPinType = String(opts.highlightPin || '').trim();
+    window.cadViewOnly = !!opts.cadViewOnly;
+    window.cadInitialPinMode = (!window.cadViewOnly && opts.pinMode) ? String(opts.pinMode).trim() : '';
+    window._cadInitialPinModeApplied = false;
+    if (typeof window.ensureCadHighlightPinStyle_ === 'function') window.ensureCadHighlightPinStyle_();
+    if (typeof window.cadApplyViewOnlyUi_ === 'function') window.cadApplyViewOnlyUi_(window.cadViewOnly);
     window.cadEditingHistoryRow = '';
     window.cadEditingApplied = false;
     window.cadOpenedFromEdit = false;
@@ -2822,6 +2913,25 @@ window.openCADMode = async (id, opts) => {
             window.cadUpdateTargetNameHeader_();
         } else {
             document.getElementById('cadTargetName').innerText = p.name;
+        }
+        if (window.cadViewOnly) {
+            const targetNameEl = document.getElementById('cadTargetName');
+            if (targetNameEl && !String(targetNameEl.innerText || '').includes('閲覧専用')) {
+                targetNameEl.innerText = `${targetNameEl.innerText || p.name}（位置確認・閲覧専用）`;
+            }
+        }
+        if (window.cadHighlightPinType && typeof window.updateCadSvgOverlay === 'function') {
+            const svg = document.getElementById('cadSvgOverlay');
+            if (svg) svg._lastPinsStateId = null;
+            window.cadSvgNeedsRebuild = true;
+            try { window.updateCadSvgOverlay(); } catch (eHl) { }
+        }
+        if (window.cadInitialPinMode && !window._cadInitialPinModeApplied && !window.cadViewOnly) {
+            window._cadInitialPinModeApplied = true;
+            try {
+                if (typeof switchCadTab === 'function') switchCadTab(3);
+                if (typeof window.cadSetPinMode === 'function') window.cadSetPinMode(window.cadInitialPinMode);
+            } catch (ePm) { }
         }
         if (typeof window.cadSyncSaveButtons_ === 'function') window.cadSyncSaveButtons_();
         if (typeof window.cadRenderPlantingSaveTabBadge === 'function') window.cadRenderPlantingSaveTabBadge();
@@ -3082,10 +3192,15 @@ window.cadShowCloseConfirmModal_ = () => {
 window.closeCADMode = (opts) => {
     const overlay = document.getElementById('cadOverlay');
     const isVisible = overlay && overlay.style.display !== 'none' && overlay.style.display !== '';
-    if (!(opts && opts.force) && isVisible) {
+    if (!(opts && opts.force) && !window.cadViewOnly && isVisible) {
         window.cadShowCloseConfirmModal_();
         return;
     }
+    window.cadHighlightPinType = '';
+    window.cadViewOnly = false;
+    window.cadInitialPinMode = '';
+    window._cadInitialPinModeApplied = false;
+    if (typeof window.cadApplyViewOnlyUi_ === 'function') window.cadApplyViewOnlyUi_(false);
     const closingFieldId = (opts && opts.savedFieldId) || window.cadTargetId || '';
     const confirmModal = document.getElementById('cadCloseConfirmModal');
     if (confirmModal) confirmModal.remove();
@@ -13018,14 +13133,15 @@ window.cadPrefetchRegistry_ = (id) => {
 
 window.openCadRegistry = async (id, opts) => {
     opts = opts || {};
-    // Admin未ログイン時はCADを開かず、ログイン後に再開する
-    if (typeof window.isAdminAuthenticatedForCad_ === 'function'
+    const isViewOnly = !!opts.cadViewOnly;
+    // Admin未ログイン時はCADを開かず、ログイン後に再開する（閲覧専用の位置確認は許可）
+    if (!isViewOnly && typeof window.isAdminAuthenticatedForCad_ === 'function'
         && !window.isAdminAuthenticatedForCad_()) {
         const fromBulk = Object.prototype.hasOwnProperty.call(opts, 'fromBulkMemo')
             ? !!opts.fromBulkMemo
             : !!window._cadOpenedFromBulkMemo;
         if (typeof window.requireAdminLoginForCad_ === 'function') {
-            window.requireAdminLoginForCad_(id, fromBulk);
+            window.requireAdminLoginForCad_(id, fromBulk, opts);
         } else if (typeof window.showAdminLoginForCad_ === 'function') {
             window.showAdminLoginForCad_('⛔ 畝CADを開くには管理者ログインが必要です');
         } else {
@@ -13037,6 +13153,9 @@ window.openCadRegistry = async (id, opts) => {
     if (!p) {
         alert('圃場が見つかりません。');
         return;
+    }
+    if (opts.highlightPin || opts.pinMode || isViewOnly) {
+        return window.openCADMode(id, opts);
     }
     // 一括入力から開いた場合のみ戻り案内用フラグを立てる（Admin直開きは落とす）
     if (Object.prototype.hasOwnProperty.call(opts, 'fromBulkMemo')) {

@@ -1,5 +1,5 @@
 /**
- * 圃場 給水口ON/OFF・稼働期間（何月〜何月）・ポンプ設置 共通モジュール
+ * 圃場 給水栓ON/OFF・稼働期間・ポンプ設置 共通モジュール
  * worker.html / schedule.html 両対応
  */
 (function (global) {
@@ -29,6 +29,10 @@
     if (raw === true || raw === 'true' || raw === '1' || raw === 1 || raw === 'あり' || raw === 'yes') return true;
     if (raw === false || raw === 'false' || raw === '0' || raw === 0 || raw === 'なし' || raw === 'no') return false;
     return null;
+  }
+
+  function normalizeHasDrainOutlet(raw) {
+    return normalizeHasWaterInlet(raw);
   }
 
   function normalizeMonth(raw) {
@@ -72,16 +76,68 @@
     }
   }
 
+  function getFieldAreas() {
+    if (Array.isArray(global.pdlFieldAreas) && global.pdlFieldAreas.length) return global.pdlFieldAreas;
+    var keys = ['passionMapInitData', 'pMapAdminInitData', 'passionMapScheduleData'];
+    for (var i = 0; i < keys.length; i++) {
+      try {
+        var raw = localStorage.getItem(keys[i]);
+        if (!raw) continue;
+        var parsed = JSON.parse(raw);
+        var list = parsed && parsed.pdl && Array.isArray(parsed.pdl.fieldAreas) ? parsed.pdl.fieldAreas : [];
+        if (list.length) {
+          global.pdlFieldAreas = list;
+          return list;
+        }
+      } catch (e) { }
+    }
+    return Array.isArray(global.pdlFieldAreas) ? global.pdlFieldAreas : [];
+  }
+
+  function findFieldArea(poly) {
+    if (!poly) return null;
+    var areaName = String(poly.fieldArea || '').trim();
+    if (!areaName) return null;
+    var loc = String(poly.location || '').trim();
+    var list = getFieldAreas();
+    var hit = null;
+    for (var i = 0; i < list.length; i++) {
+      var a = list[i];
+      if (!a) continue;
+      if (String(a.name || '').trim() !== areaName) continue;
+      if (loc && String(a.location || '').trim() && String(a.location || '').trim() !== loc) continue;
+      hit = a;
+      break;
+    }
+    return hit;
+  }
+
+  function resolveFieldPeriod(poly) {
+    var area = findFieldArea(poly);
+    if (area) {
+      return {
+        startMonth: normalizeMonth(area.startMonth != null ? area.startMonth : area.waterInletStartMonth),
+        endMonth: normalizeMonth(area.endMonth != null ? area.endMonth : area.waterInletEndMonth),
+        fieldArea: String(area.name || ''),
+        fromMaster: true
+      };
+    }
+    return {
+      startMonth: normalizeMonth(poly && poly.waterInletStartMonth),
+      endMonth: normalizeMonth(poly && poly.waterInletEndMonth),
+      fieldArea: String((poly && poly.fieldArea) || ''),
+      fromMaster: false
+    };
+  }
+
   function getValveCount(poly) {
+    if (normalizeHasWaterInlet(poly && poly.hasWaterInlet) !== true) return 0;
     var pinsCount = getWaterInPins(poly).length;
-    if (pinsCount > 0) return pinsCount;
-    var st = parseWaterStatus(poly && poly.water_status);
-    var numericKeys = Object.keys(st).map(function (k) { return parseInt(k, 10); }).filter(function (n) { return !isNaN(n) && n >= 1; });
-    if (numericKeys.length > 1) return Math.max.apply(null, numericKeys);
-    return 1;
+    return pinsCount > 0 ? pinsCount : 1;
   }
 
   function isWaterSupplying(poly) {
+    if (getEffectiveWaterInletState(poly) !== 'yes') return false;
     var st = parseWaterStatus(poly && poly.water_status);
     var keys = Object.keys(st);
     for (var i = 0; i < keys.length; i++) {
@@ -126,7 +182,14 @@
     var raw = normalizeHasWaterInlet(poly.hasWaterInlet);
     if (raw === false) return 'none';
     if (raw === true) return 'yes';
-    if (getWaterInPins(poly).length > 0 || isWaterSupplying(poly)) return 'yes';
+    return 'unset';
+  }
+
+  function getEffectiveDrainState(poly) {
+    if (!poly) return 'unset';
+    var raw = normalizeHasDrainOutlet(poly.hasDrainOutlet);
+    if (raw === false) return 'none';
+    if (raw === true) return 'yes';
     return 'unset';
   }
 
@@ -136,10 +199,21 @@
     var st = getEffectiveWaterInletState(poly);
     if (st === 'none') return '#616161';
     if (st === 'yes') {
-      var inSeason = isWithinActiveMonths(poly.waterInletStartMonth, poly.waterInletEndMonth);
+      var period = resolveFieldPeriod(poly);
+      var inSeason = isWithinActiveMonths(period.startMonth, period.endMonth);
       return inSeason ? '#EF5350' : '#78909C';
     }
     return '#BDBDBD';
+  }
+
+  function isAdminUser() {
+    if (typeof global.isWorkerAdmin === 'function') return !!global.isWorkerAdmin();
+    try {
+      var role = localStorage.getItem('passionMapUserRole') || '';
+      if (role === '管理者') return true;
+      if (localStorage.getItem('pMapAdminId') && localStorage.getItem('pMapAdminPw')) return true;
+    } catch (e) { }
+    return false;
   }
 
   // ===== 機械（ポンプ）関連 =====
@@ -255,6 +329,12 @@
     el._timer = setTimeout(function () { el.style.display = 'none'; }, kind === 'error' ? 5000 : 2800);
   }
 
+  function alertMsg(msg) {
+    if (typeof global.customAlert === 'function') return Promise.resolve(global.customAlert(msg));
+    global.alert(msg);
+    return Promise.resolve();
+  }
+
   function confirmMsg(msg) {
     if (typeof global.customConfirm === 'function') {
       return Promise.resolve(global.customConfirm(msg));
@@ -264,7 +344,7 @@
 
   function patchFieldInCaches(polyId, patchObj) {
     var pid = String(polyId || '');
-    ['passionMapInitData', 'passionMapScheduleData', 'waterMapData'].forEach(function (key) {
+    ['passionMapInitData', 'passionMapScheduleData', 'waterMapData', 'pMapAdminInitData'].forEach(function (key) {
       try {
         var raw = localStorage.getItem(key);
         if (!raw) return;
@@ -314,20 +394,21 @@
         if (typeof global.updateMapVisuals === 'function') global.updateMapVisuals();
       } catch (e) { }
       try {
-        if (global.infoWindow && typeof global.showPopup === 'function' && global.infoWindow.getMap && global.infoWindow.getMap()) {
-          global.showPopup(p, global.infoWindow.getPosition());
+        if (typeof global.showPopup === 'function') {
+          var iw = global.infoWindow;
+          var pos = (iw && typeof iw.getPosition === 'function') ? iw.getPosition() : null;
+          if (!iw || !iw.getMap || iw.getMap()) global.showPopup(p, pos);
         }
       } catch (e2) { }
       return;
     }
-    // worker
     try {
       if (typeof global.updatePolygonColor === 'function') global.updatePolygonColor(polyId, true);
       if (typeof global.updateWorkerFieldLabel_ === 'function') global.updateWorkerFieldLabel_(polyId);
       if (typeof global.updateWorkerLegend === 'function') global.updateWorkerLegend();
     } catch (e3) { }
     try {
-      if (global.infoWindow && typeof global.openMainMenu === 'function' && String(global._activeMainMenuFieldId || '') === String(polyId)) {
+      if (typeof global.openMainMenu === 'function' && String(global._activeMainMenuFieldId || '') === String(polyId)) {
         global.openMainMenu(polyId);
       }
     } catch (e4) { }
@@ -345,24 +426,35 @@
     var supplying = isWaterSupplying(poly);
     var valveCount = getValveCount(poly);
     var onCount = countSupplyingValves(poly);
-    var periodStr = formatActiveMonths(poly.waterInletStartMonth, poly.waterInletEndMonth);
-    var inSeason = isWithinActiveMonths(poly.waterInletStartMonth, poly.waterInletEndMonth);
+    var period = resolveFieldPeriod(poly);
+    var periodStr = formatActiveMonths(period.startMonth, period.endMonth);
+    var inSeason = isWithinActiveMonths(period.startMonth, period.endMonth);
     var installedPumps = getInstalledPumpsForField(pid);
 
     var badges = '';
     if (inletState === 'none') {
-      badges += '<span class="fwp-badge fwp-badge--none">🚫 給水口なし</span>';
-    } else if (supplying) {
+      badges += '<span class="fwp-badge fwp-badge--none">🚫 給水栓なし</span>';
+    } else if (inletState === 'yes' && supplying) {
       badges += '<span class="fwp-badge fwp-badge--on">💧 給水中 ON' + (valveCount > 1 ? (' (' + onCount + '/' + valveCount + ')') : '') + '</span>';
     } else if (inletState === 'yes') {
-      badges += '<span class="fwp-badge fwp-badge--off">止水中 OFF</span>';
+      badges += '<span class="fwp-badge fwp-badge--off">給水栓' + (valveCount > 1 ? (' ' + valveCount + '栓') : '1') + ' OFF</span>';
     } else {
-      badges += '<span class="fwp-badge fwp-badge--unset">給水口: 未設定</span>';
+      badges += '<span class="fwp-badge fwp-badge--unset">給水栓: 未設定</span>';
     }
 
-    if (inletState !== 'none' && periodStr) {
+    if (period.fieldArea) {
+      badges += '<span class="fwp-badge fwp-badge--in-season">' + escHtml(period.fieldArea) + '</span>';
+    }
+    if (inletState === 'yes' && periodStr) {
       badges += '<span class="fwp-badge ' + (inSeason ? 'fwp-badge--in-season' : 'fwp-badge--out-season') + '">' +
         escHtml(periodStr) + (inSeason ? '' : '・期間外') + '</span>';
+    }
+
+    var drainState = getEffectiveDrainState(poly);
+    if (drainState === 'yes') {
+      badges += '<span class="fwp-badge fwp-badge--in-season">排水口あり</span>';
+    } else if (drainState === 'none') {
+      badges += '<span class="fwp-badge fwp-badge--unset">排水口なし</span>';
     }
 
     if (installedPumps.length > 0) {
@@ -371,33 +463,32 @@
     }
 
     var waterBtns = '';
-    if (inletState === 'none') {
-      waterBtns =
-        '<button type="button" class="fwp-btn fwp-btn--water-none" onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">🚫 給水口なし（設定）</button>';
-    } else if (valveCount <= 1) {
-      waterBtns =
-        '<button type="button" class="fwp-btn ' + (supplying ? 'fwp-btn--water-off' : 'fwp-btn--water-on') + '" ' +
-        'onclick="window.FieldWaterPump.quickToggleWater(\'' + jsPid + '\',\'' + jsPage + '\')">' +
-        (supplying ? '🚫 給水OFFにする' : '💧 給水ONにする') + '</button>' +
-        '<button type="button" class="fwp-btn fwp-btn--gear" title="給水口・稼働期間設定" aria-label="給水口・稼働期間設定" ' +
-        'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">⚙️</button>';
-    } else {
-      waterBtns =
-        '<button type="button" class="fwp-btn fwp-btn--water-multi" ' +
-        'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">💧 給水ON/OFF (' + onCount + '/' + valveCount + ')</button>' +
-        '<button type="button" class="fwp-btn fwp-btn--gear" title="給水口・稼働期間設定" aria-label="給水口・稼働期間設定" ' +
-        'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">⚙️</button>';
+    if (inletState === 'yes') {
+      if (valveCount <= 1) {
+        waterBtns =
+          '<button type="button" class="fwp-btn ' + (supplying ? 'fwp-btn--water-onstate' : 'fwp-btn--water-offstate') + '" ' +
+          'onclick="window.FieldWaterPump.quickToggleWater(\'' + jsPid + '\',\'' + jsPage + '\')">' +
+          (supplying ? '💧 給水 ON' : '🚫 給水 OFF') + '</button>' +
+          '<button type="button" class="fwp-btn fwp-btn--gear" title="給水栓の設定" aria-label="給水栓の設定" ' +
+          'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">⚙️</button>';
+      } else {
+        waterBtns =
+          '<button type="button" class="fwp-btn fwp-btn--water-multi" ' +
+          'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">💧 給水栓 (' + onCount + '/' + valveCount + ')</button>' +
+          '<button type="button" class="fwp-btn fwp-btn--gear" title="給水栓の設定" aria-label="給水栓の設定" ' +
+          'onclick="window.FieldWaterPump.openWaterModal(\'' + jsPid + '\',\'' + jsPage + '\')">⚙️</button>';
+      }
     }
 
     var pumpBtnClass = 'fwp-btn fwp-btn--pump' + (installedPumps.length > 0 ? ' is-installed' : '');
     var pumpBtnLabel = installedPumps.length > 0 ? ('🚰 ポンプ設置中 (' + installedPumps.length + ')') : '🚰 ポンプ設置';
-
     var cardClass = 'fwp-card' + (supplying ? ' is-supplying' : (inletState === 'none' ? ' is-no-inlet' : ''));
+    var rowClass = 'fwp-btn-row' + (inletState === 'yes' ? '' : ' is-pump-only');
 
     return '<div class="' + cardClass + '" onclick="event.stopPropagation();">' +
       '<div class="fwp-status-row">' + badges + '</div>' +
-      '<div class="fwp-btn-row">' +
-      '<div class="fwp-water-group">' + waterBtns + '</div>' +
+      '<div class="' + rowClass + '">' +
+      (waterBtns ? ('<div class="fwp-water-group">' + waterBtns + '</div>') : '') +
       '<button type="button" class="' + pumpBtnClass + '" onclick="window.FieldWaterPump.openPumpModal(\'' + jsPid + '\',\'' + jsPage + '\')">' + pumpBtnLabel + '</button>' +
       '</div>' +
       '</div>';
@@ -406,22 +497,24 @@
   async function quickToggleWater(polyId, page) {
     var p = getPolyById(polyId);
     if (!p) return;
+    if (getEffectiveWaterInletState(p) !== 'yes') return;
     var currentlyOn = isWaterSupplying(p);
     var nextVal = currentlyOn ? 'stopped' : 'supplying';
 
     if (!currentlyOn) {
-      var periodStr = formatActiveMonths(p.waterInletStartMonth, p.waterInletEndMonth);
-      var inSeason = isWithinActiveMonths(p.waterInletStartMonth, p.waterInletEndMonth);
+      var period = resolveFieldPeriod(p);
+      var periodStr = formatActiveMonths(period.startMonth, period.endMonth);
+      var inSeason = isWithinActiveMonths(period.startMonth, period.endMonth);
       if (periodStr && !inSeason) {
         var curMonth = getCurrentJstMonth();
-        var ok = await confirmMsg('この圃場の給水口稼働期間は ' + periodStr + ' です（現在は' + curMonth + '月で期間外）。\nそれでも給水をONにしますか？');
+        var ok = await confirmMsg('この圃場の給水栓稼働期間は ' + periodStr + ' です（現在は' + curMonth + '月で期間外）。\nそれでも給水をONにしますか？');
         if (!ok) return;
       }
     }
 
     var prevStatus = p.water_status;
     var statusObj = {};
-    var vCount = getValveCount(p);
+    var vCount = Math.max(1, getValveCount(p));
     for (var i = 1; i <= vCount; i++) statusObj[String(i)] = nextVal;
     var statusStr = JSON.stringify(statusObj);
 
@@ -457,17 +550,9 @@
     _modalState = null;
   }
 
-  function buildMonthOptionsHtml(selected) {
-    var sel = normalizeMonth(selected);
-    var html = '<option value=""' + (sel == null ? ' selected' : '') + '>未設定</option>';
-    for (var m = 1; m <= 12; m++) {
-      html += '<option value="' + m + '"' + (sel === m ? ' selected' : '') + '>' + m + '月</option>';
-    }
-    return html;
-  }
-
   function ensureModalBackdrop() {
-    closeModal();
+    var existing = document.getElementById(MODAL_ID);
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
     var el = document.createElement('div');
     el.id = MODAL_ID;
     el.className = 'fwp-modal-backdrop';
@@ -478,25 +563,63 @@
     return el;
   }
 
+  function openCadForValve(polyId, page, opts) {
+    opts = opts || {};
+    closeModal();
+    var cadOpts = {
+      highlightPin: 'water_in',
+      cadViewOnly: !isAdminUser(),
+      pinMode: opts.create ? 'water_in' : ''
+    };
+    if (typeof global.openAdminCadForField === 'function') {
+      global.openAdminCadForField(polyId, cadOpts);
+      return;
+    }
+    if (typeof global.openCadRegistry === 'function') {
+      global.openCadRegistry(polyId, cadOpts);
+      return;
+    }
+    if (typeof global.openCADMode === 'function') {
+      global.openCADMode(polyId, cadOpts);
+    }
+  }
+
+  async function checkValveLocation(polyId, page) {
+    var p = getPolyById(polyId);
+    if (!p) return;
+    var pins = getWaterInPins(p);
+    if (pins.length > 0) {
+      openCadForValve(polyId, page, { create: false });
+      return;
+    }
+    await alertMsg('未登録です。');
+    if (isAdminUser()) {
+      var ok = await confirmMsg('作成しますか？');
+      if (ok) openCadForValve(polyId, page, { create: true });
+    } else {
+      await alertMsg('管理者に作成してもらってください。');
+    }
+  }
+
   function openWaterModal(polyId, page) {
     var p = getPolyById(polyId);
     if (!p) return;
-    var valveCount = getValveCount(p);
+    var valveCount = Math.max(1, getValveCount(p));
     var st = parseWaterStatus(p.water_status);
     var valveStates = {};
     for (var i = 1; i <= valveCount; i++) {
       valveStates[String(i)] = st[String(i)] === 'supplying' ? 'supplying' : 'stopped';
     }
-    var hasWI = normalizeHasWaterInlet(p.hasWaterInlet);
+    var period = resolveFieldPeriod(p);
     _modalState = {
       mode: 'water',
       polyId: String(polyId),
       page: page === 'schedule' ? 'schedule' : 'worker',
       valveCount: valveCount,
       valveStates: valveStates,
-      hasWaterInlet: hasWI === true ? 'true' : (hasWI === false ? 'false' : ''),
-      startMonth: normalizeMonth(p.waterInletStartMonth),
-      endMonth: normalizeMonth(p.waterInletEndMonth)
+      startMonth: period.startMonth,
+      endMonth: period.endMonth,
+      fieldArea: period.fieldArea
     };
     renderWaterModal();
   }
@@ -511,61 +634,57 @@
     var periodStr = formatActiveMonths(st.startMonth, st.endMonth);
     var inSeason = isWithinActiveMonths(st.startMonth, st.endMonth);
     var curMonth = getCurrentJstMonth();
+    var jsPid = escJs(st.polyId);
+    var jsPage = escJs(st.page);
 
     var seasonAlertHtml = '';
-    if (st.hasWaterInlet !== 'false' && periodStr && !inSeason) {
+    if (periodStr && !inSeason) {
       seasonAlertHtml = '<div class="fwp-season-alert">⚠️ 現在は' + curMonth + '月です。設定された稼働期間（' + escHtml(periodStr) + '）外です。</div>';
     }
 
-    var valvesSectionHtml = '';
-    if (st.hasWaterInlet !== 'false') {
-      var rowsHtml = '';
-      for (var i = 1; i <= st.valveCount; i++) {
-        var on = st.valveStates[String(i)] === 'supplying';
-        rowsHtml += '<div class="fwp-valve-row">' +
-          '<span style="font-weight:bold;font-size:13.5px;color:#0d47a1;">💧 給水栓 ' + i + '</span>' +
-          '<button type="button" class="fwp-toggle-btn' + (on ? ' is-on' : '') + '" onclick="window.FieldWaterPump._toggleValve(\'' + i + '\')">' +
-          (on ? '💧 ON（給水中）' : 'OFF（止水中）') + '</button>' +
-          '</div>';
-      }
-      var bulkHtml = st.valveCount > 1
-        ? '<div class="fwp-bulk-row">' +
-          '<button type="button" class="fwp-bulk-btn fwp-bulk-btn--on" onclick="window.FieldWaterPump._setAllValves(\'supplying\')">すべてON</button>' +
-          '<button type="button" class="fwp-bulk-btn fwp-bulk-btn--off" onclick="window.FieldWaterPump._setAllValves(\'stopped\')">すべてOFF</button>' +
-          '</div>'
-        : '';
-      valvesSectionHtml =
-        '<div class="fwp-modal-section">' +
-        '<div class="fwp-modal-section-title"><span>💧 給水口 ON / OFF</span></div>' +
-        seasonAlertHtml + bulkHtml + rowsHtml +
+    var rowsHtml = '';
+    for (var i = 1; i <= st.valveCount; i++) {
+      var on = st.valveStates[String(i)] === 'supplying';
+      rowsHtml += '<div class="fwp-valve-row">' +
+        '<span style="font-weight:bold;font-size:13.5px;color:#0d47a1;">💧 給水栓 ' + i + '</span>' +
+        '<button type="button" class="fwp-toggle-btn' + (on ? ' is-on' : ' is-off') + '" onclick="window.FieldWaterPump._toggleValve(\'' + i + '\')">' +
+        (on ? '💧 ON' : 'OFF') + '</button>' +
         '</div>';
+    }
+    var bulkHtml = st.valveCount > 1
+      ? '<div class="fwp-bulk-row">' +
+        '<button type="button" class="fwp-bulk-btn fwp-bulk-btn--on" onclick="window.FieldWaterPump._setAllValves(\'supplying\')">すべてON</button>' +
+        '<button type="button" class="fwp-bulk-btn fwp-bulk-btn--off" onclick="window.FieldWaterPump._setAllValves(\'stopped\')">すべてOFF</button>' +
+        '</div>'
+      : '';
+
+    var periodInfo = '';
+    if (st.fieldArea || periodStr) {
+      periodInfo = '<div style="font-size:12px;color:#334155;line-height:1.5;">' +
+        (st.fieldArea ? ('エリア: <b>' + escHtml(st.fieldArea) + '</b><br>') : '') +
+        (periodStr ? ('稼働期間: <b>' + escHtml(periodStr) + '</b>') : '稼働期間: 未設定') +
+        '</div>';
+    } else {
+      periodInfo = '<div style="font-size:12px;color:#64748b;">稼働期間はエリアマスタで設定します。</div>';
     }
 
     el.innerHTML =
       '<div class="fwp-modal" onclick="event.stopPropagation();">' +
       '<div class="fwp-modal-head">' +
-      '<div class="fwp-modal-title">💧 ' + escHtml(p.name || '圃場') + ' — 給水口</div>' +
+      '<div class="fwp-modal-title">💧 ' + escHtml(p.name || '圃場') + ' — 給水栓</div>' +
       '<button type="button" class="fwp-modal-close" onclick="window.FieldWaterPump.closeModal()" aria-label="閉じる">×</button>' +
       '</div>' +
       '<div class="fwp-modal-body">' +
-      valvesSectionHtml +
       '<div class="fwp-modal-section">' +
-      '<div class="fwp-modal-section-title"><span>⚙️ 給水口の有無・稼働期間</span></div>' +
-      '<label style="display:block;font-size:11.5px;font-weight:bold;color:#475569;margin-bottom:4px;">給水口の有無</label>' +
-      '<select id="fwpHasWaterInletSel" class="fwp-select" onchange="window.FieldWaterPump._onWaterInletSettingChange()">' +
-      '<option value=""' + (st.hasWaterInlet === '' ? ' selected' : '') + '>未設定</option>' +
-      '<option value="true"' + (st.hasWaterInlet === 'true' ? ' selected' : '') + '>あり</option>' +
-      '<option value="false"' + (st.hasWaterInlet === 'false' ? ' selected' : '') + '>なし</option>' +
-      '</select>' +
-      '<div id="fwpMonthWrap" style="margin-top:8px;display:' + (st.hasWaterInlet === 'false' ? 'none' : 'block') + ';">' +
-      '<label style="display:block;font-size:11.5px;font-weight:bold;color:#475569;margin-bottom:2px;">稼働期間（何月〜何月）</label>' +
-      '<div class="fwp-month-row">' +
-      '<select id="fwpStartMonthSel" class="fwp-select" style="flex:1;" onchange="window.FieldWaterPump._onMonthSettingChange()">' + buildMonthOptionsHtml(st.startMonth) + '</select>' +
-      '<span style="font-weight:bold;color:#1565c0;">〜</span>' +
-      '<select id="fwpEndMonthSel" class="fwp-select" style="flex:1;" onchange="window.FieldWaterPump._onMonthSettingChange()">' + buildMonthOptionsHtml(st.endMonth) + '</select>' +
+      '<div class="fwp-modal-section-title"><span>💧 給水栓 ON / OFF</span>' +
+      '<button type="button" class="fwp-loc-btn" title="給水栓の位置を確認" aria-label="給水栓の位置を確認" ' +
+      'onclick="window.FieldWaterPump.checkValveLocation(\'' + jsPid + '\',\'' + jsPage + '\')">📍 位置確認</button>' +
       '</div>' +
-      '<div style="font-size:10.5px;color:#64748b;margin-top:4px;">年またぎ（例: 10月〜3月）にも対応しています</div>' +
+      seasonAlertHtml + bulkHtml + rowsHtml +
       '</div>' +
+      '<div class="fwp-modal-section">' +
+      '<div class="fwp-modal-section-title"><span>⚙️ 稼働期間</span></div>' +
+      periodInfo +
       '</div>' +
       '</div>' +
       '<div class="fwp-modal-foot">' +
@@ -590,45 +709,26 @@
     renderWaterModal();
   }
 
-  function _onWaterInletSettingChange() {
-    if (!_modalState || _modalState.mode !== 'water') return;
-    var sel = document.getElementById('fwpHasWaterInletSel');
-    _modalState.hasWaterInlet = sel ? sel.value : '';
-    renderWaterModal();
-  }
-
-  function _onMonthSettingChange() {
-    if (!_modalState || _modalState.mode !== 'water') return;
-    var s = document.getElementById('fwpStartMonthSel');
-    var e = document.getElementById('fwpEndMonthSel');
-    _modalState.startMonth = s ? normalizeMonth(s.value) : null;
-    _modalState.endMonth = e ? normalizeMonth(e.value) : null;
-    renderWaterModal();
-  }
-
   async function _saveWaterModal() {
     if (!_modalState || _modalState.mode !== 'water') return;
     var st = _modalState;
     var p = getPolyById(st.polyId);
     if (!p) return;
 
-    var hasWI = st.hasWaterInlet === 'true' ? true : (st.hasWaterInlet === 'false' ? false : null);
-    var startMonth = hasWI === false ? null : normalizeMonth(st.startMonth);
-    var endMonth = hasWI === false ? null : normalizeMonth(st.endMonth);
     var anyOn = false;
     var outValves = {};
     for (var i = 1; i <= st.valveCount; i++) {
-      var v = hasWI === false ? 'stopped' : (st.valveStates[String(i)] === 'supplying' ? 'supplying' : 'stopped');
+      var v = st.valveStates[String(i)] === 'supplying' ? 'supplying' : 'stopped';
       outValves[String(i)] = v;
       if (v === 'supplying') anyOn = true;
     }
 
     if (anyOn) {
-      var periodStr = formatActiveMonths(startMonth, endMonth);
-      var inSeason = isWithinActiveMonths(startMonth, endMonth);
+      var periodStr = formatActiveMonths(st.startMonth, st.endMonth);
+      var inSeason = isWithinActiveMonths(st.startMonth, st.endMonth);
       if (periodStr && !inSeason) {
         var curMonth = getCurrentJstMonth();
-        var ok = await confirmMsg('この圃場の給水口稼働期間は ' + periodStr + ' です（現在は' + curMonth + '月で期間外）。\nそれでも給水をONにして保存しますか？');
+        var ok = await confirmMsg('この圃場の給水栓稼働期間は ' + periodStr + ' です（現在は' + curMonth + '月で期間外）。\nそれでも給水をONにして保存しますか？');
         if (!ok) return;
       }
     }
@@ -640,18 +740,8 @@
       saveBtn.textContent = '保存中…';
     }
 
-    var prevSnap = {
-      water_status: p.water_status,
-      hasWaterInlet: p.hasWaterInlet,
-      waterInletStartMonth: p.waterInletStartMonth,
-      waterInletEndMonth: p.waterInletEndMonth
-    };
-    var nextSnap = {
-      water_status: statusStr,
-      hasWaterInlet: hasWI,
-      waterInletStartMonth: startMonth,
-      waterInletEndMonth: endMonth
-    };
+    var prevSnap = { water_status: p.water_status };
+    var nextSnap = { water_status: statusStr };
 
     Object.assign(p, nextSnap);
     patchFieldInCaches(st.polyId, nextSnap);
@@ -660,7 +750,7 @@
     try {
       await global.callGAS('updatePolygon', Object.assign({ id: st.polyId }, nextSnap));
       closeModal();
-      showToast('💧 給水口設定を保存しました', 'ok');
+      showToast('💧 給水栓の状態を保存しました', 'ok');
     } catch (err) {
       Object.assign(p, prevSnap);
       patchFieldInCaches(st.polyId, prevSnap);
@@ -669,7 +759,7 @@
         saveBtn.disabled = false;
         saveBtn.textContent = '保存する';
       }
-      showToast('⚠️ 給水口設定の保存に失敗しました: ' + ((err && err.message) || err), 'error');
+      showToast('⚠️ 給水栓の保存に失敗しました: ' + ((err && err.message) || err), 'error');
     }
   }
 
@@ -853,7 +943,6 @@
       saveBtn.textContent = '保存中…';
     }
 
-    // 楽観反映
     updates.forEach(function (u) {
       var target = allMachines.find(function (m) { return m && String(m.id) === String(u.id); });
       if (target) {
@@ -909,7 +998,8 @@
         var st = getEffectiveWaterInletState(p);
         if (st === 'none') noneCnt++;
         else if (st === 'yes') {
-          if (isWithinActiveMonths(p.waterInletStartMonth, p.waterInletEndMonth, curMonth)) offInCnt++;
+          var period = resolveFieldPeriod(p);
+          if (isWithinActiveMonths(period.startMonth, period.endMonth, curMonth)) offInCnt++;
           else offOutCnt++;
         } else {
           unsetCnt++;
@@ -921,13 +1011,14 @@
     return '<div class="leg-item"><div class="leg-color" style="background:#1E88E5;"></div>給水中 ON (' + onCnt + ')</div>' +
       '<div class="leg-item"><div class="leg-color" style="background:#EF5350;"></div>止水中・期間内 (' + offInCnt + ')</div>' +
       '<div class="leg-item"><div class="leg-color" style="background:#78909C;"></div>稼働期間外 (' + offOutCnt + ')</div>' +
-      '<div class="leg-item"><div class="leg-color" style="background:#616161;"></div>給水口なし (' + noneCnt + ')</div>' +
+      '<div class="leg-item"><div class="leg-color" style="background:#616161;"></div>給水栓なし (' + noneCnt + ')</div>' +
       '<div class="leg-item"><div class="leg-color" style="background:#BDBDBD;"></div>未設定 (' + unsetCnt + ')</div>' +
       (pumpCnt > 0 ? '<div style="font-size:10.5px;color:#00695C;font-weight:bold;margin-top:2px;">🚰 ポンプ設置中: ' + pumpCnt + '圃場</div>' : '');
   }
 
   global.FieldWaterPump = {
     normalizeHasWaterInlet: normalizeHasWaterInlet,
+    normalizeHasDrainOutlet: normalizeHasDrainOutlet,
     normalizeMonth: normalizeMonth,
     getCurrentJstMonth: getCurrentJstMonth,
     parseWaterStatus: parseWaterStatus,
@@ -938,6 +1029,8 @@
     formatActiveMonths: formatActiveMonths,
     isWithinActiveMonths: isWithinActiveMonths,
     getEffectiveWaterInletState: getEffectiveWaterInletState,
+    getEffectiveDrainState: getEffectiveDrainState,
+    resolveFieldPeriod: resolveFieldPeriod,
     getWaterFieldColor: getWaterFieldColor,
     getAllMachines: getAllMachines,
     isPumpMachine: isPumpMachine,
@@ -951,10 +1044,9 @@
     openWaterModal: openWaterModal,
     openPumpModal: openPumpModal,
     closeModal: closeModal,
+    checkValveLocation: checkValveLocation,
     _toggleValve: _toggleValve,
     _setAllValves: _setAllValves,
-    _onWaterInletSettingChange: _onWaterInletSettingChange,
-    _onMonthSettingChange: _onMonthSettingChange,
     _saveWaterModal: _saveWaterModal,
     _togglePump: _togglePump,
     _toggleShowAllMachines: _toggleShowAllMachines,

@@ -1980,6 +1980,8 @@ window.computeFieldMapDeltaFp_ = (f) => {
     String(f.hasWaterInlet == null ? '' : f.hasWaterInlet),
     String(f.waterInletStartMonth || ''),
     String(f.waterInletEndMonth || ''),
+    String(f.hasDrainOutlet == null ? '' : f.hasDrainOutlet),
+    String(f.fieldArea || ''),
     String(f.uneSimData || ''),
     coordsKey
   ].join('\u0001');
@@ -2035,6 +2037,8 @@ window.patchInitCacheMapDelta_ = (delta) => {
         hasWaterInlet: it.hasWaterInlet !== undefined ? it.hasWaterInlet : (prev.hasWaterInlet !== undefined ? prev.hasWaterInlet : null),
         waterInletStartMonth: it.waterInletStartMonth !== undefined ? it.waterInletStartMonth : (prev.waterInletStartMonth !== undefined ? prev.waterInletStartMonth : null),
         waterInletEndMonth: it.waterInletEndMonth !== undefined ? it.waterInletEndMonth : (prev.waterInletEndMonth !== undefined ? prev.waterInletEndMonth : null),
+        hasDrainOutlet: it.hasDrainOutlet !== undefined ? it.hasDrainOutlet : (prev.hasDrainOutlet !== undefined ? prev.hasDrainOutlet : null),
+        fieldArea: it.fieldArea !== undefined ? String(it.fieldArea || '').trim() : (prev.fieldArea || ''),
         soilType: it.soilType || prev.soilType || '',
         photos: Array.isArray(prev.photos) ? prev.photos : []
       });
@@ -2222,6 +2226,8 @@ window.applyMapDeltaFields_ = (delta) => {
         loadedPolygons[id].hasWaterInlet = f.hasWaterInlet !== undefined ? f.hasWaterInlet : (existing && existing.hasWaterInlet !== undefined ? existing.hasWaterInlet : null);
         loadedPolygons[id].waterInletStartMonth = f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : (existing && existing.waterInletStartMonth !== undefined ? existing.waterInletStartMonth : null);
         loadedPolygons[id].waterInletEndMonth = f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : (existing && existing.waterInletEndMonth !== undefined ? existing.waterInletEndMonth : null);
+        loadedPolygons[id].hasDrainOutlet = f.hasDrainOutlet !== undefined ? f.hasDrainOutlet : (existing && existing.hasDrainOutlet !== undefined ? existing.hasDrainOutlet : null);
+        loadedPolygons[id].fieldArea = f.fieldArea !== undefined ? String(f.fieldArea || '').trim() : ((existing && existing.fieldArea) || '');
         loadedPolygons[id].soilType = f.soilType || (existing && existing.soilType) || '';
         loadedPolygons[id].toukiId = f.toukiId || (existing && existing.toukiId) || '';
         loadedPolygons[id]._mapDeltaFp = fp;
@@ -2257,6 +2263,8 @@ window.applyMapDeltaFields_ = (delta) => {
         hasWaterInlet: p.hasWaterInlet,
         waterInletStartMonth: p.waterInletStartMonth,
         waterInletEndMonth: p.waterInletEndMonth,
+        hasDrainOutlet: p.hasDrainOutlet,
+        fieldArea: p.fieldArea || '',
         uneSimData: p.uneSimData,
         coords: coords
       });
@@ -2566,6 +2574,7 @@ function renderInitData(data, opts) {
     pdlViewpoints = data.pdl.viewpoints;
     window.pdlViewpoints = pdlViewpoints;
   }
+  window.pdlFieldAreas = Array.isArray(data.pdl.fieldAreas) ? data.pdl.fieldAreas : [];
   if (Array.isArray(data.pdl.userLocations) && data.pdl.userLocations.length) {
     window.pdlUserLocations = data.pdl.userLocations;
     if (!String(localStorage.getItem('passionMapUserLocation') || '').trim()) {
@@ -2673,6 +2682,8 @@ function renderInitData(data, opts) {
           loadedPolygons[f.id].hasWaterInlet = f.hasWaterInlet !== undefined ? f.hasWaterInlet : null;
           loadedPolygons[f.id].waterInletStartMonth = f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : null;
           loadedPolygons[f.id].waterInletEndMonth = f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : null;
+          loadedPolygons[f.id].hasDrainOutlet = f.hasDrainOutlet !== undefined ? f.hasDrainOutlet : null;
+          loadedPolygons[f.id].fieldArea = String(f.fieldArea || '').trim();
           loadedPolygons[f.id].soilType = f.soilType || '';
           if (typeof window.computeFieldMapDeltaFp_ === 'function') {
             loadedPolygons[f.id]._mapDeltaFp = window.computeFieldMapDeltaFp_({
@@ -2687,6 +2698,8 @@ function renderInitData(data, opts) {
               hasWaterInlet: f.hasWaterInlet !== undefined ? f.hasWaterInlet : null,
               waterInletStartMonth: f.waterInletStartMonth !== undefined ? f.waterInletStartMonth : null,
               waterInletEndMonth: f.waterInletEndMonth !== undefined ? f.waterInletEndMonth : null,
+              hasDrainOutlet: f.hasDrainOutlet !== undefined ? f.hasDrainOutlet : null,
+              fieldArea: String(f.fieldArea || '').trim(),
               uneSimData: f.uneSimData || '',
               coords: Array.isArray(f.coords) ? f.coords : []
             });
@@ -4010,6 +4023,7 @@ function initMap() {
   };
 
   infoWindow = new google.maps.InfoWindow();
+  window.infoWindow = infoWindow;
   google.maps.event.addListener(map, 'click', (e) => {
     if (window.ViewpointPicker && ((typeof window.ViewpointPicker.isOpen === 'function' && window.ViewpointPicker.isOpen()) || (typeof window.ViewpointPicker.wasJustHandled === 'function' && window.ViewpointPicker.wasJustHandled()))) {
       return;
@@ -20786,47 +20800,69 @@ window.refreshIrrigationValveUI = () => {
     return;
   }
 
+  const isWaterInletOn_ = (poly) => {
+    if (!poly) return false;
+    const norm = window.FieldWaterPump && typeof window.FieldWaterPump.normalizeHasWaterInlet === 'function'
+      ? window.FieldWaterPump.normalizeHasWaterInlet(poly.hasWaterInlet)
+      : (poly.hasWaterInlet === true || poly.hasWaterInlet === 'true' || poly.hasWaterInlet === 'あり' ? true : (poly.hasWaterInlet === false || poly.hasWaterInlet === 'false' || poly.hasWaterInlet === 'なし' ? false : null));
+    return norm === true;
+  };
+  const isWaterInletNone_ = (poly) => {
+    if (!poly) return false;
+    const norm = window.FieldWaterPump && typeof window.FieldWaterPump.normalizeHasWaterInlet === 'function'
+      ? window.FieldWaterPump.normalizeHasWaterInlet(poly.hasWaterInlet)
+      : (poly.hasWaterInlet === true || poly.hasWaterInlet === 'true' || poly.hasWaterInlet === 'あり' ? true : (poly.hasWaterInlet === false || poly.hasWaterInlet === 'false' || poly.hasWaterInlet === 'なし' ? false : null));
+    return norm === false;
+  };
+  const eligibleFieldIds = fieldIds.filter(pid => isWaterInletOn_(loadedPolygons[pid]));
+  if (eligibleFieldIds.length === 0 && fieldIds.every(pid => isWaterInletNone_(loadedPolygons[pid]))) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    if (typeof window.refreshDrainageValveUI === 'function') window.refreshDrainageValveUI();
+    if (typeof window.refreshIrrigationPumpUI === 'function') window.refreshIrrigationPumpUI();
+    return;
+  }
+
   let html = `<div style="background:#e3f2fd; padding:12px; border-radius:8px; border:1px solid #90caf9;">
           <div style="font-weight:bold; color:#1565C0; margin-bottom:8px;">💧 吸水栓（給水栓）開・閉登録</div>
           <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">畝CADの吸水ピン番号に対応（開＝給水中 / 閉＝止水中）</div>`;
 
   let anyValve = false;
-  fieldIds.forEach(pid => {
+  eligibleFieldIds.forEach(pid => {
     const poly = loadedPolygons[pid];
     const pins = window.getWaterInPins(poly);
+    const valveCount = pins.length > 0 ? pins.length : 1;
     const statusObj = window.parseWaterStatusObj(poly.water_status);
     const safePid = String(pid).replace(/'/g, "\\'");
     html += `<div class="irrig-field-block" data-poly-id="${pid}" style="background:#fff; padding:10px; border-radius:8px; margin-bottom:10px; border:1px solid #bbdefb;">
-              <button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#FF9800; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">💧 水栓・CADを開く</button>
-            </div>`;
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                <div style="font-weight:bold; color:#1565C0; font-size:13px;">📍 ${poly.name || pid}</div>
+                <button type="button" onclick="openAdminCadForField('${safePid}')" style="background:#FF9800; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">💧 水栓・CADを開く</button>
+              </div>`;
     if (typeof window.preloadAdminCadIframe === 'function') {
       window.preloadAdminCadIframe();
     }
-    if (pins.length === 0) {
-      html += `<div style="font-size:12px; color:#888;">この圃場にはCADの吸水ピンが登録されていません。</div>`;
-    } else {
-      anyValve = true;
-      html += `<div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+    anyValve = true;
+    html += `<div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
               <button type="button" onclick="setAllIrrigationValves('${pid}', 'supplying')" style="background:#E3F2FD; color:#1976D2; border:1px solid #2196F3; padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;">すべて開</button>
               <button type="button" onclick="setAllIrrigationValves('${pid}', 'stopped')" style="background:#FFEBEE; color:#D32F2F; border:1px solid #F44336; padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;">すべて閉</button>
             </div>`;
-      for (let i = 1; i <= pins.length; i++) {
-        const key = `${pid}_${i}`;
-        const cur = prev[key] || (statusObj[String(i)] === 'supplying' ? 'supplying' : 'stopped');
-        html += `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; padding:8px; border:1px solid #e3f2fd; border-radius:6px; background:#fafcff;">
-                <span style="font-weight:bold; font-size:14px; color:#1565C0;">💧 吸水栓 ${i}</span>
+    for (let i = 1; i <= valveCount; i++) {
+      const key = `${pid}_${i}`;
+      const cur = prev[key] || (statusObj[String(i)] === 'supplying' ? 'supplying' : 'stopped');
+      html += `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; padding:8px; border:1px solid #e3f2fd; border-radius:6px; background:#fafcff;">
+                <span style="font-weight:bold; font-size:14px; color:#1565C0;">💧 給水栓 ${i}</span>
                 <select class="form-input irrig-valve-select" data-poly-id="${pid}" data-valve="${i}" style="width:auto; min-width:110px; margin-bottom:0; padding:8px; font-weight:bold;">
                   <option value="supplying" ${cur === 'supplying' ? 'selected' : ''}>🔓 開</option>
                   <option value="stopped" ${cur === 'stopped' ? 'selected' : ''}>🔒 閉</option>
                 </select>
               </div>`;
-      }
     }
     html += `</div>`;
   });
 
   if (!anyValve) {
-    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に吸水栓がありません。畝CADで吸水ピンを登録してください。</div>`;
+    html += `<div style="font-size:12px; color:#c62828; margin-top:4px;">選択中の圃場に給水栓が登録されていません。</div>`;
     if (isAdmin && fieldIds.length > 0) {
       const firstId = String(fieldIds[0]).replace(/'/g, "\\'");
       html += `<button type="button" onclick="openAdminCadForField('${firstId}')" style="margin-top:8px; width:100%; background:#FF9800; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:bold; cursor:pointer;">🚜 畝CADを開いて吸水ピンを登録</button>`;
@@ -20869,12 +20905,25 @@ window.refreshDrainageValveUI = () => {
     return;
   }
 
+  const normHasDrain_ = (poly) => {
+    if (!poly) return null;
+    return window.FieldWaterPump && typeof window.FieldWaterPump.normalizeHasDrainOutlet === 'function'
+      ? window.FieldWaterPump.normalizeHasDrainOutlet(poly.hasDrainOutlet)
+      : (poly.hasDrainOutlet === true || poly.hasDrainOutlet === 'true' || poly.hasDrainOutlet === 'あり' ? true : (poly.hasDrainOutlet === false || poly.hasDrainOutlet === 'false' || poly.hasDrainOutlet === 'なし' ? false : null));
+  };
+  const eligibleDrainIds = fieldIds.filter(pid => normHasDrain_(loadedPolygons[pid]) !== false);
+  if (eligibleDrainIds.length === 0) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+
   let html = `<div style="background:#e0f7fa; padding:12px; border-radius:8px; border:1px solid #4dd0e1;">
           <div style="font-weight:bold; color:#00838F; margin-bottom:8px;">🕳️ 排水溝 開・閉登録</div>
           <div style="font-size:11px; color:#546e7a; margin-bottom:10px;">畝CADの排水ピン番号に対応（開＝排水中 / 閉＝閉栓）</div>`;
 
   let anyValve = false;
-  fieldIds.forEach(pid => {
+  eligibleDrainIds.forEach(pid => {
     const poly = loadedPolygons[pid];
     const pins = window.getWaterOutPins(poly);
     const statusObj = window.parseDrainageStatusObj(poly.drainage_status);
@@ -21020,7 +21069,8 @@ window.hasAdminLoginForCad_ = () => {
   return false;
 };
 
-window.openAdminCadForField = (polyId) => {
+window.openAdminCadForField = (polyId, opts) => {
+  opts = opts || {};
   const pid = String(polyId || '');
   const poly = loadedPolygons[pid];
   if (!poly || poly.isMarker) {
@@ -21034,8 +21084,11 @@ window.openAdminCadForField = (polyId) => {
     if (typeof customAlert === 'function') customAlert('畝CAD画面の準備ができていません。ページを再読み込みしてください。');
     return;
   }
-  // 管理者未ログインでも iframe は開くが、Admin側でログイン必須（CADはログイン後）
-  if (!window.hasAdminLoginForCad_()) {
+  const highlightPin = String(opts.highlightPin || '').trim();
+  const cadViewOnly = !!opts.cadViewOnly;
+  const pinMode = String(opts.pinMode || '').trim();
+  // 管理者未ログインでも iframe は開くが、Admin側でログイン必須（CADはログイン後）。閲覧専用の位置確認では案内しない
+  if (!cadViewOnly && !window.hasAdminLoginForCad_()) {
     const msg = '畝CAD登録には管理者ログインが必要です。\nAdmin画面で管理者としてログインしてください。';
     if (typeof customAlert === 'function') customAlert(msg);
     else alert(msg);
@@ -21059,6 +21112,9 @@ window.openAdminCadForField = (polyId) => {
     fieldId: pid
   });
   if (fromBulk) params.set('fromBulkMemo', '1');
+  if (highlightPin) params.set('highlightPin', highlightPin);
+  if (cadViewOnly) params.set('cadViewOnly', '1');
+  if (pinMode) params.set('pinMode', pinMode);
   try {
     if (poly.coords && poly.coords.length) {
       let latSum = 0, lngSum = 0, n = 0;
@@ -21076,25 +21132,37 @@ window.openAdminCadForField = (polyId) => {
   } catch (e) { }
 
   const targetUrl = `admin.html?${params.toString()}`;
+  const cadOpts = { fromBulkMemo: !!fromBulk, highlightPin, cadViewOnly, pinMode };
+  const prevViewOnly = !!window._adminCadIframeViewOnly;
+  let needsReload = !iframe.src || !iframe.src.includes('admin.html') || !window._adminCadIframeReady || (prevViewOnly !== cadViewOnly);
+  if (!needsReload) {
+    try {
+      const ls = iframe.contentDocument && iframe.contentDocument.getElementById('loginScreen');
+      if (ls && ls.style && ls.style.display !== 'none' && cadViewOnly) needsReload = true;
+    } catch (eLs) { }
+  }
 
   // ⚡ 既に iframe に admin.html が読み込まれている場合は再リロードせず postMessage で瞬時切替！
-  if (iframe.src && iframe.src.includes('admin.html') && window._adminCadIframeReady) {
+  if (!needsReload) {
     try {
       try { iframe.contentWindow._cadOpenedFromBulkMemo = !!fromBulk; } catch (e0) { }
-      iframe.contentWindow.postMessage({ type: 'openCadField', fieldId: pid, fromBulkMemo: !!fromBulk }, '*');
-      if (typeof iframe.contentWindow.openCadRegistry === 'function') {
-        iframe.contentWindow.openCadRegistry(pid, { fromBulkMemo: !!fromBulk });
+      iframe.contentWindow.postMessage({ type: 'openCadField', fieldId: pid, fromBulkMemo: !!fromBulk, highlightPin, cadViewOnly, pinMode }, '*');
+      if ((highlightPin || pinMode || cadViewOnly) && typeof iframe.contentWindow.openCADMode === 'function') {
+        iframe.contentWindow.openCADMode(pid, cadOpts);
+      } else if (typeof iframe.contentWindow.openCadRegistry === 'function') {
+        iframe.contentWindow.openCadRegistry(pid, cadOpts);
       } else if (typeof iframe.contentWindow.openCADMode === 'function') {
-        iframe.contentWindow.openCADMode(pid);
+        iframe.contentWindow.openCADMode(pid, cadOpts);
       }
     } catch (e) {
       iframe.src = targetUrl;
     }
   } else {
-    // 初回読み込み
+    // 初回読み込みまたはモード切替
     iframe.src = targetUrl;
     window._adminCadIframeReady = true;
   }
+  window._adminCadIframeViewOnly = cadViewOnly;
 };
 
 // ⚡ 灌水作業選択時・静かなバックグラウンドでのCAD事前ウォームアップ（プリロード）

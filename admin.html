@@ -1038,10 +1038,20 @@
               <button type="button" onclick="openFieldOptionManager_('location', false, 'fieldLocation')"
                 style="background:none; border:none; color:#1976d2; font-size:11px; font-weight:bold; cursor:pointer; padding:0; white-space:nowrap;">＋追加・編集</button>
             </div>
-            <select id="fieldLocation" class="form-input" onchange="handleFieldOptionSelect_(this, 'location')" style="margin-bottom:0;">
+            <select id="fieldLocation" class="form-input" onchange="handleFieldOptionSelect_(this, 'location'); if (typeof refreshFieldAreaSelect_ === 'function') refreshFieldAreaSelect_('fieldLocation', 'fieldArea');" style="margin-bottom:0;">
               <option value="">未選択</option>
               <option value="__ADD_NEW__" style="color:#1976d2;font-weight:bold;">➕ 新規項目追加...</option>
               <option value="__MANAGE__" style="color:#d32f2f;font-weight:bold;">⚙️ 項目の編集・削除...</option>
+            </select>
+          </div>
+          <div>
+            <div style="display:flex; align-items:center; gap:4px; margin-bottom:2px;">
+              <label class="form-label" for="fieldArea" style="margin:0;">エリア</label>
+              <button type="button" onclick="openFieldFormHelp_('fieldArea')" aria-label="エリアの説明" title="エリアの説明"
+                style="width:16px; height:16px; border-radius:50%; border:1.5px solid #1976d2; background:#E3F2FD; color:#1565C0; font-size:10px; font-weight:bold; line-height:1; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">?</button>
+            </div>
+            <select id="fieldArea" class="form-input" onchange="if (typeof syncFieldAreaPeriodDisplay_ === 'function') syncFieldAreaPeriodDisplay_('fieldHasWaterInlet','fieldArea','fieldWaterInletPeriodWrap','fieldWaterInletPeriodText')" style="margin-bottom:0;">
+              <option value="">未選択</option>
             </select>
           </div>
           <div>
@@ -1117,36 +1127,33 @@
         </div>
         <div style="margin-bottom:10px;">
           <div style="display:flex; align-items:center; gap:4px; margin-bottom:2px;">
-            <label class="form-label" for="fieldHasWaterInlet" style="margin:0;">💧 給水口・稼働期間</label>
-            <button type="button" onclick="openFieldFormHelp_('waterInlet')" aria-label="給水口・稼働期間の説明" title="給水口・稼働期間の説明"
+            <label class="form-label" for="fieldHasWaterInlet" style="margin:0;">💧 給水栓</label>
+            <button type="button" onclick="openFieldFormHelp_('waterInlet')" aria-label="給水栓の説明" title="給水栓の説明"
               style="width:16px; height:16px; border-radius:50%; border:1.5px solid #1976d2; background:#E3F2FD; color:#1565C0; font-size:10px; font-weight:bold; line-height:1; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">?</button>
           </div>
-          <select id="fieldHasWaterInlet" class="form-input" onchange="toggleFieldWaterInletMonthRow_('fieldHasWaterInlet','fieldWaterInletPeriodWrap')" style="margin-bottom:6px;">
+          <select id="fieldHasWaterInlet" class="form-input" onchange="toggleFieldWaterInletMonthRow_('fieldHasWaterInlet','fieldWaterInletPeriodWrap'); if (typeof syncFieldAreaPeriodDisplay_ === 'function') syncFieldAreaPeriodDisplay_('fieldHasWaterInlet','fieldArea','fieldWaterInletPeriodWrap','fieldWaterInletPeriodText')" style="margin-bottom:6px;">
             <option value="">未設定</option>
             <option value="true">あり</option>
             <option value="false">なし</option>
           </select>
           <div id="fieldWaterInletPeriodWrap" style="display:none; padding:7px 9px; background:#E3F2FD; border:1px solid #90CAF9; border-radius:6px; font-size:12px;">
-            <div style="font-size:11px; font-weight:bold; color:#1565C0; margin-bottom:4px;">稼働期間（何月〜何月）</div>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <select id="fieldWaterInletStartMonth" class="form-input" style="flex:1; margin-bottom:0; padding:6px;">
-                <option value="">未設定</option>
-                <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
-                <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
-                <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
-                <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
-              </select>
-              <span style="color:#1565C0; font-weight:bold;">〜</span>
-              <select id="fieldWaterInletEndMonth" class="form-input" style="flex:1; margin-bottom:0; padding:6px;">
-                <option value="">未設定</option>
-                <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
-                <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
-                <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
-                <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
-              </select>
-            </div>
-            <div style="font-size:10px; color:#546E7A; margin-top:4px;">例: 4月〜9月（年またぎ 10月〜3月 も設定可）</div>
+            <div style="font-size:11px; font-weight:bold; color:#1565C0; margin-bottom:4px;">稼働期間（エリア設定）</div>
+            <div id="fieldWaterInletPeriodText" style="color:#0D47A1; font-weight:bold;">エリアを選ぶと表示されます</div>
+            <input type="hidden" id="fieldWaterInletStartMonth" value="">
+            <input type="hidden" id="fieldWaterInletEndMonth" value="">
           </div>
+        </div>
+        <div style="margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:4px; margin-bottom:2px;">
+            <label class="form-label" for="fieldHasDrainOutlet" style="margin:0;">🚩 排水口の有無</label>
+            <button type="button" onclick="openFieldFormHelp_('drainOutlet')" aria-label="排水口の説明" title="排水口の説明"
+              style="width:16px; height:16px; border-radius:50%; border:1.5px solid #1976d2; background:#E3F2FD; color:#1565C0; font-size:10px; font-weight:bold; line-height:1; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">?</button>
+          </div>
+          <select id="fieldHasDrainOutlet" class="form-input" style="margin-bottom:0;">
+            <option value="">未設定</option>
+            <option value="true">あり</option>
+            <option value="false">なし</option>
+          </select>
         </div>
         <div style="margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">
@@ -1216,7 +1223,7 @@
 
   <script src="api-client.js?v=1788600000726" defer></script>
   <script src="supabase-config.js?v=1788600000382" defer></script>
-  <script src="supabase-bridge.js?v=1788600000742" defer></script>
+  <script src="supabase-bridge.js?v=1788600000750" defer></script>
   <script src="org-invite.js?v=1788600000718" defer></script>
   <script src="tutorial.js?v=1788600000747" defer></script>
   <script src="location-pin.js?v=1788600000711" defer></script>
@@ -1224,7 +1231,7 @@
   <script src="map-print-guide.js?v=1788600000736" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
   <script src="cultivation-alerts.js?v=1788600000736" defer></script>
-  <script src="admin.js?v=1788600000749" defer></script>
+  <script src="admin.js?v=1788600000750" defer></script>
   <script src="find-hub.js?v=1788600000736" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1233,9 +1240,9 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000749" defer></script>
+  <script src="release-notes.js?v=1788600000750" defer></script>
   <script src="tracking.js?v=1788600000746" defer></script>
-  <script src="cad.js?v=1788600000718" defer></script>
+  <script src="cad.js?v=1788600000750" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>
   <script type="importmap">

@@ -541,6 +541,9 @@ function parseMapDeepLinkFromSearch(search) {
         cadFieldId: targetFieldId,
         fromBulkMemo: fromBulkMemo,
         fromWorkerMapSelect: fromWorkerMapSelect,
+        highlightPin: urlParams.get('highlightPin') || '',
+        cadViewOnly: !!(urlParams.get('cadViewOnly') && (urlParams.get('cadViewOnly') === '1' || urlParams.get('cadViewOnly') === 'true')),
+        pinMode: urlParams.get('pinMode') || '',
         action: urlParams.get('action'),
         startDraw: urlParams.get('startDraw') || urlParams.get('mode') || urlParams.get('regMode'),
         sharedText: [urlParams.get('title'), urlParams.get('text'), urlParams.get('url')].filter(Boolean).join(' ')
@@ -563,7 +566,10 @@ try {
 window._adminLoginConfirmed = false;
 window._pendingCadOpenAfterLogin_ = null;
 
+window.isCadViewOnlyMode_ = () => !!(window._cadViewOnlySession || (pendingMapDeepLink && pendingMapDeepLink.cadViewOnly));
+
 window.isAdminAuthenticatedForCad_ = () => {
+    if (window.isCadViewOnlyMode_()) return true;
     if (window._adminLoginConfirmed) return true;
     try {
         const role = localStorage.getItem('passionMapUserRole') || '';
@@ -602,10 +608,14 @@ window.showAdminLoginForCad_ = (msg) => {
     } catch (e) { }
 };
 
-window.queueCadOpenAfterAdminLogin_ = (fieldId, fromBulkMemo) => {
+window.queueCadOpenAfterAdminLogin_ = (fieldId, fromBulkMemo, extraOpts) => {
+    extraOpts = extraOpts || {};
     window._pendingCadOpenAfterLogin_ = {
         fieldId: String(fieldId || ''),
-        fromBulkMemo: !!fromBulkMemo
+        fromBulkMemo: !!fromBulkMemo,
+        highlightPin: String(extraOpts.highlightPin || ''),
+        cadViewOnly: !!extraOpts.cadViewOnly,
+        pinMode: String(extraOpts.pinMode || '')
     };
     window.showAdminLoginForCad_('⛔ 畝CADを開くには管理者としてログインしてください');
 };
@@ -613,14 +623,22 @@ window.queueCadOpenAfterAdminLogin_ = (fieldId, fromBulkMemo) => {
 window.flushPendingCadOpenAfterLogin_ = () => {
     const pending = window._pendingCadOpenAfterLogin_;
     if (!pending || !pending.fieldId) return;
-    if (!window.isAdminAuthenticatedForCad_()) return;
+    if (!pending.cadViewOnly && !window.isAdminAuthenticatedForCad_()) return;
     window._pendingCadOpenAfterLogin_ = null;
     window._cadOpenedFromBulkMemo = !!pending.fromBulkMemo;
+    const cadOpts = {
+        fromBulkMemo: !!pending.fromBulkMemo,
+        highlightPin: pending.highlightPin || '',
+        cadViewOnly: !!pending.cadViewOnly,
+        pinMode: pending.pinMode || ''
+    };
     const openNow = () => {
-        if (typeof window.openCadRegistry === 'function') {
-            window.openCadRegistry(pending.fieldId, { fromBulkMemo: !!pending.fromBulkMemo });
+        if ((cadOpts.highlightPin || cadOpts.pinMode || cadOpts.cadViewOnly) && typeof window.openCADMode === 'function') {
+            window.openCADMode(pending.fieldId, cadOpts);
+        } else if (typeof window.openCadRegistry === 'function') {
+            window.openCadRegistry(pending.fieldId, cadOpts);
         } else if (typeof window.openCADMode === 'function') {
-            window.openCADMode(pending.fieldId);
+            window.openCADMode(pending.fieldId, cadOpts);
         }
     };
     // 圃場データ到着待ち
@@ -635,9 +653,10 @@ window.flushPendingCadOpenAfterLogin_ = () => {
     tryOpen(0);
 };
 
-window.requireAdminLoginForCad_ = (fieldId, fromBulkMemo) => {
+window.requireAdminLoginForCad_ = (fieldId, fromBulkMemo, extraOpts) => {
+    if (extraOpts && extraOpts.cadViewOnly) return true;
     if (window.isAdminAuthenticatedForCad_()) return true;
-    window.queueCadOpenAfterAdminLogin_(fieldId, fromBulkMemo);
+    window.queueCadOpenAfterAdminLogin_(fieldId, fromBulkMemo, extraOpts);
     return false;
 };
 
@@ -659,11 +678,21 @@ if (!window._openCadFieldMsgBound_) {
         }
         const fieldId = data.fieldId;
         if (!fieldId) return;
-        if (!window.requireAdminLoginForCad_(fieldId, !!window._cadOpenedFromBulkMemo)) return;
-        if (typeof window.openCadRegistry === 'function') {
-            window.openCadRegistry(fieldId, { fromBulkMemo: !!window._cadOpenedFromBulkMemo });
+        const cadOpts = {
+            fromBulkMemo: !!window._cadOpenedFromBulkMemo,
+            highlightPin: String(data.highlightPin || ''),
+            cadViewOnly: !!data.cadViewOnly,
+            pinMode: String(data.pinMode || '')
+        };
+        if (cadOpts.cadViewOnly) window._cadViewOnlySession = true;
+        else if (Object.prototype.hasOwnProperty.call(data, 'cadViewOnly')) window._cadViewOnlySession = false;
+        if (!cadOpts.cadViewOnly && !window.requireAdminLoginForCad_(fieldId, cadOpts.fromBulkMemo, cadOpts)) return;
+        if ((cadOpts.highlightPin || cadOpts.pinMode || cadOpts.cadViewOnly) && typeof window.openCADMode === 'function') {
+            window.openCADMode(fieldId, cadOpts);
+        } else if (typeof window.openCadRegistry === 'function') {
+            window.openCadRegistry(fieldId, cadOpts);
         } else if (typeof window.openCADMode === 'function') {
-            window.openCADMode(fieldId);
+            window.openCADMode(fieldId, cadOpts);
         }
     });
 }
@@ -952,14 +981,25 @@ function applyPendingMapDeepLink() {
     if (link.openCad && link.cadFieldId) {
         const cadFieldId = link.cadFieldId;
         window._cadOpenedFromBulkMemo = !!link.fromBulkMemo;
-        if (window.requireAdminLoginForCad_(cadFieldId, !!link.fromBulkMemo)) {
+        const cadOpts = {
+            fromBulkMemo: !!link.fromBulkMemo,
+            highlightPin: String(link.highlightPin || ''),
+            cadViewOnly: !!link.cadViewOnly,
+            pinMode: String(link.pinMode || '')
+        };
+        if (cadOpts.cadViewOnly) window._cadViewOnlySession = true;
+        if (cadOpts.cadViewOnly || window.requireAdminLoginForCad_(cadFieldId, cadOpts.fromBulkMemo, cadOpts)) {
             const tryOpenCad = (attempt) => {
+                if (loadedPolygons[cadFieldId] && (cadOpts.highlightPin || cadOpts.pinMode || cadOpts.cadViewOnly) && typeof window.openCADMode === 'function') {
+                    window.openCADMode(cadFieldId, cadOpts);
+                    return;
+                }
                 if (loadedPolygons[cadFieldId] && typeof window.openCadRegistry === 'function') {
-                    window.openCadRegistry(cadFieldId, { fromBulkMemo: !!link.fromBulkMemo });
+                    window.openCadRegistry(cadFieldId, cadOpts);
                     return;
                 }
                 if (loadedPolygons[cadFieldId] && typeof window.openCADMode === 'function') {
-                    window.openCADMode(cadFieldId);
+                    window.openCADMode(cadFieldId, cadOpts);
                     return;
                 }
                 if (attempt < 80) setTimeout(() => tryOpenCad(attempt + 1), 200);
@@ -1279,6 +1319,8 @@ function serializeAdminPolygon_(obj) {
         hasWaterInlet: normalizeHasWaterInletAdmin_(obj.hasWaterInlet),
         waterInletStartMonth: normalizeWaterMonthAdmin_(obj.waterInletStartMonth),
         waterInletEndMonth: normalizeWaterMonthAdmin_(obj.waterInletEndMonth),
+        hasDrainOutlet: normalizeHasWaterInletAdmin_(obj.hasDrainOutlet),
+        fieldArea: String(obj.fieldArea || '').trim(),
         author: obj.author || ''
     };
 }
@@ -1307,6 +1349,7 @@ function persistAdminInitCache_() {
                 locations: pdlLocations,
                 locationDetails: pdlLocationDetails,
                 viewpoints: window.pdlViewpoints || (cached.pdl && cached.pdl.viewpoints) || [],
+                fieldAreas: window.pdlFieldAreas || (cached.pdl && cached.pdl.fieldAreas) || [],
                 userLocations: window.pdlUserLocations || (cached.pdl && cached.pdl.userLocations) || [],
                 conditions: pdlConditions,
                 statuses: pdlStatuses,
@@ -1499,6 +1542,8 @@ function syncUpdatePolygon_(p, extra) {
         if (payload.hasWaterInlet === undefined) payload.hasWaterInlet = normalizeHasWaterInletAdmin_(p.hasWaterInlet);
         if (payload.waterInletStartMonth === undefined) payload.waterInletStartMonth = normalizeWaterMonthAdmin_(p.waterInletStartMonth);
         if (payload.waterInletEndMonth === undefined) payload.waterInletEndMonth = normalizeWaterMonthAdmin_(p.waterInletEndMonth);
+        if (payload.hasDrainOutlet === undefined) payload.hasDrainOutlet = normalizeHasWaterInletAdmin_(p.hasDrainOutlet);
+        if (payload.fieldArea === undefined) payload.fieldArea = String(p.fieldArea || '').trim();
         if (payload.area == null && p.area != null) payload.area = p.area;
         if (payload.coords == null && p.coords) payload.coords = JSON.stringify(p.coords);
         if (payload.color == null && p.color != null) payload.color = p.color;
@@ -1852,6 +1897,11 @@ function applyMasterServerList_(type, updatedList) {
         pdlLocationDetails = updatedList;
         pdlLocations = (updatedList || []).map(l => l.name || l);
         if (typeof window.refreshFieldOptionSelects_ === 'function') window.refreshFieldOptionSelects_('location');
+    } else if (type === 'fieldArea') {
+        window.pdlFieldAreas = updatedList || [];
+        if (typeof window.refreshFieldAreaSelect_ === 'function') {
+            window.refreshFieldAreaSelect_('fieldLocation', 'fieldArea');
+        }
     } else if (type === 'tool') pdlTools = updatedList;
     else if (type === 'material') pdlMaterials = updatedList;
     else if (type === 'pesticide') pdlPesticides = updatedList || [];
@@ -1871,7 +1921,9 @@ function applyOptimisticMasterChange_(type, act, value) {
         if (act === 'add' || act === 'merge') {
             arr.push(value);
         } else if (act === 'edit') {
-            const orig = value && (value.originalName != null ? value.originalName : value.id);
+            const orig = type === 'fieldArea'
+                ? (String((value && value.originalLocation) || '') + '|' + String((value && value.originalName) || ''))
+                : (value && (value.originalName != null ? value.originalName : value.id));
             const nextData = (value && value.newData) ? value.newData : value;
             arr = arr.map(item => {
                 const key = itemKey(item);
@@ -1883,6 +1935,9 @@ function applyOptimisticMasterChange_(type, act, value) {
             arr = arr.filter(item => {
                 if (type === 'container' && value && typeof value === 'object') {
                     return !((item.name || item) === value.name && (item.crop || '') === (value.crop || ''));
+                }
+                if (type === 'fieldArea' && value && typeof value === 'object') {
+                    return !(String((item && item.location) || '') === String(value.location || '') && String((item && item.name) || '') === String(value.name || ''));
                 }
                 const delId = value && (value.id != null ? value.id : value.name);
                 return String(itemKey(item)) !== String(delId);
@@ -1904,6 +1959,10 @@ function applyOptimisticMasterChange_(type, act, value) {
         pdlLocations = (v || []).map(l => l.name || l);
         if (typeof window.refreshFieldOptionSelects_ === 'function') window.refreshFieldOptionSelects_('location');
     }, nameOf);
+    else if (type === 'fieldArea') wrap(() => window.pdlFieldAreas, v => {
+        window.pdlFieldAreas = v;
+        if (typeof window.refreshFieldAreaSelect_ === 'function') window.refreshFieldAreaSelect_('fieldLocation', 'fieldArea');
+    }, item => String((item && item.location) || '') + '|' + String((item && item.name) || item || ''));
     else if (type === 'tool') wrap(() => pdlTools, v => { pdlTools = v; }, nameOf);
     else if (type === 'material') wrap(() => pdlMaterials, v => { pdlMaterials = v; }, nameOf);
     else if (type === 'pesticide') wrap(() => pdlPesticides, v => { pdlPesticides = v; }, item => item.id || item.name);
@@ -2190,6 +2249,15 @@ async function restoreAdminSupabaseSession_(options = {}) {
             }
 
             if (role !== '管理者') {
+                if (window.isCadViewOnlyMode_()) {
+                    window._cadViewOnlySession = true;
+                    if (loginScreen) loginScreen.style.display = 'none';
+                    ensureAdminInitDataLoad_('cad-view-only');
+                    mapInitPromise.then(() => {
+                        applyPendingMapDeepLink();
+                    });
+                    return;
+                }
                 showLogin_("⛔ 管理者の役割がありません");
                 try {
                     if (typeof window.cadCloseRegistryModal_ === 'function') window.cadCloseRegistryModal_();
@@ -2975,6 +3043,10 @@ function renderInitData(data, opts) {
             window.pdlViewpoints = data.pdl.viewpoints;
         } else if (!Array.isArray(window.pdlViewpoints)) {
             window.pdlViewpoints = [];
+        }
+        window.pdlFieldAreas = Array.isArray(data.pdl.fieldAreas) ? data.pdl.fieldAreas : [];
+        if (typeof window.refreshFieldAreaSelect_ === 'function') {
+            window.refreshFieldAreaSelect_('fieldLocation', 'fieldArea');
         }
         if (Array.isArray(data.pdl.userLocations) && data.pdl.userLocations.length) {
             window.pdlUserLocations = data.pdl.userLocations;
@@ -5455,6 +5527,7 @@ window.getMasterTypeInfo = (type) => {
         crop: { title: '🌱 作物マスタ', desc: '作物名・タグ略称・栽植設計（条数・株間・畝間→本/10a）の設定', list: pdlCrops || [] },
         location: { title: '🏢 拠点マスタ', desc: '拠点名・都道府県・産地データの設定', list: (pdlLocationDetails && pdlLocationDetails.length) ? pdlLocationDetails : (pdlLocations || []) },
         viewpoint: { title: '🔭 視野地点', desc: 'よく見る地図の位置と拡大率を登録（拠点ごと・切替ボタン用）', list: window.pdlViewpoints || [] },
+        fieldArea: { title: '🗺️ エリアマスタ', desc: '拠点ごとのエリアと給水栓の稼働期間（何月〜何月）', list: window.pdlFieldAreas || [] },
         member: {
             title: '👥 メンバーマスタ',
             desc: 'メンバー一覧・新規登録・所属拠点・部署・役割などの設定',
@@ -5506,7 +5579,7 @@ window.renderMasterMenu = () => {
     if (titleEl) titleEl.innerHTML = '⚙️ マスタ項目設定';
 
     const masterTypes = [
-        'crop', 'cropCultSetting', 'nurseryLocation', 'cropChemPlan', 'cropWorkPlan', 'costItem', 'cropCostPlan', 'container', 'contentUnit', 'location', 'viewpoint', 'member', 'workCategory',
+        'crop', 'cropCultSetting', 'nurseryLocation', 'cropChemPlan', 'cropWorkPlan', 'costItem', 'cropCostPlan', 'container', 'contentUnit', 'location', 'fieldArea', 'viewpoint', 'member', 'workCategory',
         'equipmentManage', 'inspection', 'work', 'tool', 'material', 'pesticide', 'fertilizer'
     ];
 
@@ -5617,6 +5690,11 @@ window.openMasterDetail = (type, customEditHtml = null) => {
             .filter(x => tf === 'all' || window.normalizeAdminInspectionType_(x.inspectionType) === tf)
             .filter(x => window.matchAdminInspectionItemKind_(x, kf))
             .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+    } else if (type === 'fieldArea') {
+        const locFilter = String(window._adminFieldAreaLocFilter || '').trim();
+        list = [...(info.list || [])]
+            .filter(x => !locFilter || String((x && x.location) || '').trim() === locFilter)
+            .sort((a, b) => String((a && a.location) || '').localeCompare(String((b && b.location) || ''), 'ja') || String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'ja'));
     }
 
     // フォーム部分の生成
@@ -5704,6 +5782,23 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                     </div>
                 </div>
                 <button onclick="execMaster('container', 'add')" style="background:#4CAF50; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; margin-top:5px; cursor:pointer;">追加する</button>
+            </div>`;
+        } else if (type === 'fieldArea') {
+            const locOpts = '<option value="">拠点を選択...</option>' + (pdlLocations || []).map(l => `<option value="${String(l).replace(/"/g, '&quot;')}">${l}</option>`).join('');
+            const monthOpts = '<option value="">未設定</option>' + Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1}月</option>`).join('');
+            formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
+                <label style="font-size:12px; font-weight:bold; color:#555;">拠点</label>
+                <select id="add_fieldArea_location" class="form-input" style="margin-bottom:0; padding:8px;" onchange="if(typeof window.refreshFieldAreaMasterListFilter_==='function') window.refreshFieldAreaMasterListFilter_()">${locOpts}</select>
+                <label style="font-size:12px; font-weight:bold; color:#555;">エリア名</label>
+                <input type="text" id="add_fieldArea_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: 北側エリア">
+                <label style="font-size:12px; font-weight:bold; color:#555;">稼働期間（何月〜何月）</label>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <select id="add_fieldArea_start" class="form-input" style="flex:1; margin-bottom:0; padding:8px;">${monthOpts}</select>
+                  <span style="font-weight:bold; color:#1565C0;">〜</span>
+                  <select id="add_fieldArea_end" class="form-input" style="flex:1; margin-bottom:0; padding:8px;">${monthOpts}</select>
+                </div>
+                <div style="font-size:11px; color:#666;">年またぎ（例: 10月〜3月）にも対応しています。圃場登録では、選んだ拠点のエリアだけが表示されます。</div>
+                <button onclick="execMaster('fieldArea', 'add')" style="background:#4CAF50; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; margin-top:5px; cursor:pointer;">追加する</button>
             </div>`;
         } else if (type === 'location') {
             formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
@@ -6109,6 +6204,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
             </div>`;
         })() : ''}
         ${type === 'inspection' ? window.buildAdminInspectionCategoryChipsHtml_() : ''}
+        ${type === 'fieldArea' ? `<div style="margin-bottom:8px;"><label style="font-size:11px; font-weight:bold; color:#666;">拠点で絞り込み</label><select id="fieldAreaMasterLocFilter" class="form-input" style="margin:4px 0 0; padding:6px;" onchange="window._adminFieldAreaLocFilter=this.value; openMasterDetail('fieldArea')"><option value="">すべて</option>${(pdlLocations || []).map(l => `<option value="${String(l).replace(/"/g, '&quot;')}" ${String(window._adminFieldAreaLocFilter || '') === String(l) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
         <div style="flex:1; min-height:0; overflow-y:auto;">
           <table id="masterListTable" style="width:100%; border-collapse:collapse; font-size:13px;">
             <thead>
@@ -6169,6 +6265,10 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                 const qty = (v.contentQty !== '' && v.contentQty != null) ? v.contentQty : '';
                 const contentDisp = (unit || qty !== '') ? `${qty !== '' ? qty : '-'}${unit || ''}` : '未設定';
                 subInfo = `<span style="font-size:11px; background:#e8f5e9; color:#2e7d32; padding:2px 6px; border-radius:4px; margin-left:6px;">🌱 ${cropDisp}</span><span style="font-size:11px; background:#fff3e0; color:#e65100; padding:2px 6px; border-radius:4px; margin-left:4px;">中身: ${contentDisp}</span>`;
+            }
+            if (type === 'fieldArea' && typeof v === 'object') {
+                const period = (v.startMonth || v.endMonth) ? `${v.startMonth || '?'}月〜${v.endMonth || '?'}月` : '期間未設定';
+                subInfo = `<span style="font-size:11px; color:#1565c0; margin-left:6px;">${escapeAdminLogHtml_(v.location || '拠点未設定')} / ${period}</span>`;
             }
             if (type === 'location' && typeof v === 'object') {
                 const climates = parseLocationClimates(v.climates != null ? v.climates : v.climate);
@@ -6271,6 +6371,8 @@ window.openMasterDetail = (type, customEditHtml = null) => {
             } else if (type === 'contentUnit') {
                 const safeName = encodeURIComponent(String(dispName));
                 actionBtns = `<button onclick="openEditContentUnitMaster('${safeName}')" style="background:#e3f2fd; color:#1976d2; border:1px solid #90caf9; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer; margin-right:4px;">✏️ 編集</button><button onclick="execMaster('${type}', 'delete', '${deleteVal}')" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer;">× 削除</button>`;
+            } else if (type === 'fieldArea' && typeof v === 'object') {
+                actionBtns = `<button onclick="openEditFieldAreaMaster('${safeV}')" style="background:#e3f2fd; color:#1976d2; border:1px solid #90caf9; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer; margin-right:4px;">✏️ 編集</button><button onclick="execMaster('${type}', 'delete', '${safeV}')" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer;">× 削除</button>`;
             } else if (type === 'location' && typeof v === 'object') {
                 actionBtns = `<button onclick="openEditLocationMaster('${safeV}')" style="background:#e3f2fd; color:#1976d2; border:1px solid #90caf9; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer; margin-right:4px;">✏️ 編集</button><button onclick="execMaster('${type}', 'delete', '${deleteVal}')" style="background:#ffebee; color:#c62828; border:1px solid #ef9a9a; border-radius:4px; padding:4px 8px; font-weight:bold; font-size:12px; cursor:pointer;">× 削除</button>`;
             } else if (type === 'machineGroup') {
@@ -6478,6 +6580,34 @@ window.renderMasterSection = () => {
     } else {
         renderMasterMenu();
     }
+};
+
+window.openEditFieldAreaMaster = (encodedStr) => {
+    const v = JSON.parse(decodeURIComponent(encodedStr));
+    const locOpts = '<option value="">拠点を選択...</option>' + (pdlLocations || []).map(l => `<option value="${String(l).replace(/"/g, '&quot;')}" ${String(l) === String(v.location || '') ? 'selected' : ''}>${l}</option>`).join('');
+    const monthOpts = (selected) => '<option value="">未設定</option>' + Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${Number(selected) === (i + 1) ? 'selected' : ''}>${i + 1}月</option>`).join('');
+    const editHtml = `
+        <div style="background:#fff; padding:15px; border-radius:8px; border:1px solid #ddd; margin-bottom:15px;">
+            <h4 style="margin-top:0; color:#2196F3; font-size:15px; border-bottom:2px solid #2196F3; padding-bottom:5px;">✏️ エリアマスタの編集</h4>
+            <input type="hidden" id="edit_fieldArea_original_name" value="${String(v.name || '').replace(/"/g, '&quot;')}">
+            <input type="hidden" id="edit_fieldArea_original_location" value="${String(v.location || '').replace(/"/g, '&quot;')}">
+            <label class="form-label">拠点</label>
+            <select id="edit_fieldArea_location" class="form-input">${locOpts}</select>
+            <label class="form-label">エリア名</label>
+            <input type="text" id="edit_fieldArea_name" class="form-input" value="${String(v.name || '').replace(/"/g, '&quot;')}">
+            <label class="form-label">稼働期間（何月〜何月）</label>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <select id="edit_fieldArea_start" class="form-input" style="flex:1;">${monthOpts(v.startMonth)}</select>
+              <span style="font-weight:bold; color:#1565C0;">〜</span>
+              <select id="edit_fieldArea_end" class="form-input" style="flex:1;">${monthOpts(v.endMonth)}</select>
+            </div>
+            <div style="display:flex; gap:10px; margin-top:15px;">
+                <button onclick="execMaster('fieldArea', 'edit')" style="flex:1; background:#FF9800; color:white; border-radius:4px; border:none; padding:10px; font-weight:bold; cursor:pointer;">更新する</button>
+                <button onclick="openMasterDetail('fieldArea')" style="flex:1; background:#ccc; color:#333; border-radius:4px; border:none; padding:10px; font-weight:bold; cursor:pointer;">キャンセル</button>
+            </div>
+        </div>
+    `;
+    openMasterDetail('fieldArea', editHtml);
 };
 
 window.openEditLocationMaster = (encodedStr) => {
@@ -9776,6 +9906,18 @@ window.execMaster = async (type, act, val) => {
             const contentQty = (qtyRaw !== '' && qtyRaw != null) ? Number(qtyRaw) || 0 : '';
             value = { name, crop, contentUnit, contentQty };
         }
+        else if (type === 'fieldArea') {
+            const location = (document.getElementById('add_fieldArea_location') || {}).value || '';
+            const name = ((document.getElementById('add_fieldArea_name') || {}).value || '').trim();
+            if (!location) { customAlert('拠点を選択してください'); return; }
+            if (!name) { customAlert('エリア名を入力してください'); return; }
+            value = {
+                name: name,
+                location: location,
+                startMonth: normalizeWaterMonthAdmin_((document.getElementById('add_fieldArea_start') || {}).value),
+                endMonth: normalizeWaterMonthAdmin_((document.getElementById('add_fieldArea_end') || {}).value)
+            };
+        }
         else if (type === 'location') {
             const name = document.getElementById('add_location_name').value.trim();
             if (!name) { customAlert("拠点名を入力してください"); return; }
@@ -9891,7 +10033,24 @@ window.execMaster = async (type, act, val) => {
         }
     } else if (act === 'edit') {
         if (!await customConfirm(`更新しますか？`)) return;
-        if (type === 'location') {
+        if (type === 'fieldArea') {
+            const originalName = (document.getElementById('edit_fieldArea_original_name') || {}).value || '';
+            const originalLocation = (document.getElementById('edit_fieldArea_original_location') || {}).value || '';
+            const name = ((document.getElementById('edit_fieldArea_name') || {}).value || '').trim();
+            const location = (document.getElementById('edit_fieldArea_location') || {}).value || '';
+            if (!location) { customAlert('拠点を選択してください'); return; }
+            if (!name) { customAlert('エリア名を入力してください'); return; }
+            value = {
+                originalName: originalName,
+                originalLocation: originalLocation,
+                newData: {
+                    name: name,
+                    location: location,
+                    startMonth: normalizeWaterMonthAdmin_((document.getElementById('edit_fieldArea_start') || {}).value),
+                    endMonth: normalizeWaterMonthAdmin_((document.getElementById('edit_fieldArea_end') || {}).value)
+                }
+            };
+        } else if (type === 'location') {
             const originalName = document.getElementById('edit_location_original_name').value;
             const newName = document.getElementById('edit_location_name').value.trim();
             if (!newName) { customAlert("拠点名を入力してください"); return; }
@@ -10129,6 +10288,14 @@ window.execMaster = async (type, act, val) => {
                 : `削除しますか？`;
             if (!await customConfirm(msg)) return;
             value = { name: delName, crop: delCrop };
+        } else if (type === 'fieldArea') {
+            let parsedFa = null;
+            try { parsedFa = JSON.parse(decodeURIComponent(val)); } catch (e) { parsedFa = null; }
+            const delLoc = parsedFa ? String(parsedFa.location || '').trim() : '';
+            const delName = parsedFa ? String(parsedFa.name || '').trim() : String(val || '').trim();
+            const msg = `エリア「${delLoc ? delLoc + ' / ' : ''}${delName}」を削除しますか？`;
+            if (!await customConfirm(msg)) return;
+            value = { name: delName, location: delLoc };
         } else {
             if (!await customConfirm(`削除しますか？`)) return;
             value = { id: val };
@@ -10398,9 +10565,34 @@ function openAttr(id) {
         const curHasWI = normalizeHasWaterInletAdmin_(p.hasWaterInlet);
         const curWIS = normalizeWaterMonthAdmin_(p.waterInletStartMonth);
         const curWIE = normalizeWaterMonthAdmin_(p.waterInletEndMonth);
+        const curDrain = normalizeHasWaterInletAdmin_(p.hasDrainOutlet);
+        const curArea = String(p.fieldArea || '').trim();
+        const curLocTrim = String(p.location || '').trim();
+        const areaCandidates = curLocTrim
+            ? getAdminFieldAreas_().filter(a => a && String(a.location || '').trim() === curLocTrim)
+            : [];
+        const matchedAreaObj = curArea ? findAdminFieldArea_(curLocTrim, curArea) : null;
         const wiVal = curHasWI === true ? 'true' : (curHasWI === false ? 'false' : '');
-        const waterInletHtml = `<select id="edHasWaterInlet" class="form-input" onchange="toggleFieldWaterInletMonthRow_('edHasWaterInlet','edWaterInletPeriodWrap')" style="margin-bottom:4px;"><option value="" ${wiVal === '' ? 'selected' : ''}>未設定</option><option value="true" ${wiVal === 'true' ? 'selected' : ''}>あり</option><option value="false" ${wiVal === 'false' ? 'selected' : ''}>なし</option></select><div id="edWaterInletPeriodWrap" style="display:${wiVal === 'true' ? 'block' : 'none'};margin:0 0 8px;padding:6px 8px;background:#E3F2FD;border:1px solid #90CAF9;border-radius:6px;font-size:11px;"><div style="font-weight:bold;color:#1565C0;margin-bottom:3px;">稼働期間（何月〜何月）</div><div style="display:flex;align-items:center;gap:4px;"><select id="edWaterInletStartMonth" class="form-input" style="flex:1;margin-bottom:0;padding:4px;">${buildWaterMonthOptionsHtml_(curWIS)}</select><span style="color:#1565C0;font-weight:bold;">〜</span><select id="edWaterInletEndMonth" class="form-input" style="flex:1;margin-bottom:0;padding:4px;">${buildWaterMonthOptionsHtml_(curWIE)}</select></div></div>`;
-        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location')"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('車両・ダンプ条件', 'directDump')}${dumpCondsHtml}${simpleLblRow('💧 給水口・稼働期間', 'waterInlet')}${waterInletHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
+        const drainVal = curDrain === true ? 'true' : (curDrain === false ? 'false' : '');
+        const areaOptsHtml = curLocTrim
+            ? (`<option value="">未選択</option>` + areaCandidates.map(a => {
+                const n = String(a.name || '');
+                return `<option value="${escapeAdminLogHtml_(n)}" ${n === curArea ? 'selected' : ''}>${escapeAdminLogHtml_(n)}</option>`;
+            }).join(''))
+            : `<option value="">拠点を先に選択...</option>`;
+        let initPeriodText = 'エリアを選ぶと表示されます';
+        if (matchedAreaObj) {
+            const ms = normalizeWaterMonthAdmin_(matchedAreaObj.startMonth);
+            const me = normalizeWaterMonthAdmin_(matchedAreaObj.endMonth);
+            initPeriodText = (ms != null || me != null)
+                ? `${ms != null ? ms + '月' : ''}〜${me != null ? me + '月' : ''}`
+                : 'このエリアの稼働期間は未設定です';
+        } else if (curWIS != null || curWIE != null) {
+            initPeriodText = `エリア未設定（既存設定: ${curWIS != null ? curWIS + '月' : ''}〜${curWIE != null ? curWIE + '月' : ''}）`;
+        }
+        const waterInletHtml = `<select id="edHasWaterInlet" class="form-input" onchange="if (typeof syncFieldAreaPeriodDisplay_ === 'function') syncFieldAreaPeriodDisplay_('edHasWaterInlet','edFieldArea','edWaterInletPeriodWrap','edWaterInletPeriodText','edL'); else toggleFieldWaterInletMonthRow_('edHasWaterInlet','edWaterInletPeriodWrap');" style="margin-bottom:4px;"><option value="" ${wiVal === '' ? 'selected' : ''}>未設定</option><option value="true" ${wiVal === 'true' ? 'selected' : ''}>あり</option><option value="false" ${wiVal === 'false' ? 'selected' : ''}>なし</option></select><div id="edWaterInletPeriodWrap" style="display:${wiVal === 'true' ? 'block' : 'none'};margin:0 0 8px;padding:6px 8px;background:#E3F2FD;border:1px solid #90CAF9;border-radius:6px;font-size:11px;"><div style="font-weight:bold;color:#1565C0;margin-bottom:3px;">稼働期間（エリア設定）</div><div id="edWaterInletPeriodText" style="color:#0D47A1;font-weight:bold;">${escapeAdminLogHtml_(initPeriodText)}</div><input type="hidden" id="edWaterInletStartMonth" value="${curWIS != null ? curWIS : ''}"><input type="hidden" id="edWaterInletEndMonth" value="${curWIE != null ? curWIE : ''}"></div>`;
+        const drainOutletHtml = `<select id="edHasDrainOutlet" class="form-input" style="margin-bottom:6px;"><option value="" ${drainVal === '' ? 'selected' : ''}>未設定</option><option value="true" ${drainVal === 'true' ? 'selected' : ''}>あり</option><option value="false" ${drainVal === 'false' ? 'selected' : ''}>なし</option></select>`;
+        infoWindow.setContent(`<div style="width:240px;max-width:100%;box-sizing:border-box;text-align:left;color:#333;padding:4px;"><b>圃場情報変更</b><br>${simpleLblRow('名前', 'name')}<input type="text" id="edN" value="${escapeAdminLogHtml_(p.name)}" class="form-input">${lblRow('拠点', 'location', 'edL')}<select id="edL" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.location || '')}" onchange="handleFieldOptionSelect_(this, 'location'); if (typeof refreshFieldAreaSelect_ === 'function') refreshFieldAreaSelect_('edL', 'edFieldArea');"><option value="">未設定</option>${mkOpts(pdlLocations, p.location)}${optSpecial}</select>${simpleLblRow('エリア', 'fieldArea')}<select id="edFieldArea" class="form-input" onchange="if (typeof syncFieldAreaPeriodDisplay_ === 'function') syncFieldAreaPeriodDisplay_('edHasWaterInlet','edFieldArea','edWaterInletPeriodWrap','edWaterInletPeriodText','edL');">${areaOptsHtml}</select>${simpleLblRow('条件', 'condition')}<select id="edC" class="form-input"><option value="">未設定</option>${mkOpts(pdlConditions, p.condition)}</select>${simpleLblRow('土質', 'soilType')}<select id="edSoil" class="form-input"><option value="">未設定</option>${mkOpts(pdlSoilTypes, p.soilType)}</select>${lblRow('稼働状況', 'status', 'edS')}<select id="edS" class="form-input" data-prev-value="${escapeAdminLogHtml_(p.status || '')}" onchange="handleFieldOptionSelect_(this, 'status')"><option value="">未設定</option>${mkOpts(pdlStatuses, p.status)}${optSpecial}</select>${simpleLblRow('車両・ダンプ条件', 'directDump')}${dumpCondsHtml}${simpleLblRow('💧 給水栓', 'waterInlet')}${waterInletHtml}${simpleLblRow('🚩 排水口の有無', 'drainOutlet')}${drainOutletHtml}${simpleLblRow('共有GoogleマップURL', 'googleMapsUrl')}<button type="button" id="edMapUrlBtn" onclick="openAdminFieldMapUrlTool_('${id}')" class="form-input" style="background:${String(p.googleMapsUrl || '').trim() ? '#E8F5E9' : '#FFF8E1'};font-weight:bold;cursor:pointer;text-align:left;">${String(p.googleMapsUrl || '').trim() ? '✅ 共有ツールを開く（登録済）' : '🔗 共有ツールを開く'}</button><button onclick="execAttr('${id}')" style="background:#d32f2f;color:white;width:100%;padding:10px;border-radius:4px;font-weight:bold;border:none;margin-top:10px;">情報を更新</button></div>`);
     }
 }
 
@@ -10508,10 +10700,14 @@ function execAttr(id) {
             p.directDumpAllowed = isFourTonDumpAllowed_(p.directDumpConditions);
         }
         if (document.getElementById('edHasWaterInlet')) {
-            const wiInfo = readFieldWaterInletForm_('edHasWaterInlet', 'edWaterInletStartMonth', 'edWaterInletEndMonth');
+            const wiInfo = readFieldWaterInletForm_('edHasWaterInlet', 'edWaterInletStartMonth', 'edWaterInletEndMonth', 'edFieldArea', 'edL');
             p.hasWaterInlet = wiInfo.hasWaterInlet;
             p.waterInletStartMonth = wiInfo.waterInletStartMonth;
             p.waterInletEndMonth = wiInfo.waterInletEndMonth;
+            p.fieldArea = wiInfo.fieldArea;
+        }
+        if (document.getElementById('edHasDrainOutlet')) {
+            p.hasDrainOutlet = readFieldDrainForm_('edHasDrainOutlet');
         }
         const isU = (s === '未使用（返却）' || s === '未使用'), col = getAdminColor(s);
         p.polygon.setOptions({ fillColor: col, strokeColor: col, fillOpacity: isU ? 0.5 : 0.3 }); p.marker.setMap(null); p.marker = createLabelMarker(n, p.polygon.getPath().getArray(), col, p.area);
@@ -11234,6 +11430,8 @@ function createPolygonObject(p) {
                     hasWaterInlet: normalizeHasWaterInletAdmin_(p.hasWaterInlet),
                     waterInletStartMonth: normalizeWaterMonthAdmin_(p.waterInletStartMonth),
                     waterInletEndMonth: normalizeWaterMonthAdmin_(p.waterInletEndMonth),
+                    hasDrainOutlet: normalizeHasWaterInletAdmin_(p.hasDrainOutlet),
+                    fieldArea: String(p.fieldArea || '').trim(),
                     signFunction: p.signFunction || '',
                     parentSignId: p.parentSignId || '',
                     placeKind: p.placeKind || '',
@@ -12938,6 +13136,8 @@ function clearCustomDrawing() {
     if (document.getElementById('fieldStatus')) document.getElementById('fieldStatus').value = '';
     resetDirectDumpConditions_('fieldDirectDumpConditions');
     resetFieldWaterInletForm_('fieldHasWaterInlet', 'fieldWaterInletStartMonth', 'fieldWaterInletEndMonth', 'fieldWaterInletPeriodWrap');
+    if (document.getElementById('fieldHasDrainOutlet')) document.getElementById('fieldHasDrainOutlet').value = '';
+    if (typeof window.refreshFieldAreaSelect_ === 'function') window.refreshFieldAreaSelect_('fieldLocation', 'fieldArea', '');
     if (document.getElementById('fieldGoogleMapsUrl')) document.getElementById('fieldGoogleMapsUrl').value = '';
     window._adminMultiRegQueue = null;
     window._adminMultiRegIndex = 0;
@@ -16006,7 +16206,8 @@ document.getElementById('finalSaveBtn').onclick = async () => {
     const n = document.getElementById('fieldName').value, l = document.getElementById('fieldLocation').value, c = document.getElementById('fieldCondition').value, soil = (document.getElementById('fieldSoilType') || {}).value || '', s = document.getElementById('fieldStatus').value, t = "";
     const directDumpConditions = readDirectDumpConditions_('fieldDirectDumpConditions');
     const directDumpAllowed = isFourTonDumpAllowed_(directDumpConditions);
-    const wiInfo = readFieldWaterInletForm_('fieldHasWaterInlet', 'fieldWaterInletStartMonth', 'fieldWaterInletEndMonth');
+    const wiInfo = readFieldWaterInletForm_('fieldHasWaterInlet', 'fieldWaterInletStartMonth', 'fieldWaterInletEndMonth', 'fieldArea', 'fieldLocation');
+    const hasDrainOutlet = readFieldDrainForm_('fieldHasDrainOutlet');
     const rawMapUrl = (document.getElementById('fieldGoogleMapsUrl') || {}).value || '';
     const mapUrl = (typeof extractHttpUrlFromText_ === 'function') ? extractHttpUrlFromText_(rawMapUrl) : String(rawMapUrl || '').trim();
     if (mapUrl && !/^https?:\/\//i.test(mapUrl)) {
@@ -16025,9 +16226,9 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             const pathData = customDrawingPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
             const area = Math.round(google.maps.geometry.spherical.computeArea(customDrawingPath) / 100);
             const tempId = newAdminTempId_('tmp');
-            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, isMarker: false });
+            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, hasDrainOutlet, fieldArea: wiInfo.fieldArea, isMarker: false });
             persistAdminInitCache_();
-            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth };
+            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, hasDrainOutlet, fieldArea: wiInfo.fieldArea };
             syncAdminCall_('savePolygon', payload, { key: 'savePolygon:' + tempId, op: 'savePolygon', tempId, payload }).then(newId => {
                 remapLoadedPolygonId_(tempId, newId);
                 persistAdminInitCache_();
@@ -16064,7 +16265,7 @@ document.getElementById('finalSaveBtn').onclick = async () => {
                     coords: JSON.stringify(pathData),
                     color: '#d32f2f',
                     userName: currentUser,
-                    location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth
+                    location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, hasDrainOutlet, fieldArea: wiInfo.fieldArea
                 });
                 createPolygonObject({ ...paramsList[i], id: tempId, coords: pathData, isMarker: false });
             }
@@ -16089,12 +16290,12 @@ document.getElementById('finalSaveBtn').onclick = async () => {
             let pathData = currentPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
             let area = Math.round(google.maps.geometry.spherical.computeArea(currentPath) / 100);
             const tempId = newAdminTempId_('tmp');
-            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, isMarker: false });
+            createPolygonObject({ id: tempId, name: n, coords: pathData, color: '#d32f2f', location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, hasDrainOutlet, fieldArea: wiInfo.fieldArea, isMarker: false });
             document.getElementById('modal').style.display = 'none';
             document.getElementById('btnViewMode').click();
             persistAdminInitCache_();
             showAdminSyncToast('✅ 反映しました（同期中…）', 'ok');
-            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth };
+            const payload = { name: n, coords: JSON.stringify(pathData), color: '#d32f2f', userName: currentUser, location: l, condition: c, soilType: soil, area, status: s, toukiId: t, googleMapsUrl: mapUrl, directDumpAllowed, directDumpConditions, hasWaterInlet: wiInfo.hasWaterInlet, waterInletStartMonth: wiInfo.waterInletStartMonth, waterInletEndMonth: wiInfo.waterInletEndMonth, hasDrainOutlet, fieldArea: wiInfo.fieldArea };
             syncAdminCall_('savePolygon', payload, { key: 'savePolygon:' + tempId, op: 'savePolygon', tempId, payload }).then(newId => {
                 remapLoadedPolygonId_(tempId, newId);
                 persistAdminInitCache_();
@@ -17487,7 +17688,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasSupabaseSession = hasStoredAdminSupabaseSession_();
 
     // 1) 総合案内所等でログイン済みの Supabase セッションを優先して自動復元（パスワード非保存・Googleログイン対応）
-    if (hasSupabaseSession && (isAdminRole || !role)) {
+    if (pendingMapDeepLink && pendingMapDeepLink.openCad && pendingMapDeepLink.cadViewOnly) {
+        window._cadViewOnlySession = true;
+        const loginScreen = document.getElementById('loginScreen');
+        if (loginScreen) loginScreen.style.display = 'none';
+        setTimeout(refreshAdminMapSize, 50);
+        const bootData = readAdminBootInitData_();
+        if (bootData && countInitPolygons_(bootData) > 0) {
+            try { renderInitData(bootData, { interim: true }); } catch (e) { }
+        }
+        if (hasSupabaseSession) {
+            restoreAdminSupabaseSession_({ fromCache: !!bootData });
+        } else if (localStorage.getItem('spreadsheetId')) {
+            ensureAdminInitDataLoad_('cad-view-only-no-session');
+        }
+        mapInitPromise.then(() => {
+            try { flushPendingInitData(); } catch (e) { }
+            applyPendingMapDeepLink();
+        });
+    } else if (hasSupabaseSession && (isAdminRole || !role)) {
         const loginScreen = document.getElementById('loginScreen');
         if (loginScreen) loginScreen.style.display = 'none';
         setTimeout(refreshAdminMapSize, 50);
@@ -17571,7 +17790,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (pendingMapDeepLink && pendingMapDeepLink.openCad && pendingMapDeepLink.cadFieldId) {
             window.queueCadOpenAfterAdminLogin_(
                 pendingMapDeepLink.cadFieldId,
-                !!pendingMapDeepLink.fromBulkMemo
+                !!pendingMapDeepLink.fromBulkMemo,
+                {
+                    highlightPin: pendingMapDeepLink.highlightPin || '',
+                    cadViewOnly: !!pendingMapDeepLink.cadViewOnly,
+                    pinMode: pendingMapDeepLink.pinMode || ''
+                }
             );
         }
     }
@@ -18664,7 +18888,12 @@ window.refreshFieldOptionSelects_ = (kindOrNull, selectedVal, preferredSelectId)
             const curVal = applySelected ? selectedVal : el.value;
             if (meta.editable) {
                 el.innerHTML = `<option value="">${cfg.emptyLabel}</option>${listHtml}${specialOpts}`;
-                el.setAttribute('onchange', `handleFieldOptionSelect_(this, '${kind}')`);
+                if (kind === 'location') {
+                    const areaSelId = cfg.id === 'edL' ? 'edFieldArea' : 'fieldArea';
+                    el.setAttribute('onchange', `handleFieldOptionSelect_(this, '${kind}'); if (typeof refreshFieldAreaSelect_ === 'function') refreshFieldAreaSelect_('${cfg.id}', '${areaSelId}');`);
+                } else {
+                    el.setAttribute('onchange', `handleFieldOptionSelect_(this, '${kind}')`);
+                }
             } else {
                 el.innerHTML = `<option value="">${cfg.emptyLabel}</option>${listHtml}`;
                 el.removeAttribute('onchange');
@@ -18672,6 +18901,9 @@ window.refreshFieldOptionSelects_ = (kindOrNull, selectedVal, preferredSelectId)
             if (curVal && list.includes(curVal)) el.value = curVal;
             else el.value = '';
             el.dataset.prevValue = el.value;
+            if (kind === 'location' && typeof window.refreshFieldAreaSelect_ === 'function') {
+                window.refreshFieldAreaSelect_(cfg.id, cfg.id === 'edL' ? 'edFieldArea' : 'fieldArea');
+            }
         });
     });
 };
@@ -18725,9 +18957,11 @@ window.startLocationAddFromOptionManager_ = () => {
             edC: document.getElementById('edC') ? document.getElementById('edC').value : undefined,
             edSoil: document.getElementById('edSoil') ? document.getElementById('edSoil').value : undefined,
             edS: document.getElementById('edS') ? document.getElementById('edS').value : undefined,
+            edFieldArea: document.getElementById('edFieldArea') ? document.getElementById('edFieldArea').value : undefined,
             edHasWaterInlet: document.getElementById('edHasWaterInlet') ? document.getElementById('edHasWaterInlet').value : undefined,
             edWaterInletStartMonth: document.getElementById('edWaterInletStartMonth') ? document.getElementById('edWaterInletStartMonth').value : undefined,
             edWaterInletEndMonth: document.getElementById('edWaterInletEndMonth') ? document.getElementById('edWaterInletEndMonth').value : undefined,
+            edHasDrainOutlet: document.getElementById('edHasDrainOutlet') ? document.getElementById('edHasDrainOutlet').value : undefined,
             dumpChecks
         };
         let infoWindowPos = null;
@@ -18830,6 +19064,9 @@ function restoreLocationPinReturnCtx_(ctx, addedLocationName) {
                 if (draft.edWaterInletEndMonth !== undefined && document.getElementById('edWaterInletEndMonth')) {
                     document.getElementById('edWaterInletEndMonth').value = draft.edWaterInletEndMonth;
                 }
+                if (draft.edHasDrainOutlet !== undefined && document.getElementById('edHasDrainOutlet')) {
+                    document.getElementById('edHasDrainOutlet').value = draft.edHasDrainOutlet;
+                }
                 if (Array.isArray(draft.dumpChecks)) {
                     const restoredDumpChecks = normalizeDirectDumpCondList_(draft.dumpChecks);
                     document.querySelectorAll('#edDirectDumpConditions input[type="checkbox"]').forEach(el => {
@@ -18849,6 +19086,12 @@ function restoreLocationPinReturnCtx_(ctx, addedLocationName) {
                     }
                     edL.value = nextLoc;
                     edL.dataset.prevValue = nextLoc;
+                }
+                if (typeof window.refreshFieldAreaSelect_ === 'function') {
+                    window.refreshFieldAreaSelect_('edL', 'edFieldArea', draft.edFieldArea);
+                }
+                if (typeof window.syncFieldAreaPeriodDisplay_ === 'function') {
+                    window.syncFieldAreaPeriodDisplay_('edHasWaterInlet', 'edFieldArea', 'edWaterInletPeriodWrap', 'edWaterInletPeriodText', 'edL');
                 }
             };
             if (window.google && google.maps && google.maps.event) {
@@ -19299,18 +19542,115 @@ window.toggleFieldWaterInletMonthRow_ = (selectId, wrapId) => {
     wrap.style.display = (sel && sel.value === 'true') ? 'block' : 'none';
 };
 
-function readFieldWaterInletForm_(selectId, startId, endId) {
+function getAdminFieldAreas_() {
+    return Array.isArray(window.pdlFieldAreas) ? window.pdlFieldAreas : [];
+}
+
+function findAdminFieldArea_(location, areaName) {
+    const loc = String(location || '').trim();
+    const name = String(areaName || '').trim();
+    if (!name) return null;
+    return getAdminFieldAreas_().find(a => a && String(a.name || '').trim() === name && (!loc || String(a.location || '').trim() === loc)) || null;
+}
+
+window.refreshFieldAreaMasterListFilter_ = () => {
+    const addLocEl = document.getElementById('add_fieldArea_location');
+    const filterEl = document.getElementById('fieldAreaMasterLocFilter');
+    const loc = addLocEl ? String(addLocEl.value || '').trim() : '';
+    window._adminFieldAreaLocFilter = loc;
+    if (filterEl) filterEl.value = loc;
+    const rows = document.querySelectorAll('#masterListTable tbody tr');
+    rows.forEach((tr) => {
+        if (!loc) {
+            tr.style.display = '';
+            return;
+        }
+        const txt = String(tr.textContent || '');
+        tr.style.display = txt.includes(loc) ? '' : 'none';
+    });
+};
+
+window.refreshFieldAreaSelect_ = (locationSelectId, areaSelectId, selectedArea) => {
+    const locEl = document.getElementById(locationSelectId);
+    const areaEl = document.getElementById(areaSelectId);
+    if (!areaEl) return;
+    const loc = locEl ? String(locEl.value || '').trim() : '';
+    const cur = selectedArea != null ? String(selectedArea) : String(areaEl.value || '');
+    if (!loc) {
+        areaEl.innerHTML = '<option value="">拠点を先に選択...</option>';
+        areaEl.value = '';
+    } else {
+        const list = getAdminFieldAreas_().filter(a => a && String(a.location || '').trim() === loc);
+        areaEl.innerHTML = '<option value="">未選択</option>' + list.map(a => {
+            const n = String(a.name || '');
+            return `<option value="${escapeAdminLogHtml_(n)}">${escapeAdminLogHtml_(n)}</option>`;
+        }).join('');
+        if (cur && list.some(a => String(a.name || '') === cur)) areaEl.value = cur;
+        else areaEl.value = '';
+    }
+    if (typeof window.syncFieldAreaPeriodDisplay_ === 'function') {
+        if (areaSelectId === 'fieldArea') {
+            window.syncFieldAreaPeriodDisplay_('fieldHasWaterInlet', 'fieldArea', 'fieldWaterInletPeriodWrap', 'fieldWaterInletPeriodText', 'fieldLocation');
+        } else if (areaSelectId === 'edFieldArea') {
+            window.syncFieldAreaPeriodDisplay_('edHasWaterInlet', 'edFieldArea', 'edWaterInletPeriodWrap', 'edWaterInletPeriodText', 'edL');
+        }
+    }
+};
+
+window.syncFieldAreaPeriodDisplay_ = (inletSelectId, areaSelectId, wrapId, textId, locationSelectId) => {
+    const inletSel = document.getElementById(inletSelectId);
+    const wrap = document.getElementById(wrapId);
+    const textEl = document.getElementById(textId);
+    const areaEl = document.getElementById(areaSelectId);
+    const locEl = document.getElementById(locationSelectId || (areaSelectId === 'edFieldArea' ? 'edL' : 'fieldLocation'));
+    const show = inletSel && inletSel.value === 'true';
+    if (wrap) wrap.style.display = show ? 'block' : 'none';
+    const area = findAdminFieldArea_(locEl ? locEl.value : '', areaEl ? areaEl.value : '');
+    const startHidden = document.getElementById(areaSelectId === 'edFieldArea' ? 'edWaterInletStartMonth' : 'fieldWaterInletStartMonth');
+    const endHidden = document.getElementById(areaSelectId === 'edFieldArea' ? 'edWaterInletEndMonth' : 'fieldWaterInletEndMonth');
+    const start = area ? normalizeWaterMonthAdmin_(area.startMonth) : (startHidden ? normalizeWaterMonthAdmin_(startHidden.value) : null);
+    const end = area ? normalizeWaterMonthAdmin_(area.endMonth) : (endHidden ? normalizeWaterMonthAdmin_(endHidden.value) : null);
+    if (area) {
+        if (startHidden) startHidden.value = start != null ? String(start) : '';
+        if (endHidden) endHidden.value = end != null ? String(end) : '';
+    }
+    if (textEl) {
+        if (!show) textEl.textContent = '';
+        else if (area && (start != null || end != null)) textEl.textContent = (start != null ? start + '月' : '') + '〜' + (end != null ? end + '月' : '');
+        else if (area) textEl.textContent = 'このエリアの稼働期間は未設定です';
+        else if (start != null || end != null) textEl.textContent = 'エリア未設定（既存設定: ' + (start != null ? start + '月' : '') + '〜' + (end != null ? end + '月' : '') + '）';
+        else textEl.textContent = 'エリアを選ぶと表示されます';
+    }
+};
+
+function readFieldDrainForm_(selectId) {
+    const sel = document.getElementById(selectId);
+    return sel ? normalizeHasWaterInletAdmin_(sel.value) : null;
+}
+
+function readFieldAreaName_(selectId) {
+    const sel = document.getElementById(selectId);
+    return sel ? String(sel.value || '').trim() : '';
+}
+
+function readFieldWaterInletForm_(selectId, startId, endId, areaSelectId, locationSelectId) {
     const sel = document.getElementById(selectId);
     const hasWaterInlet = sel ? normalizeHasWaterInletAdmin_(sel.value) : null;
+    const fieldArea = readFieldAreaName_(areaSelectId || (selectId === 'edHasWaterInlet' ? 'edFieldArea' : 'fieldArea'));
+    const locSel = document.getElementById(locationSelectId || (selectId === 'edHasWaterInlet' ? 'edL' : 'fieldLocation'));
+    const area = findAdminFieldArea_(locSel ? locSel.value : '', fieldArea);
     if (hasWaterInlet !== true) {
-        return { hasWaterInlet, waterInletStartMonth: null, waterInletEndMonth: null };
+        return { hasWaterInlet, waterInletStartMonth: null, waterInletEndMonth: null, fieldArea };
     }
     const startEl = document.getElementById(startId);
     const endEl = document.getElementById(endId);
+    const startMonth = area ? normalizeWaterMonthAdmin_(area.startMonth) : (startEl ? normalizeWaterMonthAdmin_(startEl.value) : null);
+    const endMonth = area ? normalizeWaterMonthAdmin_(area.endMonth) : (endEl ? normalizeWaterMonthAdmin_(endEl.value) : null);
     return {
         hasWaterInlet: true,
-        waterInletStartMonth: startEl ? normalizeWaterMonthAdmin_(startEl.value) : null,
-        waterInletEndMonth: endEl ? normalizeWaterMonthAdmin_(endEl.value) : null
+        waterInletStartMonth: startMonth,
+        waterInletEndMonth: endMonth,
+        fieldArea
     };
 }
 
@@ -19377,11 +19717,27 @@ const FIELD_FORM_HELP_CONTENT_ = {
     },
     waterInlet: {
         icon: '💧',
-        title: '給水口・稼働期間について',
+        title: '給水栓について',
         paragraphs: [
-            '圃場に<b>給水口（用水・吸水栓など）</b>があるかどうかを設定します。',
-            '「あり」を選ぶと、給水口が使える期間（<b>何月〜何月</b>）を設定できます。年またぎ（例: 10月〜3月）にも対応しています。',
-            '設定内容は <b>worker.html</b>・<b>schedule.html</b> の給水色分けや期間外アラートに反映されます。'
+            '圃場に<b>給水栓</b>があるかどうかを設定します。',
+            '「あり」の圃場だけ、作業画面と予定表に給水栓の操作が出ます。畝CADに吸水ピンが無いときは給水栓1、ピンを登録すると2・3・4と増えます。',
+            '稼働期間は、選んだ<b>エリア</b>のマスタ設定が使われます。'
+        ]
+    },
+    drainOutlet: {
+        icon: '🚩',
+        title: '排水口の有無について',
+        paragraphs: [
+            '圃場に<b>排水口</b>があるかどうかを設定します。',
+            '「なし」の圃場では、潅水・田まわりの排水操作を出しません。'
+        ]
+    },
+    fieldArea: {
+        icon: '🗺️',
+        title: 'エリアについて',
+        paragraphs: [
+            '拠点の中のエリアです。給水栓の稼働期間はエリアごとに決まっています。',
+            'エリアの追加や期間の変更は、マスタの「エリアマスタ」から行います。'
         ]
     },
     googleMapsUrl: {

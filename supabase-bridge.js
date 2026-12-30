@@ -2674,6 +2674,8 @@
       hasWaterInlet: normalizeHasWaterInlet_(meta.hasWaterInlet),
       waterInletStartMonth: normalizeWaterMonth_(meta.waterInletStartMonth),
       waterInletEndMonth: normalizeWaterMonth_(meta.waterInletEndMonth),
+      hasDrainOutlet: normalizeHasWaterInlet_(meta.hasDrainOutlet),
+      fieldArea: String(meta.fieldArea || '').trim(),
       soilType: row.soil_type || '',
       googleMapsUrl: meta.googleMapsUrl || '',
       directDumpAllowed: !(meta.directDumpAllowed === false || meta.directDumpAllowed === '不可'),
@@ -3210,6 +3212,8 @@
           hasWaterInlet: normalizeHasWaterInlet_(meta.hasWaterInlet),
           waterInletStartMonth: normalizeWaterMonth_(meta.waterInletStartMonth),
           waterInletEndMonth: normalizeWaterMonth_(meta.waterInletEndMonth),
+          hasDrainOutlet: normalizeHasWaterInlet_(meta.hasDrainOutlet),
+          fieldArea: String(meta.fieldArea || '').trim(),
           soilType: r.soil_type || '',
           registeredAt: meta.registeredAt || r.created_at || '',
           isMarker: false
@@ -3226,6 +3230,8 @@
           String(fItem.hasWaterInlet == null ? '' : fItem.hasWaterInlet),
           String(fItem.waterInletStartMonth || ''),
           String(fItem.waterInletEndMonth || ''),
+          String(fItem.hasDrainOutlet == null ? '' : fItem.hasDrainOutlet),
+          String(fItem.fieldArea || ''),
           fItem.uneSimData,
           JSON.stringify(fItem.coords)
         ].join('\u0001');
@@ -3575,6 +3581,8 @@
           hasWaterInlet: hasWI,
           waterInletStartMonth: hasWI === false ? null : normalizeWaterMonth_(params.waterInletStartMonth),
           waterInletEndMonth: hasWI === false ? null : normalizeWaterMonth_(params.waterInletEndMonth),
+          hasDrainOutlet: normalizeHasWaterInlet_(params.hasDrainOutlet),
+          fieldArea: String(params.fieldArea || '').trim(),
           manureData: {},
           fieldMemo: null,
           googleMapsUrl: String(params.googleMapsUrl || '').trim(),
@@ -3628,6 +3636,8 @@
             hasWaterInlet: hasWI,
             waterInletStartMonth: hasWI === false ? null : normalizeWaterMonth_(p.waterInletStartMonth),
             waterInletEndMonth: hasWI === false ? null : normalizeWaterMonth_(p.waterInletEndMonth),
+            hasDrainOutlet: normalizeHasWaterInlet_(p.hasDrainOutlet),
+            fieldArea: String(p.fieldArea || '').trim(),
             manureData: {},
             googleMapsUrl: String(p.googleMapsUrl || '').trim(),
             directDumpAllowed: !(p.directDumpAllowed === false || p.directDumpAllowed === '不可' || p.directDumpAllowed === 'false'),
@@ -3692,6 +3702,12 @@
         }
         if (params.waterInletEndMonth !== undefined) {
           meta.waterInletEndMonth = (meta.hasWaterInlet === false) ? null : normalizeWaterMonth_(params.waterInletEndMonth);
+        }
+        if (params.hasDrainOutlet !== undefined) {
+          meta.hasDrainOutlet = normalizeHasWaterInlet_(params.hasDrainOutlet);
+        }
+        if (params.fieldArea !== undefined) {
+          meta.fieldArea = String(params.fieldArea || '').trim();
         }
         if (params.soilType !== undefined) patch.soil_type = String(params.soilType || '');
         if (params.googleMapsUrl !== undefined) meta.googleMapsUrl = String(params.googleMapsUrl || '').trim();
@@ -4515,6 +4531,15 @@
           updatedBy: d.updatedBy || ''
         };
       });
+      var fieldAreas = (byType.field_area || []).map(function (m) {
+        var d = m.data || {};
+        return {
+          location: String(d.location || '').trim(),
+          name: String(d.name || m.name || '').trim(),
+          startMonth: normalizeWaterMonth_(d.startMonth),
+          endMonth: normalizeWaterMonth_(d.endMonth)
+        };
+      }).filter(function (a) { return !!a.name; });
       var maintenanceFromWork = [];
       var workMaster = (byType.work || []).filter(function (m) {
         var d = m.data || {};
@@ -4853,6 +4878,7 @@
           locations: locationNames,
           locationDetails: locationDetails,
           viewpoints: viewpoints,
+          fieldAreas: fieldAreas,
           userLocations: memberRows.map(function (m) {
             var lid = String(m.login_id || '').trim();
             var dn = String(m.display_name || '').trim();
@@ -5463,6 +5489,7 @@
       var workDeptMap = {};
       var workCategories = [];
       var departments = [];
+      var fieldAreas = [];
       masterRows.forEach(function (m) {
         if (m.master_type === 'work' && m.name && m.data && (m.data.department || m.data.dept)) {
           workDeptMap[m.name] = String(m.data.department || m.data.dept);
@@ -5470,6 +5497,17 @@
           workCategories.push(m.name);
         } else if (m.master_type === 'department' && m.name) {
           departments.push(m.name);
+        } else if (m.master_type === 'field_area') {
+          var faData = m.data || {};
+          var faName = String(faData.name || m.name || '').trim();
+          if (faName) {
+            fieldAreas.push({
+              location: String(faData.location || '').trim(),
+              name: faName,
+              startMonth: normalizeWaterMonth_(faData.startMonth),
+              endMonth: normalizeWaterMonth_(faData.endMonth)
+            });
+          }
         }
       });
 
@@ -5702,7 +5740,8 @@
         departments: departments,
         vehicles: vehicles,
         vehicleReservations: vehicleReservations,
-        problemReports: problemReports
+        problemReports: problemReports,
+        fieldAreas: fieldAreas
       };
     });
 
@@ -18373,6 +18412,22 @@
       });
     }
 
+    async function readFieldAreasP5_(orgId) {
+      var rows = await restSelectAll_(
+        'org_masters',
+        'org_id=eq.' + encodeURIComponent(orgId) + '&master_type=eq.field_area&is_active=eq.true&order=sort_order.asc'
+      );
+      return rows.map(function (r) {
+        var d = r.data || {};
+        return {
+          location: String(d.location || '').trim(),
+          name: String(d.name || r.name || '').trim(),
+          startMonth: normalizeWaterMonth_(d.startMonth),
+          endMonth: normalizeWaterMonth_(d.endMonth)
+        };
+      }).filter(function (a) { return !!a.name; });
+    }
+
     async function readCropListP5_(orgId) {
       var rows = await restSelectAll_(
         'org_masters',
@@ -18678,6 +18733,106 @@
         return await readInspectionListP5_(orgId);
       }
 
+      // ---- fieldArea ----
+      if (masterType === 'fieldArea') {
+        var curAreas = await restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.field_area&is_active=eq.true&order=sort_order.asc');
+        if (manageAction === 'list' || manageAction === 'get') {
+          return await readFieldAreasP5_(orgId);
+        }
+        if (manageAction === 'add') {
+          var faObj = (value && typeof value === 'object') ? value : { name: value };
+          var faLoc = String(faObj.location || '').trim();
+          var faName = String(faObj.name || '').trim();
+          if (!faLoc) throw new Error('拠点を選択してください');
+          if (!faName) throw new Error('エリア名を入力してください');
+          if (curAreas.some(function (a) {
+            var ad = a.data || {};
+            return String(ad.location || '').trim() === faLoc && String(ad.name || a.name || '').trim() === faName;
+          })) {
+            throw new Error('「' + faLoc + '」のエリア「' + faName + '」は既に登録されています');
+          }
+          var faStart = normalizeWaterMonth_(faObj.startMonth);
+          var faEnd = normalizeWaterMonth_(faObj.endMonth);
+          await restFetch('rest/v1/org_masters', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              org_id: orgId,
+              master_type: 'field_area',
+              legacy_id: 'farea_' + faLoc + '__' + faName,
+              name: faName,
+              sort_order: curAreas.length + 1,
+              is_active: true,
+              updated_by: userName,
+              data: { location: faLoc, name: faName, startMonth: faStart, endMonth: faEnd }
+            })
+          });
+          await writeLogP5_(orgId, userName, 'マスタ追加', faLoc + ' / ' + faName, '対象: エリアマスタ');
+        } else if (manageAction === 'edit') {
+          var origFaLoc = String((value && value.originalLocation) || '').trim();
+          var origFaName = String((value && value.originalName) || '').trim();
+          var ndFa = (value && value.newData) || value || {};
+          var newFaLoc = String(ndFa.location || '').trim();
+          var newFaName = String(ndFa.name || '').trim();
+          if (!newFaLoc) throw new Error('拠点を選択してください');
+          if (!newFaName) throw new Error('エリア名を入力してください');
+          var hitFa = curAreas.find(function (a) {
+            var ad = a.data || {};
+            return String(ad.location || '').trim() === origFaLoc && String(ad.name || a.name || '').trim() === origFaName;
+          });
+          if (!hitFa) throw new Error('エリア「' + origFaName + '」が見つかりません');
+          if ((newFaLoc !== origFaLoc || newFaName !== origFaName) && curAreas.some(function (a) {
+            var ad = a.data || {};
+            return a.id !== hitFa.id && String(ad.location || '').trim() === newFaLoc && String(ad.name || a.name || '').trim() === newFaName;
+          })) {
+            throw new Error('「' + newFaLoc + '」のエリア「' + newFaName + '」は既に登録されています');
+          }
+          var newFaStart = normalizeWaterMonth_(ndFa.startMonth);
+          var newFaEnd = normalizeWaterMonth_(ndFa.endMonth);
+          await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(hitFa.id), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              legacy_id: 'farea_' + newFaLoc + '__' + newFaName,
+              name: newFaName,
+              updated_by: userName,
+              data: { location: newFaLoc, name: newFaName, startMonth: newFaStart, endMonth: newFaEnd }
+            })
+          });
+          if (newFaName !== origFaName && origFaName) {
+            var faFields = await restSelectAll_(
+              'fields',
+              'org_id=eq.' + encOrg + '&entity_type=eq.field' + (origFaLoc ? '&location_name=eq.' + encodeURIComponent(origFaLoc) : '')
+            );
+            for (var fi = 0; fi < faFields.length; fi++) {
+              var ff = faFields[fi];
+              var fMeta = (ff && ff.meta && typeof ff.meta === 'object') ? ff.meta : null;
+              if (fMeta && String(fMeta.fieldArea || '').trim() === origFaName) {
+                var nextFMeta = Object.assign({}, fMeta, { fieldArea: newFaName });
+                await restFetch('rest/v1/fields?id=eq.' + encodeURIComponent(ff.id), {
+                  method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+                  body: JSON.stringify({ meta: nextFMeta })
+                });
+              }
+            }
+          }
+          await writeLogP5_(orgId, userName, 'マスタ編集', newFaLoc + ' / ' + newFaName, '対象: エリアマスタ (元: ' + origFaLoc + ' / ' + origFaName + ')');
+        } else if (manageAction === 'delete') {
+          var delFaObj = (value && typeof value === 'object') ? value : { name: value };
+          var delFaLoc = String(delFaObj.location || '').trim();
+          var delFaName = String(delFaObj.name || delFaObj.id || '').trim();
+          var hitFaD = curAreas.find(function (a) {
+            var ad = a.data || {};
+            var aLoc = String(ad.location || '').trim();
+            var aName = String(ad.name || a.name || '').trim();
+            return aName === delFaName && (!delFaLoc || aLoc === delFaLoc);
+          });
+          if (hitFaD) {
+            await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(hitFaD.id), { method: 'DELETE' });
+            await writeLogP5_(orgId, userName, 'マスタ削除', (delFaLoc ? delFaLoc + ' / ' : '') + delFaName, '対象: エリアマスタ');
+          }
+        }
+        return await readFieldAreasP5_(orgId);
+      }
+
       // ---- location ----
       if (masterType === 'location') {
         var curLocs = await restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.location&is_active=eq.true&order=sort_order.asc');
@@ -18722,6 +18877,22 @@
               'rest/v1/fields?org_id=eq.' + encodeURIComponent(orgId) + '&location_name=eq.' + encodeURIComponent(origL),
               { method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ location_name: newL }) }
             );
+            var areaRowsToRename = await restSelectAll_('org_masters', 'org_id=eq.' + encOrg + '&master_type=eq.field_area');
+            for (var ari = 0; ari < areaRowsToRename.length; ari++) {
+              var ar = areaRowsToRename[ari];
+              var ard = (ar && ar.data && typeof ar.data === 'object') ? ar.data : null;
+              if (ard && String(ard.location || '').trim() === origL) {
+                var arName = String(ard.name || ar.name || '').trim();
+                await restFetch('rest/v1/org_masters?id=eq.' + encodeURIComponent(ar.id), {
+                  method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+                  body: JSON.stringify({
+                    legacy_id: 'farea_' + newL + '__' + arName,
+                    data: Object.assign({}, ard, { location: newL }),
+                    updated_by: userName
+                  })
+                });
+              }
+            }
           }
           await writeLogP5_(orgId, userName, 'マスタ編集', newL, '対象: 拠点マスタ (元: ' + origL + ')');
         } else if (manageAction === 'delete') {

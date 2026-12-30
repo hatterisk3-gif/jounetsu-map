@@ -2244,6 +2244,9 @@ function loadData(options) {
       workDeptCategories = data.workCategories.slice();
       window._workDeptCategories = workDeptCategories;
     }
+    if (Array.isArray(data.fieldAreas)) {
+      window.pdlFieldAreas = data.fieldAreas;
+    }
     // 再読込時に旧ポリゴンを地図上に残すと畑がダブるため、必ず消してから差し替える
     for (const id in loadedPolygons) {
       const old = loadedPolygons[id];
@@ -2464,6 +2467,9 @@ function hydrateSchedInitDataFromCache_() {
     if (parsed.pdl && Array.isArray(parsed.pdl.machines) && (!Array.isArray(window.pdlMachines) || !window.pdlMachines.length)) {
       window.pdlMachines = parsed.pdl.machines;
     }
+    if (parsed.pdl && Array.isArray(parsed.pdl.fieldAreas)) {
+      window.pdlFieldAreas = parsed.pdl.fieldAreas;
+    }
     if (Array.isArray(parsed.polygons)) {
       const mapById = {};
       parsed.polygons.forEach(item => {
@@ -2495,6 +2501,9 @@ function ensureScheduleInitDataLoaded_(forceFetch) {
     }
     if (data.pdl && Array.isArray(data.pdl.machines)) {
       window.pdlMachines = data.pdl.machines;
+    }
+    if (data.pdl && Array.isArray(data.pdl.fieldAreas)) {
+      window.pdlFieldAreas = data.pdl.fieldAreas;
     }
     const mapById = {};
     data.polygons.forEach(item => {
@@ -3176,6 +3185,9 @@ window.onCadDataSaved = function (fieldId, uneSimData) {
 };
 
 window.openAdminCadForField = function (polyId, opts) {
+  if (opts && (opts.highlightPin || opts.pinMode || opts.cadViewOnly) && typeof window.openCADMode === 'function') {
+    return window.openCADMode(polyId, opts);
+  }
   if (typeof window.openCadRegistry === 'function') {
     return window.openCadRegistry(polyId, opts);
   }
