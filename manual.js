@@ -7,18 +7,23 @@
  */
 (function() {
   const MANUAL_STORAGE_KEY = 'passionMapManuals';
+  const VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const VIDEO_RATE_STORAGE_KEY = 'passionMapManualVideoRate';
+  const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 
   // グローバル変数
   window.manualList = [];
   window.currentCreatingManual = {
     id: null,
     title: '',
+    summary: '',
     category: '',
     crops: [],
     workNames: [],
     notice: '',
     steps: [''],
-    photos: [] // { id, dataUrl, rotation }
+    photos: [], // { id, dataUrl, rotation }
+    videos: []  // { id, url, r2Key, posterUrl, posterR2Key, posterDataUrl, previewUrl, pendingFile, title, caption, mimeType, sizeBytes, durationSec, width, height }
   };
   let manualWorkMaster = [];
   let manualCategoryOptions = [];
@@ -63,6 +68,165 @@ function escapeHtml(str) {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function getSavedVideoRate_() {
+    try {
+      const v = Number(localStorage.getItem(VIDEO_RATE_STORAGE_KEY));
+      if (VIDEO_SPEEDS.includes(v)) return v;
+    } catch (e) {}
+    return 1;
+  }
+
+  function setSavedVideoRate_(rate) {
+    const r = VIDEO_SPEEDS.includes(Number(rate)) ? Number(rate) : 1;
+    try { localStorage.setItem(VIDEO_RATE_STORAGE_KEY, String(r)); } catch (e) {}
+    return r;
+  }
+
+  function formatDuration_(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (!s) return '';
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function formatFileSize_(bytes) {
+    const b = Number(bytes) || 0;
+    if (b <= 0) return '';
+    if (b < 1024 * 1024) return Math.max(1, Math.round(b / 1024)) + ' KB';
+    return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function inferVideoMimeType_(file) {
+    const t = String((file && file.type) || '').trim().toLowerCase();
+    if (t.startsWith('video/')) return t;
+    const name = String((file && file.name) || '').toLowerCase();
+    if (/\.webm$/.test(name)) return 'video/webm';
+    if (/\.mov$/.test(name)) return 'video/quicktime';
+    if (/\.m4v$/.test(name)) return 'video/x-m4v';
+    if (/\.mp4$/.test(name)) return 'video/mp4';
+    return '';
+  }
+
+  function revokeVideoPreviewUrls_(videos) {
+    (Array.isArray(videos) ? videos : []).forEach(v => {
+      if (v && v.previewUrl && String(v.previewUrl).startsWith('blob:')) {
+        try { URL.revokeObjectURL(v.previewUrl); } catch (e) {}
+      }
+    });
+  }
+
+  function extractVideoMetadataAndPoster_(file) {
+    return new Promise(resolve => {
+      let previewUrl = '';
+      try { previewUrl = URL.createObjectURL(file); } catch (e) {
+        resolve({ previewUrl: '', durationSec: 0, width: 0, height: 0, posterDataUrl: '' });
+        return;
+      }
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.setAttribute('playsinline', '');
+      let settled = false;
+      const meta = { previewUrl, durationSec: 0, width: 0, height: 0, posterDataUrl: '' };
+
+      function finish() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          video.removeAttribute('src');
+          video.load();
+        } catch (e) {}
+        resolve(meta);
+      }
+
+      const timer = setTimeout(finish, 6000);
+
+      function capturePoster() {
+        try {
+          const vw = video.videoWidth || 0;
+          const vh = video.videoHeight || 0;
+          meta.width = vw;
+          meta.height = vh;
+          if (vw > 0 && vh > 0) {
+            const maxSide = 640;
+            const scale = Math.min(1, maxSide / Math.max(vw, vh));
+            const cw = Math.max(1, Math.round(vw * scale));
+            const ch = Math.max(1, Math.round(vh * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, cw, ch);
+              let dataUrl = '';
+              try { dataUrl = canvas.toDataURL('image/webp', 0.8); } catch (e1) {}
+              if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+                try { dataUrl = canvas.toDataURL('image/jpeg', 0.82); } catch (e2) {}
+              }
+              if (dataUrl) meta.posterDataUrl = dataUrl;
+            }
+          }
+        } catch (e) {}
+        finish();
+      }
+
+      video.addEventListener('loadedmetadata', () => {
+        meta.durationSec = Number.isFinite(video.duration) ? Math.max(0, Math.round(video.duration)) : 0;
+        meta.width = video.videoWidth || 0;
+        meta.height = video.videoHeight || 0;
+        try {
+          const seekTo = meta.durationSec > 0 ? Math.min(0.5, meta.durationSec / 4) : 0;
+          if (seekTo > 0) video.currentTime = seekTo;
+          else setTimeout(capturePoster, 100);
+        } catch (e) {
+          capturePoster();
+        }
+      }, { once: true });
+
+      video.addEventListener('seeked', capturePoster, { once: true });
+      video.addEventListener('error', finish, { once: true });
+      video.src = previewUrl;
+    });
+  }
+
+  function renderVideoSpeedBarHtml_(currentRate) {
+    const btns = VIDEO_SPEEDS.map(r => {
+      const label = r === 1 ? '1.0x' : (String(r).includes('.') ? r + 'x' : r + '.0x');
+      const active = Math.abs(r - currentRate) < 0.01 ? ' is-active' : '';
+      return `<button type="button" class="manual-speed-btn${active}" data-manual-speed="${r}">${label}</button>`;
+    }).join('');
+    return `<div class="manual-video-speed-bar"><span class="manual-video-speed-label">再生速度:</span>${btns}</div>`;
+  }
+
+  function bindVideoSpeedControls_(root) {
+    if (!root) return;
+    const rate = getSavedVideoRate_();
+    root.querySelectorAll('video.manual-video-el').forEach(v => {
+      try { v.playbackRate = rate; } catch (e) {}
+      v.addEventListener('loadedmetadata', () => {
+        try { v.playbackRate = getSavedVideoRate_(); } catch (e) {}
+      });
+      v.addEventListener('play', () => {
+        try { v.playbackRate = getSavedVideoRate_(); } catch (e) {}
+      });
+    });
+    root.querySelectorAll('[data-manual-video-card]').forEach(card => {
+      const v = card.querySelector('video.manual-video-el');
+      card.querySelectorAll('[data-manual-speed]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const nextRate = setSavedVideoRate_(Number(btn.getAttribute('data-manual-speed')));
+          if (v) {
+            try { v.playbackRate = nextRate; } catch (e) {}
+          }
+          card.querySelectorAll('[data-manual-speed]').forEach(b => {
+            b.classList.toggle('is-active', Math.abs(Number(b.getAttribute('data-manual-speed')) - nextRate) < 0.01);
+          });
+        });
+      });
+    });
   }
 
   function escapeJsAttr(str) {
@@ -371,16 +535,21 @@ function escapeHtml(str) {
     const selectedWork = (document.getElementById('manualFilterWorkSelect')?.value || '').trim();
     const selectedCategory = (document.getElementById('manualFilterCategorySelect')?.value || '').trim();
     const selectedCrop = (document.getElementById('manualFilterCropSelect')?.value || '').trim();
+    const videoOnly = !!document.getElementById('manualFilterVideoOnly')?.checked;
 
     let filtered = window.manualList.filter(m => {
       const cropText = Array.isArray(m.crops) ? m.crops.join(' ') : (m.crop || '');
+      const vids = Array.isArray(m.videos) ? m.videos.filter(v => v && v.url) : [];
+      if (videoOnly && vids.length === 0) return false;
       let matchK = !keyword || (
         (m.title && m.title.toLowerCase().includes(keyword)) ||
+        (m.summary && m.summary.toLowerCase().includes(keyword)) ||
         (m.notice && m.notice.toLowerCase().includes(keyword)) ||
         (m.steps && m.steps.join(' ').toLowerCase().includes(keyword)) ||
         (m.workNames && m.workNames.join(' ').toLowerCase().includes(keyword)) ||
         (m.category && String(m.category).toLowerCase().includes(keyword)) ||
-        (cropText && cropText.toLowerCase().includes(keyword))
+        (cropText && cropText.toLowerCase().includes(keyword)) ||
+        vids.some(v => ((v.title || '') + ' ' + (v.caption || '')).toLowerCase().includes(keyword))
       );
       let matchW = !selectedWork || (m.workNames && m.workNames.includes(selectedWork));
       let matchC = !selectedCategory || String(m.category || '') === selectedCategory;
@@ -401,15 +570,25 @@ function escapeHtml(str) {
     }
 
     grid.innerHTML = filtered.map(m => {
-      const topImg = (m.photos && m.photos.length > 0) ? m.photos[0].dataUrl : '';
-      const imgHtml = topImg 
-        ? `<img src="${topImg}" class="manual-card-img" alt="マニュアル画像">`
-        : `<div style="display:flex; justify-content:center; align-items:center; height:100%; color:#aaa; font-size:36px;">📖</div>`;
-      
-      const countBadge = (m.photos && m.photos.length > 1) 
-        ? `<div class="manual-badge-count">📸 ${m.photos.length}枚</div>` : '';
+      const photos = Array.isArray(m.photos) ? m.photos : [];
+      const videos = Array.isArray(m.videos) ? m.videos.filter(v => v && v.url) : [];
+      const topImg = (photos.length > 0)
+        ? (photos[0].url || photos[0].dataUrl || '')
+        : (videos.length > 0 ? (videos[0].posterUrl || '') : '');
+      const imgHtml = topImg
+        ? `<img src="${escapeHtml(topImg)}" class="manual-card-img" alt="マニュアル画像">`
+        : `<div style="display:flex; justify-content:center; align-items:center; height:100%; color:#aaa; font-size:36px;">${videos.length ? '🎬' : '📖'}</div>`;
 
-      const noticeHtml = m.notice 
+      const videoBadge = videos.length > 0
+        ? `<div class="manual-badge-video">🎬 ${videos.length > 1 ? videos.length + '本' : '動画'}</div><div class="manual-video-play-overlay" aria-hidden="true">▶</div>` : '';
+
+      const countBadge = photos.length > 1
+        ? `<div class="manual-badge-count">📸 ${photos.length}枚</div>` : '';
+
+      const summaryHtml = m.summary
+        ? `<div class="manual-card-summary">${escapeHtml(m.summary)}</div>` : '';
+
+      const noticeHtml = m.notice
         ? `<div class="manual-card-notice">⚠️ ${m.notice.replace(/</g, '&lt;')}</div>` : '';
 
       const catHtml = m.category
@@ -425,10 +604,12 @@ function escapeHtml(str) {
         <div class="manual-card" onclick="window.openManualDetailModal('${m.id}')">
           <div class="manual-card-img-wrap">
             ${imgHtml}
+            ${videoBadge}
             ${countBadge}
           </div>
           <div class="manual-card-body">
             <div class="manual-card-title">${escapeHtml(m.title || '無題のマニュアル')}</div>
+            ${summaryHtml}
             ${noticeHtml}
             <div class="manual-works-tags">
               ${tagsHtml}
@@ -667,6 +848,96 @@ function escapeHtml(str) {
     window.renderPhotoPreviewGrid();
   };
 
+  // ==========================================
+  // 4.5. 動画追加・プレビュー管理（R2アップロード）
+  // ==========================================
+  window.addManualVideoFromInput = async function(input) {
+    if (!input.files || !input.files.length) return;
+    const files = Array.from(input.files);
+    const prog = document.getElementById('manualVideoProgress');
+    if (prog) {
+      prog.style.display = 'block';
+      prog.textContent = '🎬 動画を読み込み・サムネイル生成中...';
+    }
+    if (!Array.isArray(window.currentCreatingManual.videos)) {
+      window.currentCreatingManual.videos = [];
+    }
+    for (const file of files) {
+      const mime = inferVideoMimeType_(file);
+      if (!mime) {
+        alert('対応していない動画形式です（MP4 / WebM / MOV / M4V）: ' + file.name);
+        continue;
+      }
+      if (file.size > MAX_VIDEO_BYTES) {
+        alert('動画サイズ上限（100MB）を超えています: ' + file.name + ' (' + formatFileSize_(file.size) + ')');
+        continue;
+      }
+      const meta = await extractVideoMetadataAndPoster_(file);
+      const baseTitle = String(file.name || '').replace(/\.[^/.]+$/, '').trim();
+      window.currentCreatingManual.videos.push({
+        id: 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        url: '',
+        r2Key: '',
+        posterUrl: '',
+        posterR2Key: '',
+        posterDataUrl: meta.posterDataUrl || '',
+        previewUrl: meta.previewUrl || '',
+        pendingFile: file,
+        title: baseTitle || ('動画 ' + (window.currentCreatingManual.videos.length + 1)),
+        caption: '',
+        mimeType: mime,
+        sizeBytes: file.size || 0,
+        durationSec: meta.durationSec || 0,
+        width: meta.width || 0,
+        height: meta.height || 0
+      });
+    }
+    input.value = '';
+    if (prog) prog.style.display = 'none';
+    window.renderVideoPreviewList();
+  };
+
+  window.renderVideoPreviewList = function() {
+    const listEl = document.getElementById('videoPreviewList');
+    if (!listEl) return;
+    const videos = Array.isArray(window.currentCreatingManual.videos) ? window.currentCreatingManual.videos : [];
+    if (!videos.length) {
+      listEl.innerHTML = '';
+      return;
+    }
+    const rate = getSavedVideoRate_();
+    listEl.innerHTML = videos.map((v, idx) => {
+      const src = v.url || v.previewUrl || '';
+      const poster = v.posterUrl || v.posterDataUrl || '';
+      const metaParts = [];
+      const durStr = formatDuration_(v.durationSec);
+      const sizeStr = formatFileSize_(v.sizeBytes);
+      if (durStr) metaParts.push('長さ ' + durStr);
+      if (sizeStr) metaParts.push(sizeStr);
+      if (v.pendingFile) metaParts.push('保存時にアップロード');
+      return `
+        <div class="manual-video-card" data-manual-video-card="create_${idx}">
+          <video class="manual-video-el" controls playsinline preload="metadata"${poster ? ` poster="${escapeHtml(poster)}"` : ''}${src ? ` src="${escapeHtml(src)}"` : ''}></video>
+          ${renderVideoSpeedBarHtml_(rate)}
+          ${metaParts.length ? `<div class="manual-video-meta">${escapeHtml(metaParts.join(' / '))}</div>` : ''}
+          <input type="text" class="form-control" style="margin-top:8px; margin-bottom:8px;" placeholder="動画タイトル" value="${escapeHtml(v.title || '')}" oninput="window.currentCreatingManual.videos[${idx}].title = this.value">
+          <textarea class="form-control" rows="2" style="margin-bottom:8px;" placeholder="動画の説明メモ（任意）" oninput="window.currentCreatingManual.videos[${idx}].caption = this.value">${escapeHtml(v.caption || '')}</textarea>
+          <div style="text-align:right;">
+            <button type="button" onclick="window.removeManualVideo(${idx})" style="background:#ffebee; color:#c62828; border:1px solid #ffcdd2; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🗑️ 外す</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    bindVideoSpeedControls_(listEl);
+  };
+
+  window.removeManualVideo = function(index) {
+    if (!Array.isArray(window.currentCreatingManual.videos)) return;
+    const removed = window.currentCreatingManual.videos.splice(index, 1);
+    revokeVideoPreviewUrls_(removed);
+    window.renderVideoPreviewList();
+  };
+
   // 🎨 送信前写真編集ダイアログ (Canvas)
   window.openPhotoEditor = function(photoIndex) {
     window.editingPhotoIndex = photoIndex;
@@ -827,32 +1098,130 @@ function escapeHtml(str) {
   // ==========================================
   window.submitManualForm = async function() {
     const titleInput = (document.getElementById('manualTitleInput')?.value || '').trim();
+    const summary = (document.getElementById('manualSummaryInput')?.value || '').trim();
     const notice = (document.getElementById('manualNoticeInput')?.value || '').trim();
     const workNames = window.currentCreatingManual.workNames || [];
     const category = window.currentCreatingManual.category || '';
     const crops = Array.isArray(window.currentCreatingManual.crops) ? window.currentCreatingManual.crops.filter(Boolean) : [];
     const steps = (window.currentCreatingManual.steps || []).filter(s => String(s || '').trim() !== '');
     const photos = window.currentCreatingManual.photos || [];
+    const draftVideos = Array.isArray(window.currentCreatingManual.videos) ? window.currentCreatingManual.videos : [];
 
     const title = titleInput
       || (workNames.length ? workNames.join(' / ') : '')
+      || (draftVideos.length && draftVideos[0].title ? draftVideos[0].title : '')
       || (category && crops.length ? (category + ' / ' + crops.join('・')) : '')
+      || (summary ? summary.slice(0, 40) : '')
       || (notice ? notice.slice(0, 40) : '');
 
-    if (!title && !notice && !steps.length && !workNames.length) {
-      alert('カテゴリー・作物・作業名を選ぶか、注意点や手順の文章を入力してください。\n（写真はなくても保存できます）');
+    if (!title && !summary && !notice && !steps.length && !workNames.length && !draftVideos.length) {
+      alert('カテゴリー・作物・作業名を選ぶか、説明・注意点・動画・手順を入力してください。');
       return;
     }
 
+    const manualId = window.currentCreatingManual.id || ('man_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
+    const prog = document.getElementById('manualVideoProgress');
+    const savedVideos = [];
+    const pendingVideos = draftVideos.filter(v => v && v.pendingFile && !v.url);
+
+    try {
+      if (pendingVideos.length > 0 && (!window.PassionMapMedia || typeof window.PassionMapMedia.uploadToR2 !== 'function')) {
+        throw new Error('動画アップロード機能（R2）が利用できません。');
+      }
+      let upIdx = 0;
+      for (const v of draftVideos) {
+        if (!v) continue;
+        let vUrl = String(v.url || '').trim();
+        let vR2Key = String(v.r2Key || '').trim();
+        let posterUrl = String(v.posterUrl || '').trim();
+        let posterR2Key = String(v.posterR2Key || '').trim();
+        let sizeBytes = Number(v.sizeBytes) || 0;
+        let mimeType = String(v.mimeType || 'video/mp4').trim();
+
+        if (v.pendingFile && !vUrl) {
+          upIdx += 1;
+          const labelNo = `(${upIdx}/${pendingVideos.length})`;
+          if (prog) {
+            prog.style.display = 'block';
+            prog.textContent = `🎬 動画をアップロード中... ${labelNo} 0%`;
+          }
+          const upVid = await window.PassionMapMedia.uploadToR2(v.pendingFile, {
+            category: 'manual_videos',
+            linkedTable: 'manuals',
+            linkedRecordId: manualId,
+            isVideo: true,
+            width: v.width || null,
+            height: v.height || null,
+            onProgress: p => {
+              if (prog) prog.textContent = `🎬 動画をアップロード中... ${labelNo} ${p.percent || 0}%`;
+            }
+          });
+          vUrl = upVid.publicUrl;
+          vR2Key = upVid.r2Key;
+          sizeBytes = upVid.sizeBytes || sizeBytes;
+          mimeType = upVid.mimeType || mimeType;
+          v.url = vUrl;
+          v.r2Key = vR2Key;
+          v.pendingFile = null;
+        }
+
+        if (v.posterDataUrl && String(v.posterDataUrl).startsWith('data:') && !posterUrl && window.PassionMapMedia && typeof window.PassionMapMedia.uploadToR2 === 'function') {
+          try {
+            if (prog) {
+              prog.style.display = 'block';
+              prog.textContent = '🖼️ 動画サムネイルを保存中...';
+            }
+            const upThumb = await window.PassionMapMedia.uploadToR2(v.posterDataUrl, {
+              category: 'manual_photos',
+              linkedTable: 'manuals',
+              linkedRecordId: manualId
+            });
+            posterUrl = upThumb.publicUrl;
+            posterR2Key = upThumb.r2Key;
+            v.posterUrl = posterUrl;
+            v.posterR2Key = posterR2Key;
+            v.posterDataUrl = '';
+          } catch (eThumb) {
+            console.warn('動画サムネイル保存失敗:', eThumb);
+          }
+        }
+
+        if (vUrl) {
+          savedVideos.push({
+            id: v.id,
+            url: vUrl,
+            r2Key: vR2Key,
+            posterUrl: posterUrl,
+            posterR2Key: posterR2Key,
+            title: String(v.title || '').trim(),
+            caption: String(v.caption || '').trim(),
+            mimeType: mimeType,
+            sizeBytes: sizeBytes,
+            durationSec: Number(v.durationSec) || 0,
+            width: Number(v.width) || 0,
+            height: Number(v.height) || 0
+          });
+        }
+      }
+    } catch (upErr) {
+      if (prog) prog.style.display = 'none';
+      alert('動画のアップロードに失敗しました。\n' + (upErr.message || upErr));
+      return;
+    } finally {
+      if (prog) prog.style.display = 'none';
+    }
+
     const manualData = {
-      id: window.currentCreatingManual.id,
+      id: manualId,
       title: title || '無題のマニュアル',
+      summary: summary,
       category: category,
       crops: crops,
       workNames: workNames,
       notice: notice,
       steps: steps,
-      photos: photos
+      photos: photos,
+      videos: savedVideos
     };
 
     try {
@@ -876,21 +1245,26 @@ function escapeHtml(str) {
   };
 
   window.resetManualForm = function() {
+    revokeVideoPreviewUrls_(window.currentCreatingManual.videos);
     window.currentCreatingManual = {
       id: null,
       title: '',
+      summary: '',
       category: '',
       crops: [],
       workNames: [],
       notice: '',
       steps: [''],
-      photos: []
+      photos: [],
+      videos: []
     };
 
     if (document.getElementById('manualTitleInput')) document.getElementById('manualTitleInput').value = '';
+    if (document.getElementById('manualSummaryInput')) document.getElementById('manualSummaryInput').value = '';
     if (document.getElementById('manualNoticeInput')) document.getElementById('manualNoticeInput').value = '';
     if (document.getElementById('manualWorkCustomInput')) document.getElementById('manualWorkCustomInput').value = '';
     window.renderPhotoPreviewGrid();
+    window.renderVideoPreviewList();
     window.renderManualStepInputs();
     window.initManualWorkChips();
   };
@@ -915,16 +1289,42 @@ function escapeHtml(str) {
       `<span class="work-tag">📝 ${escapeHtml(w)}</span>`
     ).join('');
 
-    const noticeHtml = manual.notice 
+    const summaryHtml = manual.summary
+      ? `<div class="manual-detail-summary">${escapeHtml(manual.summary)}</div>`
+      : '';
+
+    const noticeHtml = manual.notice
       ? `<div style="background:#fff8e1; border-left:4px solid #ffc107; padding:10px 12px; border-radius:4px; margin-bottom:14px; font-weight:bold; color:#795548; font-size:13px; line-height:1.5;">
           ⚠️ 注意点・重要ポイント:<br>${manual.notice.replace(/\n/g, '<br>').replace(/</g, '&lt;')}
-         </div>` 
+         </div>`
+      : '';
+
+    const videos = Array.isArray(manual.videos) ? manual.videos.filter(v => v && v.url) : [];
+    const rate = getSavedVideoRate_();
+    const videosHtml = videos.length > 0
+      ? `<div style="margin-bottom:14px;">
+          <div style="font-size:14px; font-weight:bold; color:#1565c0; margin-bottom:8px; border-bottom:2px solid #1976d2; padding-bottom:4px;">🎬 動画マニュアル（${videos.length}本）</div>
+          ${videos.map((v, idx) => {
+            const dur = formatDuration_(v.durationSec);
+            return `
+              <div class="manual-video-card" data-manual-video-card="detail_${idx}">
+                <div class="manual-video-card-head">
+                  <span class="manual-video-card-title">🎬 ${escapeHtml(v.title || ('動画 ' + (idx + 1)))}</span>
+                  ${dur ? `<span class="manual-video-card-dur">${escapeHtml(dur)}</span>` : ''}
+                </div>
+                <video class="manual-video-el" controls playsinline preload="metadata"${v.posterUrl ? ` poster="${escapeHtml(v.posterUrl)}"` : ''} src="${escapeHtml(v.url)}"></video>
+                ${renderVideoSpeedBarHtml_(rate)}
+                ${v.caption ? `<div class="manual-video-card-cap">${escapeHtml(v.caption)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+         </div>`
       : '';
 
     const photosHtml = (manual.photos && manual.photos.length > 0)
       ? `<div style="display:flex; gap:10px; overflow-x:auto; padding-bottom:10px; margin-bottom:14px;">
           ${manual.photos.map(p => `
-            <img src="${p.dataUrl}" style="height:180px; max-width:280px; object-fit:cover; border-radius:8px; border:1px solid #ccc; flex-shrink:0;">
+            <img src="${escapeHtml(p.url || p.dataUrl || '')}" style="height:180px; max-width:280px; object-fit:cover; border-radius:8px; border:1px solid #ccc; flex-shrink:0;">
           `).join('')}
          </div>`
       : '';
@@ -941,7 +1341,9 @@ function escapeHtml(str) {
     body.innerHTML = `
       <div style="font-size:18px; font-weight:bold; color:#2E7D32; margin-bottom:8px;">${escapeHtml(manual.title || '')}</div>
       <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:12px;">${tagsHtml}</div>
+      ${summaryHtml}
       ${noticeHtml}
+      ${videosHtml}
       ${photosHtml}
       <div style="font-size:14px; font-weight:bold; color:#333; margin-bottom:8px; border-bottom:2px solid #2E7D32; padding-bottom:4px;">📋 作業手順</div>
       ${stepsHtml}
@@ -950,12 +1352,20 @@ function escapeHtml(str) {
       </div>
     `;
 
+    bindVideoSpeedControls_(body);
     modal.style.display = 'flex';
   };
 
   window.closeManualDetailModal = function() {
     const modal = document.getElementById('manualDetailModal');
-    if (modal) modal.style.display = 'none';
+    const body = document.getElementById('manualDetailBody');
+    if (modal) {
+      modal.querySelectorAll('video').forEach(v => {
+        try { v.pause(); } catch (e) {}
+      });
+      modal.style.display = 'none';
+    }
+    if (body) body.innerHTML = '';
   };
 
   // ==========================================

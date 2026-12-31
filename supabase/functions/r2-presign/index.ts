@@ -11,6 +11,7 @@ const ALLOWED_CATEGORIES = new Set([
   "tool_photos",
   "material_photos",
   "manual_photos",
+  "manual_videos",
   "quotation_files",
   "croptype_files",
   "other",
@@ -21,9 +22,14 @@ const CONTENT_TYPE_EXT: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "application/pdf": "pdf",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/x-m4v": "m4v",
 };
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB (画像・PDF)
+const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB (動画)
 
 interface OrgMembership {
   id: string;
@@ -106,7 +112,13 @@ function triggerPhotoAnomalyInspectionBestEffort(opts: {
 
   if (!mimeType.startsWith("image/") || !photoUrl) return;
   if (linkedTable === "crop_decision_history") return;
-  if (category === "quotation_files" || category === "croptype_files") return;
+  if (
+    category === "quotation_files" ||
+    category === "croptype_files" ||
+    category === "manual_videos"
+  ) {
+    return;
+  }
 
   const task = (async () => {
     const ctrl = new AbortController();
@@ -216,16 +228,27 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const isVideo = contentType.startsWith("video/");
+      if (isVideo && category !== "manual_videos") {
+        return jsonResponse(
+          req,
+          { error: `動画ファイルは manual_videos カテゴリでのみ許可されています` },
+          400,
+        );
+      }
+
+      const maxAllowedBytes = isVideo ? MAX_VIDEO_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
+      const maxLabelMb = isVideo ? "100MB" : "10MB";
       const sizeBytes = Number(body.sizeBytes);
       if (
         !Number.isFinite(sizeBytes) ||
         sizeBytes <= 0 ||
-        sizeBytes > MAX_UPLOAD_BYTES
+        sizeBytes > maxAllowedBytes
       ) {
         return jsonResponse(
           req,
           {
-            error: `ファイルサイズが不正または上限(10MB)を超えています: ${body.sizeBytes}`,
+            error: `ファイルサイズが不正または上限(${maxLabelMb})を超えています: ${body.sizeBytes}`,
           },
           400,
         );
@@ -314,7 +337,7 @@ Deno.serve(async (req: Request) => {
         bucket: r2Bucket,
         key: r2Key,
         contentType,
-        expiresIn: 60,
+        expiresIn: isVideo ? 300 : 60,
       });
 
       return jsonResponse(req, {

@@ -13,7 +13,7 @@
 
   <script src="exit-guard.js?v=1788600000718"></script>
 
-  <link rel="stylesheet" href="manual.css?v=1786465000000">
+  <link rel="stylesheet" href="manual.css?v=1788600000754">
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -47,6 +47,10 @@
         <select id="manualFilterWorkSelect" class="form-control" style="margin-bottom:0;" onchange="renderManualGrid()">
           <option value="">すべての対象作業</option>
         </select>
+        <label class="manual-video-filter-toggle">
+          <input type="checkbox" id="manualFilterVideoOnly" onchange="renderManualGrid()">
+          <span>🎬 動画ありのみ</span>
+        </label>
       </div>
 
       <div id="manualSyncStatus" role="status" aria-live="polite" style="font-size:11px; color:#666; margin:0 2px 8px;"></div>
@@ -75,11 +79,26 @@
           <button type="button" onclick="window.addManualCustomWorkName()" style="background:#2E7D32; color:white; border:none; padding:10px 14px; border-radius:8px; font-weight:bold; cursor:pointer; white-space:nowrap;">＋ 追加</button>
         </div>
 
-        <label class="form-label">マニュアルタイトル <span class="form-sublabel">（空なら作業名から自動）</span></label>
+        <label class="form-label">マニュアルタイトル <span class="form-sublabel">（空なら作業名・動画名から自動）</span></label>
         <input type="text" id="manualTitleInput" class="form-control" placeholder="例: 【苗植え】定植作業の正しい手順と注意点">
+
+        <label class="form-label">📝 説明・概要 <span class="form-sublabel">（任意）</span></label>
+        <textarea id="manualSummaryInput" class="form-control" rows="2" placeholder="例: スライドから作成した手順動画です。作業前に確認してください。"></textarea>
 
         <label class="form-label">⚠️ 注意点・重要ポイント <span class="form-sublabel">（危険防止・NG行為など。文章だけでも登録できます）</span></label>
         <textarea id="manualNoticeInput" class="form-control" rows="3" placeholder="例: 苗の根を傷つけないよう優しく取り扱うこと。直射日光を避けて保管する。"></textarea>
+
+        <!-- 🎬 動画追加（Cloudflare R2） -->
+        <label class="form-label">🎬 マニュアル動画の追加 <span class="form-sublabel">（MP4 / WebM / MOV・1本最大100MB・任意）</span></label>
+        <div style="display:flex; gap:10px; margin-bottom:8px;">
+          <label style="flex:1; background:#1976D2; color:white; text-align:center; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15);">
+            🎬 動画ファイルを選択
+            <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" multiple style="display:none;" onchange="addManualVideoFromInput(this)">
+          </label>
+        </div>
+        <div style="font-size:11px; color:#666; margin-bottom:8px;">💡 Googleスライドから作成した解説動画等を登録できます。保存時にCloudflare R2へアップロードされ、全画面で再生速度切替できます。</div>
+        <div id="manualVideoProgress" class="manual-upload-progress" aria-live="polite" style="display:none;"></div>
+        <div id="videoPreviewList" class="video-preview-list"></div>
 
         <!-- 📸 写真追加 ＆ フォトエディター連動 -->
         <label class="form-label">📸 マニュアル写真の追加 <span class="form-sublabel">（任意・なくても保存できます）</span></label>
@@ -179,7 +198,7 @@
   <script src="map-loading.js?v=1788600000621"></script>
   <script src="api-client.js?v=1788600000726"></script>
   <script src="supabase-config.js?v=1788600000382"></script>
-  <script src="supabase-bridge.js?v=1788600000750"></script>
-  <script src="manual.js?v=1788600000040"></script>
+  <script src="supabase-bridge.js?v=1788600000754"></script>
+  <script src="manual.js?v=1788600000754"></script>
 </body>
 </html>

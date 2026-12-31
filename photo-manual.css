@@ -1280,4 +1280,251 @@ html.pm-lock body {
     display: flex;
     justify-content: space-between;
   }
+
+  .pm-print-summary {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .pm-print-videos {
+    border: 1.5px solid #2563eb;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .pm-print-videos-head {
+    font-size: 12px;
+    font-weight: bold;
+    color: #1d4ed8;
+    margin-bottom: 6px;
+  }
+
+  .pm-print-video-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .pm-print-video-card {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    background: #eff6ff !important;
+    border-radius: 6px;
+    padding: 6px;
+  }
+
+  .pm-print-video-card img {
+    width: 72px;
+    height: 44px;
+    object-fit: cover;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .pm-print-video-meta {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+}
+
+/* ---------- 動画マニュアル＆カテゴリー ---------- */
+.pm-tag.is-cat {
+  background: #e3f2fd;
+  color: #1565c0;
+}
+
+.pm-pill-video.is-active {
+  background: #1d4ed8 !important;
+  border-color: #1d4ed8 !important;
+  color: #fff !important;
+}
+
+.pm-video-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(29, 78, 216, 0.92);
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 3px 8px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.pm-video-play-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.62);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  padding-left: 3px;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.pm-manual-summary,
+.pm-detail-summary {
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.pm-manual-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.pm-detail-summary {
+  background: #f1f5f9;
+  border-left: 4px solid #2563eb;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.pm-section-heading {
+  font-size: 14px;
+  font-weight: bold;
+  color: #1e3a8a;
+  border-bottom: 2px solid #2563eb;
+  padding-bottom: 4px;
+  margin: 10px 0;
+}
+
+.pm-video-section {
+  margin-bottom: 14px;
+}
+
+.pm-video-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-video-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.pm-video-editor-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.pm-video-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.pm-video-card-title {
+  font-size: 14px;
+  font-weight: bold;
+  color: #0f172a;
+}
+
+.pm-video-card-dur {
+  font-size: 11px;
+  font-weight: bold;
+  color: #475569;
+  background: #e2e8f0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pm-video-el {
+  width: 100%;
+  max-height: 60vh;
+  background: #0f172a;
+  border-radius: 8px;
+  display: block;
+}
+
+.pm-video-speed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.pm-video-speed-label {
+  font-size: 11px;
+  font-weight: bold;
+  color: #475569;
+  margin-right: 2px;
+}
+
+.pm-speed-btn {
+  padding: 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.pm-speed-btn.is-active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.pm-video-card-cap {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #334155;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.pm-video-meta-line {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.pm-upload-progress {
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e40af;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  margin-bottom: 8px;
 }

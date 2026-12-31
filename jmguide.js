@@ -260,7 +260,16 @@
     syncVisualViewport();
   }
 
+  function stopSheetVideos() {
+    var body = $('pgSheetBody');
+    if (!body) return;
+    body.querySelectorAll('video').forEach(function (v) {
+      try { v.pause(); } catch (e) {}
+    });
+  }
+
   function closeSheet() {
+    stopSheetVideos();
     if (global.JMGuideWorkLog && typeof JMGuideWorkLog.clearDraft === 'function') {
       JMGuideWorkLog.clearDraft();
     }
@@ -3938,12 +3947,43 @@
   }
 
   /* ---------- Sheets: Manuals ---------- */
-  function openManuals() {
-    var q = state.manualQuery.trim().toLowerCase();
-    var list = (state.manuals || []).filter(function (m) {
-      if (!q) return true;
-      return [m.title, m.summary, m.category, (m.crops || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+  var PG_VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var PG_VIDEO_RATE_KEY = 'passionMapManualVideoRate';
+
+  function getPgVideoRate() {
+    try {
+      var v = Number(localStorage.getItem(PG_VIDEO_RATE_KEY));
+      if (PG_VIDEO_SPEEDS.indexOf(v) >= 0) return v;
+    } catch (e) {}
+    return 1;
+  }
+
+  function setPgVideoRate(rate) {
+    var r = Number(rate);
+    if (PG_VIDEO_SPEEDS.indexOf(r) < 0) r = 1;
+    try { localStorage.setItem(PG_VIDEO_RATE_KEY, String(r)); } catch (e) {}
+    return r;
+  }
+
+  function formatPgDuration(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (!s) return '';
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function filterManualsByQuery(q) {
+    var key = String(q || '').trim().toLowerCase();
+    return (state.manuals || []).filter(function (m) {
+      if (!key) return true;
+      var vids = Array.isArray(m.videos) ? m.videos : [];
+      var vidText = vids.map(function (v) { return (v && v.title || '') + ' ' + (v && v.caption || ''); }).join(' ');
+      return [m.title, m.summary, m.category, (m.crops || []).join(' '), (m.workNames || []).join(' '), vidText].join(' ').toLowerCase().indexOf(key) >= 0;
     });
+  }
+
+  function openManuals() {
+    stopSheetVideos();
+    var list = filterManualsByQuery(state.manualQuery);
     var html = searchBarHtml('pgManualSearch', state.manualQuery, 'マニュアルを検索');
     html += '<div class="pg-list" id="pgManualList">';
     html += renderManualListHtml(list);
@@ -3955,9 +3995,11 @@
     if (!list.length) return '<div class="pg-empty">該当するマニュアルはありません</div>';
     return list.map(function (m) {
       var isAlert = m.manualType === 'damage_alert';
+      var vids = Array.isArray(m.videos) ? m.videos.filter(function (v) { return v && v.url; }) : [];
       return '<button type="button" class="pg-item" data-manual="' + esc(m.id) + '">' +
         '<div class="pg-grow"><div class="pg-item-title-row">' +
         (isAlert ? '<span class="pg-pill is-warn">注意喚起</span>' : (m.category ? '<span class="pg-pill">' + esc(m.category) + '</span>' : '')) +
+        (vids.length ? '<span class="pg-pill pg-pill-video">🎬 動画</span>' : '') +
         '<b>' + esc(m.title) + '</b></div>' +
         '<small>' + esc(m.summary || ((m.steps || []).length + ' ステップ')) + '</small></div>' +
         '<span class="pg-item-chev">›</span></button>';
@@ -3970,6 +4012,26 @@
     var html = '<button type="button" class="pg-chip" id="pgBackManuals" style="margin-bottom:10px;">← 一覧へ戻る</button>';
     if (m.summary) html += '<p class="pg-muted">' + esc(m.summary) + '</p>';
     if (m.notice) html += '<div class="pg-note">⚠️ ' + esc(m.notice) + '</div>';
+    var videos = Array.isArray(m.videos) ? m.videos.filter(function (v) { return v && v.url; }) : [];
+    if (videos.length) {
+      var rate = getPgVideoRate();
+      html += '<div class="pg-video-list">';
+      videos.forEach(function (v, idx) {
+        var dur = formatPgDuration(v.durationSec);
+        var btns = PG_VIDEO_SPEEDS.map(function (r) {
+          var label = r === 1 ? '1.0x' : (String(r).indexOf('.') >= 0 ? r + 'x' : r + '.0x');
+          var active = Math.abs(r - rate) < 0.01 ? ' is-active' : '';
+          return '<button type="button" class="pg-speed-btn' + active + '" data-pg-video-rate="' + r + '">' + label + '</button>';
+        }).join('');
+        html += '<div class="pg-video-card">' +
+          '<div class="pg-video-head"><b>🎬 ' + esc(v.title || ('動画 ' + (idx + 1))) + '</b>' + (dur ? '<span class="pg-pill">' + esc(dur) + '</span>' : '') + '</div>' +
+          '<video class="pg-manual-video" controls playsinline preload="metadata"' + (v.posterUrl ? ' poster="' + esc(v.posterUrl) + '"' : '') + ' src="' + esc(v.url) + '"></video>' +
+          '<div class="pg-video-speed-bar"><span class="pg-video-speed-label">再生速度:</span>' + btns + '</div>' +
+          (v.caption ? '<div class="pg-video-cap">' + esc(v.caption) + '</div>' : '') +
+        '</div>';
+      });
+      html += '</div>';
+    }
     html += '<div class="pg-list">';
     (m.steps || []).forEach(function (s, i) {
       var text = typeof s === 'string' ? s : (s.text || s.title || s.body || '');
@@ -3985,6 +4047,19 @@
       html += '</div>';
     }
     openSheet(m.title || 'マニュアル', html, 'manual-detail');
+    var sheetBody = $('pgSheetBody');
+    if (sheetBody) {
+      var savedRate = getPgVideoRate();
+      sheetBody.querySelectorAll('video.pg-manual-video').forEach(function (vidEl) {
+        try { vidEl.playbackRate = savedRate; } catch (e) {}
+        vidEl.addEventListener('loadedmetadata', function () {
+          try { vidEl.playbackRate = getPgVideoRate(); } catch (e) {}
+        });
+        vidEl.addEventListener('play', function () {
+          try { vidEl.playbackRate = getPgVideoRate(); } catch (e) {}
+        });
+      });
+    }
   }
 
   /* ---------- Sheets: Reports ---------- */
@@ -5272,6 +5347,22 @@
       var clearMs = el.closest('[data-clear-search="pgManualSearch"]');
       if (clearMs) { state.manualQuery = ''; openManuals(); return; }
 
+      var speedBtn = el.closest('[data-pg-video-rate]');
+      if (speedBtn) {
+        var nextRate = setPgVideoRate(Number(speedBtn.getAttribute('data-pg-video-rate')));
+        var vCard = speedBtn.closest('.pg-video-card');
+        if (vCard) {
+          var vEl = vCard.querySelector('video.pg-manual-video');
+          if (vEl) {
+            try { vEl.playbackRate = nextRate; } catch (e) {}
+          }
+          vCard.querySelectorAll('[data-pg-video-rate]').forEach(function (b) {
+            b.classList.toggle('is-active', Math.abs(Number(b.getAttribute('data-pg-video-rate')) - nextRate) < 0.01);
+          });
+        }
+        return;
+      }
+
       var man = el.closest('[data-manual]');
       if (man) { openManualDetail(man.getAttribute('data-manual')); }
     };
@@ -5288,11 +5379,7 @@
         updateMovePreview();
       } else if (id === 'pgManualSearch') {
         state.manualQuery = ev.target.value;
-        var q = state.manualQuery.trim().toLowerCase();
-        var list = (state.manuals || []).filter(function (m) {
-          if (!q) return true;
-          return [m.title, m.summary, m.category, (m.crops || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
-        });
+        var list = filterManualsByQuery(state.manualQuery);
         var box = $('pgManualList');
         if (box) box.innerHTML = renderManualListHtml(list);
       } else if (id === 'pgDevOrgSearch') {

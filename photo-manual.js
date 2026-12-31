@@ -35,6 +35,10 @@
 
   var DEFAULT_WORKS = ['収穫', '選別', '袋詰め', '出荷', '定植', '播種', '防除', '施肥', '芽かき', '水管理', '草刈り'];
 
+  var VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var VIDEO_RATE_STORAGE_KEY = 'passionMapManualVideoRate';
+  var MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+
   var state = {
     mode: detectMode_(),
     initialized: false,
@@ -46,7 +50,9 @@
     selectedInboxIds: new Set(),
     manuals: [],
     manualFilterType: 'all',
+    manualFilterCategory: '',
     manualFilterCrop: '',
+    manualFilterVideoOnly: false,
     manualSearch: '',
     activeHubTab: 'inbox',
     draftManual: null,
@@ -133,6 +139,7 @@
   }
 
   function readInitMasters_() {
+    var categories = [];
     var crops = [];
     var works = [];
     try {
@@ -140,6 +147,11 @@
       if (raw) {
         var parsed = JSON.parse(raw);
         var pdl = (parsed && parsed.pdl) ? parsed.pdl : (parsed || {});
+        if (Array.isArray(pdl.workCategories)) {
+          pdl.workCategories.forEach(function (cat) {
+            if (cat) categories.push(String(cat).trim());
+          });
+        }
         if (Array.isArray(pdl.crops)) {
           pdl.crops.forEach(function (c) {
             var name = typeof c === 'string' ? c : (c && c.name);
@@ -148,6 +160,7 @@
         }
         if (Array.isArray(pdl.workMaster)) {
           pdl.workMaster.forEach(function (w) {
+            if (w && w.category) categories.push(String(w.category).trim());
             if (w && w.name) works.push(String(w.name).trim());
             if (w && Array.isArray(w.crops)) {
               w.crops.forEach(function (c) { if (c) crops.push(String(c).trim()); });
@@ -167,22 +180,229 @@
     try {
       if (typeof pdlWorkMaster !== 'undefined' && Array.isArray(pdlWorkMaster)) {
         pdlWorkMaster.forEach(function (w) {
+          if (w && w.category) categories.push(String(w.category).trim());
           if (w && w.name) works.push(String(w.name).trim());
         });
       }
     } catch (e) {}
 
     state.manuals.forEach(function (m) {
+      if (m.category) categories.push(String(m.category).trim());
       (m.crops || []).forEach(function (c) { if (c) crops.push(String(c).trim()); });
       (m.workNames || []).forEach(function (w) { if (w) works.push(String(w).trim()); });
     });
 
+    var uniqCategories = Array.from(new Set(categories.filter(function (c) { return c && c !== 'すべて'; })))
+      .sort(function (a, b) { return a.localeCompare(b, 'ja'); });
     var uniqCrops = Array.from(new Set(crops.filter(function (c) { return c && c !== 'すべて'; })))
       .sort(function (a, b) { return a.localeCompare(b, 'ja'); });
     var uniqWorks = Array.from(new Set(works.concat(DEFAULT_WORKS).filter(Boolean)))
       .sort(function (a, b) { return a.localeCompare(b, 'ja'); });
 
-    return { crops: uniqCrops, works: uniqWorks };
+    return { categories: uniqCategories, crops: uniqCrops, works: uniqWorks };
+  }
+
+  function getSavedVideoRate_() {
+    try {
+      var v = Number(global.localStorage.getItem(VIDEO_RATE_STORAGE_KEY));
+      if (VIDEO_SPEEDS.indexOf(v) >= 0) return v;
+    } catch (e) {}
+    return 1;
+  }
+
+  function setSavedVideoRate_(rate) {
+    var r = Number(rate);
+    if (VIDEO_SPEEDS.indexOf(r) < 0) r = 1;
+    try { global.localStorage.setItem(VIDEO_RATE_STORAGE_KEY, String(r)); } catch (e) {}
+    return r;
+  }
+
+  function formatDuration_(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (!s) return '';
+    var m = Math.floor(s / 60);
+    var rem = s % 60;
+    return m + ':' + String(rem).padStart(2, '0');
+  }
+
+  function formatFileSize_(bytes) {
+    var b = Number(bytes) || 0;
+    if (b <= 0) return '';
+    if (b < 1024 * 1024) return Math.max(1, Math.round(b / 1024)) + ' KB';
+    return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function inferVideoMimeType_(file) {
+    var t = String((file && file.type) || '').trim().toLowerCase();
+    if (t.indexOf('video/') === 0) return t;
+    var name = String((file && file.name) || '').toLowerCase();
+    if (/\.webm$/.test(name)) return 'video/webm';
+    if (/\.mov$/.test(name)) return 'video/quicktime';
+    if (/\.m4v$/.test(name)) return 'video/x-m4v';
+    if (/\.mp4$/.test(name)) return 'video/mp4';
+    return '';
+  }
+
+  function revokeVideoPreviewUrls_(videos) {
+    (Array.isArray(videos) ? videos : []).forEach(function (v) {
+      if (v && v.previewUrl && String(v.previewUrl).indexOf('blob:') === 0) {
+        try { URL.revokeObjectURL(v.previewUrl); } catch (e) {}
+      }
+    });
+  }
+
+  function stopAllVideosIn_(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('video').forEach(function (v) {
+      try { v.pause(); } catch (e) {}
+    });
+  }
+
+  function extractVideoMetadataAndPoster_(file) {
+    return new Promise(function (resolve) {
+      var previewUrl = '';
+      try { previewUrl = URL.createObjectURL(file); } catch (e) {
+        resolve({ previewUrl: '', durationSec: 0, width: 0, height: 0, posterDataUrl: '' });
+        return;
+      }
+      var video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.setAttribute('playsinline', '');
+      var settled = false;
+      var meta = { previewUrl: previewUrl, durationSec: 0, width: 0, height: 0, posterDataUrl: '' };
+
+      function finish() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          video.removeAttribute('src');
+          video.load();
+        } catch (e) {}
+        resolve(meta);
+      }
+
+      var timer = setTimeout(finish, 6000);
+
+      function capturePoster() {
+        try {
+          var vw = video.videoWidth || 0;
+          var vh = video.videoHeight || 0;
+          meta.width = vw;
+          meta.height = vh;
+          if (vw > 0 && vh > 0) {
+            var maxSide = 640;
+            var scale = Math.min(1, maxSide / Math.max(vw, vh));
+            var cw = Math.max(1, Math.round(vw * scale));
+            var ch = Math.max(1, Math.round(vh * scale));
+            var canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            var ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, cw, ch);
+              var dataUrl = '';
+              try { dataUrl = canvas.toDataURL('image/webp', 0.8); } catch (e1) {}
+              if (!dataUrl || dataUrl.indexOf('data:image/webp') !== 0) {
+                try { dataUrl = canvas.toDataURL('image/jpeg', 0.82); } catch (e2) {}
+              }
+              if (dataUrl) meta.posterDataUrl = dataUrl;
+            }
+          }
+        } catch (e) {}
+        finish();
+      }
+
+      video.addEventListener('loadedmetadata', function () {
+        meta.durationSec = isFinite(video.duration) ? Math.max(0, Math.round(video.duration)) : 0;
+        meta.width = video.videoWidth || 0;
+        meta.height = video.videoHeight || 0;
+        try {
+          var seekTo = meta.durationSec > 0 ? Math.min(0.5, meta.durationSec / 4) : 0;
+          if (seekTo > 0) {
+            video.currentTime = seekTo;
+          } else {
+            setTimeout(capturePoster, 100);
+          }
+        } catch (e) {
+          capturePoster();
+        }
+      }, { once: true });
+
+      video.addEventListener('seeked', function () {
+        capturePoster();
+      }, { once: true });
+
+      video.addEventListener('error', finish, { once: true });
+      video.src = previewUrl;
+    });
+  }
+
+  function renderVideoSpeedBarHtml_(currentRate) {
+    var btns = VIDEO_SPEEDS.map(function (r) {
+      var label = r === 1 ? '1.0x' : (String(r).indexOf('.') >= 0 ? r + 'x' : r + '.0x');
+      var active = Math.abs(r - currentRate) < 0.01;
+      return '<button type="button" class="pm-speed-btn' + (active ? ' is-active' : '') + '" data-pm-speed="' + r + '">' + label + '</button>';
+    }).join('');
+    return '<div class="pm-video-speed-bar"><span class="pm-video-speed-label">再生速度:</span>' + btns + '</div>';
+  }
+
+  function renderVideoPlayerHtml_(video, idx) {
+    var src = (video && (video.url || video.previewUrl)) || '';
+    if (!src) return '';
+    var poster = (video && (video.posterUrl || video.posterDataUrl)) || '';
+    var title = (video && video.title) || ('動画 ' + (idx + 1));
+    var cap = (video && video.caption) || '';
+    var dur = formatDuration_(video && video.durationSec);
+    var rate = getSavedVideoRate_();
+    return (
+      '<div class="pm-video-card" data-pm-video-card="' + idx + '">' +
+        '<div class="pm-video-card-head">' +
+          '<span class="pm-video-card-title">🎬 ' + esc(title) + '</span>' +
+          (dur ? '<span class="pm-video-card-dur">' + esc(dur) + '</span>' : '') +
+        '</div>' +
+        '<video class="pm-video-el" controls playsinline preload="metadata"' +
+          (poster ? ' poster="' + esc(poster) + '"' : '') +
+          ' src="' + esc(src) + '"></video>' +
+        renderVideoSpeedBarHtml_(rate) +
+        (cap ? '<div class="pm-video-card-cap">' + esc(cap) + '</div>' : '') +
+      '</div>'
+    );
+  }
+
+  function bindVideoSpeedControls_(root) {
+    if (!root || !root.querySelectorAll) return;
+    var rate = getSavedVideoRate_();
+
+    function applyRateToVideo(videoEl, nextRate) {
+      if (!videoEl) return;
+      try { videoEl.playbackRate = nextRate; } catch (e) {}
+    }
+
+    root.querySelectorAll('video.pm-video-el').forEach(function (v) {
+      applyRateToVideo(v, rate);
+      v.addEventListener('loadedmetadata', function () {
+        applyRateToVideo(v, getSavedVideoRate_());
+      });
+      v.addEventListener('play', function () {
+        applyRateToVideo(v, getSavedVideoRate_());
+      });
+    });
+
+    root.querySelectorAll('[data-pm-video-card]').forEach(function (card) {
+      var v = card.querySelector('video.pm-video-el');
+      card.querySelectorAll('[data-pm-speed]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var nextRate = setSavedVideoRate_(Number(btn.getAttribute('data-pm-speed')));
+          applyRateToVideo(v, nextRate);
+          card.querySelectorAll('[data-pm-speed]').forEach(function (b) {
+            b.classList.toggle('is-active', Math.abs(Number(b.getAttribute('data-pm-speed')) - nextRate) < 0.01);
+          });
+        });
+      });
+    });
   }
 
   function fmtDateShort_(iso) {
@@ -1652,7 +1872,12 @@
 
   function closeDetailModal_() {
     var modal = document.getElementById('pmManualDetailModal');
-    if (modal) modal.classList.remove('is-open');
+    if (modal) {
+      stopAllVideosIn_(modal);
+      var body = modal.querySelector('#pmDetailBody');
+      if (body) body.innerHTML = '';
+      modal.classList.remove('is-open');
+    }
     state.detailManualId = '';
     refreshScrollLock_();
   }
@@ -1673,6 +1898,9 @@
     editBtn.style.display = state.mode === 'schedule' ? 'inline-flex' : 'none';
 
     var ti = getTypeInfo_(manual.manualType);
+    var catTag = manual.category
+      ? '<span class="pm-tag is-cat">📁 ' + esc(manual.category) + '</span>'
+      : '';
     var cropTags = (manual.crops || []).map(function (c) {
       return '<span class="pm-tag is-crop">🌱 ' + esc(c) + '</span>';
     }).join('');
@@ -1680,8 +1908,20 @@
       return '<span class="pm-tag is-work">📝 ' + esc(w) + '</span>';
     }).join('');
 
+    var summaryHtml = manual.summary
+      ? '<div class="pm-detail-summary">' + esc(manual.summary) + '</div>'
+      : '';
+
     var cautionHtml = manual.notice
       ? '<div class="pm-detail-caution">⚠️ 注意点・重要ポイント\n' + esc(manual.notice) + '</div>'
+      : '';
+
+    var videos = Array.isArray(manual.videos) ? manual.videos.filter(function (v) { return v && v.url; }) : [];
+    var videosHtml = videos.length
+      ? '<div class="pm-video-section">' +
+          '<div class="pm-section-heading">🎬 動画マニュアル（' + videos.length + '本）</div>' +
+          videos.map(function (v, idx) { return renderVideoPlayerHtml_(v, idx); }).join('') +
+        '</div>'
       : '';
 
     var photos = Array.isArray(manual.photos) ? manual.photos : [];
@@ -1726,16 +1966,20 @@
     body.innerHTML =
       '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px;">' +
         '<span class="pm-tag" style="background:' + (manual.manualType === 'damage_alert' ? '#ffebee; color:#b71c1c' : '#e8f5e9; color:#1b5e20') + ';">' + esc(ti.label) + '</span>' +
-        cropTags + workTags +
+        catTag + cropTags + workTags +
       '</div>' +
       '<h2 style="margin:0 0 8px; font-size:20px; color:#0f172a;">' + esc(manual.title || '無題のマニュアル') + '</h2>' +
       '<div style="font-size:11px; color:#64748b; margin-bottom:12px;">' +
         (manual.updatedAt ? ('更新: ' + esc(fmtDateShort_(manual.updatedAt))) : '') +
         (manual.authorName ? (' / 作成: ' + esc(manual.authorName)) : '') +
       '</div>' +
+      summaryHtml +
       cautionHtml +
+      videosHtml +
       photosHtml +
       stepsHtml;
+
+    bindVideoSpeedControls_(body);
 
     body.querySelectorAll('[data-detail-zoom]').forEach(function (el) {
       el.addEventListener('click', function () {
@@ -1794,12 +2038,39 @@
     var ti = getTypeInfo_(manual.manualType);
     var gridCls = (String(layoutMode || state.printLayout || '2') === '1') ? 'pm-print-grid-1' : 'pm-print-grid-2';
     var metaPills = []
+      .concat(manual.category ? ['<span class="pm-print-pill">📁 ' + esc(manual.category) + '</span>'] : [])
       .concat((manual.crops || []).map(function (c) { return '<span class="pm-print-pill">🌱 ' + esc(c) + '</span>'; }))
       .concat((manual.workNames || []).map(function (w) { return '<span class="pm-print-pill">📝 ' + esc(w) + '</span>'; }))
       .join('');
 
+    var summaryHtml = manual.summary
+      ? '<div class="pm-print-summary">' + esc(manual.summary) + '</div>'
+      : '';
+
     var cautionHtml = manual.notice
       ? '<div class="pm-print-caution">⚠️ 注意点・重要ポイント\n' + esc(manual.notice) + '</div>'
+      : '';
+
+    var videos = Array.isArray(manual.videos) ? manual.videos.filter(function (v) { return v && v.url; }) : [];
+    var videosHtml = videos.length
+      ? '<div class="pm-print-videos">' +
+          '<div class="pm-print-videos-head">🎬 動画マニュアルあり（' + videos.length + '本 / 情熱MAPアプリ内で再生できます）</div>' +
+          '<div class="pm-print-video-grid">' +
+            videos.map(function (v, idx) {
+              var dur = formatDuration_(v.durationSec);
+              return (
+                '<div class="pm-print-video-card">' +
+                  (v.posterUrl ? ('<img src="' + esc(v.posterUrl) + '" alt="動画サムネイル">') : '') +
+                  '<div class="pm-print-video-meta">' +
+                    '<strong>' + esc(v.title || ('動画 ' + (idx + 1))) + '</strong>' +
+                    (dur ? (' <span>(' + esc(dur) + ')</span>') : '') +
+                    (v.caption ? ('<div>' + esc(v.caption) + '</div>') : '') +
+                  '</div>' +
+                '</div>'
+              );
+            }).join('') +
+          '</div>' +
+        '</div>'
       : '';
 
     var photos = Array.isArray(manual.photos) ? manual.photos : [];
@@ -1851,7 +2122,9 @@
         metaPills +
         (manual.updatedAt ? ('<span class="pm-print-pill">更新: ' + esc(fmtDateShort_(manual.updatedAt).slice(0, 10)) + '</span>') : '') +
       '</div>' +
+      summaryHtml +
       cautionHtml +
+      videosHtml +
       photosHtml +
       stepsHtml +
       '<div class="pm-print-footer">' +
@@ -1882,12 +2155,15 @@
       id: overrides.id || null,
       manualType: overrides.manualType || 'damage_alert',
       title: overrides.title || '',
+      summary: overrides.summary || '',
       category: overrides.category || '',
       crops: Array.isArray(overrides.crops) ? overrides.crops.slice() : [],
       workNames: Array.isArray(overrides.workNames) ? overrides.workNames.slice() : [],
       notice: overrides.notice || '',
       steps: Array.isArray(overrides.steps) && overrides.steps.length ? overrides.steps.slice() : [''],
       photos: Array.isArray(overrides.photos) ? overrides.photos.slice() : [],
+      videos: Array.isArray(overrides.videos) ? overrides.videos.slice() : [],
+      removedVideoR2Keys: [],
       inboxItemIds: Array.isArray(overrides.inboxItemIds) ? overrides.inboxItemIds.slice() : [],
       authorName: overrides.authorName || currentUserName_(),
       createdAt: overrides.createdAt || ''
@@ -1937,10 +2213,14 @@
   function openDraftForEdit_(manualId) {
     var m = (state.manuals || []).find(function (x) { return x.id === manualId; });
     if (!m) return;
+    if (state.draftManual && state.draftManual.videos) {
+      revokeVideoPreviewUrls_(state.draftManual.videos);
+    }
     state.draftManual = newDraftManual_({
       id: m.id,
       manualType: m.manualType || 'work',
       title: m.title || '',
+      summary: m.summary || '',
       category: m.category || '',
       crops: m.crops || [],
       workNames: m.workNames || [],
@@ -1955,6 +2235,22 @@
           badge: p.badge || '',
           inboxItemId: p.inboxItemId || '',
           rotation: Number(p.rotation) || 0
+        };
+      }),
+      videos: (Array.isArray(m.videos) ? m.videos : []).map(function (v, idx) {
+        return {
+          id: v.id || ('v_' + Date.now() + '_' + idx),
+          url: v.url || '',
+          r2Key: v.r2Key || '',
+          posterUrl: v.posterUrl || '',
+          posterR2Key: v.posterR2Key || '',
+          title: v.title || '',
+          caption: v.caption || '',
+          mimeType: v.mimeType || 'video/mp4',
+          sizeBytes: Number(v.sizeBytes) || 0,
+          durationSec: Number(v.durationSec) || 0,
+          width: Number(v.width) || 0,
+          height: Number(v.height) || 0
         };
       }),
       authorName: m.authorName || currentUserName_(),
@@ -2009,7 +2305,10 @@
 
   function closeHubModal_() {
     var modal = document.getElementById('pmHubModal');
-    if (modal) modal.classList.remove('is-open');
+    if (modal) {
+      stopAllVideosIn_(modal);
+      modal.classList.remove('is-open');
+    }
     refreshScrollLock_();
   }
 
@@ -2255,19 +2554,29 @@
     var masters = readInitMasters_();
     var q = (state.manualSearch || '').trim().toLowerCase();
     var filtered = (state.manuals || []).filter(function (m) {
+      var vids = Array.isArray(m.videos) ? m.videos.filter(function (v) { return v && v.url; }) : [];
       if (state.manualFilterType !== 'all' && m.manualType !== state.manualFilterType) return false;
+      if (state.manualFilterCategory && String(m.category || '') !== state.manualFilterCategory) return false;
       if (state.manualFilterCrop && (m.crops || []).indexOf(state.manualFilterCrop) < 0) return false;
+      if (state.manualFilterVideoOnly && !vids.length) return false;
       if (!q) return true;
       var hay = [
         m.title,
+        m.category,
+        m.summary,
         m.notice,
         (m.crops || []).join(' '),
         (m.workNames || []).join(' '),
         (m.photos || []).map(function (p) { return p && p.caption || ''; }).join(' '),
+        vids.map(function (v) { return (v.title || '') + ' ' + (v.caption || ''); }).join(' '),
         (m.steps || []).map(function (s) { return typeof s === 'string' ? s : (s && s.text || ''); }).join(' ')
       ].join(' ').toLowerCase();
       return hay.indexOf(q) >= 0;
     });
+
+    var categoryOptions = '<option value="">すべてのカテゴリー</option>' + masters.categories.map(function (cat) {
+      return '<option value="' + esc(cat) + '"' + (state.manualFilterCategory === cat ? ' selected' : '') + '>' + esc(cat) + '</option>';
+    }).join('');
 
     var cropOptions = '<option value="">すべての作物</option>' + masters.crops.map(function (c) {
       return '<option value="' + esc(c) + '"' + (state.manualFilterCrop === c ? ' selected' : '') + '>' + esc(c) + '</option>';
@@ -2280,7 +2589,9 @@
           '<button type="button" class="pm-pill ' + (state.manualFilterType === 'damage_alert' ? 'is-active is-alert' : '') + '" data-man-type="damage_alert">⚠️ 傷み・品質注意</button>' +
           '<button type="button" class="pm-pill ' + (state.manualFilterType === 'work' ? 'is-active' : '') + '" data-man-type="work">📋 作業手順</button>' +
           '<button type="button" class="pm-pill ' + (state.manualFilterType === 'other' ? 'is-active' : '') + '" data-man-type="other">📌 その他</button>' +
+          '<button type="button" class="pm-pill pm-pill-video ' + (state.manualFilterVideoOnly ? 'is-active' : '') + '" id="pmManualVideoOnlyBtn">🎬 動画あり</button>' +
         '</div>' +
+        '<select id="pmManualCategoryFilter" class="pm-select">' + categoryOptions + '</select>' +
         '<select id="pmManualCropFilter" class="pm-select">' + cropOptions + '</select>' +
         '<input type="search" id="pmManualSearchInput" class="pm-input" placeholder="🔍 キーワード検索..." value="' + esc(state.manualSearch) + '">' +
         (editable ? '<button type="button" class="pm-btn pm-btn-primary" id="pmManualCreateNewBtn">＋ 新規作成</button>' : '') +
@@ -2297,21 +2608,34 @@
       gridHtml = '<div class="pm-manual-grid">' + filtered.map(function (m) {
         var ti = getTypeInfo_(m.manualType);
         var photos = Array.isArray(m.photos) ? m.photos : [];
-        var cover = photos.length ? (photos[0].url || photos[0].dataUrl || '') : '';
+        var videos = Array.isArray(m.videos) ? m.videos.filter(function (v) { return v && v.url; }) : [];
+        var cover = photos.length
+          ? (photos[0].url || photos[0].dataUrl || '')
+          : (videos.length && videos[0].posterUrl ? videos[0].posterUrl : '');
+        var catTag = m.category ? ('<span class="pm-tag is-cat">📁 ' + esc(m.category) + '</span>') : '';
         var cropTags = (m.crops || []).map(function (c) { return '<span class="pm-tag is-crop">🌱 ' + esc(c) + '</span>'; }).join('');
         var workTags = (m.workNames || []).map(function (w) { return '<span class="pm-tag is-work">📝 ' + esc(w) + '</span>'; }).join('');
+        var coverInner = cover
+          ? ('<img src="' + esc(cover) + '" alt="カバー画像">')
+          : ('<div class="pm-manual-cover-empty">' + (videos.length ? '🎬' : '📖') + '</div>');
+        var videoBadge = videos.length
+          ? ('<span class="pm-video-badge">🎬 ' + (videos.length > 1 ? (videos.length + '本') : '動画') + '</span>' +
+             '<span class="pm-video-play-overlay" aria-hidden="true">▶</span>')
+          : '';
 
         return (
           '<div class="pm-manual-card">' +
             '<div class="pm-manual-cover" data-man-open="' + esc(m.id) + '">' +
-              (cover ? ('<img src="' + esc(cover) + '" alt="カバー画像">') : '<div class="pm-manual-cover-empty">📖</div>') +
+              coverInner +
               '<span class="pm-type-badge is-' + esc(m.manualType || 'work') + '">' + esc(ti.label) + '</span>' +
+              videoBadge +
               (photos.length > 0 ? ('<span class="pm-photo-count-badge">📸 ' + photos.length + '枚</span>') : '') +
             '</div>' +
             '<div class="pm-manual-body">' +
               '<div class="pm-manual-title" data-man-open="' + esc(m.id) + '">' + esc(m.title || '無題のマニュアル') + '</div>' +
+              (m.summary ? ('<div class="pm-manual-summary">' + esc(m.summary) + '</div>') : '') +
               (m.notice ? ('<div class="pm-manual-caution">⚠️ ' + esc(m.notice) + '</div>') : '') +
-              '<div class="pm-tags-row">' + cropTags + workTags + '</div>' +
+              '<div class="pm-tags-row">' + catTag + cropTags + workTags + '</div>' +
               '<div class="pm-manual-actions">' +
                 '<button type="button" class="pm-btn pm-btn-primary pm-btn-sm" data-man-open="' + esc(m.id) + '">👁️ 開く</button>' +
                 '<button type="button" class="pm-btn pm-btn-blue pm-btn-sm" data-man-print="' + esc(m.id) + '">🖨️ 印刷</button>' +
@@ -2332,6 +2656,22 @@
         renderManualsListTab_(container, editable);
       });
     });
+
+    var videoOnlyBtn = container.querySelector('#pmManualVideoOnlyBtn');
+    if (videoOnlyBtn) {
+      videoOnlyBtn.addEventListener('click', function () {
+        state.manualFilterVideoOnly = !state.manualFilterVideoOnly;
+        renderManualsListTab_(container, editable);
+      });
+    }
+
+    var catSel = container.querySelector('#pmManualCategoryFilter');
+    if (catSel) {
+      catSel.addEventListener('change', function () {
+        state.manualFilterCategory = catSel.value;
+        renderManualsListTab_(container, editable);
+      });
+    }
 
     var cropSel = container.querySelector('#pmManualCropFilter');
     if (cropSel) {
@@ -2357,7 +2697,10 @@
     var createBtn = container.querySelector('#pmManualCreateNewBtn');
     if (createBtn) {
       createBtn.addEventListener('click', function () {
-        state.draftManual = newDraftManual_();
+        if (state.draftManual && state.draftManual.videos) {
+          revokeVideoPreviewUrls_(state.draftManual.videos);
+        }
+        state.draftManual = newDraftManual_({ manualType: 'work' });
         state.activeHubTab = 'editor';
         renderHubTabs_();
         renderHubContent_();
@@ -2397,14 +2740,22 @@
   function renderEditorTab_(container) {
     if (!state.draftManual) state.draftManual = newDraftManual_();
     var d = state.draftManual;
+    if (!Array.isArray(d.videos)) d.videos = [];
+    if (!Array.isArray(d.removedVideoR2Keys)) d.removedVideoR2Keys = [];
     var masters = readInitMasters_();
 
+    var allCategories = Array.from(new Set(masters.categories.concat(d.category ? [d.category] : [])));
     var allCrops = Array.from(new Set(masters.crops.concat(d.crops || [])));
     var allWorks = Array.from(new Set(masters.works.concat(d.workNames || [])));
 
     var typePillsHtml = MANUAL_TYPES.map(function (t) {
       var act = d.manualType === t.key ? (' is-active' + (t.key === 'damage_alert' ? ' is-alert' : '')) : '';
       return '<button type="button" class="pm-pill' + act + '" data-ed-type="' + esc(t.key) + '">' + esc(t.label) + '</button>';
+    }).join('');
+
+    var catChipsHtml = allCategories.map(function (cat) {
+      var sel = d.category === cat;
+      return '<button type="button" class="pm-chip-btn' + (sel ? ' is-selected' : '') + '" data-ed-cat="' + esc(cat) + '">' + (sel ? '✓ ' : '＋ ') + esc(cat) + '</button>';
     }).join('');
 
     var cropChipsHtml = allCrops.map(function (c) {
@@ -2415,6 +2766,34 @@
     var workChipsHtml = allWorks.map(function (w) {
       var sel = (d.workNames || []).indexOf(w) >= 0;
       return '<button type="button" class="pm-chip-btn' + (sel ? ' is-selected' : '') + '" data-ed-work="' + esc(w) + '">' + (sel ? '✓ ' : '＋ ') + esc(w) + '</button>';
+    }).join('');
+
+    var videoRate = getSavedVideoRate_();
+    var videosHtml = d.videos.map(function (v, idx) {
+      var src = v.url || v.previewUrl || '';
+      var poster = v.posterUrl || v.posterDataUrl || '';
+      var metaParts = [];
+      var durStr = formatDuration_(v.durationSec);
+      var sizeStr = formatFileSize_(v.sizeBytes);
+      if (durStr) metaParts.push('長さ ' + durStr);
+      if (sizeStr) metaParts.push(sizeStr);
+      if (v.pendingFile) metaParts.push('保存時にアップロード');
+      return (
+        '<div class="pm-video-editor-row pm-video-card" data-pm-video-card="ed_' + idx + '">' +
+          '<video class="pm-video-el" controls playsinline preload="metadata"' +
+            (poster ? ' poster="' + esc(poster) + '"' : '') +
+            (src ? ' src="' + esc(src) + '"' : '') + '></video>' +
+          renderVideoSpeedBarHtml_(videoRate) +
+          (metaParts.length ? '<div class="pm-video-meta-line">' + esc(metaParts.join(' / ')) + '</div>' : '') +
+          '<input type="text" class="pm-input" placeholder="動画タイトル（例：芽かきの基本手順）" value="' + esc(v.title || '') + '" data-ed-vid-title="' + idx + '">' +
+          '<textarea class="pm-textarea" rows="2" placeholder="動画の説明・ポイントメモ（任意）" data-ed-vid-cap="' + idx + '">' + esc(v.caption || '') + '</textarea>' +
+          '<div style="display:flex; flex-wrap:wrap; gap:6px;">' +
+            '<button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" data-ed-vid-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + '>▲</button>' +
+            '<button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" data-ed-vid-dn="' + idx + '"' + (idx === d.videos.length - 1 ? ' disabled' : '') + '>▼</button>' +
+            '<button type="button" class="pm-btn pm-btn-danger pm-btn-sm" data-ed-vid-del="' + idx + '">🗑️ 外す</button>' +
+          '</div>' +
+        '</div>'
+      );
     }).join('');
 
     var photosHtml = (d.photos || []).map(function (p, idx) {
@@ -2459,6 +2838,13 @@
         '<label class="pm-field-label">種別</label>' +
         '<div class="pm-pill-group">' + typePillsHtml + '</div>' +
 
+        '<label class="pm-field-label">📁 カテゴリー <span class="pm-field-sub">（任意）</span></label>' +
+        '<div class="pm-chip-row">' + catChipsHtml + '</div>' +
+        '<div style="display:flex; gap:6px; margin-bottom:8px;">' +
+          '<input type="text" id="pmEdCustomCat" class="pm-input" placeholder="カテゴリーを直接入力..." value="' + esc(d.category || '') + '">' +
+          '<button type="button" class="pm-btn pm-btn-ghost" id="pmEdSetCatBtn">設定</button>' +
+        '</div>' +
+
         '<label class="pm-field-label">🌱 対象作物 <span class="pm-field-sub">（複数選択可）</span></label>' +
         '<div class="pm-chip-row">' + cropChipsHtml + '</div>' +
         '<div style="display:flex; gap:6px; margin-bottom:8px;">' +
@@ -2473,11 +2859,23 @@
           '<button type="button" class="pm-btn pm-btn-ghost" id="pmEdAddWorkBtn">＋ 追加</button>' +
         '</div>' +
 
-        '<label class="pm-field-label">マニュアルタイトル <span class="pm-field-sub">（空欄なら種別・作物から自動作成）</span></label>' +
-        '<input type="text" id="pmEdTitleInput" class="pm-input" placeholder="例：トマト 傷み・出荷NG基準" value="' + esc(d.title) + '">' +
+        '<label class="pm-field-label">マニュアルタイトル <span class="pm-field-sub">（空欄なら種別・作物・動画名から自動作成）</span></label>' +
+        '<input type="text" id="pmEdTitleInput" class="pm-input" placeholder="例：トマト 芽かき作業の基本手順" value="' + esc(d.title) + '">' +
+
+        '<label class="pm-field-label">📝 説明・概要 <span class="pm-field-sub">（任意）</span></label>' +
+        '<textarea id="pmEdSummaryInput" class="pm-textarea" rows="3" placeholder="例：スライドから作成した手順解説動画です。作業前に確認してください。">' + esc(d.summary || '') + '</textarea>' +
 
         '<label class="pm-field-label">⚠️ 注意点・重要ポイント</label>' +
         '<textarea id="pmEdNoticeInput" class="pm-textarea" rows="3" placeholder="例：先端が黒いもの、ヘタ周りが割れているものは出荷コンテナに入れない">' + esc(d.notice) + '</textarea>' +
+      '</div>' +
+
+      '<div class="pm-editor-card">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">' +
+          '<label class="pm-field-label" style="margin:0;">🎬 動画マニュアル（' + d.videos.length + '本）<span class="pm-field-sub"> MP4 / WebM / MOV・1本最大100MB</span></label>' +
+          '<label class="pm-btn pm-btn-blue pm-btn-sm" style="cursor:pointer;">🎬 動画ファイルを選択<input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" multiple id="pmEdVideoInput" style="display:none;"></label>' +
+        '</div>' +
+        '<div id="pmEdVideoProgress" class="pm-upload-progress" style="display:none;"></div>' +
+        '<div class="pm-video-editor-list">' + (videosHtml || '<div style="font-size:12px; color:#64748b; padding:10px; background:#f8fafc; border-radius:8px;">Googleスライドから作成したMP4等の動画を追加すると、Cloudflare R2に保存され全画面で倍速切替再生できます。</div>') + '</div>' +
       '</div>' +
 
       '<div class="pm-editor-card">' +
@@ -2498,16 +2896,25 @@
         '<button type="button" class="pm-btn pm-btn-ghost" id="pmEdAddStepBtn" style="width:100%;">＋ ステップを追加</button>' +
       '</div>' +
 
+      '<div id="pmEdSaveProgress" class="pm-upload-progress" style="display:none; margin-bottom:8px;"></div>' +
       '<div style="display:flex; gap:10px; margin-bottom:16px;">' +
         '<button type="button" class="pm-btn pm-btn-ghost" id="pmEdCancelBtn" style="flex:1;">キャンセル</button>' +
         '<button type="button" class="pm-btn pm-btn-primary" id="pmEdSaveBtn" style="flex:2; padding:12px;">💾 マニュアルを保存する</button>' +
       '</div>';
 
+    bindVideoSpeedControls_(container);
+
     container.querySelector('#pmEdResetBtn').addEventListener('click', function () {
-      state.draftManual = newDraftManual_();
+      if (state.draftManual && state.draftManual.videos) {
+        revokeVideoPreviewUrls_(state.draftManual.videos);
+      }
+      state.draftManual = newDraftManual_({ manualType: 'work' });
       renderEditorTab_(container);
     });
     container.querySelector('#pmEdCancelBtn').addEventListener('click', function () {
+      if (state.draftManual && state.draftManual.videos) {
+        revokeVideoPreviewUrls_(state.draftManual.videos);
+      }
       state.draftManual = null;
       state.activeHubTab = 'manuals';
       renderHubTabs_();
@@ -2520,6 +2927,27 @@
         renderEditorTab_(container);
       });
     });
+
+    container.querySelectorAll('[data-ed-cat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cat = btn.getAttribute('data-ed-cat');
+        d.category = (d.category === cat) ? '' : cat;
+        renderEditorTab_(container);
+      });
+    });
+    var customCatInp = container.querySelector('#pmEdCustomCat');
+    if (customCatInp) {
+      customCatInp.addEventListener('input', function (e) {
+        d.category = e.target.value.trim();
+      });
+    }
+    var setCatBtn = container.querySelector('#pmEdSetCatBtn');
+    if (setCatBtn) {
+      setCatBtn.addEventListener('click', function () {
+        d.category = customCatInp ? customCatInp.value.trim() : '';
+        renderEditorTab_(container);
+      });
+    }
 
     container.querySelectorAll('[data-ed-crop]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -2558,8 +2986,111 @@
     container.querySelector('#pmEdTitleInput').addEventListener('input', function (e) {
       d.title = e.target.value;
     });
+    container.querySelector('#pmEdSummaryInput').addEventListener('input', function (e) {
+      d.summary = e.target.value;
+    });
     container.querySelector('#pmEdNoticeInput').addEventListener('input', function (e) {
       d.notice = e.target.value;
+    });
+
+    var videoInput = container.querySelector('#pmEdVideoInput');
+    if (videoInput) {
+      videoInput.addEventListener('change', async function (e) {
+        var files = e.target.files ? Array.from(e.target.files) : [];
+        if (!files.length) return;
+        var prog = container.querySelector('#pmEdVideoProgress');
+        if (prog) {
+          prog.style.display = 'block';
+          prog.textContent = '🎬 動画を読み込み・サムネイル生成中...';
+        }
+        var added = 0;
+        for (var fi = 0; fi < files.length; fi++) {
+          var file = files[fi];
+          var mime = inferVideoMimeType_(file);
+          if (!mime) {
+            toast('対応していない動画形式です（MP4 / WebM / MOV / M4V）: ' + file.name, true);
+            continue;
+          }
+          if (file.size > MAX_VIDEO_BYTES) {
+            toast('動画サイズ上限（100MB）を超えています: ' + file.name + ' (' + formatFileSize_(file.size) + ')', true);
+            continue;
+          }
+          var meta = await extractVideoMetadataAndPoster_(file);
+          var baseTitle = String(file.name || '').replace(/\.[^/.]+$/, '').trim();
+          d.videos.push({
+            id: 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            url: '',
+            r2Key: '',
+            posterUrl: '',
+            posterR2Key: '',
+            posterDataUrl: meta.posterDataUrl || '',
+            previewUrl: meta.previewUrl || '',
+            pendingFile: file,
+            title: baseTitle || ('動画 ' + (d.videos.length + 1)),
+            caption: '',
+            mimeType: mime,
+            sizeBytes: file.size || 0,
+            durationSec: meta.durationSec || 0,
+            width: meta.width || 0,
+            height: meta.height || 0
+          });
+          added += 1;
+        }
+        e.target.value = '';
+        if (prog) prog.style.display = 'none';
+        if (added > 0) {
+          renderEditorTab_(container);
+          toast('🎬 ' + added + '本の動画を追加しました（「保存する」でアップロードされます）');
+        }
+      });
+    }
+
+    container.querySelectorAll('[data-ed-vid-title]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        var idx = Number(inp.getAttribute('data-ed-vid-title'));
+        if (d.videos[idx]) d.videos[idx].title = inp.value;
+      });
+    });
+    container.querySelectorAll('[data-ed-vid-cap]').forEach(function (ta) {
+      ta.addEventListener('input', function () {
+        var idx = Number(ta.getAttribute('data-ed-vid-cap'));
+        if (d.videos[idx]) d.videos[idx].caption = ta.value;
+      });
+    });
+    container.querySelectorAll('[data-ed-vid-up]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = Number(btn.getAttribute('data-ed-vid-up'));
+        if (idx > 0) {
+          var tmp = d.videos[idx - 1];
+          d.videos[idx - 1] = d.videos[idx];
+          d.videos[idx] = tmp;
+          renderEditorTab_(container);
+        }
+      });
+    });
+    container.querySelectorAll('[data-ed-vid-dn]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = Number(btn.getAttribute('data-ed-vid-dn'));
+        if (idx < d.videos.length - 1) {
+          var tmp = d.videos[idx + 1];
+          d.videos[idx + 1] = d.videos[idx];
+          d.videos[idx] = tmp;
+          renderEditorTab_(container);
+        }
+      });
+    });
+    container.querySelectorAll('[data-ed-vid-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = Number(btn.getAttribute('data-ed-vid-del'));
+        var target = d.videos[idx];
+        if (target) {
+          if (target.r2Key) d.removedVideoR2Keys.push(target.r2Key);
+          if (target.posterR2Key) d.removedVideoR2Keys.push(target.posterR2Key);
+          revokeVideoPreviewUrls_([target]);
+        }
+        d.videos.splice(idx, 1);
+        renderEditorTab_(container);
+      });
     });
 
     container.querySelector('#pmEdPickInboxBtn').addEventListener('click', openPickInboxIntoDraftModal_);
@@ -2669,44 +3200,28 @@
     var d = state.draftManual;
     if (!d) return;
     var saveBtn = document.getElementById('pmEdSaveBtn');
+    var progEl = document.getElementById('pmEdSaveProgress');
     var cleanSteps = (d.steps || []).map(function (s) { return String(s || '').trim(); }).filter(Boolean);
+    var draftVideos = Array.isArray(d.videos) ? d.videos : [];
+    var cleanSummary = String(d.summary || '').trim();
     var autoTitle = (d.title || '').trim();
     if (!autoTitle) {
       var prefix = d.manualType === 'damage_alert' ? '【傷み・品質注意】' : (d.manualType === 'other' ? '【メモ】' : '');
       var parts = [].concat(d.crops || []).concat(d.workNames || []);
       if (parts.length) autoTitle = prefix + parts.join('・');
+      else if (draftVideos.length && draftVideos[0].title) autoTitle = prefix + draftVideos[0].title.slice(0, 40);
+      else if (d.category) autoTitle = prefix + d.category;
+      else if (cleanSummary) autoTitle = prefix + cleanSummary.split('\n')[0].slice(0, 28);
       else if (d.notice) autoTitle = prefix + d.notice.split('\n')[0].slice(0, 28);
       else if (d.photos.length && d.photos[0].caption) autoTitle = prefix + d.photos[0].caption.slice(0, 28);
     }
 
-    if (!autoTitle && !d.notice && !cleanSteps.length && !d.photos.length) {
-      toast('タイトル、注意点、写真、手順のいずれかを入力してください', true);
+    if (!autoTitle && !cleanSummary && !d.notice && !cleanSteps.length && !d.photos.length && !draftVideos.length) {
+      toast('タイトル、説明、注意点、動画、写真、手順のいずれかを入力してください', true);
       return;
     }
 
-    var manualPayload = {
-      id: d.id || ('man_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
-      manualType: d.manualType || 'work',
-      title: autoTitle || '無題のマニュアル',
-      category: d.category || '',
-      crops: (d.crops || []).slice(),
-      workNames: (d.workNames || []).slice(),
-      notice: String(d.notice || '').trim(),
-      steps: cleanSteps,
-      photos: (d.photos || []).map(function (p) {
-        return {
-          id: p.id || ('p_' + Date.now()),
-          url: p.url || p.dataUrl || '',
-          dataUrl: p.dataUrl || p.url || '',
-          caption: String(p.caption || '').trim(),
-          badge: String(p.badge || ''),
-          inboxItemId: String(p.inboxItemId || ''),
-          rotation: Number(p.rotation) || 0
-        };
-      }),
-      authorName: d.authorName || currentUserName_(),
-      createdAt: d.createdAt || new Date().toISOString()
-    };
+    var manualId = d.id || ('man_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
 
     if (saveBtn) {
       saveBtn.disabled = true;
@@ -2714,9 +3229,137 @@
     }
 
     try {
+      var pendingVideos = draftVideos.filter(function (v) { return v && v.pendingFile && !v.url; });
+      var totalPending = pendingVideos.length;
+      if (totalPending > 0 && (!global.PassionMapMedia || typeof global.PassionMapMedia.uploadToR2 !== 'function')) {
+        throw new Error('動画アップロード機能（R2）が利用できません');
+      }
+
+      var uploadedIdx = 0;
+      var savedVideos = [];
+      for (var vi = 0; vi < draftVideos.length; vi++) {
+        var v = draftVideos[vi];
+        if (!v) continue;
+        var vUrl = String(v.url || '').trim();
+        var vR2Key = String(v.r2Key || '').trim();
+        var posterUrl = String(v.posterUrl || '').trim();
+        var posterR2Key = String(v.posterR2Key || '').trim();
+        var sizeBytes = Number(v.sizeBytes) || 0;
+        var mimeType = String(v.mimeType || 'video/mp4').trim();
+
+        if (v.pendingFile && !vUrl) {
+          uploadedIdx += 1;
+          var labelNo = '(' + uploadedIdx + '/' + totalPending + ')';
+          if (progEl) {
+            progEl.style.display = 'block';
+            progEl.textContent = '🎬 動画をアップロード中... ' + labelNo + ' 0%';
+          }
+          var upVid = await global.PassionMapMedia.uploadToR2(v.pendingFile, {
+            category: 'manual_videos',
+            linkedTable: 'manuals',
+            linkedRecordId: manualId,
+            isVideo: true,
+            width: v.width || null,
+            height: v.height || null,
+            onProgress: function (p) {
+              if (progEl) {
+                progEl.textContent = '🎬 動画をアップロード中... ' + labelNo + ' ' + (p.percent || 0) + '%';
+              }
+            }
+          });
+          vUrl = upVid.publicUrl;
+          vR2Key = upVid.r2Key;
+          sizeBytes = upVid.sizeBytes || sizeBytes;
+          mimeType = upVid.mimeType || mimeType;
+          v.url = vUrl;
+          v.r2Key = vR2Key;
+          v.sizeBytes = sizeBytes;
+          v.mimeType = mimeType;
+          v.pendingFile = null;
+        }
+
+        if (v.posterDataUrl && String(v.posterDataUrl).indexOf('data:') === 0 && !posterUrl && global.PassionMapMedia && typeof global.PassionMapMedia.uploadToR2 === 'function') {
+          try {
+            if (progEl) {
+              progEl.style.display = 'block';
+              progEl.textContent = '🖼️ 動画サムネイルを保存中...';
+            }
+            var upThumb = await global.PassionMapMedia.uploadToR2(v.posterDataUrl, {
+              category: 'manual_photos',
+              linkedTable: 'manuals',
+              linkedRecordId: manualId
+            });
+            posterUrl = upThumb.publicUrl;
+            posterR2Key = upThumb.r2Key;
+            v.posterUrl = posterUrl;
+            v.posterR2Key = posterR2Key;
+            v.posterDataUrl = '';
+          } catch (eThumb) {
+            console.warn('[photo-manual] サムネイルアップロード失敗:', eThumb);
+          }
+        }
+
+        if (vUrl) {
+          savedVideos.push({
+            id: v.id || ('v_' + Date.now() + '_' + vi),
+            url: vUrl,
+            r2Key: vR2Key,
+            posterUrl: posterUrl,
+            posterR2Key: posterR2Key,
+            title: String(v.title || '').trim(),
+            caption: String(v.caption || '').trim(),
+            mimeType: mimeType,
+            sizeBytes: sizeBytes,
+            durationSec: Number(v.durationSec) || 0,
+            width: Number(v.width) || 0,
+            height: Number(v.height) || 0
+          });
+        }
+      }
+
+      if (progEl && totalPending > 0) {
+        progEl.textContent = '💾 マニュアル情報を保存中...';
+      }
+
+      var manualPayload = {
+        id: manualId,
+        manualType: d.manualType || 'work',
+        title: autoTitle || '無題のマニュアル',
+        summary: cleanSummary,
+        category: String(d.category || '').trim(),
+        crops: (d.crops || []).slice(),
+        workNames: (d.workNames || []).slice(),
+        notice: String(d.notice || '').trim(),
+        steps: cleanSteps,
+        photos: (d.photos || []).map(function (p) {
+          return {
+            id: p.id || ('p_' + Date.now()),
+            url: p.url || p.dataUrl || '',
+            dataUrl: p.dataUrl || p.url || '',
+            caption: String(p.caption || '').trim(),
+            badge: String(p.badge || ''),
+            inboxItemId: String(p.inboxItemId || ''),
+            rotation: Number(p.rotation) || 0
+          };
+        }),
+        videos: savedVideos,
+        authorName: d.authorName || currentUserName_(),
+        createdAt: d.createdAt || new Date().toISOString()
+      };
+
       var res = await callApi_('saveManualData', { manual: manualPayload });
       if (!res || res.success === false) {
         throw new Error((res && res.message) || 'マニュアルの保存に失敗しました');
+      }
+
+      // 削除された既存動画の R2 ファイルもベストエフォートで掃除
+      var removedKeys = Array.from(new Set((d.removedVideoR2Keys || []).filter(Boolean)));
+      if (removedKeys.length && global.PassionMapMedia && typeof global.PassionMapMedia.deleteFromR2 === 'function') {
+        for (var rk = 0; rk < removedKeys.length; rk++) {
+          try {
+            await global.PassionMapMedia.deleteFromR2({ r2Key: removedKeys[rk] });
+          } catch (eDel) {}
+        }
       }
 
       // インボックス由来の写真を自動で仕分け済に更新
@@ -2740,6 +3383,7 @@
         } catch (e) {}
       }
 
+      revokeVideoPreviewUrls_(d.videos);
       state.draftManual = null;
       state.activeHubTab = 'manuals';
       await Promise.all([loadManuals_(false), loadInbox_(false)]);
@@ -2749,6 +3393,7 @@
     } catch (err) {
       toast(err && err.message ? err.message : '保存に失敗しました', true);
     } finally {
+      if (progEl) progEl.style.display = 'none';
       if (saveBtn) {
         saveBtn.disabled = false;
         saveBtn.textContent = '💾 マニュアルを保存する';

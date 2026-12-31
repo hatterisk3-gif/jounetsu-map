@@ -16143,6 +16143,26 @@
       return null;
     }
 
+    function normalizeManualVideoOut_(vItem, idx) {
+      if (!vItem || typeof vItem !== 'object') return null;
+      var vUrl = String(vItem.url || '').trim();
+      if (!vUrl) return null;
+      return {
+        id: String(vItem.id || ('v_' + idx)),
+        url: vUrl,
+        r2Key: String(vItem.r2Key || '').trim(),
+        posterUrl: String(vItem.posterUrl || '').trim(),
+        posterR2Key: String(vItem.posterR2Key || '').trim(),
+        title: String(vItem.title || '').trim(),
+        caption: String(vItem.caption || '').trim(),
+        mimeType: String(vItem.mimeType || 'video/mp4').trim(),
+        sizeBytes: Number(vItem.sizeBytes) || 0,
+        durationSec: Number(vItem.durationSec) || 0,
+        width: Number(vItem.width) || 0,
+        height: Number(vItem.height) || 0
+      };
+    }
+
     registerAction('saveManualData', async function (params) {
       try {
         var manual = (params && params.manual) ? params.manual : params;
@@ -16156,6 +16176,52 @@
         if (manualType !== 'damage_alert' && manualType !== 'work' && manualType !== 'other') {
           manualType = 'work';
         }
+        var videos = [];
+        var inVideos = Array.isArray(manual.videos) ? manual.videos : [];
+        for (var vi = 0; vi < inVideos.length; vi++) {
+          var vItem = inVideos[vi];
+          if (!vItem || typeof vItem !== 'object') continue;
+          var vUrl = String(vItem.url || '').trim();
+          if (!vUrl) continue;
+          var posterUrl = String(vItem.posterUrl || '').trim();
+          var posterR2Key = String(vItem.posterR2Key || '').trim();
+          var posterData = '';
+          if (vItem.posterDataUrl && String(vItem.posterDataUrl).indexOf('data:') === 0) {
+            posterData = String(vItem.posterDataUrl);
+          } else if (posterUrl && posterUrl.indexOf('data:') === 0) {
+            posterData = posterUrl;
+          }
+          if (posterData) {
+            try {
+              var upPoster = await uploadToR2(posterData, {
+                category: 'manual_photos',
+                linkedTable: 'manuals',
+                linkedRecordId: manual.id
+              });
+              if (upPoster && upPoster.publicUrl) {
+                posterUrl = upPoster.publicUrl;
+                posterR2Key = String(upPoster.r2Key || '');
+              }
+            } catch (ePoster) {
+              console.warn('[saveManualData] 動画サムネイル保存失敗:', ePoster);
+              if (posterUrl.indexOf('data:') === 0) posterUrl = '';
+            }
+          }
+          videos.push({
+            id: String(vItem.id || ('v_' + Date.now() + '_' + vi)),
+            url: vUrl,
+            r2Key: String(vItem.r2Key || '').trim(),
+            posterUrl: posterUrl,
+            posterR2Key: posterR2Key,
+            title: String(vItem.title || '').trim(),
+            caption: String(vItem.caption || '').trim(),
+            mimeType: String(vItem.mimeType || 'video/mp4').trim(),
+            sizeBytes: Number(vItem.sizeBytes) || 0,
+            durationSec: Number(vItem.durationSec) || 0,
+            width: Number(vItem.width) || 0,
+            height: Number(vItem.height) || 0
+          });
+        }
         var linkedWork = {
           workNames: Array.isArray(manual.workNames) ? manual.workNames : (manual.workNames ? [manual.workNames] : []),
           category: String(manual.category || ''),
@@ -16163,7 +16229,8 @@
           manualType: manualType,
           authorName: String(manual.authorName || ''),
           summary: String(manual.summary || ''),
-          createdAt: String(manual.createdAt || nowIso)
+          createdAt: String(manual.createdAt || nowIso),
+          videos: videos
         };
         var photos = [];
         var inPhotos = Array.isArray(manual.photos) ? manual.photos : [];
@@ -16263,6 +16330,7 @@
           notice: body.caution,
           steps: steps,
           photos: photos.map(function (p, idx) { return normalizeManualPhotoOut_(p, idx); }).filter(Boolean),
+          videos: videos.map(function (v, idx) { return normalizeManualVideoOut_(v, idx); }).filter(Boolean),
           createdAt: linkedWork.createdAt,
           updatedAt: nowIso
         };
@@ -16282,6 +16350,10 @@
           var normPhotos = rawPhotos.map(function (p, idx) {
             return normalizeManualPhotoOut_(p, idx);
           }).filter(Boolean);
+          var rawVideos = Array.isArray(lw.videos) ? lw.videos : [];
+          var normVideos = rawVideos.map(function (v, idx) {
+            return normalizeManualVideoOut_(v, idx);
+          }).filter(Boolean);
           var mt = String(lw.manualType || '').trim();
           if (mt !== 'damage_alert' && mt !== 'work' && mt !== 'other') mt = 'work';
           return {
@@ -16296,6 +16368,7 @@
             notice: String(r.caution || ''),
             steps: Array.isArray(r.steps) ? r.steps : [],
             photos: normPhotos,
+            videos: normVideos,
             createdAt: String(lw.createdAt || r.created_at || ''),
             updatedAt: String(r.updated_at || '')
           };
@@ -16311,6 +16384,30 @@
         var orgId = await resolveCurrentOrgId_();
         var manualId = String((params && params.manualId) || '').trim();
         if (manualId) {
+          try {
+            var foundRows = await restFetch('rest/v1/manuals?org_id=eq.' + encodeURIComponent(orgId) + '&legacy_id=eq.' + encodeURIComponent(manualId) + '&select=id,linked_work&limit=1');
+            if (Array.isArray(foundRows) && foundRows.length) {
+              var lwDel = (foundRows[0].linked_work && typeof foundRows[0].linked_work === 'object') ? foundRows[0].linked_work : {};
+              var delVideos = Array.isArray(lwDel.videos) ? lwDel.videos : [];
+              for (var di = 0; di < delVideos.length; di++) {
+                var dv = delVideos[di];
+                if (!dv || typeof dv !== 'object') continue;
+                var delKeys = [];
+                if (dv.r2Key) delKeys.push(String(dv.r2Key).trim());
+                if (dv.posterR2Key) delKeys.push(String(dv.posterR2Key).trim());
+                for (var dk = 0; dk < delKeys.length; dk++) {
+                  if (!delKeys[dk]) continue;
+                  try {
+                    await deleteFromR2({ orgId: orgId, r2Key: delKeys[dk] });
+                  } catch (eDelR2) {
+                    console.warn('[deleteManualData] R2削除スキップ:', delKeys[dk], eDelR2);
+                  }
+                }
+              }
+            }
+          } catch (eFindDel) {
+            console.warn('[deleteManualData] 削除前動画確認失敗:', eFindDel);
+          }
           await restFetch('rest/v1/manuals?org_id=eq.' + encodeURIComponent(orgId) + '&legacy_id=eq.' + encodeURIComponent(manualId), { method: 'DELETE' });
         }
         return { success: true };
@@ -31040,8 +31137,11 @@
       throw new Error('uploadToR2 には File / Blob / DataURL を渡してください');
     }
 
-    var isPdf = rawBlob.type === 'application/pdf';
-    if (!isPdf && !opts.skipCompress) {
+    var rawType = String(rawBlob.type || '').trim().toLowerCase();
+    var rawName = String(rawBlob.name || '').trim().toLowerCase();
+    var isPdf = rawType === 'application/pdf';
+    var isVideo = opts.isVideo === true || rawType.indexOf('video/') === 0 || /\.(mp4|webm|mov|m4v)$/.test(rawName);
+    if (!isPdf && !isVideo && !opts.skipCompress) {
       var compressed = await compressImageToWebP(rawBlob, {
         maxSide: opts.maxSide,
         quality: opts.quality
@@ -31052,7 +31152,23 @@
       height = compressed.height;
     } else {
       uploadBlob = rawBlob;
-      mimeType = rawBlob.type || 'image/webp';
+      if (isVideo) {
+        if (rawType.indexOf('video/') === 0) {
+          mimeType = rawType;
+        } else if (/\.webm$/.test(rawName)) {
+          mimeType = 'video/webm';
+        } else if (/\.mov$/.test(rawName)) {
+          mimeType = 'video/quicktime';
+        } else if (/\.m4v$/.test(rawName)) {
+          mimeType = 'video/x-m4v';
+        } else {
+          mimeType = 'video/mp4';
+        }
+        width = opts.width || null;
+        height = opts.height || null;
+      } else {
+        mimeType = rawType || 'image/webp';
+      }
     }
 
     var resolvedOrgId = String(opts.orgId || '').trim();
@@ -31119,34 +31235,87 @@
       throw formatR2UploadError_(presignErr, 'アップロード準備');
     }
 
+    var expireGuardMs = isVideo ? 270000 : 50000;
+    var putTimeoutMs = isVideo ? 300000 : 45000;
+    var putStageLabel = isVideo ? '動画のアップロード' : '写真のアップロード';
     try {
       await runWithRetry_(async function (attempt) {
-        if (attempt > 1 && (Date.now() - presignedAt) > 50000) {
+        if (attempt > 1 && (Date.now() - presignedAt) > expireGuardMs) {
           var expErr = new Error('署名URLの有効期限に近づいたためアップロードを中断しました。もう一度お試しください');
           expErr.httpStatus = 408;
           expErr.retryable = false;
           throw expErr;
         }
-        var putRes = await fetchWithTimeout_(presignJson.uploadUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': mimeType
-          },
-          body: uploadBlob
-        }, 45000);
-        if (!putRes.ok) {
-          var putErr = new Error('R2 へのアップロードに失敗しました (' + putRes.status + ')');
-          putErr.httpStatus = putRes.status;
-          if (putRes.status >= 500 || putRes.status === 408 || putRes.status === 429) {
-            putErr.retryable = true;
+        if (typeof opts.onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
+          await new Promise(function (resolve, reject) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('PUT', presignJson.uploadUrl, true);
+            xhr.timeout = putTimeoutMs;
+            xhr.setRequestHeader('Content-Type', mimeType);
+            xhr.upload.onprogress = function (ev) {
+              if (!ev) return;
+              var total = ev.lengthComputable && ev.total > 0 ? ev.total : (uploadBlob.size || 0);
+              var loaded = ev.loaded || 0;
+              var percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+              try {
+                opts.onProgress({ loaded: loaded, total: total, percent: percent });
+              } catch (cbErr) {}
+            };
+            xhr.onload = function () {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                  opts.onProgress({ loaded: uploadBlob.size, total: uploadBlob.size, percent: 100 });
+                } catch (cbErr) {}
+                resolve();
+              } else {
+                var putErr = new Error('R2 へのアップロードに失敗しました (' + xhr.status + ')');
+                putErr.httpStatus = xhr.status;
+                if (xhr.status >= 500 || xhr.status === 408 || xhr.status === 429) {
+                  putErr.retryable = true;
+                }
+                reject(putErr);
+              }
+            };
+            xhr.onerror = function () {
+              var netErr = new Error('R2 へのアップロード中にネットワークエラーが発生しました');
+              netErr.retryable = true;
+              reject(netErr);
+            };
+            xhr.ontimeout = function () {
+              var toErr = new Error('R2 へのアップロードがタイムアウトしました');
+              toErr.isTimeout = true;
+              toErr.retryable = true;
+              reject(toErr);
+            };
+            xhr.onabort = function () {
+              var abErr = new Error('アップロードが中断されました');
+              abErr.retryable = false;
+              reject(abErr);
+            };
+            xhr.send(uploadBlob);
+          });
+        } else {
+          var putRes = await fetchWithTimeout_(presignJson.uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': mimeType
+            },
+            body: uploadBlob
+          }, putTimeoutMs);
+          if (!putRes.ok) {
+            var putErr = new Error('R2 へのアップロードに失敗しました (' + putRes.status + ')');
+            putErr.httpStatus = putRes.status;
+            if (putRes.status >= 500 || putRes.status === 408 || putRes.status === 429) {
+              putErr.retryable = true;
+            }
+            throw putErr;
           }
-          throw putErr;
         }
       }, maxAttempts, 900, function (attempt, total) {
         notifyRetry_('put', attempt, total);
       });
     } catch (putCatchErr) {
-      throw formatR2UploadError_(putCatchErr, '写真のアップロード');
+      throw formatR2UploadError_(putCatchErr, putStageLabel);
     }
 
     var confirmBody = JSON.stringify({
