@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-sched-topbar="blue">
 
 <head>
   <meta charset="UTF-8">
@@ -13,11 +13,25 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#102e4a" id="schedThemeColorMeta">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('passionMapScheduleTopbarTheme');
+        var theme = (saved === 'light' || saved === 'slate' || saved === 'blue') ? saved : 'blue';
+        document.documentElement.setAttribute('data-sched-topbar', theme);
+        var meta = document.getElementById('schedThemeColorMeta');
+        if (meta) {
+          meta.setAttribute('content', theme === 'light' ? '#f5f9fd' : (theme === 'slate' ? '#1e293b' : '#102e4a'));
+        }
+      } catch (e) {}
+    })();
+  </script>
 
   <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000758">
+  <link rel="stylesheet" href="schedule.css?v=1788600000769">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
@@ -45,7 +59,7 @@
       }
     }
   </script>
-  <script src="ui-icons.js?v=1788600000767"></script>
+  <script src="ui-icons.js?v=1788600000769"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -136,6 +150,11 @@
       </div>
       <button type="button" id="btnNotifyTop" class="sched-top-btn sched-top-btn-notify" onclick="if (window.openNotificationSettingsModal) openNotificationSettingsModal('org_reminders');"
         title="通知設定・一斉通知" aria-label="通知設定・一斉通知"><span class="pm-ni pm-ni--fab-sm" data-ni="notification" aria-hidden="true"></span></button>
+      <button type="button" id="btnSchedTopbarTheme" class="sched-top-btn sched-top-btn-theme"
+        onclick="cycleScheduleTopbarTheme()" title="上バーの色: ディープブルー（タップで切替）"
+        aria-label="上バーの色: ディープブルー（タップで切替）" data-no-i18n="1">
+        <span class="sched-theme-swatch" aria-hidden="true"></span>
+      </button>
       <button class="btn-reload sched-top-btn" onclick="forceUpdateApp()" title="更新" aria-label="更新"><span class="pm-ni pm-ni--fab-sm" data-ni="refresh" aria-hidden="true"></span></button>
       <select id="trackingUserSelect" class="desktop-only" aria-hidden="true">
         <option value="ALL">全員</option>
@@ -230,28 +249,23 @@
   <div id="scheduleModal">
     <div class="modal-content">
       <div class="modal-header schedule-modal-header">
-        <span class="schedule-modal-title">📋 <span id="tableDeptName">すべて</span>の作業一覧</span>
+        <span class="schedule-modal-title"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span><span id="tableDeptName">すべて</span>の作業一覧</span>
         <div class="schedule-modal-actions">
           <button type="button" data-dev-only="1" hidden onclick="window.openCultivationHistoryModal && openCultivationHistoryModal()"
-            title="栽培歴（定植の登録と次の作業）" class="schedule-header-btn schedule-header-btn-ghost">📒 栽培歴</button>
+            title="栽培歴（定植の登録と次の作業）" class="schedule-header-btn schedule-header-btn-ghost"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="book-open" aria-hidden="true"></span>栽培歴</button>
           <button type="button" onclick="openWorkDeptSettingsModal()" title="作業ごとの担当部署を設定"
-            class="schedule-header-btn schedule-header-btn-ghost">🏢 部署</button>
+            class="schedule-header-btn schedule-header-btn-ghost"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="users" aria-hidden="true"></span>部署</button>
           <button type="button" id="scheduleHeaderAddBtn" onclick="onScheduleHeaderAddClick_()"
-            class="schedule-header-btn schedule-header-btn-add">＋作業</button>
+            class="schedule-header-btn schedule-header-btn-add"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="plus" aria-hidden="true"></span>作業</button>
           <span class="schedule-modal-close" onclick="closeScheduleModal()" role="button" aria-label="閉じる">×</span>
         </div>
       </div>
       <div id="scheduleModalTabs" class="schedule-modal-tabs">
-        <button type="button" id="schedTabTasks" class="sched-view-tab active" onclick="switchScheduleView('tasks')">📋
-          作業一覧</button>
-        <button type="button" id="schedTabGantt" class="sched-view-tab" onclick="switchScheduleView('gantt')">📊
-          ガント</button>
-        <button type="button" id="schedTabHarvest" class="sched-view-tab" onclick="switchScheduleView('harvest')">🍅
-          収穫中</button>
-        <button type="button" id="schedTabField" class="sched-view-tab" onclick="switchScheduleView('field')">🌾
-          圃場進捗</button>
-        <button type="button" id="schedTabTag" class="sched-view-tab" onclick="switchScheduleView('tag')">🏷️
-          TAG進捗</button>
+        <button type="button" id="schedTabTasks" class="sched-view-tab active" onclick="switchScheduleView('tasks')"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>作業一覧</button>
+        <button type="button" id="schedTabGantt" class="sched-view-tab" onclick="switchScheduleView('gantt')"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="chart-bar" aria-hidden="true"></span>ガント</button>
+        <button type="button" id="schedTabHarvest" class="sched-view-tab" onclick="switchScheduleView('harvest')"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="package" aria-hidden="true"></span>収穫中</button>
+        <button type="button" id="schedTabField" class="sched-view-tab" onclick="switchScheduleView('field')"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>圃場進捗</button>
+        <button type="button" id="schedTabTag" class="sched-view-tab" onclick="switchScheduleView('tag')"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="tag" aria-hidden="true"></span>TAG進捗</button>
       </div>
       <div class="modal-body">
         <div id="scheduleVehicleReserveBanner" class="sched-veh-banner" style="display:none;"></div>
@@ -261,7 +275,7 @@
               <input type="checkbox" id="schedSelectAll" onchange="toggleSchedSelectAll_(this.checked)"> すべて選択
             </label>
             <button type="button" id="schedBulkCompleteBtn" onclick="bulkCompleteSelectedSchedules_()" disabled
-              class="sched-bulk-complete-btn">✅ 選択をまとめて完了 (<span id="schedSelectedCount">0</span>)</button>
+              class="sched-bulk-complete-btn"><span class="pm-ni pm-ni--chip pm-ni--lead" data-ni="check-circle" aria-hidden="true"></span>選択をまとめて完了 (<span id="schedSelectedCount">0</span>)</button>
             <span id="schedWorkNameFilterChip" class="sched-filter-chip">
               作業名: <span id="schedWorkNameFilterChipText"></span>
               <button type="button" onclick="clearScheduleWorkNameFilter_()" title="絞り込み解除"
@@ -956,29 +970,29 @@
 
   <!-- 下部ナビゲーション（PC / モバイル共通） -->
   <div class="mobile-bottom-bar">
-    <button type="button" id="btnScheduleBottomDev" data-dev-only="1" hidden onclick="if(typeof window.isDeveloperUser_==='function' && !window.isDeveloperUser_()) return; document.getElementById('mobileDevMenu').style.display='flex'"
+    <button type="button" id="btnScheduleBottomDev" class="sched-bottom-btn--dev" data-dev-only="1" hidden onclick="if(typeof window.isDeveloperUser_==='function' && !window.isDeveloperUser_()) return; document.getElementById('mobileDevMenu').style.display='flex'"
       title="テスト中の機能">
-      <div><span class="pm-ni pm-ni--nav" data-ni="toolbox" aria-hidden="true"></span></div>
+      <div class="sched-bottom-ico"><span class="pm-ni pm-ni--nav" data-ni="toolbox" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">テスト中</div>
       <span class="invm-chip-badge invm-nav-badge sched-bottom-dev-badge sched-bottom-dev-badge-inv" data-inventory-badge style="display:none;">0</span>
       <span class="pm-nav-badge sched-bottom-dev-badge sched-bottom-dev-badge-photo" data-photo-inbox-badge style="display:none;">0</span>
     </button>
-    <button type="button" onclick="document.getElementById('mobileCultivationMenu').style.display='flex'">
-      <div><span class="pm-ni pm-ni--nav" data-ni="calendar" aria-hidden="true"></span></div>
+    <button type="button" class="sched-bottom-btn--cult" onclick="document.getElementById('mobileCultivationMenu').style.display='flex'">
+      <div class="sched-bottom-ico"><span class="pm-ni pm-ni--nav" data-ni="calendar" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">栽培計画</div>
     </button>
-    <button type="button" id="btnStatutoryLedger" onclick="window.openStatutoryLedgerModal && openStatutoryLedgerModal()"
+    <button type="button" id="btnStatutoryLedger" class="sched-bottom-btn--ledger" onclick="window.openStatutoryLedgerModal && openStatutoryLedgerModal()"
       title="法定帳簿（収支記録・月別集計・印刷）">
-      <div><span class="pm-ni pm-ni--nav" data-ni="book-open" aria-hidden="true"></span></div>
+      <div class="sched-bottom-ico"><span class="pm-ni pm-ni--nav" data-ni="book-open" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">法定帳簿</div>
     </button>
-    <button type="button" id="btnMachineMaintHistory" onclick="openWorkerMachineMaintHistoryModal_()"
+    <button type="button" id="btnMachineMaintHistory" class="sched-bottom-btn--maint" onclick="openWorkerMachineMaintHistoryModal_()"
       title="機械履歴（整備・点検）">
-      <div><span class="pm-ni pm-ni--nav" data-ni="wrench" aria-hidden="true"></span></div>
+      <div class="sched-bottom-ico"><span class="pm-ni pm-ni--nav" data-ni="wrench" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">機械履歴</div>
     </button>
-    <button type="button" onclick="openCropMarketModal()" title="市況情報">
-      <div><span class="pm-ni pm-ni--nav" data-ni="trending-up" aria-hidden="true"></span></div>
+    <button type="button" class="sched-bottom-btn--market" onclick="openCropMarketModal()" title="市況情報">
+      <div class="sched-bottom-ico"><span class="pm-ni pm-ni--nav" data-ni="trending-up" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">市況情報</div>
     </button>
   </div>
@@ -1440,42 +1454,42 @@
   <div id="mobileDevMenu" class="mobile-action-sheet" style="display:none;" onclick="this.style.display='none'">
     <div class="action-sheet-content" onclick="event.stopPropagation()">
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; document.getElementById('mobileWorkListMenu').style.display='flex'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>作業一覧</button>
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; document.getElementById('mobileWorkListMenu').style.display='flex'"><span class="pm-ni-chip-ico pm-tone-blue"><span class="pm-ni pm-ni--menu" data-ni="clipboard" aria-hidden="true"></span></span><span>作業一覧</span></button>
       <button type="button" id="btnMobileTracking"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; openMobileTrackingMenu()"
-        title="GPS移動軌跡を表示"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="activity" aria-hidden="true"></span>軌跡表示</button>
+        title="GPS移動軌跡を表示"><span class="pm-ni-chip-ico pm-tone-cyan"><span class="pm-ni pm-ni--menu" data-ni="activity" aria-hidden="true"></span></span><span>軌跡表示</span></button>
       <button type="button"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openShippingAccountingModal && openShippingAccountingModal()"
-        title="出荷会計記録"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="receipt" aria-hidden="true"></span>出荷会計</button>
+        title="出荷会計記録"><span class="pm-ni-chip-ico pm-tone-orange"><span class="pm-ni pm-ni--menu" data-ni="receipt" aria-hidden="true"></span></span><span>出荷会計</span></button>
       <button type="button"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openShippingMasterModal && openShippingMasterModal()"
-        title="出荷マスタ（配分・ラベル・値段記録表）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>出荷マスタ</button>
+        title="出荷マスタ（配分・ラベル・値段記録表）"><span class="pm-ni-chip-ico pm-tone-deep-orange"><span class="pm-ni pm-ni--menu" data-ni="truck" aria-hidden="true"></span></span><span>出荷マスタ</span></button>
       <button type="button" id="btnMobileHarvestShip"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openHarvestShippingPlanner && openHarvestShippingPlanner()"
-        title="収穫・出荷 人員計画（売り先別予定・学習）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="chart-bar" aria-hidden="true"></span>収穫・出荷人数</button>
+        title="収穫・出荷 人員計画（売り先別予定・学習）"><span class="pm-ni-chip-ico pm-tone-amber"><span class="pm-ni pm-ni--menu" data-ni="chart-bar" aria-hidden="true"></span></span><span>収穫・出荷人数</span></button>
       <button type="button" id="btnInventory"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openInventoryManager && openInventoryManager()"
-        title="在庫管理（農薬・肥料・資材）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="package" aria-hidden="true"></span>在庫管理<span class="invm-chip-badge invm-nav-badge" data-inventory-badge style="display:none;">0</span></button>
+        title="在庫管理（農薬・肥料・資材）"><span class="pm-ni-chip-ico pm-tone-teal"><span class="pm-ni pm-ni--menu" data-ni="package" aria-hidden="true"></span></span><span>在庫管理</span><span class="invm-chip-badge invm-nav-badge" data-inventory-badge style="display:none;">0</span></button>
       <button type="button" id="btnPhotoManual"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openPhotoManualHub && openPhotoManualHub('inbox')"
-        title="写真仕分け・マニュアル作成・印刷"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="camera" aria-hidden="true"></span>写真・マニュアル<span class="pm-nav-badge" data-photo-inbox-badge style="display:none;">0</span></button>
+        title="写真仕分け・マニュアル作成・印刷"><span class="pm-ni-chip-ico pm-tone-indigo"><span class="pm-ni pm-ni--menu" data-ni="camera" aria-hidden="true"></span></span><span>写真・マニュアル</span><span class="pm-nav-badge" data-photo-inbox-badge style="display:none;">0</span></button>
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; openSowingProgressModal()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="flower" aria-hidden="true"></span>播種・育苗</button>
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openSowingProgressModal()"><span class="pm-ni-chip-ico pm-tone-green"><span class="pm-ni pm-ni--menu" data-ni="flower" aria-hidden="true"></span></span><span>播種・育苗</span></button>
       <button type="button" id="btnSheetImporter"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openSheetImporterModal && openSheetImporterModal()"
-        title="スプレッドシート取込（栽培管理・育苗管理・定植記録）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="table" aria-hidden="true"></span>シート取込</button>
+        title="スプレッドシート取込（栽培管理・育苗管理・定植記録）"><span class="pm-ni-chip-ico pm-tone-indigo"><span class="pm-ni pm-ni--menu" data-ni="table" aria-hidden="true"></span></span><span>シート取込</span></button>
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationHistoryModal && openCultivationHistoryModal()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="book-open" aria-hidden="true"></span>栽培歴</button>
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationHistoryModal && openCultivationHistoryModal()"><span class="pm-ni-chip-ico pm-tone-green"><span class="pm-ni pm-ni--menu" data-ni="book-open" aria-hidden="true"></span></span><span>栽培歴</span></button>
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationSettingModal && openCultivationSettingModal()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="settings" aria-hidden="true"></span>栽培設定</button>
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationSettingModal && openCultivationSettingModal()"><span class="pm-ni-chip-ico pm-tone-slate"><span class="pm-ni pm-ni--menu" data-ni="settings" aria-hidden="true"></span></span><span>栽培設定</span></button>
       <button type="button" id="btnCultivationDiagram"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openCultivationDiagramModal && openCultivationDiagramModal()"
-        title="栽培指標図（整枝・摘心・仕立て図の作成・保存・印刷）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>指標図</button>
+        title="栽培指標図（整枝・摘心・仕立て図の作成・保存・印刷）"><span class="pm-ni-chip-ico pm-tone-teal"><span class="pm-ni pm-ni--menu" data-ni="leaf" aria-hidden="true"></span></span><span>指標図</span></button>
       <button type="button"
-        onclick="document.getElementById('mobileDevMenu').style.display='none'; openCropCostCalcModal()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="wallet" aria-hidden="true"></span>原価計算</button>
+        onclick="document.getElementById('mobileDevMenu').style.display='none'; openCropCostCalcModal()"><span class="pm-ni-chip-ico pm-tone-amber"><span class="pm-ni pm-ni--menu" data-ni="wallet" aria-hidden="true"></span></span><span>原価計算</span></button>
       <button type="button" id="btnInvestment"
         onclick="document.getElementById('mobileDevMenu').style.display='none'; window.openInvestmentCandidates && openInvestmentCandidates()"
-        title="投資候補（名前・額・カテゴリ・解決できる課題）"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="lightbulb" aria-hidden="true"></span>投資候補</button>
+        title="投資候補（名前・額・カテゴリ・解決できる課題）"><span class="pm-ni-chip-ico pm-tone-purple"><span class="pm-ni pm-ni--menu" data-ni="lightbulb" aria-hidden="true"></span></span><span>投資候補</span></button>
       <button type="button" class="cancel-btn"
         onclick="document.getElementById('mobileDevMenu').style.display='none'">キャンセル</button>
     </div>
@@ -1485,9 +1499,9 @@
   <div id="mobileWorkListMenu" class="mobile-action-sheet" style="display:none;" onclick="this.style.display='none'">
     <div class="action-sheet-content" onclick="event.stopPropagation()">
       <button
-        onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openScheduleTable()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="clipboard" aria-hidden="true"></span>作業一覧</button>
+        onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openScheduleTable()"><span class="pm-ni-chip-ico pm-tone-blue"><span class="pm-ni pm-ni--menu" data-ni="clipboard" aria-hidden="true"></span></span><span>作業一覧</span></button>
       <button
-        onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openWorkRecordAnalysisModal()"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="chart-bar" aria-hidden="true"></span>作業分析</button>
+        onclick="document.getElementById('mobileWorkListMenu').style.display='none'; openWorkRecordAnalysisModal()"><span class="pm-ni-chip-ico pm-tone-indigo"><span class="pm-ni pm-ni--menu" data-ni="chart-bar" aria-hidden="true"></span></span><span>作業分析</span></button>
       <button class="cancel-btn"
         onclick="document.getElementById('mobileWorkListMenu').style.display='none'">キャンセル</button>
     </div>
@@ -1497,21 +1511,21 @@
   <div id="mobileCultivationMenu" class="mobile-action-sheet" style="display:none;" onclick="this.style.display='none'">
     <div class="action-sheet-content" onclick="event.stopPropagation()">
       <button
-        onclick="openCultivationPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="edit" aria-hidden="true"></span>栽培計画を立てる</button>
+        onclick="openCultivationPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-green"><span class="pm-ni pm-ni--menu" data-ni="edit" aria-hidden="true"></span></span><span>栽培計画を立てる</span></button>
       <button
-        onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="layout-grid" aria-hidden="true"></span>多品目栽培計画（圃場別）</button>
+        onclick="if (window.openMultiCropPlanModal) window.openMultiCropPlanModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-teal"><span class="pm-ni pm-ni--menu" data-ni="layout-grid" aria-hidden="true"></span></span><span>多品目栽培計画（圃場別）</span></button>
       <button
-        onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="location" aria-hidden="true"></span>圃場から栽培計画</button>
+        onclick="startFieldCultivationMode(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-blue"><span class="pm-ni pm-ni--menu" data-ni="location" aria-hidden="true"></span></span><span>圃場から栽培計画</span></button>
       <button
-        onclick="showPlanListModal({ mode: 'manage' }); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="folder-open" aria-hidden="true"></span>計画一覧</button>
+        onclick="showPlanListModal({ mode: 'manage' }); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-amber"><span class="pm-ni pm-ni--menu" data-ni="folder-open" aria-hidden="true"></span></span><span>計画一覧</span></button>
       <button
-        onclick="openOverallPlanReviewModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="chart-bar" aria-hidden="true"></span>全体計画の確認</button>
+        onclick="openOverallPlanReviewModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-indigo"><span class="pm-ni pm-ni--menu" data-ni="chart-bar" aria-hidden="true"></span></span><span>全体計画の確認</span></button>
       <button
-        onclick="openCroptypeRegistrationModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="tag" aria-hidden="true"></span>品種を登録する</button>
+        onclick="openCroptypeRegistrationModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-orange"><span class="pm-ni pm-ni--menu" data-ni="tag" aria-hidden="true"></span></span><span>品種を登録する</span></button>
       <button
-        onclick="showRegisteredCroptypeListModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="list" aria-hidden="true"></span>登録中の品種一覧</button>
+        onclick="showRegisteredCroptypeListModal(); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-purple"><span class="pm-ni pm-ni--menu" data-ni="list" aria-hidden="true"></span></span><span>登録中の品種一覧</span></button>
       <button
-        onclick="showRegisteredCroptypeListModal({ mode: 'search' }); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="search" aria-hidden="true"></span>品種検索</button>
+        onclick="showRegisteredCroptypeListModal({ mode: 'search' }); document.getElementById('mobileCultivationMenu').style.display='none'"><span class="pm-ni-chip-ico pm-tone-cyan"><span class="pm-ni pm-ni--menu" data-ni="search" aria-hidden="true"></span></span><span>品種検索</span></button>
       <button class="cancel-btn"
         onclick="document.getElementById('mobileCultivationMenu').style.display='none'">キャンセル</button>
     </div>
@@ -1587,7 +1601,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000767';
+    const cacheBust = '1788600000769';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};

@@ -706,7 +706,12 @@ html.admin-reg-mode #mapSearchInput:focus {
 
 .admin-reg-plus-icon {
   flex: 0 0 auto;
-  width: 24px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   font-size: 19px;
   line-height: 1;
@@ -736,13 +741,54 @@ html.admin-reg-mode #mapSearchInput:focus {
   line-height: 1.35;
 }
 
+.admin-reg-plus-menu .admin-reg-plus-list button.is-danger {
+  background: #FFEBEE;
+  border-color: #EF9A9A;
+}
+.admin-reg-plus-menu .admin-reg-plus-list button.is-danger .admin-reg-plus-icon {
+  background: #FFCDD2;
+  color: #C62828;
+}
 .admin-reg-plus-menu .admin-reg-plus-list button.is-danger .admin-reg-plus-label {
-  color: #c62828;
+  color: #B71C1C;
 }
 
 .admin-reg-plus-menu .admin-reg-plus-list button.is-danger .admin-reg-plus-desc {
   color: #9c4a4a;
 }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-green { background: #F1F8E9; border-color: #C5E1A5; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-green .admin-reg-plus-icon { background: #DCEDC8; color: #2E7D32; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-green .admin-reg-plus-label { color: #1B5E20; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-orange { background: #FFF3E0; border-color: #FFCC80; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-orange .admin-reg-plus-icon { background: #FFE0B2; color: #E65100; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-orange .admin-reg-plus-label { color: #BF360C; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-blue { background: #E3F2FD; border-color: #90CAF9; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-blue .admin-reg-plus-icon { background: #BBDEFB; color: #1565C0; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-blue .admin-reg-plus-label { color: #0D47A1; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-purple { background: #F3E5F5; border-color: #CE93D8; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-purple .admin-reg-plus-icon { background: #E1BEE7; color: #7B1FA2; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-purple .admin-reg-plus-label { color: #4A148C; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-amber { background: #FFF8E1; border-color: #FFE082; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-amber .admin-reg-plus-icon { background: #FFECB3; color: #EF6C00; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-amber .admin-reg-plus-label { color: #E65100; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-deep-orange { background: #FBE9E7; border-color: #FFAB91; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-deep-orange .admin-reg-plus-icon { background: #FFCCBC; color: #D84315; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-deep-orange .admin-reg-plus-label { color: #BF360C; }
+
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-slate { background: #ECEFF1; border-color: #CFD8DC; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-slate .admin-reg-plus-icon { background: #CFD8DC; color: #455A64; }
+.admin-reg-plus-menu .admin-reg-plus-list button.is-tone-slate .admin-reg-plus-label { color: #37474F; }
+
+#equipmentTab_machine .pm-ni { color: #2E7D32; }
+#equipmentTab_vehicle .pm-ni { color: #E65100; }
+#equipmentTab_tool .pm-ni { color: #3949AB; }
+#equipmentTab_inspection .pm-ni { color: #00897B; }
 
 .admin-reg-plus-menu button.admin-reg-plus-cancel {
   flex: 0 0 auto;

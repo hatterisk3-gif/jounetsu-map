@@ -1,3 +1,45 @@
+:root {
+  --sched-bar-bg: linear-gradient(135deg, #102e4a 0%, #194b78 100%);
+  --sched-bar-border: rgba(147, 197, 253, 0.28);
+  --sched-bar-text: #ffffff;
+  --sched-bar-btn-bg: rgba(255, 255, 255, 0.14);
+  --sched-bar-btn-border: rgba(255, 255, 255, 0.30);
+  --sched-bar-btn-text: #ffffff;
+  --sched-bar-account-bg: rgba(255, 255, 255, 0.15);
+  --sched-bar-account-border: rgba(191, 219, 254, 0.45);
+  --sched-bar-account-text: #ffffff;
+  --sched-bar-weather-border: 1px solid rgba(255, 255, 255, 0.35);
+  --sched-bar-swatch: #38bdf8;
+}
+
+html[data-sched-topbar="light"] {
+  --sched-bar-bg: #f5f9fd;
+  --sched-bar-border: #d6e4f0;
+  --sched-bar-text: #12395b;
+  --sched-bar-btn-bg: #ffffff;
+  --sched-bar-btn-border: #cbd9e6;
+  --sched-bar-btn-text: #1e3a5f;
+  --sched-bar-account-bg: #f3e5f5;
+  --sched-bar-account-border: #ce93d8;
+  --sched-bar-account-text: #6a1b9a;
+  --sched-bar-weather-border: 1px solid #ffcc80;
+  --sched-bar-swatch: #f59e0b;
+}
+
+html[data-sched-topbar="slate"] {
+  --sched-bar-bg: linear-gradient(135deg, #1e293b 0%, #273549 100%);
+  --sched-bar-border: rgba(148, 163, 184, 0.28);
+  --sched-bar-text: #f8fafc;
+  --sched-bar-btn-bg: rgba(255, 255, 255, 0.12);
+  --sched-bar-btn-border: rgba(148, 163, 184, 0.38);
+  --sched-bar-btn-text: #f8fafc;
+  --sched-bar-account-bg: #3b2d4d;
+  --sched-bar-account-border: #9c4dcc;
+  --sched-bar-account-text: #f3e5f5;
+  --sched-bar-weather-border: 1px solid rgba(255, 255, 255, 0.28);
+  --sched-bar-swatch: #94a3b8;
+}
+
 html,
 body {
   height: 100%;
@@ -13,18 +55,19 @@ body {
 .control-panel {
   padding: 6px 10px;
   padding-top: calc(6px + env(safe-area-inset-top, 0px));
-  background: #1b1b1b;
-  border-bottom: 1px solid #2e2e2e;
+  background: var(--sched-bar-bg);
+  border-bottom: 1px solid var(--sched-bar-border);
   z-index: 20;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
   gap: 0;
-  color: white;
+  color: var(--sched-bar-text);
   min-height: 48px;
   box-sizing: border-box;
   overflow: visible;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .control-panel-main {
@@ -90,7 +133,7 @@ body {
   min-width: 48px;
   background: #fff;
   color: #e65100;
-  border: none;
+  border: var(--sched-bar-weather-border);
   padding: 2px 8px;
 }
 
@@ -229,19 +272,77 @@ html.mp-studio-open .schedule-map-weather-hud {
   width: 36px;
   min-width: 36px;
   padding: 0;
-  background: #2a2a2a;
-  color: #fff;
-  border: 1px solid #4a4a4a;
+  background: var(--sched-bar-btn-bg);
+  color: var(--sched-bar-btn-text);
+  border: 1px solid var(--sched-bar-btn-border);
   font-size: 16px;
+}
+
+.sched-top-btn-theme {
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  background: var(--sched-bar-btn-bg);
+  color: var(--sched-bar-btn-text);
+  border: 1px solid var(--sched-bar-btn-border);
+}
+
+.sched-theme-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--sched-bar-swatch);
+  border: 2px solid var(--sched-bar-btn-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  box-sizing: border-box;
+  display: block;
 }
 
 .sched-top-btn-account {
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
-  background: #3a2744;
-  color: #f3e5f5;
-  border: 1px solid #8e24aa;
+  background: var(--sched-bar-account-bg);
+  color: var(--sched-bar-account-text);
+  border: 1px solid var(--sched-bar-account-border);
+}
+
+.sched-theme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.sched-theme-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 2px solid #d6e0ea;
+  background: #ffffff;
+  color: #243b53;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.sched-theme-opt.is-active {
+  border-color: #1976d2;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.18);
+  color: #0d47a1;
+}
+
+.sched-theme-opt-preview {
+  width: 100%;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-sizing: border-box;
 }
 
 .sched-top-btn-account [data-account-name] {
@@ -536,7 +637,7 @@ button {
 
 .sched-legend-tab {
   flex: 1;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 6px;
   padding: 4px 6px;
   font-size: 11px;
@@ -545,30 +646,58 @@ button {
   white-space: nowrap;
   background: transparent;
   color: #555;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.sched-legend-tab[data-mode="schedule"] {
+  background: #ECEFF1;
+  color: #37474F;
+  border-color: #CFD8DC;
+}
+
+.sched-legend-tab[data-mode="crop"] {
+  background: #E8F5E9;
+  color: #2E7D32;
+  border-color: #C8E6C9;
+}
+
+.sched-legend-tab[data-mode="status"] {
+  background: #E3F2FD;
+  color: #1565C0;
+  border-color: #BBDEFB;
+}
+
+.sched-legend-tab[data-mode="water"] {
+  background: #E1F5FE;
+  color: #0277BD;
+  border-color: #B3E5FC;
 }
 
 .sched-legend-tab.is-active[data-mode="schedule"] {
   background: #37474F;
   color: #fff;
+  border-color: #263238;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .sched-legend-tab.is-active[data-mode="crop"] {
   background: #2E7D32;
   color: #fff;
+  border-color: #1B5E20;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .sched-legend-tab.is-active[data-mode="status"] {
   background: #1565C0;
   color: #fff;
+  border-color: #0D47A1;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .sched-legend-tab.is-active[data-mode="water"] {
   background: #0288D1;
   color: #fff;
+  border-color: #01579B;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
@@ -786,12 +915,76 @@ button {
   background: #fff;
   color: #1565c0;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
 .sched-view-tab.active {
   background: #1565c0;
   color: #fff;
   border-color: #0d47a1;
+  box-shadow: 0 2px 6px rgba(13, 71, 161, 0.22);
+}
+
+#schedTabTasks {
+  background: #E3F2FD;
+  border-color: #90CAF9;
+  color: #1565C0;
+}
+#schedTabTasks.active {
+  background: #1565C0;
+  border-color: #0D47A1;
+  color: #fff;
+}
+
+#schedTabGantt {
+  background: #E8EAF6;
+  border-color: #9FA8DA;
+  color: #3949AB;
+}
+#schedTabGantt.active {
+  background: #3949AB;
+  border-color: #283593;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(40, 53, 147, 0.22);
+}
+
+#schedTabHarvest {
+  background: #FFF3E0;
+  border-color: #FFCC80;
+  color: #E65100;
+}
+#schedTabHarvest.active {
+  background: #E65100;
+  border-color: #BF360C;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(191, 54, 12, 0.22);
+}
+
+#schedTabField {
+  background: #E8F5E9;
+  border-color: #A5D6A7;
+  color: #2E7D32;
+}
+#schedTabField.active {
+  background: #2E7D32;
+  border-color: #1B5E20;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(27, 94, 32, 0.22);
+}
+
+#schedTabTag {
+  background: #F3E5F5;
+  border-color: #CE93D8;
+  color: #7B1FA2;
+}
+#schedTabTag.active {
+  background: #7B1FA2;
+  border-color: #4A148C;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(74, 20, 140, 0.22);
 }
 
 .sched-list-filter {
@@ -1381,7 +1574,8 @@ th {
     line-height: 1.05;
   }
 
-  .sched-top-btn.btn-reload {
+  .sched-top-btn.btn-reload,
+  .sched-top-btn-theme {
     width: 34px;
     min-width: 34px;
     font-size: 15px;
@@ -1782,6 +1976,50 @@ th {
   color: #e65100;
 }
 
+.sched-bottom-ico {
+  width: 32px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sched-bottom-btn--dev {
+  color: #E65100 !important;
+}
+.sched-bottom-btn--dev .sched-bottom-ico {
+  background: #FFF3E0;
+}
+
+.sched-bottom-btn--cult {
+  color: #2E7D32 !important;
+}
+.sched-bottom-btn--cult .sched-bottom-ico {
+  background: #E8F5E9;
+}
+
+.sched-bottom-btn--ledger {
+  color: #00695C !important;
+}
+.sched-bottom-btn--ledger .sched-bottom-ico {
+  background: #E0F2F1;
+}
+
+.sched-bottom-btn--maint {
+  color: #1565C0 !important;
+}
+.sched-bottom-btn--maint .sched-bottom-ico {
+  background: #E3F2FD;
+}
+
+.sched-bottom-btn--market {
+  color: #7B1FA2 !important;
+}
+.sched-bottom-btn--market .sched-bottom-ico {
+  background: #F3E5F5;
+}
+
 #btnScheduleBottomDev .sched-bottom-dev-badge {
   position: absolute;
   top: 4px;
@@ -1846,6 +2084,21 @@ th {
   border-radius: 0;
   width: 100%;
   font-weight: bold;
+}
+
+.action-sheet-content button:not(.cancel-btn) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 13px 18px;
+  text-align: left;
+  color: #263238;
+}
+
+.action-sheet-content button:not(.cancel-btn) .invm-nav-badge,
+.action-sheet-content button:not(.cancel-btn) .pm-nav-badge {
+  margin-left: auto;
 }
 
 .action-sheet-content button:active {

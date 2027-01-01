@@ -3909,3 +3909,9 @@ body.map-selecting-mode #clockOutNudgeBanner {
 [data-dev-only="1"][hidden] {
   display: none !important;
 }
+
+#inspTypeTab_pre .pm-ni { color: #E65100; }
+#inspTypeTab_periodic .pm-ni { color: #00796B; }
+#inspTypeTab_fuel .pm-ni { color: #1565C0; }
+#psGanttAddTypeDay:not(.active) .pm-ni { color: #1565C0; }
+#psGanttAddTypeTask:not(.active) .pm-ni { color: #2E7D32; }

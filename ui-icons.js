@@ -95,6 +95,19 @@
       '.pm-ni--lead { margin-right: 5px; }',
       '.worker-top-chip-emoji .pm-ni { vertical-align: 0; }',
       '.clock-btn-icon .pm-ni, .schedule-side-fab-moisture-icon .pm-ni, .schedule-side-fab-fert-icon .pm-ni, .schedule-side-fab-pest-icon .pm-ni { vertical-align: 0; }',
+      '.pm-ni-chip-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; }',
+      '.pm-ni-chip-ico .pm-ni { width: 17px; height: 17px; vertical-align: 0; margin-right: 0; }',
+      '.pm-tone-green { color: #2E7D32; background: #E8F5E9; }',
+      '.pm-tone-blue { color: #1565C0; background: #E3F2FD; }',
+      '.pm-tone-orange { color: #E65100; background: #FFF3E0; }',
+      '.pm-tone-deep-orange { color: #D84315; background: #FBE9E7; }',
+      '.pm-tone-purple { color: #7B1FA2; background: #F3E5F5; }',
+      '.pm-tone-teal { color: #00695C; background: #E0F2F1; }',
+      '.pm-tone-indigo { color: #3949AB; background: #E8EAF6; }',
+      '.pm-tone-amber { color: #EF6C00; background: #FFF8E1; }',
+      '.pm-tone-cyan { color: #0277BD; background: #E1F5FE; }',
+      '.pm-tone-red { color: #C62828; background: #FFEBEE; }',
+      '.pm-tone-slate { color: #455A64; background: #ECEFF1; }',
       '@media screen and (max-height: 620px) { .schedule-side-fab .pm-ni--fab { width: 21px; height: 21px; } .schedule-side-fab .pm-ni--clock { width: 16px; height: 16px; } }'
     ].join('\n');
     var st = document.createElement('style');

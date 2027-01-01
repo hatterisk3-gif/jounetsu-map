@@ -5795,12 +5795,41 @@ window.renderMasterMenu = () => {
     const btnBack = document.getElementById('btnMasterBack');
     if (btnBack) btnBack.style.display = 'none';
     const titleEl = document.getElementById('masterModalTitle');
-    if (titleEl) titleEl.innerHTML = '⚙️ マスタ項目設定';
+    if (titleEl) {
+        titleEl.innerHTML = typeof window.pmIconHtml === 'function'
+            ? (window.pmIconHtml('settings', 'menu', 'pm-ni--lead') + 'マスタ項目設定')
+            : '⚙️ マスタ項目設定';
+    }
 
     const masterTypes = [
         'crop', 'cropCultSetting', 'nurseryLocation', 'cropChemPlan', 'cropWorkPlan', 'costItem', 'cropCostPlan', 'container', 'contentUnit', 'location', 'fieldArea', 'viewpoint', 'member', 'workCategory',
         'equipmentManage', 'inspection', 'work', 'tool', 'material', 'pesticide', 'fertilizer'
     ];
+
+    const masterCardThemeMap = {
+        crop: { fg: '#2E7D32', bg: '#E8F5E9', border: '#A5D6A7', icon: 'leaf' },
+        cropCultSetting: { fg: '#2E7D32', bg: '#E8F5E9', border: '#A5D6A7', icon: 'sliders' },
+        nurseryLocation: { fg: '#2E7D32', bg: '#E8F5E9', border: '#A5D6A7', icon: 'flower' },
+        cropChemPlan: { fg: '#2E7D32', bg: '#E8F5E9', border: '#A5D6A7', icon: 'calendar' },
+        cropWorkPlan: { fg: '#2E7D32', bg: '#E8F5E9', border: '#A5D6A7', icon: 'clipboard' },
+        costItem: { fg: '#E65100', bg: '#FFF3E0', border: '#FFCC80', icon: 'wallet' },
+        cropCostPlan: { fg: '#E65100', bg: '#FFF3E0', border: '#FFCC80', icon: 'chart-bar' },
+        container: { fg: '#E65100', bg: '#FFF3E0', border: '#FFCC80', icon: 'package' },
+        contentUnit: { fg: '#E65100', bg: '#FFF3E0', border: '#FFCC80', icon: 'expand' },
+        location: { fg: '#1565C0', bg: '#E3F2FD', border: '#90CAF9', icon: 'home' },
+        fieldArea: { fg: '#1565C0', bg: '#E3F2FD', border: '#90CAF9', icon: 'map' },
+        viewpoint: { fg: '#1565C0', bg: '#E3F2FD', border: '#90CAF9', icon: 'eye' },
+        member: { fg: '#7B1FA2', bg: '#F3E5F5', border: '#CE93D8', icon: 'users' },
+        workCategory: { fg: '#7B1FA2', bg: '#F3E5F5', border: '#CE93D8', icon: 'folder-open' },
+        work: { fg: '#7B1FA2', bg: '#F3E5F5', border: '#CE93D8', icon: 'list' },
+        equipmentManage: { fg: '#00695C', bg: '#E0F2F1', border: '#80CBC4', icon: 'truck' },
+        inspection: { fg: '#00695C', bg: '#E0F2F1', border: '#80CBC4', icon: 'check-circle' },
+        tool: { fg: '#00695C', bg: '#E0F2F1', border: '#80CBC4', icon: 'wrench' },
+        material: { fg: '#3949AB', bg: '#E8EAF6', border: '#9FA8DA', icon: 'package' },
+        pesticide: { fg: '#33691E', bg: '#F1F8E9', border: '#C5E1A5', icon: 'shield' },
+        fertilizer: { fg: '#33691E', bg: '#F1F8E9', border: '#C5E1A5', icon: 'drop' }
+    };
+    const defaultMasterTheme = { fg: '#1565C0', bg: '#E3F2FD', border: '#90CAF9', icon: 'settings' };
 
     let html = `
       <div style="margin-bottom:15px;">
@@ -5813,21 +5842,27 @@ window.renderMasterMenu = () => {
     masterTypes.forEach(type => {
         const info = getMasterTypeInfo(type);
         const count = info.list ? info.list.length : 0;
+        const theme = masterCardThemeMap[type] || defaultMasterTheme;
+        const hasIconFn = typeof window.pmIconHtml === 'function';
+        const cleanTitle = hasIconFn ? String(info.title || '').replace(/^[^\p{L}\p{N}]+\s*/u, '') : String(info.title || '');
+        const badgeHtml = hasIconFn
+            ? `<span class="pm-ni-chip-ico" style="background:${theme.bg}; color:${theme.fg};">${window.pmIconHtml(theme.icon, 'menu')}</span>`
+            : '';
         const openAction = type === 'equipmentManage'
             ? 'openEquipmentManageFromMaster_()'
             : (type === 'viewpoint' ? 'openViewpointFromMaster_()' : `openMasterDetail('${type}')`);
         html += `
-          <div onclick="${openAction}" style="background:#fff; border:1px solid #e0e0e0; border-radius:10px; padding:16px; cursor:pointer; transition:all 0.2s ease; box-shadow:0 2px 6px rgba(0,0,0,0.05); display:flex; flex-direction:column; justify-content:space-between;"
-               onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 15px rgba(0,0,0,0.1)'; this.style.borderColor='#2196F3';"
-               onmouseout="this.style.transform='none'; this.style.boxShadow='0 2px 6px rgba(0,0,0,0.05)'; this.style.borderColor='#e0e0e0';">
+          <div onclick="${openAction}" style="background:#fff; border:1px solid #e0e0e0; border-left:4px solid ${theme.fg}; border-radius:10px; padding:16px; cursor:pointer; transition:all 0.2s ease; box-shadow:0 2px 6px rgba(0,0,0,0.05); display:flex; flex-direction:column; justify-content:space-between;"
+               onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 15px rgba(0,0,0,0.1)'; this.style.borderColor='${theme.border}'; this.style.borderLeftColor='${theme.fg}';"
+               onmouseout="this.style.transform='none'; this.style.boxShadow='0 2px 6px rgba(0,0,0,0.05)'; this.style.borderColor='#e0e0e0'; this.style.borderLeftColor='${theme.fg}';">
             <div>
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <span style="font-size:16px; font-weight:bold; color:#1565c0;">${info.title}</span>
-                <span style="background:#e3f2fd; color:#1565c0; font-size:12px; font-weight:bold; padding:3px 8px; border-radius:12px;">${count}件</span>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                <span style="display:inline-flex; align-items:center; gap:8px; font-size:16px; font-weight:bold; color:${theme.fg}; min-width:0;">${badgeHtml}<span>${cleanTitle}</span></span>
+                <span style="background:${theme.bg}; color:${theme.fg}; font-size:12px; font-weight:bold; padding:3px 8px; border-radius:12px; flex-shrink:0;">${count}件</span>
               </div>
               <div style="font-size:12px; color:#666; line-height:1.4;">${info.desc}</div>
             </div>
-            <div style="margin-top:12px; text-align:right; font-size:12px; font-weight:bold; color:#2196F3;">編集画面を開く →</div>
+            <div style="margin-top:12px; text-align:right; font-size:12px; font-weight:bold; color:${theme.fg};">編集画面を開く →</div>
           </div>
         `;
     });

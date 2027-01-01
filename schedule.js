@@ -10548,6 +10548,76 @@ window.searchFieldSatScenes = async function () {
   }
 };
 
+// ====== 上バーのテーマカラー切替（黒廃止・3色） ======
+const SCHEDULE_TOPBAR_THEME_KEY = 'passionMapScheduleTopbarTheme';
+const SCHEDULE_TOPBAR_THEMES = [
+  { id: 'blue', label: 'ディープブルー', themeColor: '#102e4a', preview: 'linear-gradient(135deg, #102e4a 0%, #194b78 100%)' },
+  { id: 'light', label: 'クリーンライト', themeColor: '#f5f9fd', preview: '#f5f9fd' },
+  { id: 'slate', label: 'スレートグレー', themeColor: '#1e293b', preview: 'linear-gradient(135deg, #1e293b 0%, #273549 100%)' }
+];
+
+function normalizeScheduleTopbarTheme_(theme) {
+  return SCHEDULE_TOPBAR_THEMES.some(t => t.id === theme) ? theme : 'blue';
+}
+
+window.getScheduleTopbarTheme = function () {
+  try {
+    const saved = localStorage.getItem(SCHEDULE_TOPBAR_THEME_KEY);
+    if (saved) return normalizeScheduleTopbarTheme_(saved);
+  } catch (e) {}
+  return normalizeScheduleTopbarTheme_(document.documentElement.getAttribute('data-sched-topbar'));
+};
+
+window.applyScheduleTopbarTheme = function (theme, opts) {
+  const o = opts || {};
+  const next = normalizeScheduleTopbarTheme_(theme);
+  const metaObj = SCHEDULE_TOPBAR_THEMES.find(t => t.id === next) || SCHEDULE_TOPBAR_THEMES[0];
+  document.documentElement.setAttribute('data-sched-topbar', next);
+  const metaEl = document.getElementById('schedThemeColorMeta');
+  if (metaEl) metaEl.setAttribute('content', metaObj.themeColor);
+  if (o.persist !== false) {
+    try { localStorage.setItem(SCHEDULE_TOPBAR_THEME_KEY, next); } catch (e) {}
+  }
+  const btn = document.getElementById('btnSchedTopbarTheme');
+  if (btn) {
+    const label = `上バーの色: ${metaObj.label}（タップで切替）`;
+    btn.setAttribute('title', label);
+    btn.setAttribute('aria-label', label);
+  }
+  document.querySelectorAll('.sched-theme-opt').forEach(el => {
+    const active = el.getAttribute('data-sched-theme-opt') === next;
+    el.classList.toggle('is-active', active);
+    el.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  return next;
+};
+
+window.setScheduleTopbarTheme = function (theme) {
+  const next = window.applyScheduleTopbarTheme(theme, { persist: true });
+  const metaObj = SCHEDULE_TOPBAR_THEMES.find(t => t.id === next);
+  const msg = `上バーを「${metaObj ? metaObj.label : next}」に切り替えました`;
+  if (typeof window.showRecordSyncToast === 'function') {
+    window.showRecordSyncToast(msg, 'info');
+  } else if (typeof showMapSyncToast === 'function') {
+    showMapSyncToast(msg, 'info');
+  }
+};
+
+window.cycleScheduleTopbarTheme = function () {
+  const cur = window.getScheduleTopbarTheme();
+  const idx = SCHEDULE_TOPBAR_THEMES.findIndex(t => t.id === cur);
+  const nextObj = SCHEDULE_TOPBAR_THEMES[(idx + 1) % SCHEDULE_TOPBAR_THEMES.length];
+  window.setScheduleTopbarTheme(nextObj.id);
+};
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.applyScheduleTopbarTheme(window.getScheduleTopbarTheme(), { persist: false });
+  });
+} else {
+  window.applyScheduleTopbarTheme(window.getScheduleTopbarTheme(), { persist: false });
+}
+
 // ====== マイページ ======
 window.openMyPage = function () {
   const modal = document.getElementById('modal');
@@ -10560,6 +10630,14 @@ window.openMyPage = function () {
   const staffId = localStorage.getItem('passionMapUserId') || '';
   const userName = localStorage.getItem('passionMapUserName') || '';
   const userRole = localStorage.getItem('passionMapUserRole') || '管理者';
+  const currentTopbarTheme = window.getScheduleTopbarTheme();
+  const themeButtonsHtml = SCHEDULE_TOPBAR_THEMES.map(t => {
+    const isActive = t.id === currentTopbarTheme;
+    return `<button type="button" class="sched-theme-opt${isActive ? ' is-active' : ''}" data-sched-theme-opt="${t.id}" aria-pressed="${isActive ? 'true' : 'false'}" onclick="setScheduleTopbarTheme('${t.id}')">
+      <span class="sched-theme-opt-preview" style="background:${t.preview};" aria-hidden="true"></span>
+      <span>${t.label}</span>
+    </button>`;
+  }).join('');
 
   let html = `
         <h3 style="color:#7B1FA2; margin-top:0;">👤 マイページ</h3>
@@ -10570,6 +10648,11 @@ window.openMyPage = function () {
             <div style="font-size:16px; font-weight:bold; margin-bottom:10px;">${userName}</div>
             <div style="font-size:13px; color:#999;">役割</div>
             <div style="font-size:16px; font-weight:bold;">${userRole}</div>
+        </div>
+
+        <h4 style="color:#555; margin-bottom:8px;">🎨 上バーのテーマカラー</h4>
+        <div class="sched-theme-picker" role="group" aria-label="上バーのテーマカラー">
+          ${themeButtonsHtml}
         </div>
         
         <h4 style="color:#555; margin-bottom:10px;">🔑 パスワード変更</h4>

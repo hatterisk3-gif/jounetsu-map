@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000767">
+  <link rel="stylesheet" href="admin.css?v=1788600000769">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000756">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000757">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <link rel="stylesheet" href="find-hub.css?v=1788600000736">
-  <script src="ui-icons.js?v=1788600000767"></script>
+  <script src="ui-icons.js?v=1788600000769"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -88,28 +88,28 @@
     <div class="admin-reg-plus-sheet" onclick="event.stopPropagation()">
       <div class="admin-reg-plus-title" id="adminRegPlusTitle">登録メニュー</div>
       <div class="admin-reg-plus-list" id="adminRegPlusMainList">
-        <button type="button" onclick="pickAdminRegPlus_('draw')">
+        <button type="button" class="is-tone-green" onclick="pickAdminRegPlus_('draw')">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="edit" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">圃場を登録</span>
             <span class="admin-reg-plus-desc">地図上を囲んで畑・ハウスを登録</span>
           </span>
         </button>
-        <button type="button" onclick="showAdminRegPlusSignChoice_()">
+        <button type="button" class="is-tone-orange" onclick="showAdminRegPlusSignChoice_()">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="flag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">看板を登録</span>
             <span class="admin-reg-plus-desc">小看板（個別の目印）か大看板（まとめる目印）を選んで登録</span>
           </span>
         </button>
-        <button type="button" onclick="pickAdminRegPlus_('location')">
+        <button type="button" class="is-tone-blue" onclick="pickAdminRegPlus_('location')">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="home" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">拠点を登録</span>
             <span class="admin-reg-plus-desc">本社や農場などの拠点ピンを地図に登録</span>
           </span>
         </button>
-        <button type="button" onclick="pickAdminRegPlus_('place')">
+        <button type="button" class="is-tone-purple" onclick="pickAdminRegPlus_('place')">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="location" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">地点を登録</span>
@@ -125,21 +125,21 @@
         </button>
       </div>
       <div class="admin-reg-plus-list" id="adminRegPlusSignList" style="display:none;">
-        <button type="button" onclick="pickAdminRegPlus_('marker_child')">
+        <button type="button" class="is-tone-amber" onclick="pickAdminRegPlus_('marker_child')">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="tag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">小看板を登録</span>
             <span class="admin-reg-plus-desc">給水口・倉庫・注意など個別の目印を登録</span>
           </span>
         </button>
-        <button type="button" onclick="pickAdminRegPlus_('marker_parent')">
+        <button type="button" class="is-tone-deep-orange" onclick="pickAdminRegPlus_('marker_parent')">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="flag" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">大看板を登録</span>
             <span class="admin-reg-plus-desc">周辺の小看板を束ねてまとめる目印を登録</span>
           </span>
         </button>
-        <button type="button" onclick="showAdminRegPlusMain_()">
+        <button type="button" class="is-tone-slate" onclick="showAdminRegPlusMain_()">
           <span class="admin-reg-plus-icon" aria-hidden="true"><span class="pm-ni pm-ni--fab-sm" data-ni="undo" aria-hidden="true"></span></span>
           <span class="admin-reg-plus-body">
             <span class="admin-reg-plus-label">戻る</span>
@@ -1245,7 +1245,7 @@
   <script src="map-print-guide.js?v=1788600000756" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
   <script src="cultivation-alerts.js?v=1788600000736" defer></script>
-  <script src="admin.js?v=1788600000767" defer></script>
+  <script src="admin.js?v=1788600000769" defer></script>
   <script src="find-hub.js?v=1788600000736" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1254,7 +1254,7 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000767" defer></script>
+  <script src="release-notes.js?v=1788600000769" defer></script>
   <script src="tracking.js?v=1788600000758" defer></script>
   <script src="cad.js?v=1788600000750" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
