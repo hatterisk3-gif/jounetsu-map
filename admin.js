@@ -357,6 +357,212 @@ function suggestClimateFromPrefecture(pref) {
     return '';
 }
 
+function normalizeJpCityCompareKey_(name) {
+    return String(name || '')
+        .replace(/\s+/g, '')
+        .replace(/ヶ/g, 'ケ')
+        .replace(/ッ/g, 'ツ');
+}
+
+function suggestClimateFromLocation_(pref, elevationMeters) {
+    if (elevationMeters != null && isFinite(Number(elevationMeters)) && Number(elevationMeters) >= 600) {
+        return '高冷地';
+    }
+    return suggestClimateFromPrefecture(pref);
+}
+
+function extractLocationAdminFromGeocodeResults_(results, citiesByPref) {
+    if (!Array.isArray(results) || results.length === 0) {
+        return { prefecture: '', city: '' };
+    }
+    const nonPlusCodes = [];
+    const plusCodes = [];
+    results.forEach((r) => {
+        if (!r) return;
+        const types = Array.isArray(r.types) ? r.types : [];
+        if (types.includes('plus_code')) plusCodes.push(r);
+        else nonPlusCodes.push(r);
+    });
+    const ordered = nonPlusCodes.concat(plusCodes);
+
+    const normalizePref = (raw) => {
+        let p = String(raw || '').trim();
+        if (!p) return '';
+        if (typeof window !== 'undefined' && typeof window.normalizeFudePrefectureName_ === 'function') {
+            p = window.normalizeFudePrefectureName_(p);
+        }
+        return JP_PREFECTURES.includes(p) ? p : '';
+    };
+
+    let prefecture = '';
+    for (let i = 0; i < ordered.length && !prefecture; i++) {
+        const comps = Array.isArray(ordered[i].address_components) ? ordered[i].address_components : [];
+        for (let j = 0; j < comps.length; j++) {
+            const c = comps[j];
+            if (c && Array.isArray(c.types) && c.types.includes('administrative_area_level_1')) {
+                const candidate = normalizePref(c.long_name);
+                if (candidate) {
+                    prefecture = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    if (!prefecture) {
+        for (let i = 0; i < ordered.length && !prefecture; i++) {
+            const cleaned = String(ordered[i].formatted_address || '')
+                .replace(/^日本[、,\s]*/, '')
+                .replace(/〒\d{3}-\d{4}\s*/g, '');
+            const hit = JP_PREFECTURES.find(p => cleaned.includes(p));
+            if (hit) prefecture = hit;
+        }
+    }
+
+    let admin2 = '';
+    let locality = '';
+    let ward = '';
+    for (let i = 0; i < ordered.length; i++) {
+        const comps = Array.isArray(ordered[i].address_components) ? ordered[i].address_components : [];
+        for (let j = 0; j < comps.length; j++) {
+            const c = comps[j];
+            if (!c || !Array.isArray(c.types)) continue;
+            const name = String(c.long_name || '').trim();
+            if (!name) continue;
+            if (!admin2 && c.types.includes('administrative_area_level_2')) admin2 = name;
+            if (!locality && c.types.includes('locality')) locality = name;
+            if (!ward && (c.types.includes('sublocality_level_1') || c.types.includes('ward'))) ward = name;
+        }
+    }
+
+    const candidates = [];
+    const pushCand = (val) => {
+        const s = String(val || '').trim();
+        if (s && !candidates.includes(s)) candidates.push(s);
+    };
+    if (admin2 && locality && admin2 !== locality) pushCand(admin2 + locality);
+    if (locality && ward && (/区$/.test(ward) || /市$/.test(locality))) pushCand(locality + ward);
+    if (locality) pushCand(locality);
+    if (ward && /[市区町村]$/.test(ward)) pushCand(ward);
+    if (admin2 && /[市区町村]$/.test(admin2)) pushCand(admin2);
+
+    const primaryResult = nonPlusCodes[0] || ordered[0] || null;
+    const extractRestAfterPref_ = (res) => {
+        if (!res) return '';
+        let rest = String(res.formatted_address || '')
+            .replace(/^日本[、,\s]*/, '')
+            .replace(/〒\d{3}-\d{4}\s*/g, '')
+            .replace(/^[A-Z0-9]{2,}\+[A-Z0-9]{2,}[,、\s]*/i, '')
+            .replace(/\s+/g, '');
+        if (prefecture && rest.startsWith(prefecture)) {
+            rest = rest.slice(prefecture.length);
+        } else if (prefecture) {
+            const idx = rest.indexOf(prefecture);
+            if (idx >= 0) rest = rest.slice(idx + prefecture.length);
+        }
+        if (prefecture === '北海道') {
+            rest = rest.replace(/^[^都道府県]+(?:総合)?振興局/, '');
+        }
+        return rest;
+    };
+
+    const cities = (citiesByPref && prefecture && Array.isArray(citiesByPref[prefecture]))
+        ? citiesByPref[prefecture]
+        : [];
+    let city = '';
+
+    if (cities.length > 0) {
+        for (let i = 0; i < candidates.length && !city; i++) {
+            if (cities.includes(candidates[i])) city = candidates[i];
+        }
+        if (!city) {
+            for (let i = 0; i < candidates.length && !city; i++) {
+                const key = normalizeJpCityCompareKey_(candidates[i]);
+                const hit = cities.find(c => normalizeJpCityCompareKey_(c) === key);
+                if (hit) city = hit;
+            }
+        }
+        if (!city) {
+            for (let i = 0; i < candidates.length && !city; i++) {
+                const cand = candidates[i];
+                if (!/[町村]$/.test(cand)) continue;
+                const candKey = '郡' + normalizeJpCityCompareKey_(cand);
+                const matches = cities.filter(c => c.endsWith('郡' + cand) || normalizeJpCityCompareKey_(c).endsWith(candKey));
+                if (matches.length === 1) city = matches[0];
+            }
+        }
+        if (!city) {
+            const rest = extractRestAfterPref_(primaryResult);
+            if (rest) {
+                const restKey = normalizeJpCityCompareKey_(rest);
+                const sortedCities = cities.slice().sort((a, b) => b.length - a.length);
+                const hit = sortedCities.find(c => rest.startsWith(c) || restKey.startsWith(normalizeJpCityCompareKey_(c)));
+                if (hit) city = hit;
+            }
+        }
+    }
+
+    if (!city) {
+        if (admin2 && /郡$/.test(admin2) && locality) {
+            city = admin2 + locality;
+        } else if (locality && ward && /区$/.test(ward) && /市$/.test(locality)) {
+            city = locality + ward;
+        } else if (locality) {
+            city = locality;
+        } else if (ward && /[市区町村]$/.test(ward)) {
+            city = ward;
+        } else {
+            const rest = extractRestAfterPref_(primaryResult);
+            const m = rest.match(/^((?:[^都道府県郡]+郡)?[^都道府県市区町村]+[市区町村](?:[^都道府県市区町村]+区)?)/);
+            if (m && m[1]) city = m[1];
+        }
+    }
+
+    return { prefecture, city };
+}
+
+function reverseGeocodeLocationPin_(lat, lng) {
+    return new Promise((resolve) => {
+        if (typeof google === 'undefined' || !google.maps || !google.maps.Geocoder) {
+            resolve(null);
+            return;
+        }
+        try {
+            new google.maps.Geocoder().geocode(
+                { location: { lat: Number(lat), lng: Number(lng) }, language: 'ja' },
+                (results, status) => {
+                    if (status === 'OK' && Array.isArray(results) && results.length > 0) {
+                        resolve(results);
+                    } else {
+                        resolve(null);
+                    }
+                }
+            );
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
+function fetchLocationPinElevation_(lat, lng) {
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) { } }, 2000) : null;
+    const url = 'https://api.open-meteo.com/v1/elevation?latitude=' + encodeURIComponent(lat) + '&longitude=' + encodeURIComponent(lng);
+    return fetch(url, controller ? { signal: controller.signal } : undefined)
+        .then(res => (res && res.ok) ? res.json() : null)
+        .then(data => {
+            if (data && Array.isArray(data.elevation) && data.elevation.length > 0) {
+                const v = Number(data.elevation[0]);
+                return isFinite(v) ? v : null;
+            }
+            return null;
+        })
+        .catch(() => null)
+        .finally(() => {
+            if (timer) clearTimeout(timer);
+        });
+}
+
 function buildPrefectureOptionsHtml(selected) {
     return '<option value="">県を選択</option>' + JP_PREFECTURES.map(p =>
         `<option value="${p}" ${p === selected ? 'selected' : ''}>${p}</option>`
@@ -489,7 +695,8 @@ function locationFormPrefix_(sel) {
 window.onLocationPrefChange = function (sel) {
     const prefix = locationFormPrefix_(sel);
     const currentClimates = getSelectedLocationClimates(prefix);
-    if (currentClimates.length === 0) {
+    const pinAuto = (prefix === 'pin' && window._locationPinAutoFillState) ? window._locationPinAutoFillState : null;
+    if (currentClimates.length === 0 || (pinAuto && !pinAuto.climateEdited && sel.value)) {
         const suggested = suggestClimateFromPrefecture(sel.value);
         if (suggested) setLocationClimateCheckboxes(prefix, [suggested]);
     }
@@ -12430,6 +12637,8 @@ function bindAdminViewportFix_() {
 bindAdminViewportFix_();
 
 window.cancelMarkerForm_ = () => {
+    window._locationPinGeoReqSeq = (window._locationPinGeoReqSeq || 0) + 1;
+    window._locationPinAutoFillState = null;
     blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     if (currentMarker) {
@@ -15092,6 +15301,7 @@ window.proceedAdminDrawStep1_ = () => {
         return;
     }
 
+    if (typeof window.cancelSplitPolygon === 'function') window.cancelSplitPolygon();
     document.getElementById('drawStep1').style.display = 'none';
     document.getElementById('drawStep2').style.display = 'block';
     if (document.getElementById('addressHint').innerHTML) document.getElementById('addressHint').style.display = 'block';
@@ -15160,6 +15370,7 @@ window.openAdminMultiRegCurrent_ = () => {
     customDrawingPath = path.slice();
     window.isMergedFude = false;
     window.focusAdminFudePath_(path);
+    if (typeof window.cancelSplitPolygon === 'function') window.cancelSplitPolygon();
     const step1 = document.getElementById('drawStep1');
     const step2 = document.getElementById('drawStep2');
     if (step1) step1.style.display = 'none';
@@ -16336,6 +16547,7 @@ window.openLocationPinForm_ = (markerObj) => {
         <input type="text" id="pin_location_tag_abbreviation" class="form-input" maxlength="10" placeholder="例: 徳阿" style="margin-bottom:4px;">
         <div style="font-size:11px; color:#777; margin-bottom:8px;">栽培タグに使います。空欄のときは拠点名を使います。</div>
         <label style="font-size:12px; font-weight:bold; color:#555;">都道府県 / 市区町村</label>
+        <div id="pin_location_geo_status" style="font-size:11px; color:#6D4C41; margin-bottom:6px; min-height:16px;"></div>
         <div style="display:flex; gap:5px; margin-bottom:6px;">
           <select id="pin_location_pref" class="form-input" style="flex:1; margin-bottom:0;" onchange="onLocationPrefChange(this)">${buildPrefectureOptionsHtml('')}</select>
           <select id="pin_location_city" class="form-input" style="flex:1; margin-bottom:0;" onchange="onLocationCityChange(this)">
@@ -16353,6 +16565,34 @@ window.openLocationPinForm_ = (markerObj) => {
     modal.style.display = 'flex';
     modalBody.scrollTop = 0;
     syncAdminViewportLayout_();
+
+    const reqSeq = (window._locationPinGeoReqSeq = (window._locationPinGeoReqSeq || 0) + 1);
+    const autoState = {
+        reqSeq,
+        prefEdited: false,
+        cityEdited: false,
+        climateEdited: false,
+        autoClimateApplied: false,
+        pref: '',
+        city: '',
+        elevation: null
+    };
+    window._locationPinAutoFillState = autoState;
+
+    const prefElInit = document.getElementById('pin_location_pref');
+    const cityElInit = document.getElementById('pin_location_city');
+    const cityCustomInit = document.getElementById('pin_location_city_custom');
+    if (prefElInit) prefElInit.addEventListener('change', () => { autoState.prefEdited = true; });
+    if (cityElInit) cityElInit.addEventListener('change', () => { autoState.cityEdited = true; });
+    if (cityCustomInit) cityCustomInit.addEventListener('input', () => { autoState.cityEdited = true; });
+    document.querySelectorAll('.pin_climate_cb').forEach((cb) => {
+        cb.addEventListener('change', () => { autoState.climateEdited = true; });
+    });
+
+    if (lat != null && lng != null && isFinite(Number(lat)) && isFinite(Number(lng))) {
+        autoFillLocationPinFields_(Number(lat), Number(lng), reqSeq, autoState);
+    }
+
     setTimeout(() => {
         if (!isAdminCoarsePointer_()) {
             const nameEl = document.getElementById('pinLocName');
@@ -16361,6 +16601,91 @@ window.openLocationPinForm_ = (markerObj) => {
         if (typeof ensureJpCitiesLoaded === 'function') ensureJpCitiesLoaded();
     }, 10);
 };
+
+function autoFillLocationPinFields_(lat, lng, reqSeq, autoState) {
+    const isStillActive = () => {
+        const modal = document.getElementById('modal');
+        return reqSeq === window._locationPinGeoReqSeq
+            && window._locationPinAutoFillState === autoState
+            && !!document.getElementById('pin_location_pref')
+            && (!modal || modal.style.display !== 'none');
+    };
+    const setStatus = (text, color) => {
+        const el = document.getElementById('pin_location_geo_status');
+        if (!el) return;
+        el.textContent = text;
+        if (color) el.style.color = color;
+    };
+    const updateStatus_ = () => {
+        if (!autoState.pref) return;
+        const placeParts = [autoState.pref];
+        if (autoState.city) placeParts.push(autoState.city);
+        let placeLabel = placeParts.join(' ');
+        const appliedClimates = getSelectedLocationClimates('pin');
+        const usedHighElev = autoState.elevation != null && isFinite(Number(autoState.elevation)) && Number(autoState.elevation) >= 600 && appliedClimates.includes('高冷地') && suggestClimateFromPrefecture(autoState.pref) !== '高冷地';
+        if (usedHighElev) {
+            placeLabel += '・標高約' + Math.round(Number(autoState.elevation)) + 'm';
+        }
+        const climateLabel = appliedClimates.length ? (' / 産地: ' + appliedClimates.join('・')) : '';
+        setStatus('✨ ピン位置から自動入力しました（' + placeLabel + climateLabel + '）※手動変更可', '#2E7D32');
+    };
+
+    setStatus('📍 ピン位置から都道府県・市区町村・産地を取得中...', '#6D4C41');
+
+    const geoPromise = reverseGeocodeLocationPin_(lat, lng);
+    const citiesPromise = (typeof ensureJpCitiesLoaded === 'function') ? ensureJpCitiesLoaded() : Promise.resolve({});
+    const elevationPromise = fetchLocationPinElevation_(lat, lng);
+
+    Promise.all([geoPromise, citiesPromise]).then(([results, citiesByPref]) => {
+        if (!isStillActive()) return;
+        const prefEl = document.getElementById('pin_location_pref');
+        if (!prefEl) return;
+        const { prefecture, city } = extractLocationAdminFromGeocodeResults_(results, citiesByPref);
+        if (!prefecture) {
+            if (!autoState.prefEdited && !prefEl.value) {
+                setStatus('⚠️ ピン位置から住所を取得できませんでした。手動で選択してください。', '#C62828');
+            }
+            return;
+        }
+        autoState.pref = prefecture;
+        autoState.city = city || '';
+
+        if (!autoState.prefEdited && !prefEl.value) {
+            prefEl.value = prefecture;
+        }
+        if (!autoState.prefEdited && !autoState.cityEdited) {
+            populateLocationCitySelect('pin', prefecture, city || '');
+        }
+        if (!autoState.climateEdited && getSelectedLocationClimates('pin').length === 0) {
+            const suggested = suggestClimateFromLocation_(prefecture, autoState.elevation);
+            if (suggested) {
+                setLocationClimateCheckboxes('pin', [suggested]);
+                autoState.autoClimateApplied = true;
+            }
+        }
+        updateStatus_();
+    }).catch(() => {
+        if (!isStillActive()) return;
+        if (!autoState.prefEdited) {
+            setStatus('⚠️ ピン位置から住所を取得できませんでした。手動で選択してください。', '#C62828');
+        }
+    });
+
+    elevationPromise.then((elev) => {
+        if (!isStillActive()) return;
+        autoState.elevation = elev;
+        if (!autoState.pref || autoState.climateEdited) return;
+        const currentClimates = getSelectedLocationClimates('pin');
+        if (autoState.autoClimateApplied || currentClimates.length === 0) {
+            const nextClimate = suggestClimateFromLocation_(autoState.pref, elev);
+            if (nextClimate && (currentClimates.length !== 1 || currentClimates[0] !== nextClimate)) {
+                setLocationClimateCheckboxes('pin', [nextClimate]);
+                autoState.autoClimateApplied = true;
+                updateStatus_();
+            }
+        }
+    }).catch(() => { });
+}
 
 window.saveLocationPin_ = async () => {
     const nameEl = document.getElementById('pinLocName');
@@ -16391,6 +16716,8 @@ window.saveLocationPin_ = async () => {
     const btn = document.getElementById('btnSaveLocationPin');
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
 
+    window._locationPinGeoReqSeq = (window._locationPinGeoReqSeq || 0) + 1;
+    window._locationPinAutoFillState = null;
     blurAdminActiveInput_();
     try { if (infoWindow) infoWindow.close(); } catch (e) { }
     const modal = document.getElementById('modal');
@@ -17952,8 +18279,10 @@ window.cancelSplitCount_ = () => {
 
 window.cancelSplitPolygon = () => {
     clearSplitEdgePreview_();
-    document.getElementById('splitPolygonPanel').style.display = 'none';
-    document.getElementById('splitCountModal').style.display = 'none';
+    const splitPanel = document.getElementById('splitPolygonPanel');
+    if (splitPanel) splitPanel.style.display = 'none';
+    const splitModal = document.getElementById('splitCountModal');
+    if (splitModal) splitModal.style.display = 'none';
 };
 
 /** 外形の最小外接矩形の長辺方位（北0°・時計回り）。対角線ではなく辺に沿う */
