@@ -833,11 +833,12 @@
           '<button type="button" id="mpBtnExpand" class="mp-btn" title="設定パネルを隠して地図を全画面拡大">⛶ 全画面拡大</button>' +
         '</div>' +
         '<div class="mp-topbar-right">' +
-          '<button type="button" id="mpBtnPrint" class="mp-btn mp-btn-print">🖨️ 印刷する / PDF保存</button>' +
+          '<button type="button" id="mpBtnPrint" class="mp-btn mp-btn-print">🖨️ <span class="mp-print-label-full">印刷する / PDF保存</span><span class="mp-print-label-short">印刷 / PDF</span></button>' +
         '</div>' +
       '</div>' +
 
       '<div class="mp-workspace">' +
+        '<div class="mp-drawer-backdrop mp-no-print" id="mpDrawerBackdrop" aria-hidden="true"></div>' +
         '<aside class="mp-sidebar mp-no-print" id="mpSidebar">' +
           '<div class="mp-sidebar-mobile-head">' +
             '<span>⚙️ 印刷・道案内設定</span>' +
@@ -1011,7 +1012,7 @@
               '<div class="mp-footer-info">' +
                 '<div class="mp-footer-memo-box" id="mpFooterMemoBox">' +
                   '<div class="mp-footer-box-title">📋 行き方・現地案内メモ</div>' +
-                  '<div class="mp-footer-memo-text" id="mpFooterMemoText">（左の「行き方メモ」に入力するとここに大きく印刷されます）</div>' +
+                  '<div class="mp-footer-memo-text" id="mpFooterMemoText">（「設定・メモ」から入力するとここに大きく印刷されます）</div>' +
                 '</div>' +
                 '<div class="mp-footer-stamps" id="mpFooterStamps" style="display:none;"></div>' +
                 '<div class="mp-footer-contact-box" id="mpFooterContactBox" style="display:none;">' +
@@ -1021,8 +1022,10 @@
               '</div>' +
               '<div class="mp-footer-qr-box" id="mpFooterQrBox">' +
                 '<div id="mpFooterQrSvgWrap"></div>' +
-                '<div class="mp-footer-qr-caption">スマホがある方用<br>GoogleマップQR</div>' +
-                '<div class="mp-footer-qr-coords" id="mpFooterQrCoords"></div>' +
+                '<div class="mp-footer-qr-meta">' +
+                  '<div class="mp-footer-qr-caption">スマホがある方用<br>GoogleマップQR</div>' +
+                  '<div class="mp-footer-qr-coords" id="mpFooterQrCoords"></div>' +
+                '</div>' +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -2075,7 +2078,7 @@
     var memoTextEl = document.getElementById('mpFooterMemoText');
     if (memoTextEl) {
       var trimmedMemo = String(state.memo || '').trim();
-      memoTextEl.textContent = trimmedMemo || '（行き方メモが未入力です。左の欄に入力すると大きく印刷されます）';
+      memoTextEl.textContent = trimmedMemo || '（行き方メモが未入力です。「設定・メモ」から入力すると大きく印刷されます）';
       memoTextEl.style.color = trimmedMemo ? '#0f172a' : '#64748b';
     }
 
@@ -2125,7 +2128,18 @@
     var expBtn = document.getElementById('mpBtnExpand');
     if (expBtn) {
       expBtn.classList.toggle('is-active', !!state.expanded);
-      expBtn.textContent = state.expanded ? '⚙️ 設定パネルを表示' : '⛶ 全画面拡大';
+      expBtn.textContent = state.expanded ? '↩ 通常表示' : '⛶ 全画面拡大';
+    }
+
+    var expQuickBtn = document.getElementById('mpMapExpandQuick');
+    if (expQuickBtn) {
+      expQuickBtn.classList.toggle('is-active', !!state.expanded);
+      expQuickBtn.textContent = state.expanded ? '戻す' : '拡大';
+    }
+
+    var drawerToggleBtn = document.getElementById('mpBtnDrawerToggle');
+    if (drawerToggleBtn) {
+      drawerToggleBtn.classList.toggle('is-active', global.innerWidth <= 959 && overlayEl.classList.contains('is-mobile-drawer-open'));
     }
 
     var chkOv = document.getElementById('mpChkOverview');
@@ -2231,12 +2245,21 @@
   /* =========================================================
    * イベントバインド
    * ========================================================= */
+  function setMobileDrawerOpen_(open) {
+    if (!overlayEl) return;
+    overlayEl.classList.toggle('is-mobile-drawer-open', !!open);
+    var drawerToggleBtn = document.getElementById('mpBtnDrawerToggle');
+    if (drawerToggleBtn) {
+      drawerToggleBtn.classList.toggle('is-active', !!open && global.innerWidth <= 959);
+    }
+  }
+
   function bindStudioEvents_() {
     document.getElementById('mpBtnClose').addEventListener('click', closeMapPrintGuide_);
 
     document.getElementById('mpBtnDrawerToggle').addEventListener('click', function () {
       if (global.innerWidth <= 959) {
-        overlayEl.classList.toggle('is-mobile-drawer-open');
+        setMobileDrawerOpen_(!overlayEl.classList.contains('is-mobile-drawer-open'));
       } else {
         state.expanded = !state.expanded;
         syncAllControlsUi_();
@@ -2248,8 +2271,15 @@
     });
 
     document.getElementById('mpBtnDrawerClose').addEventListener('click', function () {
-      overlayEl.classList.remove('is-mobile-drawer-open');
+      setMobileDrawerOpen_(false);
     });
+
+    var drawerBackdrop = document.getElementById('mpDrawerBackdrop');
+    if (drawerBackdrop) {
+      drawerBackdrop.addEventListener('click', function () {
+        setMobileDrawerOpen_(false);
+      });
+    }
 
     overlayEl.querySelectorAll('[data-mp-orient]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -2312,10 +2342,11 @@
       }
       printMap.setCenter(target.center);
       printMap.setZoom(17);
+      if (global.innerWidth <= 959) setMobileDrawerOpen_(false);
     });
     document.getElementById('mpBtnPickTarget').addEventListener('click', function () {
       setInteractiveMode_(interactiveMode === 'pick-target' ? null : 'pick-target');
-      if (global.innerWidth <= 959) overlayEl.classList.remove('is-mobile-drawer-open');
+      if (global.innerWidth <= 959) setMobileDrawerOpen_(false);
     });
     document.getElementById('mpBtnClearTarget').addEventListener('click', function () {
       state.targetId = '';
@@ -2347,7 +2378,7 @@
     });
     document.getElementById('mpBtnPickOrigin').addEventListener('click', function () {
       setInteractiveMode_(interactiveMode === 'pick-origin' ? null : 'pick-origin');
-      if (global.innerWidth <= 959) overlayEl.classList.remove('is-mobile-drawer-open');
+      if (global.innerWidth <= 959) setMobileDrawerOpen_(false);
     });
     document.getElementById('mpBtnClearOrigin').addEventListener('click', function () {
       state.origin = null;
@@ -2363,7 +2394,7 @@
     document.getElementById('mpBtnAutoRoute').addEventListener('click', runAutoDirections_);
     document.getElementById('mpBtnDrawRoute').addEventListener('click', function () {
       setInteractiveMode_(interactiveMode === 'draw-route' ? null : 'draw-route');
-      if (global.innerWidth <= 959) overlayEl.classList.remove('is-mobile-drawer-open');
+      if (global.innerWidth <= 959) setMobileDrawerOpen_(false);
     });
     document.getElementById('mpBtnUndoRoute').addEventListener('click', function () {
       if (drawWaypoints.length) {
@@ -2391,7 +2422,7 @@
           setInteractiveMode_(null);
         } else {
           setInteractiveMode_('place-stamp', kind);
-          if (global.innerWidth <= 959) overlayEl.classList.remove('is-mobile-drawer-open');
+          if (global.innerWidth <= 959) setMobileDrawerOpen_(false);
         }
       });
     });
@@ -2542,7 +2573,7 @@
     isOpen = true;
     document.documentElement.classList.add('mp-studio-open');
     overlayEl.classList.add('is-open');
-    overlayEl.classList.remove('is-mobile-drawer-open');
+    setMobileDrawerOpen_(false);
 
     renderTargetOptions_();
     renderBaseChips_();
@@ -2574,6 +2605,14 @@
       updateScaleBar_();
       updateQrBox_();
     }, 50);
+
+    setTimeout(function () {
+      if (!isOpen) return;
+      resizeAndKeepCenter_(printMap);
+      resizeAndKeepCenter_(overviewMap);
+      syncOverviewMap_();
+      updateScaleBar_();
+    }, 220);
   }
 
   function closeMapPrintGuide_() {
@@ -2582,7 +2621,7 @@
     document.documentElement.classList.remove('mp-studio-open');
     if (overlayEl) {
       overlayEl.classList.remove('is-open');
-      overlayEl.classList.remove('is-mobile-drawer-open');
+      setMobileDrawerOpen_(false);
     }
   }
 

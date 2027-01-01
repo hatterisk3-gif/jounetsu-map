@@ -555,7 +555,18 @@ html.mp-studio-open .schedule-side-fabs {
   background: #e2e8f0;
 }
 
-.mp-map-canvas {
+.mp-print-label-short {
+  display: none;
+}
+
+.mp-drawer-backdrop {
+  display: none;
+}
+
+.mp-map-canvas,
+.mp-overview-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
 }
@@ -717,6 +728,12 @@ html.mp-studio-open .schedule-side-fabs {
   height: 32px;
   padding: 0 9px;
   font-size: 11px;
+}
+
+.mp-map-ctrl-btn.is-active {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #ffffff;
 }
 
 /* モードバナー（非印刷） */
@@ -911,8 +928,94 @@ html.mp-studio-open .schedule-side-fabs {
   transform: translate(-50%, -125%);
 }
 
-/* モバイル・タブレット向けドロワー */
+/* モバイル・タブレット向けドロワー＆レスポンシブUI */
 @media (max-width: 959px) {
+  .mp-topbar {
+    padding: 6px 8px;
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+    gap: 6px 8px;
+    align-items: center;
+  }
+
+  .mp-topbar-left {
+    order: 1;
+    flex: 1 1 auto;
+    gap: 6px;
+  }
+
+  .mp-topbar-right {
+    order: 2;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .mp-topbar-center {
+    order: 3;
+    flex: 0 0 100%;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 5px;
+    padding-top: 6px;
+    padding-bottom: 1px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .mp-topbar-center::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-seg,
+  .mp-maptype-group,
+  .mp-topbar-center .mp-btn {
+    flex-shrink: 0;
+  }
+
+  .mp-maptype-group {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .mp-btn {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+
+  .mp-topbar-center .mp-btn {
+    padding: 5px 9px;
+    font-size: 11.5px;
+  }
+
+  .mp-seg button {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+
+  .mp-btn-print {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  #mpBtnDrawerToggle {
+    background: rgba(59, 130, 246, 0.24);
+    border-color: rgba(96, 165, 250, 0.55);
+  }
+
+  #mpBtnDrawerToggle.is-active {
+    background: #2563eb;
+    border-color: #93c5fd;
+  }
+
+  .mp-studio-overlay.is-mobile-drawer-open .mp-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    z-index: 260005;
+  }
+
   .mp-sidebar {
     position: fixed;
     top: 0;
@@ -921,6 +1024,8 @@ html.mp-studio-open .schedule-side-fabs {
     width: min(340px, 88vw);
     z-index: 260010;
     box-shadow: 6px 0 28px rgba(0, 0, 0, 0.45);
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
     display: none;
   }
 
@@ -932,11 +1037,21 @@ html.mp-studio-open .schedule-side-fabs {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-bottom: 8px;
+    position: sticky;
+    top: 0;
+    background: #f8fafc;
+    z-index: 5;
+    padding: 10px 12px 8px;
     border-bottom: 1px solid #e2e8f0;
-    margin-bottom: 4px;
+    margin: -10px -12px 4px;
     font-weight: bold;
     font-size: 14px;
+  }
+
+  .mp-input,
+  .mp-select,
+  .mp-textarea {
+    font-size: 16px;
   }
 
   .mp-stage {
@@ -946,6 +1061,38 @@ html.mp-studio-open .schedule-side-fabs {
   .mp-sheet {
     aspect-ratio: auto !important;
     min-height: 100%;
+  }
+
+  .mp-map-wrap {
+    min-height: 360px;
+    min-height: 52dvh;
+  }
+
+  .mp-studio-overlay.is-expanded .mp-stage {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .mp-studio-overlay.is-expanded .mp-sheet {
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+    gap: 0;
+    height: 100%;
+    min-height: 100%;
+  }
+
+  .mp-studio-overlay.is-expanded .mp-sheet-header,
+  .mp-studio-overlay.is-expanded .mp-sheet-footer {
+    display: none;
+  }
+
+  .mp-studio-overlay.is-expanded .mp-map-wrap {
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+    height: 100%;
+    flex: 1;
   }
 
   .mp-sheet-header {
@@ -965,6 +1112,158 @@ html.mp-studio-open .schedule-side-fabs {
 
   .mp-topbar-title {
     display: none;
+  }
+}
+
+/* スマートフォン最適化 */
+@media (max-width: 640px) {
+  .mp-print-label-full {
+    display: none;
+  }
+
+  .mp-print-label-short {
+    display: inline;
+  }
+
+  .mp-stage {
+    padding: 6px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mp-sheet {
+    padding: 10px;
+    gap: 6px;
+    border-radius: 8px;
+  }
+
+  .mp-sheet-header {
+    padding-bottom: 5px;
+    gap: 5px;
+  }
+
+  .mp-sheet-title {
+    font-size: 16px;
+  }
+
+  .mp-sheet-sub {
+    font-size: 11px;
+    gap: 3px 10px;
+  }
+
+  .mp-sheet-target-box {
+    min-width: 0;
+    padding: 5px 8px;
+  }
+
+  .mp-sheet-target-name {
+    font-size: 13px;
+  }
+
+  .mp-compass {
+    width: 34px;
+    height: 34px;
+    top: 8px;
+    left: 8px;
+    border-width: 1.5px;
+  }
+
+  .mp-compass svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .mp-map-controls {
+    top: 48px;
+    left: 8px;
+    gap: 4px;
+  }
+
+  .mp-map-ctrl-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+    border-radius: 7px;
+  }
+
+  .mp-map-ctrl-btn.is-wide {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .mp-map-legend {
+    top: 8px;
+    right: 8px;
+    padding: 3px 7px;
+    font-size: 10px;
+    gap: 3px 7px;
+    max-width: calc(100% - 54px);
+    border-radius: 6px;
+  }
+
+  .mp-scalebar {
+    bottom: 8px;
+    left: 8px;
+    padding: 2px 6px;
+    border-width: 1.5px;
+  }
+
+  .mp-scalebar-label {
+    font-size: 10px;
+    margin-bottom: 2px;
+  }
+
+  .mp-scalebar-line {
+    height: 5px;
+    border-bottom-width: 2px;
+  }
+
+  .mp-overview-wrap {
+    width: 118px;
+    height: 82px;
+    right: 8px;
+    bottom: 8px;
+    border-width: 2px;
+    border-radius: 6px;
+  }
+
+  .mp-overview-badge {
+    font-size: 9px;
+    padding: 1px 4px;
+    top: 3px;
+    left: 3px;
+  }
+
+  .mp-mode-banner {
+    top: 8px;
+    padding: 5px 10px;
+    font-size: 11px;
+    max-width: calc(100% - 16px);
+    border-radius: 12px;
+  }
+
+  .mp-sheet-footer {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mp-footer-qr-box {
+    width: 100%;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 6px 8px;
+    text-align: left;
+  }
+
+  .mp-footer-qr-svg {
+    width: 60px;
+    height: 60px;
+    flex-shrink: 0;
+  }
+
+  .mp-footer-qr-caption {
+    margin-top: 0;
   }
 }
 
@@ -1004,6 +1303,7 @@ html.mp-studio-open .schedule-side-fabs {
   .mp-no-print,
   .mp-topbar,
   .mp-sidebar,
+  .mp-drawer-backdrop,
   .mp-map-controls,
   .mp-mode-banner {
     display: none !important;
@@ -1043,6 +1343,62 @@ html.mp-studio-open .schedule-side-fabs {
 
   .mp-map-wrap {
     min-height: 0 !important;
+  }
+
+  .mp-sheet-header {
+    display: flex !important;
+    flex-direction: row !important;
+  }
+
+  .mp-sheet-footer {
+    display: flex !important;
+    flex-direction: row !important;
+  }
+
+  .mp-footer-qr-box {
+    width: 112px !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 5px !important;
+  }
+
+  .mp-footer-qr-svg {
+    width: 78px !important;
+    height: 78px !important;
+  }
+
+  .mp-overview-wrap {
+    width: 215px !important;
+    height: 145px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+  }
+
+  .mp-compass {
+    width: 46px !important;
+    height: 46px !important;
+    top: 10px !important;
+    left: 10px !important;
+  }
+
+  .mp-compass svg {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  .mp-scalebar {
+    bottom: 24px !important;
+    left: 10px !important;
+    padding: 4px 8px !important;
+  }
+
+  .mp-map-legend {
+    top: 10px !important;
+    right: 10px !important;
+    font-size: 11px !important;
+    padding: 5px 8px !important;
+    max-width: 66% !important;
   }
 
   /* Google Maps の不要な操作ボタン類を印刷時は隠す */
