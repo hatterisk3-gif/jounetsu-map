@@ -645,11 +645,17 @@ function ensureJpCitiesLoaded() {
 function syncLocationCityCustomVisibility(prefix) {
     const citySel = document.getElementById(prefix + '_location_city');
     const cityCustom = document.getElementById(prefix + '_location_city_custom');
+    const cityCustomWrap = document.getElementById(prefix + '_location_city_custom_wrap');
     if (!citySel || !cityCustom) return;
     if (citySel.value === 'custom') {
+        if (cityCustomWrap) cityCustomWrap.style.display = 'block';
         cityCustom.style.display = 'block';
         cityCustom.focus();
     } else {
+        if (typeof window.stopAdminVoiceInput_ === 'function' && window._adminVoiceActiveInputId === cityCustom.id) {
+            window.stopAdminVoiceInput_(true);
+        }
+        if (cityCustomWrap) cityCustomWrap.style.display = 'none';
         cityCustom.style.display = 'none';
         if (citySel.value) cityCustom.value = '';
     }
@@ -666,6 +672,7 @@ function getLocationCityValue(prefix) {
 function populateLocationCitySelect(prefix, pref, selectedCity) {
     const citySel = document.getElementById(prefix + '_location_city');
     const cityCustom = document.getElementById(prefix + '_location_city_custom');
+    const cityCustomWrap = document.getElementById(prefix + '_location_city_custom_wrap');
     if (!citySel) return;
 
     const cities = (jpCitiesByPref && pref && Array.isArray(jpCitiesByPref[pref])) ? jpCitiesByPref[pref] : [];
@@ -673,11 +680,16 @@ function populateLocationCitySelect(prefix, pref, selectedCity) {
     citySel.innerHTML = buildCityOptionsHtml(pref, isCustom ? '' : (selectedCity || ''));
     if (isCustom) {
         citySel.value = 'custom';
+        if (cityCustomWrap) cityCustomWrap.style.display = 'block';
         if (cityCustom) {
             cityCustom.style.display = 'block';
             cityCustom.value = selectedCity;
         }
     } else {
+        if (cityCustom && typeof window.stopAdminVoiceInput_ === 'function' && window._adminVoiceActiveInputId === cityCustom.id) {
+            window.stopAdminVoiceInput_(true);
+        }
+        if (cityCustomWrap) cityCustomWrap.style.display = 'none';
         if (cityCustom) {
             cityCustom.style.display = 'none';
             cityCustom.value = '';
@@ -6010,9 +6022,9 @@ window.openMasterDetail = (type, customEditHtml = null) => {
         } else if (type === 'location') {
             formHtml += `<div style="display:flex; flex-direction:column; gap:8px;">
                 <label style="font-size:12px; font-weight:bold; color:#555;">拠点名</label>
-                <input type="text" id="add_location_name" class="form-input" style="margin-bottom:0; padding:8px;" placeholder="例: 本社農場">
+                ${wrapAdminVoiceInputHtml_('add_location_name', `<input type="text" id="add_location_name" class="form-input pm-voice-input" style="margin-bottom:0; padding:8px;" placeholder="例: 本社農場">`, { marginBottom: '0', ariaLabel: '音声で拠点名を入力' })}
                 <label style="font-size:12px; font-weight:bold; color:#555;">タグ略称</label>
-                <input type="text" id="add_location_tag_abbreviation" class="form-input" maxlength="10" style="margin-bottom:0; padding:8px;" placeholder="例: 徳阿">
+                ${wrapAdminVoiceInputHtml_('add_location_tag_abbreviation', `<input type="text" id="add_location_tag_abbreviation" class="form-input pm-voice-input" maxlength="10" style="margin-bottom:0; padding:8px;" placeholder="例: 徳阿">`, { marginBottom: '0', ariaLabel: '音声でタグ略称を入力' })}
                 <div style="font-size:11px; color:#777;">栽培タグに使用します（例: 徳阿-キャ本1）。空欄時は拠点名を使用します。</div>
                 <label style="font-size:12px; font-weight:bold; color:#555;">都道府県 / 市区町村</label>
                 <div style="display:flex; gap:5px;">
@@ -6021,7 +6033,7 @@ window.openMasterDetail = (type, customEditHtml = null) => {
                     <option value="">先に県を選択</option>
                   </select>
                 </div>
-                <input type="text" id="add_location_city_custom" class="form-input" style="margin-bottom:0; padding:8px; display:none;" placeholder="市・町・村を手入力">
+                ${wrapAdminVoiceInputHtml_('add_location_city_custom', `<input type="text" id="add_location_city_custom" class="form-input pm-voice-input" style="margin-bottom:0; padding:8px; display:none;" placeholder="市・町・村を手入力">`, { marginBottom: '0', wrapId: 'add_location_city_custom_wrap', hidden: true, ariaLabel: '音声で市区町村を入力' })}
                 <div>
                   <label style="font-size:12px; font-weight:bold; color:#555; margin-bottom:4px; display:block;">産地（複数可）</label>
                   ${buildClimateCheckboxesHtml('add', [])}
@@ -6826,9 +6838,9 @@ window.openEditLocationMaster = (encodedStr) => {
             <h4 style="margin-top:0; color:#2196F3; font-size:15px; border-bottom:2px solid #2196F3; padding-bottom:5px;">✏️ 拠点マスタの編集</h4>
             <input type="hidden" id="edit_location_original_name" value="${safeName}">
             <label class="form-label">拠点名</label>
-            <input type="text" id="edit_location_name" class="form-input" value="${safeName}">
+            ${wrapAdminVoiceInputHtml_('edit_location_name', `<input type="text" id="edit_location_name" class="form-input pm-voice-input" value="${safeName}">`, { marginBottom: '10px', ariaLabel: '音声で拠点名を入力' })}
             <label class="form-label">タグ略称</label>
-            <input type="text" id="edit_location_tag_abbreviation" class="form-input" maxlength="10" value="${safeTagAbbreviation}" placeholder="例: 徳阿">
+            ${wrapAdminVoiceInputHtml_('edit_location_tag_abbreviation', `<input type="text" id="edit_location_tag_abbreviation" class="form-input pm-voice-input" maxlength="10" value="${safeTagAbbreviation}" placeholder="例: 徳阿">`, { marginBottom: '10px', ariaLabel: '音声でタグ略称を入力' })}
             <div style="font-size:11px; color:#777; margin-top:-8px; margin-bottom:10px;">栽培タグに使用します（例: 徳阿-キャ本1）。空欄時は拠点名を使用します。</div>
             <label class="form-label">県</label>
             <select id="edit_location_pref" class="form-input" onchange="onLocationPrefChange(this)">${buildPrefectureOptionsHtml(v.prefecture || '')}</select>
@@ -6836,7 +6848,7 @@ window.openEditLocationMaster = (encodedStr) => {
             <select id="edit_location_city" class="form-input" onchange="onLocationCityChange(this)">
               <option value="">読込中...</option>
             </select>
-            <input type="text" id="edit_location_city_custom" class="form-input" style="display:none; margin-top:6px;" placeholder="市・町・村を手入力" value="">
+            ${wrapAdminVoiceInputHtml_('edit_location_city_custom', `<input type="text" id="edit_location_city_custom" class="form-input pm-voice-input" style="display:none; margin-bottom:0;" placeholder="市・町・村を手入力" value="">`, { marginBottom: '10px', wrapId: 'edit_location_city_custom_wrap', hidden: true, extraFieldStyle: 'margin-top:6px;', ariaLabel: '音声で市区町村を入力' })}
             <label class="form-label">産地（複数可）</label>
             ${buildClimateCheckboxesHtml('edit', v.climates != null ? v.climates : (v.climate || ''))}
             <div style="display:flex; gap:10px; margin-top:15px;">
@@ -12337,7 +12349,300 @@ function applyTownAddressToFieldName_(text) {
     window._fieldNameFromAddress = text;
 }
 
+window._adminVoiceSession = null;
+window._adminVoiceActiveInputId = '';
+window._adminVoiceStatusTimer = null;
+
+function resolveAdminVoiceSpeechLang_() {
+    const raw = (typeof vpResolveDisplayLang_ === 'function') ? String(vpResolveDisplayLang_() || 'ja') : 'ja';
+    const key = raw.toLowerCase();
+    const map = {
+        ja: 'ja-JP',
+        en: 'en-US',
+        vi: 'vi-VN',
+        id: 'id-ID',
+        zh: 'zh-CN',
+        'zh-cn': 'zh-CN',
+        'zh-tw': 'zh-TW',
+        ne: 'ne-NP',
+        my: 'my-MM',
+        tl: 'fil-PH',
+        fil: 'fil-PH'
+    };
+    return map[key] || map[key.split('-')[0]] || 'ja-JP';
+}
+
+function formatAdminVoiceSegment_(raw, isTextarea) {
+    let text = String(raw || '').trim();
+    if (!isTextarea) {
+        text = text.replace(/[。．.、,]+$/g, '').trim();
+    }
+    return text;
+}
+
+function composeAdminVoiceValue_(base, spoken, isTextarea, maxLen) {
+    const b = String(base || '');
+    const s = formatAdminVoiceSegment_(spoken, isTextarea);
+    let out = b;
+    if (s) {
+        if (!b) {
+            out = s;
+        } else if (isTextarea && !/[\s\u3000]$/.test(b)) {
+            out = b + ' ' + s;
+        } else {
+            out = b + s;
+        }
+    }
+    if (isFinite(maxLen) && maxLen > 0 && out.length > maxLen) {
+        out = out.slice(0, maxLen);
+    }
+    return out;
+}
+
+function setAdminVoiceUiState_(inputId, listening, statusText, statusKind, autoClearMs) {
+    if (window._adminVoiceStatusTimer) {
+        clearTimeout(window._adminVoiceStatusTimer);
+        window._adminVoiceStatusTimer = null;
+    }
+    const id = String(inputId || '');
+    if (!id) return;
+    const btn = document.querySelector(`.pm-voice-mic-btn[data-voice-for="${id}"]`);
+    const wrap = btn ? btn.closest('.pm-voice-input-wrap') : null;
+    const st = document.getElementById(id + 'VoiceStatus');
+    if (btn) {
+        btn.classList.toggle('is-listening', !!listening);
+        btn.setAttribute('aria-pressed', listening ? 'true' : 'false');
+    }
+    if (wrap) {
+        wrap.classList.toggle('is-listening', !!listening);
+    }
+    if (st) {
+        st.classList.remove('is-visible', 'is-error', 'is-ok');
+        if (statusText) {
+            st.textContent = statusText;
+            st.classList.add('is-visible');
+            if (statusKind === 'error') st.classList.add('is-error');
+            else if (statusKind === 'ok') st.classList.add('is-ok');
+            if (autoClearMs > 0) {
+                const targetId = id;
+                window._adminVoiceStatusTimer = setTimeout(() => {
+                    const cur = document.getElementById(targetId + 'VoiceStatus');
+                    if (cur && cur.textContent === statusText) {
+                        cur.textContent = '';
+                        cur.classList.remove('is-visible', 'is-error', 'is-ok');
+                    }
+                    window._adminVoiceStatusTimer = null;
+                }, autoClearMs);
+            }
+        } else {
+            st.textContent = '';
+        }
+    }
+}
+
+function clearAllAdminVoiceListeningUi_() {
+    document.querySelectorAll('.pm-voice-mic-btn.is-listening').forEach((b) => {
+        b.classList.remove('is-listening');
+        b.setAttribute('aria-pressed', 'false');
+    });
+    document.querySelectorAll('.pm-voice-input-wrap.is-listening').forEach((w) => {
+        w.classList.remove('is-listening');
+    });
+}
+
+window.wrapAdminVoiceInputHtml_ = (inputId, inputHtml, opts) => {
+    opts = opts || {};
+    const safeId = escapeAdminLogHtml_(String(inputId || ''));
+    const ariaLabel = escapeAdminLogHtml_(String(opts.ariaLabel || '音声で入力'));
+    const marginBottom = opts.marginBottom != null ? String(opts.marginBottom) : '8px';
+    const extraFieldStyle = opts.extraFieldStyle ? String(opts.extraFieldStyle) : '';
+    const fieldIdAttr = opts.wrapId ? ` id="${escapeAdminLogHtml_(String(opts.wrapId))}"` : '';
+    const hiddenStyle = opts.hidden ? 'display:none;' : '';
+    const marginStyle = marginBottom !== '' ? `margin-bottom:${marginBottom};` : '';
+    const wrapCls = 'pm-voice-input-wrap' + (opts.isTextarea ? ' pm-voice-input-wrap--textarea' : '');
+    const iconHtml = (typeof window.pmIconHtml === 'function')
+        ? window.pmIconHtml('microphone', 'chip')
+        : '🎤';
+    return `<div${fieldIdAttr} class="pm-voice-field" style="${hiddenStyle}${marginStyle}${extraFieldStyle}"><div class="${wrapCls}">${inputHtml}<button type="button" class="pm-voice-mic-btn" data-voice-for="${safeId}" onmousedown="event.preventDefault()" onclick="toggleAdminVoiceInput_('${safeId}')" aria-label="${ariaLabel}" aria-pressed="false" title="音声で入力">${iconHtml}</button></div><div id="${safeId}VoiceStatus" class="pm-voice-status" role="status" aria-live="polite"></div></div>`;
+};
+
+window.stopAdminVoiceInput_ = (abort) => {
+    const sess = window._adminVoiceSession;
+    const prevId = window._adminVoiceActiveInputId;
+    if (sess) {
+        sess.manualStop = true;
+        if (abort) {
+            sess.aborted = true;
+            window._adminVoiceSession = null;
+            window._adminVoiceActiveInputId = '';
+        }
+        try {
+            if (abort) sess.rec.abort();
+            else sess.rec.stop();
+        } catch (e) { }
+    }
+    if (abort || !sess) {
+        window._adminVoiceSession = null;
+        window._adminVoiceActiveInputId = '';
+        clearAllAdminVoiceListeningUi_();
+        if (prevId) setAdminVoiceUiState_(prevId, false, '', '', 0);
+    }
+};
+
+window.toggleAdminVoiceInput_ = (inputId) => {
+    const id = String(inputId || '').trim();
+    if (!id) return;
+    if (window._adminVoiceSession && window._adminVoiceActiveInputId === id) {
+        window.stopAdminVoiceInput_(false);
+        return;
+    }
+    if (window._adminVoiceSession) {
+        window.stopAdminVoiceInput_(true);
+    }
+    if (id === 'fieldName' && window._fieldNameInputMode !== 'manual') return;
+    const inputEl = document.getElementById(id);
+    if (!inputEl) return;
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+        const msg = 'このブラウザは音声入力に対応していません（Chrome / Safari 等でお試しください）';
+        setAdminVoiceUiState_(id, false, msg, 'error', 4500);
+        if (typeof showAdminSyncToast === 'function') showAdminSyncToast(msg, 'error');
+        return;
+    }
+
+    const isTextarea = inputEl.tagName === 'TEXTAREA';
+    const rawMax = parseInt(inputEl.getAttribute('maxlength'), 10);
+    const maxLen = isFinite(rawMax) && rawMax > 0 ? rawMax : 0;
+    let baseValue = String(inputEl.value || '');
+    try {
+        if (typeof inputEl.selectionStart === 'number' && typeof inputEl.selectionEnd === 'number' &&
+            inputEl.selectionStart === 0 && inputEl.selectionEnd === baseValue.length && baseValue.length > 0) {
+            baseValue = '';
+        }
+    } catch (e) { }
+
+    let rec;
+    try {
+        rec = new SpeechRec();
+    } catch (e) {
+        const msg = '音声認識を初期化できませんでした。';
+        setAdminVoiceUiState_(id, false, msg, 'error', 4000);
+        return;
+    }
+    rec.lang = resolveAdminVoiceSpeechLang_();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    const session = {
+        id: id,
+        rec: rec,
+        baseValue: baseValue,
+        hasFinal: false,
+        manualStop: false,
+        aborted: false,
+        hadError: false,
+        errorMsg: ''
+    };
+    window._adminVoiceSession = session;
+    window._adminVoiceActiveInputId = id;
+    clearAllAdminVoiceListeningUi_();
+    setAdminVoiceUiState_(id, true, '🎤 お話しください...（もう一度押すと停止）', '', 0);
+
+    rec.onstart = () => {
+        if (window._adminVoiceSession !== session || session.aborted) return;
+        setAdminVoiceUiState_(id, true, '🎤 お話しください...（もう一度押すと停止）', '', 0);
+    };
+
+    rec.onresult = (event) => {
+        if (window._adminVoiceSession !== session || session.aborted) return;
+        const targetEl = document.getElementById(id);
+        if (!targetEl) return;
+        let finalText = '';
+        let interimText = '';
+        for (let i = 0; i < event.results.length; i++) {
+            const res = event.results[i];
+            if (!res || !res[0]) continue;
+            const piece = String(res[0].transcript || '');
+            if (res.isFinal) {
+                finalText += piece;
+            } else {
+                interimText += piece;
+            }
+        }
+        if (finalText) session.hasFinal = true;
+        const combined = finalText + interimText;
+        if (combined) {
+            targetEl.value = composeAdminVoiceValue_(session.baseValue, combined, isTextarea, maxLen);
+            try {
+                targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+            } catch (e) { }
+        }
+    };
+
+    rec.onerror = (e) => {
+        if (window._adminVoiceSession !== session || session.aborted) return;
+        const code = e && e.error ? String(e.error) : '';
+        if (session.manualStop || code === 'aborted') {
+            return;
+        }
+        let msg = '音声入力に失敗しました（' + (code || 'unknown') + '）';
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+            msg = 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。';
+        } else if (code === 'audio-capture') {
+            msg = 'マイクが見つかりません。端末のマイク設定を確認してください。';
+        } else if (code === 'no-speech') {
+            msg = '音声が聞き取れませんでした。もう一度マイクを押してお話しください。';
+        } else if (code === 'network') {
+            msg = '音声認識の通信に失敗しました。電波状況を確認してください。';
+        }
+        session.hadError = true;
+        session.errorMsg = msg;
+        if (!session.hasFinal) {
+            const targetEl = document.getElementById(id);
+            if (targetEl && targetEl.value !== session.baseValue) {
+                targetEl.value = session.baseValue;
+                try {
+                    targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+                } catch (err) { }
+            }
+        }
+    };
+
+    rec.onend = () => {
+        if (window._adminVoiceSession !== session) return;
+        window._adminVoiceSession = null;
+        window._adminVoiceActiveInputId = '';
+        clearAllAdminVoiceListeningUi_();
+        if (session.aborted) {
+            setAdminVoiceUiState_(id, false, '', '', 0);
+            return;
+        }
+        if (session.hadError && session.errorMsg) {
+            setAdminVoiceUiState_(id, false, session.errorMsg, 'error', 4000);
+            return;
+        }
+        if (session.hasFinal) {
+            setAdminVoiceUiState_(id, false, '✓ 音声入力を反映しました', 'ok', 2200);
+        } else {
+            setAdminVoiceUiState_(id, false, '', '', 0);
+        }
+    };
+
+    try {
+        rec.start();
+    } catch (e) {
+        if (window._adminVoiceSession === session) {
+            window._adminVoiceSession = null;
+            window._adminVoiceActiveInputId = '';
+        }
+        setAdminVoiceUiState_(id, false, 'マイクを起動できませんでした。もう一度お試しください。', 'error', 4000);
+    }
+};
+
 function resetFieldNameInputState_(opts) {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const keepSuggestion = !!(opts && opts.keepSuggestion);
     window._fieldNameInputMode = 'manual';
     window._fieldNameManualDraft = '';
@@ -12353,6 +12658,13 @@ function resetFieldNameInputState_(opts) {
 
 window.renderFieldNameModeUi_ = () => {
     const mode = window._fieldNameInputMode === 'address' ? 'address' : 'manual';
+    const voiceWrap = document.getElementById('fieldNameVoiceWrap');
+    if (voiceWrap) {
+        voiceWrap.classList.toggle('is-voice-hidden', mode !== 'manual');
+    }
+    if (mode !== 'manual' && window._adminVoiceActiveInputId === 'fieldName' && typeof window.stopAdminVoiceInput_ === 'function') {
+        window.stopAdminVoiceInput_(true);
+    }
     const btnManual = document.getElementById('btnFieldNameManual');
     const btnAddr = document.getElementById('btnFieldNameFromAddress');
     const picker = document.getElementById('fieldNameAddressPicker');
@@ -12637,6 +12949,7 @@ function bindAdminViewportFix_() {
 bindAdminViewportFix_();
 
 window.cancelMarkerForm_ = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     window._locationPinGeoReqSeq = (window._locationPinGeoReqSeq || 0) + 1;
     window._locationPinAutoFillState = null;
     blurAdminActiveInput_();
@@ -12762,6 +13075,7 @@ window.chooseSignRegKind_ = (kind) => {
 };
 
 window.renderSignRegKindChoiceScreen_ = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const st = window._signRegState || {};
     const modalBody = document.getElementById('modalBody');
     if (!modalBody) return;
@@ -12804,6 +13118,7 @@ window.renderSignRegKindChoiceScreen_ = () => {
 };
 
 window.renderSignRegParentScreen_ = (opts) => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     opts = opts || {};
     const st = window._signRegState || {};
     const modalBody = document.getElementById('modalBody');
@@ -12835,7 +13150,7 @@ window.renderSignRegParentScreen_ = (opts) => {
         </div>
 
         <div style="font-size:11px; font-weight:bold; color:#555; text-align:left; margin-bottom:4px;">大看板名 <span style="color:#d32f2f;">*</span></div>
-        <input type="text" id="mName" class="form-input" placeholder="例：第1農場、資材置場エリア、北側ハウス群" value="${esc(presetName)}" style="margin-bottom:8px;">
+        ${wrapAdminVoiceInputHtml_('mName', `<input type="text" id="mName" class="form-input pm-voice-input" placeholder="例：第1農場、資材置場エリア、北側ハウス群" value="${esc(presetName)}">`, { marginBottom: '8px', ariaLabel: '音声で大看板名を入力' })}
 
         <div style="font-size:11px; font-weight:bold; color:#555; text-align:left; margin-bottom:4px;">所属拠点</div>
         <select id="mLoc" class="form-input" style="margin-bottom:4px;">${locOpts}</select>
@@ -12889,6 +13204,7 @@ window.renderSignRegParentScreen_ = (opts) => {
 };
 
 window.renderSignRegQuickScreen_ = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const st = window._signRegState || {};
     const modalBody = document.getElementById('modalBody');
     if (!modalBody) return;
@@ -12979,13 +13295,13 @@ window.renderSignRegQuickScreen_ = () => {
         </div>
         <div id="signRegWildlifeBox" style="display:none; margin-bottom:12px; padding:10px; background:#E8F5E9; border:1px solid #81C784; border-radius:8px; text-align:left;">
           <label style="font-size:12px; font-weight:bold; color:#2E7D32; display:block; margin-bottom:4px;">生物名（看板機能：鳥獣害設定-生物名）</label>
-          <input type="text" id="signRegWildlifeName" class="form-input" placeholder="例：鳥、シカ、カラス" style="margin-bottom:8px;">
+          ${wrapAdminVoiceInputHtml_('signRegWildlifeName', `<input type="text" id="signRegWildlifeName" class="form-input pm-voice-input" placeholder="例：鳥、シカ、カラス">`, { marginBottom: '8px', ariaLabel: '音声で生物名を入力' })}
           <button type="button" onclick="confirmSignRegWildlifeQuick_()"
             style="width:100%; background:#2E7D32; color:#fff; border:none; border-radius:6px; padding:11px; font-weight:bold; cursor:pointer;">この生物名で次へ</button>
         </div>
         <div id="signRegCautionBox" style="display:none; margin-bottom:12px; padding:10px; background:#FFF3E0; border:1px solid #FFB74D; border-radius:8px; text-align:left;">
           <label style="font-size:12px; font-weight:bold; color:#E65100; display:block; margin-bottom:4px;">注意の内容（任意）</label>
-          <input type="text" id="signRegCautionNote" class="form-input" placeholder="例：落石あり・ぬかるみ注意" style="margin-bottom:8px;">
+          ${wrapAdminVoiceInputHtml_('signRegCautionNote', `<input type="text" id="signRegCautionNote" class="form-input pm-voice-input" placeholder="例：落石あり・ぬかるみ注意">`, { marginBottom: '8px', ariaLabel: '音声で注意の内容を入力' })}
           <button type="button" onclick="confirmSignRegCautionQuick_()"
             style="width:100%; background:#E65100; color:#fff; border:none; border-radius:6px; padding:11px; font-weight:bold; cursor:pointer;">この内容で次へ</button>
         </div>
@@ -13077,6 +13393,7 @@ window.confirmSignRegCautionQuick_ = () => {
 };
 
 window.renderSignRegDetailScreen_ = (opts) => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     opts = opts || {};
     const st = window._signRegState || {};
     const modalBody = document.getElementById('modalBody');
@@ -13102,7 +13419,7 @@ window.renderSignRegDetailScreen_ = (opts) => {
               ${st.posLabel ? `<div style="font-size:11px; color:#888; margin-bottom:8px;">📍 ${esc(st.posLabel)}</div>` : ''}
               ${fromQuick ? `<div style="font-size:12px; color:#2E7D32; background:#E8F5E9; border-radius:6px; padding:8px; margin-bottom:10px; line-height:1.4;">✅ 「${esc(presetName)}」 ${presetIcon} をセットしました。必要なら修正して登録してください。</div>` : ''}
               <div style="font-size:11px; font-weight:bold; color:#555; text-align:left; margin-bottom:4px;">看板名</div>
-              <input type="text" id="mName" class="form-input" placeholder="看板名" value="${esc(presetName)}" style="margin-bottom:8px;">
+              ${wrapAdminVoiceInputHtml_('mName', `<input type="text" id="mName" class="form-input pm-voice-input" placeholder="看板名" value="${esc(presetName)}">`, { marginBottom: '8px', ariaLabel: '音声で看板名を入力' })}
               ${adminSignFunctionFieldHtml_('mFunc', presetFunc || '機能なし')}
               <div style="font-size:11px; font-weight:bold; color:#555; text-align:left; margin-bottom:4px;">拠点</div>
               <select id="mLoc" class="form-input" style="margin-bottom:4px;">${locOpts}</select>
@@ -13309,6 +13626,7 @@ function updateCustomDrawingVisuals() {
 }
 
 function clearCustomDrawing() {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     customDrawingPath = [];
     if (customDrawingPolyline) { customDrawingPolyline.setMap(null); customDrawingPolyline = null; }
     if (currentPolygon) { currentPolygon.setMap(null); currentPolygon = null; }
@@ -13387,6 +13705,7 @@ document.getElementById('btnViewMode').onclick = () => {
 };
 
 window.exitAdminDrawMode_ = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
     const viewBtn = document.getElementById('btnViewMode');
@@ -15398,6 +15717,7 @@ document.getElementById('step1SaveBtn').onclick = () => {
 
 // 🌟変更：やり直すボタンを押したときに、選択状態をキープして復活させる！
 document.getElementById('backToStep1Btn').onclick = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     window._adminMultiRegQueue = null;
     window._adminMultiRegIndex = 0;
     const stepTitle = document.getElementById('drawStep2Title');
@@ -16414,6 +16734,7 @@ window.pasteDrawingFieldGoogleMapsUrl_ = async () => {
 
 // 🌟変更：合体した外郭を「1つの圃場」として保存する
 document.getElementById('finalSaveBtn').onclick = async () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const n = document.getElementById('fieldName').value, l = document.getElementById('fieldLocation').value, c = document.getElementById('fieldCondition').value, soil = (document.getElementById('fieldSoilType') || {}).value || '', s = document.getElementById('fieldStatus').value, t = "";
     const directDumpConditions = readDirectDumpConditions_('fieldDirectDumpConditions');
     const directDumpAllowed = isFourTonDumpAllowed_(directDumpConditions);
@@ -16523,6 +16844,7 @@ document.getElementById('finalSaveBtn').onclick = async () => {
 };
 
 window.openLocationPinForm_ = (markerObj) => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const lat = markerObj && markerObj.getPosition ? markerObj.getPosition().lat() : null;
     const lng = markerObj && markerObj.getPosition ? markerObj.getPosition().lng() : null;
     const posLabel = (lat != null && lng != null) ? `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}` : '';
@@ -16542,9 +16864,9 @@ window.openLocationPinForm_ = (markerObj) => {
         ${posLabel ? `<div style="font-size:11px; color:#888; margin-bottom:8px; text-align:center;">📍 ${posLabel}</div>` : ''}
         <div style="font-size:12px; color:#6D4C41; background:#FFF8E1; border:1px solid #FFE082; border-radius:8px; padding:8px 10px; margin-bottom:10px; line-height:1.45;">地図のこの場所が黄色く光ります。登録した拠点名は、圃場・看板・機械などの拠点の選択肢に出ます。</div>
         <label style="font-size:12px; font-weight:bold; color:#555;">拠点名 *</label>
-        <input type="text" id="pinLocName" class="form-input" placeholder="例: 本社農場" style="margin-bottom:8px;">
+        ${wrapAdminVoiceInputHtml_('pinLocName', `<input type="text" id="pinLocName" class="form-input pm-voice-input" placeholder="例: 本社農場">`, { marginBottom: '8px', ariaLabel: '音声で拠点名を入力' })}
         <label style="font-size:12px; font-weight:bold; color:#555;">タグ略称</label>
-        <input type="text" id="pin_location_tag_abbreviation" class="form-input" maxlength="10" placeholder="例: 徳阿" style="margin-bottom:4px;">
+        ${wrapAdminVoiceInputHtml_('pin_location_tag_abbreviation', `<input type="text" id="pin_location_tag_abbreviation" class="form-input pm-voice-input" maxlength="10" placeholder="例: 徳阿">`, { marginBottom: '4px', ariaLabel: '音声でタグ略称を入力' })}
         <div style="font-size:11px; color:#777; margin-bottom:8px;">栽培タグに使います。空欄のときは拠点名を使います。</div>
         <label style="font-size:12px; font-weight:bold; color:#555;">都道府県 / 市区町村</label>
         <div id="pin_location_geo_status" style="font-size:11px; color:#6D4C41; margin-bottom:6px; min-height:16px;"></div>
@@ -16554,7 +16876,7 @@ window.openLocationPinForm_ = (markerObj) => {
             <option value="">先に県を選択</option>
           </select>
         </div>
-        <input type="text" id="pin_location_city_custom" class="form-input" style="margin-bottom:8px; display:none;" placeholder="市・町・村を手入力">
+        ${wrapAdminVoiceInputHtml_('pin_location_city_custom', `<input type="text" id="pin_location_city_custom" class="form-input pm-voice-input" style="margin-bottom:0; display:none;" placeholder="市・町・村を手入力">`, { marginBottom: '8px', wrapId: 'pin_location_city_custom_wrap', hidden: true, ariaLabel: '音声で市区町村を入力' })}
         <label style="font-size:12px; font-weight:bold; color:#555; display:block; margin-bottom:4px;">産地（複数可）</label>
         ${buildClimateCheckboxesHtml('pin', [])}
         <div style="display:flex; gap:8px; margin-top:14px;">
@@ -16688,6 +17010,7 @@ function autoFillLocationPinFields_(lat, lng, reqSeq, autoState) {
 }
 
 window.saveLocationPin_ = async () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const nameEl = document.getElementById('pinLocName');
     const name = nameEl ? String(nameEl.value || '').trim() : '';
     if (!name) { customAlert('拠点名を入力してください'); return; }
@@ -16811,6 +17134,7 @@ window.previewPlacePinKind_ = (kind) => {
 };
 
 window.openPlacePinForm_ = (markerObj) => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const lat = markerObj && markerObj.getPosition ? markerObj.getPosition().lat() : null;
     const lng = markerObj && markerObj.getPosition ? markerObj.getPosition().lng() : null;
     const posLabel = (lat != null && lng != null) ? `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}` : '';
@@ -16832,12 +17156,12 @@ window.openPlacePinForm_ = (markerObj) => {
         ${posLabel ? `<div style="font-size:11px; color:#888; margin-bottom:8px; text-align:center;">📍 ${posLabel}</div>` : ''}
         <div style="font-size:12px; color:#0D47A1; background:#E3F2FD; border:1px solid #90CAF9; border-radius:8px; padding:8px 10px; margin-bottom:10px; line-height:1.45;">看板や拠点とは別の目印です。出荷先の店舗や、作業で使う場所を地図に残せます。拠点の選択肢には追加されません。</div>
         <label style="font-size:12px; font-weight:bold; color:#555;">地点名 *</label>
-        <input type="text" id="placePinName" class="form-input" placeholder="例: ○○農協、直売所、集荷場" style="margin-bottom:8px;">
+        ${wrapAdminVoiceInputHtml_('placePinName', `<input type="text" id="placePinName" class="form-input pm-voice-input" placeholder="例: ○○農協、直売所、集荷場">`, { marginBottom: '8px', ariaLabel: '音声で地点名を入力' })}
         <div style="font-size:12px; font-weight:bold; color:#555; margin-bottom:4px;">種類</div>
         <label style="display:block; font-size:14px; margin-bottom:4px;"><input type="radio" name="placePinKind" value="ship" checked onchange="previewPlacePinKind_('ship')"> 🏪 出荷先店舗</label>
         <label style="display:block; font-size:14px; margin-bottom:8px;"><input type="radio" name="placePinKind" value="use" onchange="previewPlacePinKind_('use')"> 📌 利用する場所</label>
         <label style="font-size:12px; font-weight:bold; color:#555;">メモ</label>
-        <textarea id="placePinMemo" class="form-input" rows="2" placeholder="例: 朝8時集荷、裏口から搬入" style="margin-bottom:8px; resize:vertical;"></textarea>
+        ${wrapAdminVoiceInputHtml_('placePinMemo', `<textarea id="placePinMemo" class="form-input pm-voice-input" rows="2" placeholder="例: 朝8時集荷、裏口から搬入" style="resize:vertical;"></textarea>`, { marginBottom: '8px', isTextarea: true, ariaLabel: '音声でメモを入力' })}
         <label style="font-size:12px; font-weight:bold; color:#555;">関連する拠点（任意）</label>
         <select id="placePinBase" class="form-input" style="margin-bottom:4px;">${baseOptions}</select>
         <div style="font-size:11px; color:#777; margin-bottom:8px;">どの拠点から使う場所かだけ残します。地点名そのものは拠点にはなりません。</div>
@@ -16858,6 +17182,7 @@ window.openPlacePinForm_ = (markerObj) => {
 };
 
 window.savePlacePin_ = async () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const nameEl = document.getElementById('placePinName');
     const name = nameEl ? String(nameEl.value || '').trim() : '';
     if (!name) { customAlert('地点名を入力してください'); return; }
@@ -16924,6 +17249,7 @@ window.savePlacePin_ = async () => {
 };
 
 window.saveM = async () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const isParent = !!(window._signRegState && window._signRegState.signKind === 'parent');
     const nameEl = document.getElementById('mName');
     const n = nameEl ? String(nameEl.value || '').trim() : '';
@@ -19265,6 +19591,7 @@ window.openFieldOptionManager_ = (kind, autoFocusAdd = false, targetSelectId = '
 };
 
 window.closeFieldOptionManager_ = () => {
+    if (typeof window.stopAdminVoiceInput_ === 'function') window.stopAdminVoiceInput_(true);
     const modal = document.getElementById('modal');
     if (modal) modal.style.display = 'none';
     if (window._fieldOptMgrState) window._fieldOptMgrState.editingIdx = -1;
@@ -19461,7 +19788,7 @@ function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
             if (st.editingIdx === idx) {
                 return `
             <div style="display:flex; align-items:center; gap:6px; padding:6px 8px; border-bottom:1px solid #eee; background:#E3F2FD; border-radius:4px; margin-bottom:4px;">
-                <input type="text" id="editFieldOptionInput" value="${safeItem}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminSaveEditFieldOptionItem_(${idx});}else if(event.key==='Escape'){event.preventDefault();adminCancelEditFieldOptionItem_();}" style="flex:1; min-width:0; padding:6px 8px; border:1px solid #1976d2; border-radius:4px; font-size:13px;">
+                ${wrapAdminVoiceInputHtml_('editFieldOptionInput', `<input type="text" id="editFieldOptionInput" class="pm-voice-input" value="${safeItem}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminSaveEditFieldOptionItem_(${idx});}else if(event.key==='Escape'){event.preventDefault();adminCancelEditFieldOptionItem_();}" style="width:100%; box-sizing:border-box; padding:6px 40px 6px 8px; border:1px solid #1976d2; border-radius:4px; font-size:13px; margin-bottom:0;">`, { marginBottom: '0', extraFieldStyle: 'flex:1; min-width:0;', ariaLabel: '音声で項目名を入力' })}
                 <button type="button" onclick="adminSaveEditFieldOptionItem_(${idx})" style="background:#1976d2; color:#fff; border:none; border-radius:4px; padding:6px 10px; font-size:12px; cursor:pointer; font-weight:bold; flex-shrink:0;">保存</button>
                 <button type="button" onclick="adminCancelEditFieldOptionItem_()" style="background:#eceff1; color:#455A64; border:1px solid #cfd8dc; border-radius:4px; padding:6px 8px; font-size:12px; cursor:pointer; font-weight:bold; flex-shrink:0;">取消</button>
             </div>`;
@@ -19489,7 +19816,7 @@ function renderFieldOptionManagerModalUI_(autoFocusAdd = false) {
             <div style="margin-bottom:15px; background:#f0f4c3; padding:10px; border-radius:6px;">
                 <label style="font-size:12px; font-weight:bold; color:#33691E; display:block; margin-bottom:4px;">➕ 新規${escapeAdminLogHtml_(meta.label)}の追加</label>
                 <div style="display:flex; gap:6px;">
-                    <input type="text" id="newFieldOptionInput" placeholder="${escapeAdminLogHtml_(meta.placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminAddNewFieldOptionItem_();}" style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;">
+                    ${wrapAdminVoiceInputHtml_('newFieldOptionInput', `<input type="text" id="newFieldOptionInput" class="pm-voice-input" placeholder="${escapeAdminLogHtml_(meta.placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();adminAddNewFieldOptionItem_();}" style="width:100%; box-sizing:border-box; padding:6px 40px 6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px; margin-bottom:0;">`, { marginBottom: '0', extraFieldStyle: 'flex:1; min-width:0;', ariaLabel: '音声で新規項目名を入力' })}
                     <button type="button" onclick="adminAddNewFieldOptionItem_()" style="background:#4CAF50; color:white; border:none; padding:6px 12px; border-radius:4px; font-weight:bold; cursor:pointer; font-size:13px;">追加</button>
                 </div>
             </div>`;

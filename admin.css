@@ -1092,3 +1092,103 @@ html.admin-reg-mode #mapSearchInput:focus {
 [data-dev-only="1"][hidden] {
   display: none !important;
 }
+
+.pm-voice-field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.pm-voice-input-wrap {
+  position: relative;
+  width: 100%;
+  display: block;
+}
+
+.pm-voice-input-wrap .form-input.pm-voice-input {
+  padding-right: 40px;
+  margin-bottom: 0;
+}
+
+.pm-voice-input-wrap.is-voice-hidden .form-input.pm-voice-input {
+  padding-right: 8px;
+}
+
+.pm-voice-input-wrap.is-voice-hidden .pm-voice-mic-btn {
+  display: none;
+}
+
+.pm-voice-mic-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #C5E1A5;
+  background: #F1F8E9;
+  color: #2E7D32;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.pm-voice-mic-btn:hover {
+  background: #DCEDC8;
+  border-color: #9CCC65;
+}
+
+.pm-voice-input-wrap--textarea .pm-voice-mic-btn {
+  top: 6px;
+  transform: none;
+}
+
+.pm-voice-mic-btn.is-listening {
+  background: #D32F2F;
+  border-color: #B71C1C;
+  color: #fff;
+  animation: pmVoiceMicPulse 1.2s ease-in-out infinite;
+}
+
+.pm-voice-input-wrap.is-listening .form-input {
+  border-color: #D32F2F;
+  box-shadow: 0 0 0 2px rgba(211, 47, 47, 0.18);
+}
+
+.pm-voice-status {
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 3px;
+  color: #D32F2F;
+  font-weight: bold;
+  display: none;
+  text-align: left;
+}
+
+.pm-voice-status.is-visible {
+  display: block;
+}
+
+.pm-voice-status.is-error {
+  color: #C62828;
+}
+
+.pm-voice-status.is-ok {
+  color: #2E7D32;
+}
+
+@keyframes pmVoiceMicPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(211, 47, 47, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(211, 47, 47, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(211, 47, 47, 0);
+  }
+}

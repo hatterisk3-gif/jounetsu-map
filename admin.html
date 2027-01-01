@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
 
-  <link rel="stylesheet" href="admin.css?v=1788600000749">
+  <link rel="stylesheet" href="admin.css?v=1788600000767">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
   <link rel="stylesheet" href="map-print-guide.css?v=1788600000756">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="weather-gear-advisor.css?v=1788600000757">
   <link rel="stylesheet" href="sheet-importer.css?v=1788600000608">
   <link rel="stylesheet" href="find-hub.css?v=1788600000736">
-  <script src="ui-icons.js?v=1788600000736"></script>
+  <script src="ui-icons.js?v=1788600000767"></script>
   <script src="swipe-back.js?v=1788600000616" defer></script>
   <script src="i18n.js?v=1788600000711" defer></script>
 </head>
@@ -1024,7 +1024,17 @@
             style="flex:1; padding:7px 8px; border-radius:8px; border:1.5px solid #CFD8DC; background:#fff; color:#455A64; font-size:12px; font-weight:bold; cursor:pointer;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="location" aria-hidden="true"></span>住所から入れる</button>
         </div>
         <div id="fieldNameAddressPicker" style="display:none; margin-bottom:8px;"></div>
-        <input type="text" id="fieldName" class="form-input" placeholder="圃場の名前を入力..." oninput="onFieldNameInputChange_()" style="margin-bottom:8px;">
+        <div id="fieldNameVoiceField" class="pm-voice-field" style="margin-bottom:8px;">
+          <div id="fieldNameVoiceWrap" class="pm-voice-input-wrap">
+            <input type="text" id="fieldName" class="form-input pm-voice-input" placeholder="圃場の名前を入力..." oninput="onFieldNameInputChange_()">
+            <button type="button" id="btnFieldNameVoiceMic" class="pm-voice-mic-btn" data-voice-for="fieldName"
+              onmousedown="event.preventDefault()" onclick="toggleAdminVoiceInput_('fieldName')"
+              aria-label="音声で圃場名を入力" aria-pressed="false" title="音声で入力">
+              <span class="pm-ni pm-ni--chip" data-ni="microphone" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div id="fieldNameVoiceStatus" class="pm-voice-status" role="status" aria-live="polite"></div>
+        </div>
         <div id="fieldStartNumberWrap" style="display:none;">
           <label class="form-label" for="fieldStartNumber">開始番号</label>
           <input type="number" id="fieldStartNumber" class="form-input" placeholder="1" value="1" min="0.1" step="0.1"
@@ -1235,7 +1245,7 @@
   <script src="map-print-guide.js?v=1788600000756" defer></script>
   <script src="machine-taxonomy.js?v=1788600000637" defer></script>
   <script src="cultivation-alerts.js?v=1788600000736" defer></script>
-  <script src="admin.js?v=1788600000765" defer></script>
+  <script src="admin.js?v=1788600000767" defer></script>
   <script src="find-hub.js?v=1788600000736" defer></script>
   <script src="inventory.js?v=1788600000659" defer></script>
   <script src="sheet-importer.js?v=1788600000608" defer></script>
@@ -1244,7 +1254,7 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000766" defer></script>
+  <script src="release-notes.js?v=1788600000767" defer></script>
   <script src="tracking.js?v=1788600000758" defer></script>
   <script src="cad.js?v=1788600000750" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
