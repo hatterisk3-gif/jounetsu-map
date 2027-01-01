@@ -181,6 +181,11 @@
   gap: 12px;
 }
 
+.sl-body > *,
+.sl-submodal-body > * {
+  flex-shrink: 0;
+}
+
 .sl-storage-banner {
   background: #fffbeb;
   border: 1px solid #fcd34d;
@@ -193,11 +198,13 @@
 
 /* 月セレクタピル */
 .sl-month-pills {
+  flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  -webkit-overflow-scrolling: touch;
+  overflow: visible;
+  padding: 2px 0;
 }
 
 .sl-month-pill {
@@ -1007,6 +1014,10 @@
   .sl-kpi-grid {
     grid-template-columns: 1fr;
     gap: 7px;
+  }
+  .sl-month-pill {
+    padding: 5px 8px;
+    font-size: 11.5px;
   }
   .sl-kpi-value {
     font-size: 18px;
