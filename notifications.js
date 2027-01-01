@@ -530,6 +530,8 @@
     hvPollTimer: null,
     activeHouseVentInfo: null,
     activeHouseVentMinimized: false,
+    deferredHouseVent: null,
+    tutorialListenerBound: false,
     reminderTickTimer: null,
     deliveryPollTimer: null,
     shippingDeadlines: [],
@@ -1744,8 +1746,64 @@
     if (force) {
       state.activeHouseVentInfo = null;
       state.activeHouseVentMinimized = false;
+      state.deferredHouseVent = null;
     }
     cleanupBannerStackIfEmpty();
+  }
+
+  function isTutorialActive() {
+    if (global.PassionMapTutorial && typeof global.PassionMapTutorial.isActive === 'function' && global.PassionMapTutorial.isActive()) {
+      return true;
+    }
+    return Boolean(document.getElementById('pmTutorialRoot'));
+  }
+
+  function isHouseVentInfoDismissed(info) {
+    if (!info) return false;
+    const isTest = Boolean(info.isTest || String(info.title || '').indexOf('【テスト】') === 0);
+    if (isTest) return false;
+    try {
+      if (info.dismissKey && localStorage.getItem('pmHouseVentDismissed:' + info.dismissKey)) {
+        return true;
+      }
+      if (Array.isArray(info.extraDismissKeys)) {
+        for (let i = 0; i < info.extraDismissKeys.length; i++) {
+          const k = info.extraDismissKeys[i];
+          if (k && localStorage.getItem('pmHouseVentDismissed:' + k)) {
+            return true;
+          }
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function flushDeferredHouseVent() {
+    if (isTutorialActive()) return;
+    const deferred = state.deferredHouseVent;
+    if (!deferred || !deferred.info) return;
+    state.deferredHouseVent = null;
+    if (isHouseVentInfoDismissed(deferred.info)) return;
+    showHouseVentBanner(deferred.info, deferred.opts || {});
+  }
+
+  function handleTutorialStateChange(ev) {
+    const active = Boolean(ev && ev.detail && ev.detail.active);
+    if (active) {
+      const modal = document.getElementById('pmHouseVentModal');
+      if (modal) {
+        if (state.activeHouseVentInfo && !state.activeHouseVentMinimized) {
+          state.deferredHouseVent = {
+            info: state.activeHouseVentInfo,
+            opts: { skipChime: true, forceExpand: true }
+          };
+          state.activeHouseVentInfo = null;
+        }
+        modal.remove();
+      }
+    } else if (state.deferredHouseVent) {
+      setTimeout(flushDeferredHouseVent, 250);
+    }
   }
 
   function confirmHouseVentAlert(info) {
@@ -1918,6 +1976,15 @@
     const isTest = Boolean(info.isTest || String(info.title || '').indexOf('【テスト】') === 0);
     // すでに同じ未確認通知を表示中（または一時退避中）なら再描画・チャイム再再生しない
     if (!opts.forceExpand && !isTest && state.activeHouseVentInfo && info.dismissKey && state.activeHouseVentInfo.dismissKey === info.dismissKey) {
+      return;
+    }
+
+    if (isTutorialActive()) {
+      if (!isHouseVentInfoDismissed(info)) {
+        state.deferredHouseVent = { info: info, opts: Object.assign({}, opts) };
+      }
+      const existingModal = document.getElementById('pmHouseVentModal');
+      if (existingModal) existingModal.remove();
       return;
     }
 
@@ -7513,6 +7580,10 @@
   }
 
   function init() {
+    if (!state.tutorialListenerBound) {
+      document.addEventListener('passionmap:tutorial-state', handleTutorialStateChange);
+      state.tutorialListenerBound = true;
+    }
     global.addEventListener('passionmap:bridge-ready', function () {
       if (hasActiveSession() && !state.initTriggered) {
         onInitData();

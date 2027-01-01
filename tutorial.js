@@ -398,6 +398,18 @@
     positionCardAndSpotlight(step);
   }
 
+  function emitTutorialState(active, pageKey) {
+    try {
+      document.dispatchEvent(new CustomEvent('passionmap:tutorial-state', {
+        detail: { active: !!active, pageKey: String(pageKey || '') }
+      }));
+    } catch (e) {}
+  }
+
+  function isActive() {
+    return Boolean(activeState);
+  }
+
   function close(opts) {
     if (!activeState) return;
     var o = opts || {};
@@ -412,6 +424,9 @@
     if (st.root && st.root.parentNode) {
       st.root.parentNode.removeChild(st.root);
     }
+    if (!o.silent) {
+      emitTutorialState(false, st.pageKey);
+    }
   }
 
   function start(pageKey, opts) {
@@ -421,7 +436,7 @@
     var o = opts || {};
     if (!o.force && isSeen(key)) return false;
 
-    close({ markDone: false });
+    close({ markDone: false, silent: true });
     ensureStyles();
 
     var root = document.createElement('div');
@@ -527,6 +542,7 @@
     document.addEventListener('keydown', onKeyDown);
 
     renderCurrentStep();
+    emitTutorialState(true, key);
     return true;
   }
 
@@ -580,6 +596,12 @@
     var pgSheet = document.getElementById('pgSheet');
     if (pgSheet && pgSheet.classList.contains('is-open')) return false;
 
+    var hvModal = document.getElementById('pmHouseVentModal');
+    if (hvModal && isBlockingVisible(hvModal)) return false;
+
+    var notifyModal = document.querySelector('.pm-notify-backdrop');
+    if (notifyModal && isBlockingVisible(notifyModal)) return false;
+
     return true;
   }
 
@@ -622,6 +644,7 @@
   global.PassionMapTutorial = {
     start: start,
     close: close,
+    isActive: isActive,
     isSeen: isSeen,
     reset: reset,
     detectPageKey: detectPageKey
