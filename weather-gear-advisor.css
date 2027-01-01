@@ -27,6 +27,11 @@
   -webkit-overflow-scrolling: touch;
 }
 
+/* スケジュール画面の右サイドFAB(.schedule-side-fabs:3500, .sched-vp-*:3600)より前面、#scheduleModal(4000)より背面 */
+#wgaScheduleBannerStack {
+  z-index: 3700;
+}
+
 .wga-banner {
   position: relative;
   width: 100%;
@@ -187,8 +192,13 @@
   font-size: 16px;
   line-height: 1;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   cursor: pointer;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 
 .wga-rain-graph {
@@ -993,6 +1003,11 @@ body:has(#mapActionBar.map-selecting-mode) #wgaWorkerBannerStack {
     top: 50%;
     width: calc(100vw - 16px);
     max-height: min(78vh, calc(100dvh - 24px));
+  }
+  .wga-banner-close {
+    width: 32px;
+    height: 32px;
+    font-size: 18px;
   }
   .wga-modal-dialog {
     max-height: 94vh;
