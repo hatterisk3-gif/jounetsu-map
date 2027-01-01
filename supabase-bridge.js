@@ -30894,9 +30894,343 @@
     });
   }
 
+  // ========================================================================
+  // 法定帳簿（収支記録・月別集計・Gemini Decision 2 簡単入力）
+  // ========================================================================
+  function registerStatutoryLedgerHandlers_() {
+    var SL_FALLBACK_PREFIX_ = 'statutory_ledger.entry.';
+    var SL_CATEGORIES_ = [
+      { key: 'sales', label: '販売金額', entryType: 'income' },
+      { key: 'misc_income', label: '雑収入', entryType: 'income' },
+      { key: 'rent', label: '小作・賃借料', entryType: 'expense' },
+      { key: 'seeds', label: '種苗費', entryType: 'expense' },
+      { key: 'fertilizer', label: '肥料費', entryType: 'expense' },
+      { key: 'tools', label: '農具費', entryType: 'expense' },
+      { key: 'pesticide', label: '農薬費', entryType: 'expense' },
+      { key: 'packing_freight', label: '荷造運賃手数料', entryType: 'expense' },
+      { key: 'materials', label: '諸材料費', entryType: 'expense' },
+      { key: 'repair', label: '修繕費', entryType: 'expense' },
+      { key: 'workwear', label: '作業用衣料費', entryType: 'expense' },
+      { key: 'misc_expense', label: '雑費', entryType: 'expense' },
+      { key: 'utilities', label: '動力光熱費', entryType: 'expense' },
+      { key: 'land_improvement', label: '土地改良費', entryType: 'expense' },
+      { key: 'labor', label: '雇人費', entryType: 'expense' },
+      { key: 'depreciation', label: '減価償却費', entryType: 'expense' }
+    ];
+    var SL_CAT_MAP_ = {};
+    SL_CATEGORIES_.forEach(function (c) { SL_CAT_MAP_[c.key] = c; });
+
+    function slIsMissingTableErr_(err) {
+      var msg = String((err && err.message) || err || '');
+      return /404|42P01|PGRST205|statutory_ledger_entries/i.test(msg);
+    }
+
+    function slTodayJstYmd_() {
+      var d = new Date(Date.now() + 9 * 3600 * 1000);
+      var z = function (n) { return n < 10 ? '0' + n : String(n); };
+      return d.getUTCFullYear() + '-' + z(d.getUTCMonth() + 1) + '-' + z(d.getUTCDate());
+    }
+
+    function slNormalizeYear_(raw) {
+      var y = Number(raw);
+      if (Number.isInteger(y) && y >= 1900 && y <= 2100) return y;
+      return Number(slTodayJstYmd_().slice(0, 4));
+    }
+
+    function slNormalizeRow_(r, isFallback) {
+      r = r || {};
+      var catKey = String(r.category_key || r.categoryKey || '').trim();
+      var catDef = SL_CAT_MAP_[catKey] || null;
+      var entryType = String(r.entry_type || r.entryType || (catDef ? catDef.entryType : 'expense')).trim();
+      if (entryType !== 'income' && entryType !== 'expense') {
+        entryType = catDef ? catDef.entryType : 'expense';
+      }
+      var amt = Math.round(Number(r.amount) || 0);
+      if (!Number.isFinite(amt) || amt < 0) amt = 0;
+      var confRaw = r.ai_confidence != null ? r.ai_confidence : r.aiConfidence;
+      var conf = (confRaw != null && confRaw !== '' && isFinite(Number(confRaw))) ? Number(confRaw) : null;
+      return {
+        id: String(r.id || ''),
+        entryDate: String(r.entry_date || r.entryDate || '').slice(0, 10),
+        summary: String(r.summary || ''),
+        entryType: entryType,
+        categoryKey: catKey || (entryType === 'income' ? 'sales' : 'misc_expense'),
+        categoryLabel: String(r.category_label || r.categoryLabel || (catDef ? catDef.label : '')),
+        amount: amt,
+        note: String(r.note || ''),
+        inputMethod: String(r.input_method || r.inputMethod || 'manual') === 'ai_decision' ? 'ai_decision' : 'manual',
+        aiConfidence: conf,
+        createdBy: String(r.created_by || r.createdBy || ''),
+        createdAt: String(r.created_at || r.createdAt || ''),
+        updatedAt: String(r.updated_at || r.updatedAt || ''),
+        storageMode: isFallback ? 'org_settings_fallback' : 'table'
+      };
+    }
+
+    function slSortEntries_(items) {
+      return items.sort(function (a, b) {
+        if (a.entryDate !== b.entryDate) return a.entryDate < b.entryDate ? -1 : 1;
+        return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+      });
+    }
+
+    async function slResolveOrgName_() {
+      try {
+        var ctx = await getOrgContext_();
+        return String((ctx && (ctx.orgName || ctx.name)) || '').trim();
+      } catch (e) {
+        return '';
+      }
+    }
+
+    registerAction('listStatutoryLedgerEntries', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var year = slNormalizeYear_(params.year);
+      var fromDate = year + '-01-01';
+      var toDate = year + '-12-31';
+      var orgName = await slResolveOrgName_();
+
+      try {
+        var q = 'org_id=eq.' + encodeURIComponent(orgId) +
+          '&entry_date=gte.' + encodeURIComponent(fromDate) +
+          '&entry_date=lte.' + encodeURIComponent(toDate) +
+          '&select=id,entry_date,summary,entry_type,category_key,category_label,amount,note,input_method,ai_confidence,created_by,created_at,updated_at' +
+          '&order=entry_date.asc,created_at.asc';
+        var rows = await restSelectAll_('statutory_ledger_entries', q);
+        var items = (Array.isArray(rows) ? rows : []).map(function (r) {
+          return slNormalizeRow_(r, false);
+        });
+        return {
+          year: year,
+          orgName: orgName,
+          items: slSortEntries_(items),
+          storageMode: 'table'
+        };
+      } catch (err) {
+        if (!slIsMissingTableErr_(err)) throw err;
+        var fbRows = await restSelectAll_(
+          'org_settings',
+          'org_id=eq.' + encodeURIComponent(orgId) +
+          '&setting_key=like.' + encodeURIComponent(SL_FALLBACK_PREFIX_ + '*') +
+          '&select=setting_key,value,updated_at'
+        ).catch(function () { return []; });
+        var fbItems = (Array.isArray(fbRows) ? fbRows : [])
+          .map(function (r) {
+            var val = (r && r.value && typeof r.value === 'object') ? r.value : {};
+            var idFromKey = String((r && r.setting_key) || '').slice(SL_FALLBACK_PREFIX_.length);
+            return slNormalizeRow_(Object.assign({}, val, { id: val.id || idFromKey }), true);
+          })
+          .filter(function (it) {
+            return !!it.id && it.entryDate >= fromDate && it.entryDate <= toDate;
+          });
+        return {
+          year: year,
+          orgName: orgName,
+          items: slSortEntries_(fbItems),
+          storageMode: 'org_settings_fallback'
+        };
+      }
+    });
+
+    registerAction('saveStatutoryLedgerEntry', async function (params) {
+      params = params || {};
+      var orgId = await resolveCurrentOrgId_();
+      var id = String(params.id || '').trim();
+      var entryDate = String(params.entryDate || '').trim().replace(/\//g, '-');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
+        throw new Error('日付を YYYY-MM-DD 形式で入力してください');
+      }
+      var dtCheckParts = entryDate.split('-').map(Number);
+      var dtCheck = new Date(Date.UTC(dtCheckParts[0], dtCheckParts[1] - 1, dtCheckParts[2]));
+      if (dtCheck.getUTCFullYear() !== dtCheckParts[0] || (dtCheck.getUTCMonth() + 1) !== dtCheckParts[1] || dtCheck.getUTCDate() !== dtCheckParts[2]) {
+        throw new Error('存在しない日付です');
+      }
+
+      var summary = String(params.summary || '').trim().slice(0, 200);
+      if (!summary) throw new Error('摘要を入力してください');
+
+      var categoryKey = String(params.categoryKey || '').trim();
+      var catDef = SL_CAT_MAP_[categoryKey];
+      if (!catDef) throw new Error('勘定科目を正しく選択してください');
+
+      var entryType = String(params.entryType || catDef.entryType).trim();
+      if (entryType !== catDef.entryType) {
+        throw new Error('区分（収入／経費）と勘定科目の組み合わせが一致しません');
+      }
+
+      var rawAmount = String(params.amount == null ? '' : params.amount)
+        .replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+        .replace(/[,，\s円¥￥]/g, '');
+      var amount = Math.round(Number(rawAmount));
+      if (!rawAmount || !Number.isFinite(amount) || amount < 0) {
+        throw new Error('金額は0以上の数値で入力してください');
+      }
+
+      var note = String(params.note || '').trim().slice(0, 500);
+      var inputMethod = String(params.inputMethod || 'manual') === 'ai_decision' ? 'ai_decision' : 'manual';
+      var aiConfidence = (params.aiConfidence != null && params.aiConfidence !== '' && isFinite(Number(params.aiConfidence)))
+        ? Math.max(0, Math.min(1, Number(params.aiConfidence)))
+        : null;
+      var createdBy = String(params.createdBy || '').trim().slice(0, 80);
+
+      var payload = {
+        org_id: orgId,
+        entry_date: entryDate,
+        summary: summary,
+        entry_type: entryType,
+        category_key: catDef.key,
+        category_label: catDef.label,
+        amount: amount,
+        note: note,
+        input_method: inputMethod,
+        ai_confidence: aiConfidence,
+        created_by: createdBy
+      };
+
+      async function saveFallback_(targetId) {
+        var fbId = targetId || ('fallback_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+        var nowIso = new Date().toISOString();
+        var fbVal = Object.assign({}, payload, {
+          id: fbId,
+          created_at: params.createdAt || nowIso,
+          updated_at: nowIso
+        });
+        await restFetch('rest/v1/org_settings?on_conflict=org_id,setting_key', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            org_id: orgId,
+            setting_key: SL_FALLBACK_PREFIX_ + fbId,
+            value: fbVal,
+            updated_by: createdBy
+          })
+        });
+        return {
+          success: true,
+          item: slNormalizeRow_(fbVal, true),
+          storageMode: 'org_settings_fallback'
+        };
+      }
+
+      if (id && id.indexOf('fallback_') === 0) {
+        return await saveFallback_(id);
+      }
+
+      try {
+        if (id) {
+          var updatedPayload = {
+            entry_date: entryDate,
+            summary: summary,
+            entry_type: entryType,
+            category_key: catDef.key,
+            category_label: catDef.label,
+            amount: amount,
+            note: note,
+            input_method: inputMethod,
+            ai_confidence: aiConfidence
+          };
+          var updated = await restFetch(
+            'rest/v1/statutory_ledger_entries?org_id=eq.' + encodeURIComponent(orgId) +
+            '&id=eq.' + encodeURIComponent(id),
+            {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                Prefer: 'return=representation'
+              },
+              body: JSON.stringify(updatedPayload)
+            }
+          );
+          var savedUpd = Array.isArray(updated) ? updated[0] : updated;
+          return {
+            success: true,
+            item: slNormalizeRow_(savedUpd || Object.assign({}, payload, { id: id }), false),
+            storageMode: 'table'
+          };
+        } else {
+          var inserted = await restFetch('rest/v1/statutory_ledger_entries', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Prefer: 'return=representation'
+            },
+            body: JSON.stringify(payload)
+          });
+          var savedIns = Array.isArray(inserted) ? inserted[0] : inserted;
+          return {
+            success: true,
+            item: slNormalizeRow_(savedIns || payload, false),
+            storageMode: 'table'
+          };
+        }
+      } catch (err) {
+        if (!slIsMissingTableErr_(err)) throw err;
+        return await saveFallback_(id || '');
+      }
+    });
+
+    registerAction('deleteStatutoryLedgerEntry', async function (params) {
+      params = params || {};
+      var id = String(params.id || '').trim();
+      if (!id) throw new Error('削除する帳簿IDが指定されていません');
+      var orgId = await resolveCurrentOrgId_();
+      var deletedFromFallback = false;
+
+      if (id.indexOf('fallback_') === 0) {
+        await restFetch(
+          'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+          '&setting_key=eq.' + encodeURIComponent(SL_FALLBACK_PREFIX_ + id),
+          { method: 'DELETE' }
+        );
+        deletedFromFallback = true;
+      } else {
+        try {
+          await restFetch(
+            'rest/v1/statutory_ledger_entries?org_id=eq.' + encodeURIComponent(orgId) +
+            '&id=eq.' + encodeURIComponent(id),
+            { method: 'DELETE' }
+          );
+        } catch (err) {
+          if (!slIsMissingTableErr_(err)) throw err;
+          await restFetch(
+            'rest/v1/org_settings?org_id=eq.' + encodeURIComponent(orgId) +
+            '&setting_key=eq.' + encodeURIComponent(SL_FALLBACK_PREFIX_ + id),
+            { method: 'DELETE' }
+          );
+          deletedFromFallback = true;
+        }
+      }
+
+      return {
+        success: true,
+        id: id,
+        storageMode: deletedFromFallback ? 'org_settings_fallback' : 'table'
+      };
+    });
+
+    registerAction('parseStatutoryLedgerDecision', async function (params) {
+      params = params || {};
+      var text = String(params.text || '').trim();
+      if (!text) throw new Error('入力テキストを入力してください');
+      return await callEdgeFunction_('gemini-proxy', {
+        action: 'parseStatutoryLedgerDecision',
+        params: {
+          text: text.slice(0, 500),
+          defaultDate: String(params.defaultDate || slTodayJstYmd_()).trim(),
+          defaultYear: slNormalizeYear_(params.defaultYear)
+        }
+      });
+    });
+  }
+
   registerFindHubHandlers_();
   registerSheetImportHandlers_();
   registerCropDecisionHandlers_();
+  registerStatutoryLedgerHandlers_();
 
   if (config_.enableAllActions) {
     Object.keys(registeredHandlers_).forEach(function (k) {

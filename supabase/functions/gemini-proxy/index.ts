@@ -2147,6 +2147,463 @@ async function handleDecideCropIcon(
   return data;
 }
 
+// ---- 法定帳簿 簡単入力（Gemini Decisions API: gemini-decision-2）----
+interface StatutoryLedgerCategoryDef {
+  key: string;
+  label: string;
+  entryType: "income" | "expense";
+  criteria: string;
+}
+
+const STATUTORY_LEDGER_CATEGORIES: StatutoryLedgerCategoryDef[] = [
+  {
+    key: "sales",
+    label: "販売金額",
+    entryType: "income",
+    criteria: "農産物・野菜・果物・花・米などの販売収入（JA出荷売上、市場売上、産直市・直売所売上、飲食店・個人直販、売掛回収など）。",
+  },
+  {
+    key: "misc_income",
+    label: "雑収入",
+    entryType: "income",
+    criteria: "販売金額以外の農業関連収入（補助金、助成金、給付金、交付金、共済金、保険金、作業受託料、機械賃貸収入、還付金、スクラップ売却など）。",
+  },
+  {
+    key: "rent",
+    label: "小作・賃借料",
+    entryType: "expense",
+    criteria: "農地・畑・田んぼの小作料、賃借料、倉庫・ハウス・作業場・駐車場の家賃・地代、農機具・車両・リースのレンタル料や賃借料。",
+  },
+  {
+    key: "seeds",
+    label: "種苗費",
+    entryType: "expense",
+    criteria: "種・種子・苗・接ぎ木苗・種いも・球根・プラグ苗・育苗購入費などの購入代金。",
+  },
+  {
+    key: "fertilizer",
+    label: "肥料費",
+    entryType: "expense",
+    criteria: "化成肥料、有機肥料、堆肥、牛糞・鶏糞、石灰、苦土石灰、液肥、追肥、土壌改良用肥料・ミネラル資材などの購入費。",
+  },
+  {
+    key: "tools",
+    label: "農具費",
+    entryType: "expense",
+    criteria: "10万円未満（消耗品扱い）の農機具・工具・クワ・スコップ・剪定ばさみ・鎌・一輪車・コンテナ・じょうろ・刈払機の刃などの購入費。",
+  },
+  {
+    key: "pesticide",
+    label: "農薬費",
+    entryType: "expense",
+    criteria: "殺虫剤、殺菌剤、除草剤、展着剤、農薬、防除剤、フェロモン剤、土壌消毒剤などの購入費。",
+  },
+  {
+    key: "packing_freight",
+    label: "荷造運賃手数料",
+    entryType: "expense",
+    criteria: "段ボール箱、出荷袋、パック、トレイ、ラベル、テープ、荷造り資材、送料、運賃、宅配便、JA・市場・産直市の販売手数料・選果料・出荷手数料。",
+  },
+  {
+    key: "materials",
+    label: "諸材料費",
+    entryType: "expense",
+    criteria: "マルチフィルム、ビニール、不織布、防虫ネット、寒冷紗、支柱、紐、トンネル資材、育苗トレイ、培土、ポット、かん水チューブなどの農業資材費。",
+  },
+  {
+    key: "repair",
+    label: "修繕費",
+    entryType: "expense",
+    criteria: "トラクター・軽トラ・管理機・農機具・パイプハウス・倉庫・ポンプの修理、点検整備、オイル交換、タイヤ交換、部品代などの維持修繕費。",
+  },
+  {
+    key: "workwear",
+    label: "作業用衣料費",
+    entryType: "expense",
+    criteria: "作業服、つなぎ、長靴、地下足袋、安全靴、手袋、軍手、ゴム手袋、合羽・レインウェア、帽子、防除服、マスク、ゴーグルなどの作業用衣料。",
+  },
+  {
+    key: "misc_expense",
+    label: "雑費",
+    entryType: "expense",
+    criteria: "上記・他の経費科目に当てはまらない少額経費（事務用品、文房具、振込手数料、通信費、新聞・書籍、会議費、保険料、租税公課、清掃費など）。",
+  },
+  {
+    key: "utilities",
+    label: "動力光熱費",
+    entryType: "expense",
+    criteria: "ガソリン、軽油、灯油、重油、LPガス、プロパンガス、電気代、水道代、農業用水電力、暖房燃料など動力・光熱・燃料に関する費用。",
+  },
+  {
+    key: "land_improvement",
+    label: "土地改良費",
+    entryType: "expense",
+    criteria: "農地の客土、整地、暗渠排水工事、用水路・排水路の補修、土地改良区賦課金、水利組合費、石垣・法面補修などの土地改良費用。",
+  },
+  {
+    key: "labor",
+    label: "雇人費",
+    entryType: "expense",
+    criteria: "パート・アルバイト・臨時雇用・季節労働者・従業員への給料、賃金、日当、時給、賞与、まかない代、通勤手当、労災関連などの人件費。",
+  },
+  {
+    key: "depreciation",
+    label: "減価償却費",
+    entryType: "expense",
+    criteria: "10万円以上の固定資産（トラクター、コンバイン、トラック、ハウス設備、冷蔵庫、選果機、乾燥機、倉庫など）の減価償却計上額。",
+  },
+];
+
+const STATUTORY_LEDGER_CAT_MAP = new Map<string, StatutoryLedgerCategoryDef>(
+  STATUTORY_LEDGER_CATEGORIES.map((c) => [c.key, c]),
+);
+
+function normalizeLedgerHalfWidth(str: string): string {
+  return String(str || "")
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[／]/g, "/")
+    .replace(/[－—–]/g, "-")
+    .replace(/[，、]/g, ",")
+    .replace(/[．]/g, ".")
+    .replace(/[￥]/g, "¥")
+    .replace(/\u3000/g, " ");
+}
+
+function padLedger2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function makeValidLedgerYmd(y: number, m: number, d: number): string {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return "";
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
+    return "";
+  }
+  return `${y}-${padLedger2(m)}-${padLedger2(d)}`;
+}
+
+function shiftLedgerYmd(baseYmd: string, deltaDays: number): string {
+  const m = baseYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return baseYmd;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
+  return `${dt.getUTCFullYear()}-${padLedger2(dt.getUTCMonth() + 1)}-${padLedger2(dt.getUTCDate())}`;
+}
+
+function extractStatutoryLedgerFieldsDeterministic(
+  rawText: string,
+  defaultDate: string,
+  defaultYear: number,
+): { entryDate: string; dateDetected: boolean; amount: number; amountDetected: boolean; summary: string } {
+  const normalized = normalizeLedgerHalfWidth(rawText).replace(/\s+/g, " ").trim();
+  const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(defaultDate)
+    ? defaultDate
+    : formatJstTimestamp().slice(0, 10).replace(/\//g, "-");
+  const baseYear = Number.isInteger(defaultYear) && defaultYear >= 1900 && defaultYear <= 2100
+    ? defaultYear
+    : Number(baseDate.slice(0, 4));
+
+  let work = normalized;
+  let entryDate = baseDate;
+  let dateDetected = false;
+
+  const consumeDate = (re: RegExp, fn: (m: RegExpMatchArray) => string): boolean => {
+    const m = work.match(re);
+    if (!m) return false;
+    const ymd = fn(m);
+    if (!ymd) return false;
+    entryDate = ymd;
+    dateDetected = true;
+    work = work.replace(m[0], " ");
+    return true;
+  };
+
+  if (!consumeDate(/(?:令和|R)\s*(元|\d{1,2})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})\s*日?/i, (m) => {
+    const eraYear = m[1] === "元" ? 1 : Number(m[1]);
+    return makeValidLedgerYmd(2018 + eraYear, Number(m[2]), Number(m[3]));
+  })) {
+    if (!consumeDate(/(20\d{2})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})\s*日?/, (m) => {
+      return makeValidLedgerYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    })) {
+      if (!consumeDate(/(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日/, (m) => {
+        return makeValidLedgerYmd(baseYear, Number(m[1]), Number(m[2]));
+      })) {
+        if (!consumeDate(/(?<!\d)(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/, (m) => {
+          return makeValidLedgerYmd(baseYear, Number(m[1]), Number(m[2]));
+        })) {
+          if (consumeDate(/(?:一昨日|おととい)/, () => shiftLedgerYmd(baseDate, -2))) {
+            // matched
+          } else if (consumeDate(/(?:昨日|きのう)/, () => shiftLedgerYmd(baseDate, -1))) {
+            // matched
+          } else if (consumeDate(/(?:今日|本日|きょう)/, () => baseDate)) {
+            // matched
+          } else {
+            consumeDate(/(?:明日|あした)/, () => shiftLedgerYmd(baseDate, 1));
+          }
+        }
+      }
+    }
+  }
+
+  let amount = 0;
+  let amountDetected = false;
+
+  const consumeAmount = (re: RegExp, fn: (m: RegExpMatchArray) => number): boolean => {
+    const m = work.match(re);
+    if (!m) return false;
+    const val = Math.round(fn(m));
+    if (!Number.isFinite(val) || val < 0) return false;
+    amount = val;
+    amountDetected = true;
+    work = work.replace(m[0], " ");
+    return true;
+  };
+
+  const toNum = (s: string) => Number(String(s || "").replace(/,/g, ""));
+
+  if (!consumeAmount(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*万\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*千?\s*円?/, (m) => {
+    const man = toNum(m[1]) * 10000;
+    const restRaw = m[2];
+    const hasSen = /千/.test(m[0]);
+    const rest = hasSen ? toNum(restRaw) * 1000 : (toNum(restRaw) < 100 ? toNum(restRaw) * 1000 : toNum(restRaw));
+    return man + rest;
+  })) {
+    if (!consumeAmount(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*万\s*円?/, (m) => toNum(m[1]) * 10000)) {
+      if (!consumeAmount(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*千\s*円?/, (m) => toNum(m[1]) * 1000)) {
+        if (!consumeAmount(/[¥\\]\s*(\d+(?:,\d{3})*)\s*円?/, (m) => toNum(m[1]))) {
+          if (!consumeAmount(/(\d+(?:,\d{3})*)\s*円/, (m) => toNum(m[1]))) {
+            // Standalone number fallback (pick last number token >= 10 or comma-formatted)
+            const matches = Array.from(work.matchAll(/(?<!\d)(\d{1,3}(?:,\d{3})+|\d{2,})(?!\d)/g));
+            if (matches.length > 0) {
+              const last = matches[matches.length - 1];
+              const v = toNum(last[1]);
+              if (Number.isFinite(v) && v >= 10) {
+                amount = Math.round(v);
+                amountDetected = true;
+                const idx = last.index ?? -1;
+                if (idx >= 0) {
+                  work = work.slice(0, idx) + " " + work.slice(idx + last[0].length);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let summary = work
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,、。・:：/／\-]+|[\s,、。・:：/／\-]+$/g, "")
+    .replace(/^(?:に|で|を|は|が)\s+/, "")
+    .replace(/\s+(?:に|で|を|は|が)$/, "")
+    .replace(/(?:を購入した|を買った|を支払った|を払った|を入金|の売上|が売れた|の請求|を振り込んだ|で支出|で収入)$/g, "")
+    .replace(/^[\s,、。・:：]+|[\s,、。・:：]+$/g, "")
+    .trim();
+
+  if (!summary) {
+    summary = rawText.trim().slice(0, 120);
+  }
+
+  return {
+    entryDate,
+    dateDetected,
+    amount,
+    amountDetected,
+    summary: summary.slice(0, 200),
+  };
+}
+
+async function handleParseStatutoryLedgerDecision(
+  apiKey: string,
+  models: string[],
+  params: Record<string, unknown>,
+) {
+  const rawText = String(params.text || "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, 500);
+  if (!rawText) {
+    throw createGeminiError("入力テキストが空です。", { retryable: false });
+  }
+
+  const todayJst = formatJstTimestamp().slice(0, 10).replace(/\//g, "-");
+  const reqDefaultDate = String(params.defaultDate || "").trim().replace(/\//g, "-");
+  const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(reqDefaultDate) ? reqDefaultDate : todayJst;
+  const reqYear = Number(params.defaultYear);
+  const defaultYear = Number.isInteger(reqYear) && reqYear >= 1900 && reqYear <= 2100
+    ? reqYear
+    : Number(defaultDate.slice(0, 4));
+
+  const det = extractStatutoryLedgerFieldsDeterministic(rawText, defaultDate, defaultYear);
+
+  // 1) Gemini Decision 2: 収入/経費 と 16勘定科目 を 1 回の /v1beta/decisions 呼び出しで校正付き分類
+  const categoryCriteria: Record<string, string> = {};
+  for (const c of STATUTORY_LEDGER_CATEGORIES) {
+    categoryCriteria[c.key] = `${c.label}（${c.entryType === "income" ? "収入" : "経費"}）: ${c.criteria}`;
+  }
+
+  const decisionPayload = {
+    input: [
+      {
+        type: "text",
+        text: [
+          "日本の個人農業・農園の法定帳簿（収支内訳書／青色申告）の記帳メモです。",
+          "内容から「収入か経費か」と「最も適切な勘定科目（16種類）」を分類してください。",
+          `記帳メモ: ${rawText}`,
+        ].join("\n"),
+      },
+    ],
+    questions: {
+      entry_type: {
+        type: "choice",
+        instructions: "この記帳メモは「収入（売上・雑収入）」と「経費（支出・支払い）」のどちらですか？",
+        criteria: {
+          income: "収入（販売金額・農産物売上・JA精算・市場振込・直売所売上・補助金・助成金・共済金・受託収入・雑収入など、お金が入る取引）",
+          expense: "経費（購入・支払い・発注・賃借料・種苗・肥料・農具・農薬・荷造運賃・資材・修繕・作業服・光熱費・燃料・雇人費・減価償却・雑費など、お金が出る取引）",
+        },
+      },
+      category: {
+        type: "choice",
+        instructions: "この記帳メモの法定帳簿上の勘定科目として最も適切なものを1つ選んでください。",
+        criteria: categoryCriteria,
+      },
+    },
+  };
+
+  const decisionModels = resolveDecisionModels();
+  const primaryModel = decisionModels[0] || "gemini-decision-2";
+  const fallbackModel = decisionModels.find((m) => m !== primaryModel) || "gemini-decision-1";
+
+  const decisionPromise = callDecisionWithFallback(
+    primaryModel,
+    fallbackModel,
+    (m) => fetchGeminiDecision(apiKey, m, decisionPayload),
+  );
+
+  // 2) 補助: 日付・摘要・金額の自然な整形（失敗時は決定論パーサーへフォールバック）
+  const extractPrompt = [
+    "以下の日本の農業帳簿メモから、日付・摘要・金額(円整数)を抽出してJSONのみで返してください。",
+    `基準日(今日): ${defaultDate} / 年の省略時は ${defaultYear} 年とする。`,
+    "ルール:",
+    "- entryDate: YYYY-MM-DD 形式。日付表現が全く無い場合は null。",
+    "- summary: 帳簿の摘要欄に入れる簡潔で自然な文言（日付・金額・「買った」「支払った」等の口語語尾を除く。例: 'JA 肥料代' や 'ナス出荷売上'）。",
+    "- amount: 金額の整数（円、カンマなし）。漢数字（例: 三千五百円→3500）や「3.5万円→35000」も変換。金額が無い場合は null。",
+    `メモ: "${rawText.replace(/"/g, '\\"')}"`,
+    'JSONのみ: {"entryDate":null,"summary":"","amount":null}',
+  ].join("\n");
+
+  const extractPromise = callGeminiApi(apiKey, models, "parseStatutoryLedgerFields", {
+    contents: [{ parts: [{ text: extractPrompt }] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      thinkingConfig: { thinkingLevel: "minimal" },
+    },
+  }).catch((err) => {
+    console.warn("[gemini-proxy ledger extract fallback]", err instanceof Error ? err.message : String(err));
+    return null;
+  });
+
+  const [decisionRes, extractRes] = await Promise.all([decisionPromise, extractPromise]);
+
+  const ans = decisionRes.result?.answers && typeof decisionRes.result.answers === "object"
+    ? (decisionRes.result.answers as Record<string, unknown>)
+    : {};
+  const typeAns = sanitizeChoiceAnswer(ans.entry_type);
+  const catAns = sanitizeChoiceAnswer(ans.category);
+
+  // entry_type と category の整合性を保つ
+  const pickedCatDef = STATUTORY_LEDGER_CAT_MAP.get(catAns.choice) || null;
+  const resolvedType: "income" | "expense" =
+    (typeAns.choice === "income" || typeAns.choice === "expense")
+      ? typeAns.choice
+      : (pickedCatDef ? pickedCatDef.entryType : "expense");
+
+  const sortedCatEntries = Object.entries(catAns.probabilities || {})
+    .filter(([k]) => STATUTORY_LEDGER_CAT_MAP.has(k))
+    .map(([k, p]) => {
+      const def = STATUTORY_LEDGER_CAT_MAP.get(k)!;
+      return { key: k, label: def.label, entryType: def.entryType, probability: roundTo(p, 4) };
+    })
+    .sort((a, b) => b.probability - a.probability);
+
+  let chosenDef = pickedCatDef;
+  if (!chosenDef || (typeAns.confidence >= 0.65 && chosenDef.entryType !== resolvedType)) {
+    const sameTypeBest = sortedCatEntries.find((e) => e.entryType === resolvedType);
+    if (sameTypeBest) {
+      chosenDef = STATUTORY_LEDGER_CAT_MAP.get(sameTypeBest.key) || chosenDef;
+    }
+  }
+  if (!chosenDef) {
+    chosenDef = STATUTORY_LEDGER_CAT_MAP.get(resolvedType === "income" ? "sales" : "misc_expense")!;
+  }
+
+  const finalEntryType = chosenDef.entryType;
+  const chosenProb = catAns.probabilities?.[chosenDef.key] ?? catAns.confidence ?? 0;
+  const topChoices = sortedCatEntries.slice(0, 3);
+  if (!topChoices.some((c) => c.key === chosenDef!.key)) {
+    topChoices.unshift({
+      key: chosenDef.key,
+      label: chosenDef.label,
+      entryType: chosenDef.entryType,
+      probability: roundTo(chosenProb, 4),
+    });
+    topChoices.splice(3);
+  }
+
+  // LLM抽出結果と決定論パーサー結果をマージ
+  const extractedObj = extractRes?.data && typeof extractRes.data === "object"
+    ? (extractRes.data as Record<string, unknown>)
+    : null;
+
+  let entryDate = det.entryDate;
+  let dateDetected = det.dateDetected;
+  if (extractedObj?.entryDate && typeof extractedObj.entryDate === "string") {
+    const llmDate = extractedObj.entryDate.trim().replace(/\//g, "-");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(llmDate)) {
+      const parts = llmDate.split("-").map(Number);
+      const valid = makeValidLedgerYmd(parts[0], parts[1], parts[2]);
+      if (valid) {
+        entryDate = valid;
+        dateDetected = true;
+      }
+    }
+  }
+
+  let amount = det.amount;
+  let amountDetected = det.amountDetected;
+  if (extractedObj && extractedObj.amount != null && extractedObj.amount !== "") {
+    const llmAmt = Math.round(Number(String(extractedObj.amount).replace(/,/g, "")));
+    if (Number.isFinite(llmAmt) && llmAmt > 0 && (!det.amountDetected || det.amount === 0 || llmAmt === det.amount)) {
+      amount = llmAmt;
+      amountDetected = true;
+    }
+  }
+
+  let summary = det.summary;
+  if (extractedObj?.summary && typeof extractedObj.summary === "string") {
+    const llmSum = extractedObj.summary.replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+    if (llmSum) {
+      summary = llmSum;
+    }
+  }
+
+  return {
+    entryDate,
+    dateDetected,
+    summary,
+    amount,
+    amountDetected,
+    entryType: finalEntryType,
+    categoryKey: chosenDef.key,
+    categoryLabel: chosenDef.label,
+    confidence: roundTo(catAns.confidence || chosenProb, 4),
+    entryTypeConfidence: roundTo(typeAns.confidence || 0, 4),
+    topChoices,
+    model: decisionRes.model,
+    fallbackFrom: String(decisionRes.fallbackFrom || ""),
+    fallbackReason: String(decisionRes.fallbackReason || ""),
+    rawText,
+  };
+}
+
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -2221,6 +2678,9 @@ Deno.serve(async (req: Request) => {
         break;
       case "decideCropIcon":
         data = await handleDecideCropIcon(apiKey, params);
+        break;
+      case "parseStatutoryLedgerDecision":
+        data = await handleParseStatutoryLedgerDecision(apiKey, models, params);
         break;
       default:
         return jsonResponse(

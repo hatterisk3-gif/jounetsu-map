@@ -52,6 +52,7 @@
     getPesticideApplicationTable: 60000,
     decideCropIcon: 60000,
     evaluateCropDecision: 60000,
+    parseStatutoryLedgerDecision: 60000,
     searchFertilizerCatalog: 90000,
     importPesticideCatalogChunk: 120000,
     importFertilizerCatalogChunk: 120000
@@ -69,7 +70,9 @@
     resetAllManureStatus: true,
     createAppHandoff: true,
     exchangeAppHandoff: true,
-    saveProdMgmtCategories: true
+    saveProdMgmtCategories: true,
+    saveStatutoryLedgerEntry: true,
+    deleteStatutoryLedgerEntry: true
   };
 
   // 二重保存は避けたいが、CORS/回線切断・コールドスタートの Failed to fetch は再送する

@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="field-water-pump.css?v=1788600000750">
   <link rel="stylesheet" href="cultivation-history.css?v=1788600000528">
   <link rel="stylesheet" href="shipping-accounting.css?v=1788600000593">
+  <link rel="stylesheet" href="statutory-ledger.css?v=1788600000760">
   <link rel="stylesheet" href="shipping-master.css?v=1788600000528">
   <link rel="stylesheet" href="harvest-shipping-planner.css?v=1788600000736">
   <link rel="stylesheet" href="inventory.css?v=1788600000687">
@@ -966,6 +967,11 @@
       <div><span class="pm-ni pm-ni--nav" data-ni="calendar" aria-hidden="true"></span></div>
       <div style="font-weight:bold;">栽培計画</div>
     </button>
+    <button type="button" id="btnStatutoryLedger" onclick="window.openStatutoryLedgerModal && openStatutoryLedgerModal()"
+      title="法定帳簿（収支記録・月別集計・印刷）">
+      <div><span class="pm-ni pm-ni--nav" data-ni="book-open" aria-hidden="true"></span></div>
+      <div style="font-weight:bold;">法定帳簿</div>
+    </button>
     <button type="button" id="btnMachineMaintHistory" onclick="openWorkerMachineMaintHistoryModal_()"
       title="機械履歴（整備・点検）">
       <div><span class="pm-ni pm-ni--nav" data-ni="wrench" aria-hidden="true"></span></div>
@@ -1581,7 +1587,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000759';
+    const cacheBust = '1788600000760';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};
@@ -1804,6 +1810,7 @@
       .then(() => appendScript('cultivation-setting.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('cultivation-history.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('shipping-accounting.js?v=' + cacheBust).catch(function () { }))
+      .then(() => appendScript('statutory-ledger.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('shipping-master.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('harvest-shipping-engine.js?v=' + cacheBust).catch(function () { }))
       .then(() => appendScript('harvest-shipping-planner.js?v=' + cacheBust).catch(function () { }))
