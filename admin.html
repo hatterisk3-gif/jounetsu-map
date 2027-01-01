@@ -935,6 +935,10 @@
             style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
             style="display:none; width:100%; background:#FFF3E0; color:#E65100; border:1px solid #FB8C00; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>作業画面</button>
+          <button type="button" id="accountMenuJmguideBtn"
+            onclick="closeAccountMenu(); if (window.openJMGuideFromAccount) openJMGuideFromAccount(); else location.href='jmguide.html';"
+            title="JMGuideを開く"
+            style="width:100%; background:#E6F9EE; color:#0D6B3B; border:1px solid #1FA85C; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>JMGuide</button>
           <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
             style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
           <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
@@ -1240,8 +1244,8 @@
   <script src="admin_cost.js?v=1785489000008" defer></script>
   <script src="admin_crop_work.js?v=1787570400000" defer></script>
   <script src="admin_member.js?v=1788600000711" defer></script>
-  <script src="release-notes.js?v=1788600000757" defer></script>
-  <script src="tracking.js?v=1788600000746" defer></script>
+  <script src="release-notes.js?v=1788600000758" defer></script>
+  <script src="tracking.js?v=1788600000758" defer></script>
   <script src="cad.js?v=1788600000750" defer></script>
   <script src="cad-planting.js?v=1788600000608" defer></script>
   <script src="cad-fertilizer.js?v=1788600000608" defer></script>

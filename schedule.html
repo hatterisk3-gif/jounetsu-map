@@ -17,7 +17,7 @@
   <script src="exit-guard.js?v=1788600000718"></script>
   <script src="terms.js?v=1786456000000"></script>
   <script src="map-loading.js?v=1788600000621"></script>
-  <link rel="stylesheet" href="schedule.css?v=1788600000749">
+  <link rel="stylesheet" href="schedule.css?v=1788600000758">
   <link rel="stylesheet" href="cad.css?v=1788600000608">
   <link rel="stylesheet" href="location-pin.css?v=1788600000696">
   <link rel="stylesheet" href="map-filter.css?v=1788600000736">
@@ -93,6 +93,9 @@
             class="sched-account-item sched-account-item-admin" style="display:none;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>管理者画面</button>
           <button type="button" id="accountMenuWorkerBtn" onclick="closeAccountMenu(); openWorkerFromAccount();"
             class="sched-account-item sched-account-item-work" style="display:none;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="truck" aria-hidden="true"></span>作業画面</button>
+          <button type="button" id="accountMenuJmguideBtn"
+            onclick="closeAccountMenu(); if (window.openJMGuideFromAccount) openJMGuideFromAccount(); else location.href='jmguide.html';"
+            class="sched-account-item sched-account-item-jmguide" title="JMGuideを開く"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>JMGuide</button>
           <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
             class="sched-account-item sched-account-item-hub"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
           <button type="button" id="accountMenuDevOrgBtn"
@@ -1578,7 +1581,7 @@
   <script>
     // 栽培計画モーダルと依存スクリプトを実際のファイル完了数で表示する
     // ※データ取得(GAS)は別途。画面を開けるようにスクリプト完了でオーバーレイを閉じる
-    const cacheBust = '1788600000757';
+    const cacheBust = '1788600000758';
     // 1畝混植3Dシミュレーター（畝プラン 3D）起動ヘルパー＆承認反映リスナー
     window.openUnePlan3dFromSchedule_ = function (opts) {
       opts = opts || {};

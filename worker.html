@@ -841,6 +841,10 @@
               style="display:none; width:100%; background:#E3F2FD; color:#1565C0; border:1px solid #1565C0; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="calendar" aria-hidden="true"></span>マネジメント</button>
             <button type="button" id="accountMenuAdminBtn" onclick="closeAccountMenu(); openAdminFromWorker();"
               style="display:none; width:100%; background:#E8F5E9; color:#2E7D32; border:1px solid #2E7D32; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="map" aria-hidden="true"></span>管理画面</button>
+            <button type="button" id="accountMenuJmguideBtn"
+              onclick="closeAccountMenu(); if (window.openJMGuideFromAccount) openJMGuideFromAccount(); else location.href='jmguide.html';"
+              title="JMGuideを開く"
+              style="width:100%; background:#E6F9EE; color:#0D6B3B; border:1px solid #1FA85C; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="leaf" aria-hidden="true"></span>JMGuide</button>
             <button type="button" onclick="closeAccountMenu(); location.href='index.html';"
               style="width:100%; background:#E0F2F1; color:#00695C; border:1px solid #26A69A; border-radius:6px; padding:9px 12px; font-weight:bold; font-size:12px; cursor:pointer; margin-bottom:6px; text-align:left;"><span class="pm-ni pm-ni--menu pm-ni--lead" data-ni="home" aria-hidden="true"></span>総合案内所</button>
             <button type="button" id="accountMenuDevOrgBtn" title="開発者用: カンパニー横断切替"
@@ -1039,8 +1043,8 @@
   <script src="weather-gear-advisor.js?v=1788600000715"></script>
   <script src="photo-manual.js?v=1788600000754"></script>
   <script src="maint-history.js?v=1788600000637"></script>
-  <script src="release-notes.js?v=1788600000757"></script>
-  <script src="tracking.js?v=1788600000746"></script>
+  <script src="release-notes.js?v=1788600000758"></script>
+  <script src="tracking.js?v=1788600000758"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {

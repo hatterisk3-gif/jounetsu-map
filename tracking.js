@@ -346,6 +346,14 @@
     window.navigateWithSharedMapView_('worker.html');
   };
 
+  window.openJMGuideFromAccount = function () {
+    if (/jmguide\.html/i.test(location.pathname || '') || /jmguide\.html/i.test(location.href || '')) {
+      if (typeof window.closeAccountMenu === 'function') window.closeAccountMenu();
+      return;
+    }
+    window.navigateWithSharedMapView_('jmguide.html');
+  };
+
   window.positionAccountMenuDropdown_ = function (menu, anchorEl) {
     if (!menu) return;
     const btn = anchorEl
