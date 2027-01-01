@@ -13,11 +13,12 @@
   var WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
   var INSTALL_BANNER_DISMISS_KEY = 'jgHideInstallBanner';
   var SKIN_KEY = 'jmguideSkin';
+  var DEFAULT_SKIN = 'field';
   var SKINS = [
-    { id: 'forest', name: 'フォレスト', desc: '現行の深緑', colors: ['#0a0f0c', '#161f1a', '#3ddc84'], theme: '#0a0f0c' },
-    { id: 'white', name: 'ホワイト', desc: '紙のような白背景', colors: ['#f4f6f3', '#ffffff', '#1c8a4b'], theme: '#f4f6f3' },
-    { id: 'field', name: '農地', desc: '空と畑のグラデーション', colors: ['#b9ddf4', '#c5dd78', '#2e7d32'], theme: '#fbf6ea' },
+    { id: 'field', name: '農地', desc: '標準・空と畑のグラデーション', colors: ['#b9ddf4', '#c5dd78', '#2e7d32'], theme: '#fbf6ea' },
     { id: 'field-photo', name: '農地（写真）', desc: '畑の写真を背景に使う', colors: ['#7eae45', '#f3e6cc', '#2e7d32'], theme: '#fbf6ea' },
+    { id: 'forest', name: 'フォレスト', desc: '落ち着いた深緑', colors: ['#0a0f0c', '#161f1a', '#3ddc84'], theme: '#0a0f0c' },
+    { id: 'white', name: 'ホワイト', desc: '紙のような白背景', colors: ['#f4f6f3', '#ffffff', '#1c8a4b'], theme: '#f4f6f3' },
     { id: 'daylight', name: 'デイライト', desc: '屋外向けの高コントラスト', colors: ['#fffdf6', '#121410', '#0b6b34'], theme: '#fffdf6' },
     { id: 'night', name: 'ナイト', desc: '紺ベースの夜用', colors: ['#070b14', '#121b2e', '#6cb6ff'], theme: '#070b14' },
     { id: 'contrast', name: 'ハイコントラスト', desc: '黒地に黄色', colors: ['#000000', '#111111', '#ffe14a'], theme: '#000000' },
@@ -94,7 +95,7 @@
     mapStatusColorIdx: 0,
     mapRainOn: false,
     sheetMode: '',
-    skin: 'forest',
+    skin: DEFAULT_SKIN,
     activeMoveItem: null,
     activeMoveOp: '入庫',
     syncing: false,
@@ -5491,11 +5492,11 @@
   function readSkinId() {
     var id = '';
     try { id = localStorage.getItem(SKIN_KEY) || localStorage.getItem('jguideSkin') || ''; } catch (e) {}
-    return skinById(id) ? id : 'forest';
+    return skinById(id) ? id : DEFAULT_SKIN;
   }
 
   function applySkin(id, persist) {
-    var skin = skinById(id) || SKINS[0];
+    var skin = skinById(id) || skinById(DEFAULT_SKIN) || SKINS[0];
     var root = document.documentElement;
     if (skin.id === 'forest') root.removeAttribute('data-jg-skin');
     else root.setAttribute('data-jg-skin', skin.id);
@@ -5504,8 +5505,7 @@
     state.skin = skin.id;
     if (!persist) return;
     try {
-      if (skin.id === 'forest') localStorage.removeItem(SKIN_KEY);
-      else localStorage.setItem(SKIN_KEY, skin.id);
+      localStorage.setItem(SKIN_KEY, skin.id);
     } catch (e) {}
   }
 

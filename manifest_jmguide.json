@@ -8,8 +8,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
-  "background_color": "#0a0f0c",
-  "theme_color": "#0a0f0c",
+  "background_color": "#fbf6ea",
+  "theme_color": "#fbf6ea",
   "icons": [
     {
       "src": "/icon_jmguide.png?v=2",

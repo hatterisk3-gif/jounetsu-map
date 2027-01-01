@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-jg-skin="field">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>JMGuide - 情熱MAP 現場ガイド</title>
   <meta name="description" content="農作業ログ・圃場マップ・農機点検・在庫管理を片手で素早く行える現場向けアプリ">
-  <meta name="theme-color" content="#0a0f0c">
+  <meta name="theme-color" content="#fbf6ea">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,8 +28,9 @@
           localStorage.getItem('pMapAdminId')
         );
         if (!hasHint) document.documentElement.classList.add('jg-no-session');
-        var skin = localStorage.getItem('jmguideSkin') || localStorage.getItem('jguideSkin') || '';
+        var skin = localStorage.getItem('jmguideSkin') || localStorage.getItem('jguideSkin') || 'field';
         var theme = {
+          forest: '#0a0f0c',
           white: '#f4f6f3',
           field: '#fbf6ea',
           'field-photo': '#fbf6ea',
@@ -38,11 +39,14 @@
           contrast: '#000000',
           harvest: '#1a120c'
         };
-        if (theme[skin]) {
+        if (!theme[skin]) skin = 'field';
+        if (skin === 'forest') {
+          document.documentElement.removeAttribute('data-jg-skin');
+        } else {
           document.documentElement.setAttribute('data-jg-skin', skin);
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', theme[skin]);
         }
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme[skin]);
       } catch (e) {}
     })();
   </script>
@@ -866,7 +870,7 @@
   <script src="inventory.js?v=1788600000659"></script>
   <script src="notifications.js?v=1788600000761"></script>
   <script src="find-hub.js?v=1788600000736"></script>
-  <script src="release-notes.js?v=1788600000761"></script>
+  <script src="release-notes.js?v=1788600000762"></script>
   <script src="jmguide-apk.js?v=1788600000676"></script>
   <script src="rain-radar.js?v=1788600000653"></script>
   <script src="location-pin.js?v=1788600000711"></script>
@@ -874,7 +878,7 @@
   <script src="jmguide-ridge-cad.js?v=1788600000679"></script>
   <script src="jmguide-cultivation.js?v=1788600000684"></script>
   <script src="jmguide-decision.js?v=1788600000711"></script>
-  <script src="jmguide.js?v=1788600000754"></script>
+  <script src="jmguide.js?v=1788600000762"></script>
   <script src="tracking.js?v=1788600000758"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js" defer></script>
   <script src="cad.js?v=1788600000750" defer></script>
