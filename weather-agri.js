@@ -222,7 +222,6 @@
       ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fff3e0;border:1px solid #ffcc80;color:#e65100;font-size:12px;font-weight:bold;">💧 潅水おすすめ：土壌水分が低めです（推定 ${m}%）</div>`
       : `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#e8f5e9;border:1px solid #a5d6a7;color:#2e7d32;font-size:12px;">💧 潅水は急がなくてよさそうです（推定 ${m}%）</div>`;
 
-    const priorityBox = renderWeatherPrioritySectionHtml_(insights);
     hydrateAgriWeatherAsyncPanels_();
 
     return `<!--AGRI_DASHBOARD_START-->
@@ -234,8 +233,6 @@
             <button type="button" onclick="activateMoistureMapFromWeather(this)" style="border:1px solid #1976d2;background:linear-gradient(180deg,#ffffff,#e3f2fd);color:#0d47a1;border-radius:999px;padding:5px 12px;font-size:11px;font-weight:bold;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,0.1);display:inline-flex;align-items:center;gap:4px;">💧 地図に水分表示 ➔</button>
           </div>
         </div>
-
-        ${priorityBox}
 
         <div id="agriGrowthCareMount" style="background:#fff;border-radius:8px;padding:10px;border:1px solid #a5d6a7;margin-bottom:8px;">
           <div style="font-weight:bold;color:#1b5e20;margin-bottom:4px;">🌱 生育予測・天候連動 施肥／防除</div>
@@ -295,9 +292,6 @@
     `;
   }
 
-  const WEATHER_PRIORITY_GAS_URL = 'https://script.google.com/macros/s/AKfycbzqga3_gw7fKTFdOieVZbudC36yP7_xKWiYPu4XyPIg8ahwe2y7JcB93sGyUTrHGQWV/exec';
-  let _plantingPriorityCache = { at: 0, today: '', items: null };
-
   function escHtml_(s) {
     return String(s || '')
       .replace(/&/g, '&amp;')
@@ -306,147 +300,10 @@
       .replace(/"/g, '&quot;');
   }
 
-  function rainAheadLabel_(rainInfo) {
-    if (!rainInfo) return '';
-    if (rainInfo.daysAhead === 0) return '今日';
-    if (rainInfo.daysAhead === 1) return '明日';
-    if (rainInfo.daysAhead === 2) return '明後日';
-    return rainInfo.label || '';
-  }
-
-  function renderWeatherPrioritySectionHtml_(insights) {
-    const rain = insights && insights.rainWithin2Days;
-    if (!rain) {
-      return `
-        <div id="weatherPriorityMount" style="background:#fff;border-radius:8px;padding:10px;border:1px solid #c8e6c9;margin-bottom:8px;">
-          <div style="font-weight:bold;color:#2e7d32;margin-bottom:4px;">🎯 天気から見た優先事項</div>
-          <div style="font-size:12px;color:#666;">直近2日以内の雨予報はないため、定植の最優先表示はありません。</div>
-        </div>`;
-    }
-    const when = rainAheadLabel_(rain);
-    return `
-      <div id="weatherPriorityMount" style="background:#fff8e1;border-radius:8px;padding:10px;border:1px solid #ffcc80;margin-bottom:8px;">
-        <div style="font-weight:bold;color:#e65100;margin-bottom:4px;">🎯 天気から見た優先事項</div>
-        <div style="font-size:11px;color:#bf360c;margin-bottom:6px;">🌧️ ${escHtml_(when)}（${escHtml_(rain.label)}）に雨予報 → 定植候補を確認中...</div>
-        <div id="weatherPriorityList" style="font-size:12px;color:#666;">読み込み中...</div>
-      </div>`;
-  }
-
-  async function callWeatherPriorityGas_(action, params) {
-    if (typeof global.callGAS === 'function') {
-      return global.callGAS(action, params || {});
-    }
-    const spreadsheetId = localStorage.getItem('spreadsheetId');
-    const body = Object.assign({}, params || {}, { action: action });
-    if (spreadsheetId && spreadsheetId !== 'undefined' && spreadsheetId !== 'null') {
-      body.spreadsheetId = spreadsheetId;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    try {
-      const res = await fetch(WEATHER_PRIORITY_GAS_URL, {
-        method: 'POST',
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
-      const text = await res.text();
-      let json;
-      try {
-        json = JSON.parse(text);
-      } catch (e) {
-        throw new Error('GAS応答の解析に失敗しました');
-      }
-      if (json.status !== 'success') throw new Error(json.message || 'GASエラー');
-      return json.data;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function loadWeatherPlantingPriorityItems_(todayStr) {
-    const now = Date.now();
-    if (
-      _plantingPriorityCache.items &&
-      _plantingPriorityCache.today === todayStr &&
-      (now - _plantingPriorityCache.at) < 5 * 60 * 1000
-    ) {
-      return _plantingPriorityCache.items;
-    }
-    const res = await callWeatherPriorityGas_('getWeatherPlantingPriorities', { today: todayStr });
-    const items = (res && Array.isArray(res.items)) ? res.items : [];
-    _plantingPriorityCache = { at: now, today: todayStr, items: items };
-    return items;
-  }
-
-  function renderPlantingPriorityItemsHtml_(items, rainInfo) {
-    if (!items || !items.length) {
-      return `<div style="font-size:12px;color:#666;">定植待ち（播種まで完了）かつ定植期間内〜後の計画はありません。</div>`;
-    }
-    const when = rainAheadLabel_(rainInfo);
-    const rows = items.map(it => {
-      const crop = escHtml_(it.crop || '');
-      const variety = it.variety ? (' / ' + escHtml_(it.variety)) : '';
-      const tag = it.tag ? escHtml_(it.tag) : '';
-      const fields = Array.isArray(it.fieldNames)
-        ? escHtml_(it.fieldNames.join('、'))
-        : escHtml_(it.fieldNames || '圃場未設定');
-      const phase = it.phase === 'after' ? '定植期間後' : '定植期間内';
-      const period = escHtml_(it.plantingLabel || '');
-      return `
-        <div style="background:#fff;border:1px solid #ffcc80;border-left:4px solid #e53935;border-radius:8px;padding:8px 10px;margin-bottom:6px;">
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span style="background:#c62828;color:#fff;font-size:10px;font-weight:bold;padding:2px 8px;border-radius:999px;">最優先 · 定植</span>
-            <span style="font-size:10px;color:#e65100;font-weight:bold;">${phase}${period ? '（' + period + '）' : ''}</span>
-          </div>
-          <div style="font-size:14px;font-weight:bold;color:#bf360c;margin-top:4px;">🌱 ${crop}${variety}${tag ? ' <span style="font-size:11px;color:#888;">[' + tag + ']</span>' : ''}</div>
-          <div style="font-size:11px;color:#666;margin-top:2px;">📍 ${fields}</div>
-          <div style="font-size:11px;color:#555;margin-top:4px;line-height:1.35;">${escHtml_(when)}の雨の前に定植を進める（${escHtml_(it.statusLabel || '定植待ち')}）</div>
-        </div>`;
-    }).join('');
-    return rows;
-  }
-
-  async function refreshWeatherPriorityPanel_() {
-    const mount = document.getElementById('weatherPriorityMount');
-    const list = document.getElementById('weatherPriorityList');
-    if (!mount) return;
-    const st = global.weatherSunshineState;
-    const insights = st && st.agriInsights;
-    const rain = insights && insights.rainWithin2Days;
-    if (!rain) return;
-    if (!list) return;
-    try {
-      const todayStr = (st && st.todayStr) || '';
-      const items = await loadWeatherPlantingPriorityItems_(todayStr);
-      if (!document.getElementById('weatherPriorityList')) return;
-      list.innerHTML = renderPlantingPriorityItemsHtml_(items, rain);
-      if (items.length) {
-        const when = rainAheadLabel_(rain);
-        const head = mount.querySelector('div');
-        // keep title; update subtitle if present
-        const sub = mount.children[1];
-        if (sub && sub.id !== 'weatherPriorityList') {
-          sub.innerHTML = `🌧️ ${escHtml_(when)}（${escHtml_(rain.label)}）に雨予報 · 定植候補 <b>${items.length}</b> 件`;
-        }
-      }
-    } catch (e) {
-      if (document.getElementById('weatherPriorityList')) {
-        list.innerHTML = `<div style="color:#c62828;font-size:12px;">定植候補の取得に失敗しました</div>`;
-      }
-      console.warn('weather planting priority', e);
-    }
-  }
-
   let _monthlyClimateCache = { key: '', at: 0, months: null, years: 0, avgRain: 0, avgTemp: null, dailyActualMap: null, doyNormals: null };
 
   function hydrateAgriWeatherAsyncPanels_() {
     setTimeout(() => {
-      try {
-        const st = global.weatherSunshineState;
-        if (st && st.agriInsights && st.agriInsights.rainWithin2Days) {
-          refreshWeatherPriorityPanel_();
-        }
-      } catch (e) { }
       try { refreshMonthlyClimatePanel_(); } catch (e) { }
       try {
         if (typeof refreshAgriGrowthCarePanel_ === 'function') refreshAgriGrowthCarePanel_();
@@ -2049,8 +1906,7 @@
 
   function renderWeatherMainTabsHtml_(activeTab, insights) {
     const isAgri = activeTab === 'agri';
-    const alertCount = (insights && Array.isArray(insights.alerts) ? insights.alerts.length : 0)
-      + (insights && insights.rainWithin2Days ? 1 : 0);
+    const alertCount = insights && Array.isArray(insights.alerts) ? insights.alerts.length : 0;
     const badgeHtml = alertCount > 0
       ? `<span style="background:#ef5350;color:#fff;font-size:10px;font-weight:bold;padding:1px 5px;border-radius:999px;margin-left:4px;vertical-align:middle;">⚠${alertCount}</span>`
       : '';
@@ -6485,7 +6341,6 @@
   global.useMapCenterForWeatherPlace = useMapCenterForWeatherPlace;
   global.clearWeatherPlaceSlot = clearWeatherPlaceSlot;
   global.presentWeatherModal = presentWeatherModal;
-  global.refreshWeatherPriorityPanel_ = refreshWeatherPriorityPanel_;
   global.refreshMonthlyClimatePanel_ = refreshMonthlyClimatePanel_;
   global.refreshAgriGrowthCarePanel_ = refreshAgriGrowthCarePanel_;
   global.openAgriGrowthCareModal = openAgriGrowthCareModal;
