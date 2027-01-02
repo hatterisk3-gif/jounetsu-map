@@ -60,6 +60,7 @@
     inspections: [],
     inspectionsLoaded: false,
     weather: null,
+    weatherHourIdx: -1,
     report: null,
     reportYear: new Date().getFullYear(),
     findTrackers: [],
@@ -1041,12 +1042,80 @@
     }
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng +
       '&current=temperature_2m,weather_code,wind_speed_10m' +
-      '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
-      '&forecast_days=1&wind_speed_unit=ms&timezone=Asia%2FTokyo';
+      '&hourly=temperature_2m,precipitation,precipitation_probability,weather_code' +
+      '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum' +
+      '&forecast_days=2&wind_speed_unit=ms&timezone=Asia%2FTokyo';
     var res = await fetch(url);
     var data = await res.json();
     var cur = (data && data.current) || {};
     var daily = (data && data.daily) || {};
+    var hourly = (data && data.hourly) || {};
+    var hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+    var hTemps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+    var hPrecips = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
+    var hPops = Array.isArray(hourly.precipitation_probability) ? hourly.precipitation_probability : [];
+    var hCodes = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
+
+    var curHourPrefix = cur.time ? String(cur.time).slice(0, 13) : '';
+    var startIdx = -1;
+    var i;
+    if (curHourPrefix) {
+      for (i = 0; i < hTimes.length; i++) {
+        if (String(hTimes[i] || '').slice(0, 13) === curHourPrefix) {
+          startIdx = i;
+          break;
+        }
+      }
+    }
+    if (startIdx < 0) {
+      var now = new Date();
+      var pad2 = function (v) { return (v < 10 ? '0' : '') + v; };
+      var localPrefix = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate()) + 'T' + pad2(now.getHours());
+      for (i = 0; i < hTimes.length; i++) {
+        if (String(hTimes[i] || '').slice(0, 13) === localPrefix) {
+          startIdx = i;
+          break;
+        }
+      }
+    }
+    if (startIdx < 0) startIdx = 0;
+    if (hTimes.length >= 24 && startIdx + 24 > hTimes.length) {
+      startIdx = hTimes.length - 24;
+    }
+
+    var todayDateStr = cur.time ? String(cur.time).slice(0, 10) : (hTimes[startIdx] ? String(hTimes[startIdx]).slice(0, 10) : '');
+    var series = [];
+    var precipSum = 0;
+    var endIdx = Math.min(hTimes.length, startIdx + 24);
+    for (i = startIdx; i < endIdx; i++) {
+      var tStr = String(hTimes[i] || '');
+      var dateStr = tStr.slice(0, 10);
+      var hourVal = Number(tStr.slice(11, 13));
+      if (!isFinite(hourVal)) hourVal = (i - startIdx) % 24;
+      var rawTemp = hTemps[i];
+      var tempNum = (rawTemp != null && rawTemp !== '' && isFinite(Number(rawTemp))) ? Math.round(Number(rawTemp) * 10) / 10 : null;
+      var rawPrecip = hPrecips[i];
+      var precipNum = (rawPrecip != null && rawPrecip !== '' && isFinite(Number(rawPrecip)) && Number(rawPrecip) > 0)
+        ? Math.round(Number(rawPrecip) * 10) / 10
+        : 0;
+      var rawPop = hPops[i];
+      var popNum = (rawPop != null && rawPop !== '' && isFinite(Number(rawPop))) ? Math.round(Number(rawPop)) : null;
+      var rawCode = hCodes[i];
+      var codeNum = (rawCode != null && rawCode !== '' && isFinite(Number(rawCode))) ? Number(rawCode) : null;
+      precipSum += precipNum;
+      series.push({
+        time: tStr,
+        date: dateStr,
+        hour: hourVal,
+        isTomorrow: !!(todayDateStr && dateStr && dateStr > todayDateStr),
+        temp: tempNum,
+        precip: precipNum,
+        pop: popNum,
+        code: codeNum
+      });
+    }
+    var precip24h = Math.round(precipSum * 10) / 10;
+
     state.weather = {
       temp: cur.temperature_2m,
       wind: cur.wind_speed_10m,
@@ -1054,8 +1123,11 @@
       label: WEATHER_LABEL[cur.weather_code] || '天気',
       max: Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[0] : null,
       min: Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[0] : null,
-      pop: Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : null
+      pop: Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : null,
+      hourly: series,
+      precip24h: precip24h
     };
+    state.weatherHourIdx = -1;
   }
 
   function weatherIconSvg(code) {
@@ -1076,6 +1148,265 @@
     if (pop >= 60) return { text: '傘・雨具推奨', cls: 'is-rain' };
     if (Number(w.temp) >= 31) return { text: '熱中症注意', cls: 'is-warn' };
     return { text: '作業日和', cls: '' };
+  }
+
+  function buildSmoothTempPath(pts, minY, maxY) {
+    if (!Array.isArray(pts) || pts.length < 2) return '';
+    var fmt = function (v) { return (Math.round(v * 100) / 100).toString(); };
+    var clampY = function (y) { return Math.max(minY, Math.min(maxY, y)); };
+    if (pts.length === 2) {
+      return 'M ' + fmt(pts[0].x) + ' ' + fmt(clampY(pts[0].y)) +
+        ' L ' + fmt(pts[1].x) + ' ' + fmt(clampY(pts[1].y));
+    }
+    var d = 'M ' + fmt(pts[0].x) + ' ' + fmt(clampY(pts[0].y));
+    for (var i = 0; i < pts.length - 1; i++) {
+      var p0 = pts[i > 0 ? i - 1 : 0];
+      var p1 = pts[i];
+      var p2 = pts[i + 1];
+      var p3 = pts[i + 2 < pts.length ? i + 2 : pts.length - 1];
+      var cp1x = p1.x + (p2.x - p0.x) / 6;
+      var cp1y = clampY(p1.y + (p2.y - p0.y) / 6);
+      var cp2x = p2.x - (p3.x - p1.x) / 6;
+      var cp2y = clampY(p2.y - (p3.y - p1.y) / 6);
+      d += ' C ' + fmt(cp1x) + ' ' + fmt(cp1y) + ', ' + fmt(cp2x) + ' ' + fmt(cp2y) + ', ' +
+        fmt(p2.x) + ' ' + fmt(clampY(p2.y));
+    }
+    return d;
+  }
+
+  function renderWeatherChartInnerHtml(w) {
+    var series = (w && Array.isArray(w.hourly)) ? w.hourly : [];
+    if (series.length < 2) {
+      if (w && w.temp != null) {
+        return '<div class="pg-wchart-empty">時間別データを取得できませんでした</div>';
+      }
+      return '<div class="pg-wchart-empty">気温・降水量を読み込み中…</div>';
+    }
+
+    var rawMinT = Infinity;
+    var rawMaxT = -Infinity;
+    var rawMaxP = 0;
+    var maxTIdx = -1;
+    var minTIdx = -1;
+    var maxPIdx = -1;
+    var precipSum = 0;
+    var i;
+    for (i = 0; i < series.length; i++) {
+      var item = series[i];
+      if (item.temp != null && isFinite(item.temp)) {
+        if (item.temp < rawMinT) { rawMinT = item.temp; minTIdx = i; }
+        if (item.temp > rawMaxT) { rawMaxT = item.temp; maxTIdx = i; }
+      }
+      var pVal = (item.precip != null && isFinite(item.precip) && item.precip > 0) ? item.precip : 0;
+      precipSum += pVal;
+      if (pVal > rawMaxP) { rawMaxP = pVal; maxPIdx = i; }
+    }
+    if (!isFinite(rawMinT) || !isFinite(rawMaxT)) {
+      return '<div class="pg-wchart-empty">時間別データを取得できませんでした</div>';
+    }
+
+    var precip24h = (w.precip24h != null && isFinite(w.precip24h)) ? Number(w.precip24h) : (Math.round(precipSum * 10) / 10);
+
+    var W = 320;
+    var H = 128;
+    var padL = 30;
+    var padR = 32;
+    var padT = 18;
+    var padB = 22;
+    var plotW = W - padL - padR;
+    var plotH = H - padT - padB;
+    var baseY = padT + plotH;
+    var n = series.length;
+    var step = plotW / n;
+    var xAt = function (idx) { return padL + step * (idx + 0.5); };
+    var barW = Math.max(4, Math.min(8, step * 0.62));
+    var fmt = function (v) { return (Math.round(v * 100) / 100).toString(); };
+
+    var tLow = Math.floor(rawMinT - 1);
+    var tHigh = Math.ceil(rawMaxT + 1);
+    while (tHigh - tLow < 4) {
+      tHigh += 1;
+      if (tHigh - tLow < 4) tLow -= 1;
+    }
+    if ((tHigh - tLow) % 2 !== 0) tHigh += 1;
+    var tMid = (tLow + tHigh) / 2;
+    var yTemp = function (v) {
+      return padT + (1 - (v - tLow) / (tHigh - tLow)) * plotH;
+    };
+
+    var pMax = rawMaxP <= 2 ? 2
+      : rawMaxP <= 4 ? 4
+      : rawMaxP <= 10 ? 10
+      : rawMaxP <= 20 ? 20
+      : Math.ceil(rawMaxP / 10) * 10;
+    var pMid = pMax / 2;
+
+    var selIdx = (state.weatherHourIdx >= 0 && state.weatherHourIdx < n) ? state.weatherHourIdx : -1;
+
+    var headHtml = '<div class="pg-wchart-head">';
+    if (selIdx >= 0) {
+      var sp = series[selIdx];
+      var dayLabel = selIdx === 0 ? '現在' : (sp.isTomorrow ? ('明日 ' + sp.hour + '時') : ('今日 ' + sp.hour + '時'));
+      var tText = (sp.temp != null && isFinite(sp.temp)) ? (sp.temp.toFixed(1) + '℃') : '--';
+      var pText = (sp.precip != null && isFinite(sp.precip) ? sp.precip : 0).toFixed(1) + 'mm';
+      var popText = (sp.pop != null && isFinite(sp.pop)) ? (' <span class="pg-wchart-pop">(降水' + sp.pop + '%)</span>') : '';
+      headHtml += '<div class="pg-wchart-focus">' +
+        '<b>' + esc(dayLabel) + '</b>' +
+        '<span class="is-temp">' + esc(tText) + '</span>' +
+        '<span class="is-rain">' + esc(pText) + '</span>' +
+        popText +
+        '</div>' +
+        '<button type="button" class="pg-wchart-clear" data-whour-clear="1" aria-label="選択を解除">×</button>';
+    } else {
+      headHtml += '<div class="pg-wchart-title-wrap">' +
+        '<span class="pg-wchart-title">24時間 気温・降水量</span>' +
+        '<span class="pg-wchart-sum' + (precip24h > 0 ? ' has-rain' : '') + '">' +
+        (precip24h > 0 ? ('計 ' + precip24h.toFixed(1) + 'mm') : '降水なし') +
+        '</span></div>' +
+        '<div class="pg-wchart-legend">' +
+        '<span class="pg-wchart-leg"><i class="is-temp"></i>気温</span>' +
+        '<span class="pg-wchart-leg"><i class="is-rain"></i>降水量</span>' +
+        '</div>';
+    }
+    headHtml += '</div>';
+
+    var svg = '<svg class="pg-wchart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="24時間の気温と降水量の推移グラフ">';
+    svg += '<defs>' +
+      '<linearGradient id="pgWchartTempFill" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" style="stop-color:var(--wchart-temp);stop-opacity:0.28"/>' +
+      '<stop offset="100%" style="stop-color:var(--wchart-temp);stop-opacity:0.01"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="pgWchartRainFill" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" style="stop-color:var(--wchart-rain);stop-opacity:0.9"/>' +
+      '<stop offset="100%" style="stop-color:var(--wchart-rain);stop-opacity:0.35"/>' +
+      '</linearGradient>' +
+      '</defs>';
+
+    // Horizontal gridlines
+    var midY = padT + plotH / 2;
+    svg += '<line class="pg-wchart-grid is-dash" x1="' + padL + '" y1="' + padT + '" x2="' + (padL + plotW) + '" y2="' + padT + '"/>';
+    svg += '<line class="pg-wchart-grid is-dash" x1="' + padL + '" y1="' + fmt(midY) + '" x2="' + (padL + plotW) + '" y2="' + fmt(midY) + '"/>';
+    svg += '<line class="pg-wchart-grid" x1="' + padL + '" y1="' + baseY + '" x2="' + (padL + plotW) + '" y2="' + baseY + '"/>';
+
+    // Midnight boundary
+    for (i = 1; i < n; i++) {
+      if (series[i].hour === 0) {
+        var mx = padL + step * i;
+        svg += '<line class="pg-wchart-midnight" x1="' + fmt(mx) + '" y1="' + padT + '" x2="' + fmt(mx) + '" y2="' + baseY + '"/>';
+        var labelX = Math.min(padL + plotW - 18, mx + 3);
+        svg += '<text class="pg-wchart-daytag" x="' + fmt(labelX) + '" y="' + (padT + 9) + '">明日</text>';
+        break;
+      }
+    }
+
+    // Left Y-axis (temperature)
+    svg += '<text class="pg-wchart-axis" x="' + (padL - 5) + '" y="' + (padT + 3) + '" text-anchor="end">' + tHigh + '°</text>';
+    svg += '<text class="pg-wchart-axis" x="' + (padL - 5) + '" y="' + fmt(midY + 3) + '" text-anchor="end">' + tMid + '°</text>';
+    svg += '<text class="pg-wchart-axis" x="' + (padL - 5) + '" y="' + (baseY + 3) + '" text-anchor="end">' + tLow + '°</text>';
+
+    // Right Y-axis (precipitation)
+    svg += '<text class="pg-wchart-axis is-rain" x="' + (padL + plotW + 5) + '" y="' + (padT + 3) + '" text-anchor="start">' + pMax + 'mm</text>';
+    svg += '<text class="pg-wchart-axis is-rain" x="' + (padL + plotW + 5) + '" y="' + fmt(midY + 3) + '" text-anchor="start">' + pMid + '</text>';
+    svg += '<text class="pg-wchart-axis is-rain" x="' + (padL + plotW + 5) + '" y="' + (baseY + 3) + '" text-anchor="start">0</text>';
+
+    // Precipitation bars
+    var barHeights = [];
+    for (i = 0; i < n; i++) {
+      var p = (series[i].precip != null && isFinite(series[i].precip) && series[i].precip > 0) ? series[i].precip : 0;
+      var bh = p > 0 ? Math.max(2.5, Math.min(plotH, (p / pMax) * plotH)) : 0;
+      barHeights.push(bh);
+      if (bh > 0) {
+        var bx = xAt(i) - barW / 2;
+        var by = baseY - bh;
+        svg += '<rect class="pg-wchart-bar' + (i === selIdx ? ' is-selected' : '') + '" x="' + fmt(bx) + '" y="' + fmt(by) + '" width="' + fmt(barW) + '" height="' + fmt(bh) + '" rx="2"/>';
+      }
+    }
+
+    // Peak precipitation callout
+    if (selIdx < 0 && rawMaxP >= 0.5 && maxPIdx >= 0) {
+      var pkX = Math.max(padL + 14, Math.min(padL + plotW - 14, xAt(maxPIdx)));
+      var pkY = Math.max(12, Math.min(baseY - 6, baseY - barHeights[maxPIdx] - 3));
+      svg += '<text class="pg-wchart-val is-rain" x="' + fmt(pkX) + '" y="' + fmt(pkY) + '" text-anchor="middle">' + rawMaxP.toFixed(1) + 'mm</text>';
+    }
+
+    // Temperature points, smooth area and line
+    var tempPts = [];
+    var ptByIdx = {};
+    for (i = 0; i < n; i++) {
+      if (series[i].temp != null && isFinite(series[i].temp)) {
+        var pt = { idx: i, x: xAt(i), y: yTemp(series[i].temp), val: series[i].temp };
+        tempPts.push(pt);
+        ptByIdx[i] = pt;
+      }
+    }
+    if (tempPts.length >= 2) {
+      var linePath = buildSmoothTempPath(tempPts, padT, baseY);
+      var firstPt = tempPts[0];
+      var lastPt = tempPts[tempPts.length - 1];
+      var areaPath = linePath + ' L ' + fmt(lastPt.x) + ' ' + baseY + ' L ' + fmt(firstPt.x) + ' ' + baseY + ' Z';
+      svg += '<path d="' + areaPath + '" fill="url(#pgWchartTempFill)"/>';
+      svg += '<path class="pg-wchart-line" d="' + linePath + '"/>';
+    }
+
+    // Selected vertical guide line
+    if (selIdx >= 0) {
+      var gx = xAt(selIdx);
+      svg += '<line class="pg-wchart-guide" x1="' + fmt(gx) + '" y1="' + padT + '" x2="' + fmt(gx) + '" y2="' + baseY + '"/>';
+    }
+
+    // Key temperature callouts (max / min) when nothing is selected
+    if (selIdx < 0) {
+      var clampLblX = function (x) { return Math.max(padL + 12, Math.min(padL + plotW - 12, x)); };
+      if (maxTIdx >= 0 && ptByIdx[maxTIdx]) {
+        var mp = ptByIdx[maxTIdx];
+        if (maxTIdx !== 0) {
+          svg += '<circle class="pg-wchart-dot-sub" cx="' + fmt(mp.x) + '" cy="' + fmt(mp.y) + '" r="2.3"/>';
+        }
+        var maxLblY = Math.max(12, Math.min(baseY - 4, mp.y - 6));
+        svg += '<text class="pg-wchart-val is-temp" x="' + fmt(clampLblX(mp.x)) + '" y="' + fmt(maxLblY) + '" text-anchor="middle">' + Math.round(mp.val) + '°</text>';
+      }
+      if (minTIdx >= 0 && minTIdx !== maxTIdx && ptByIdx[minTIdx]) {
+        var lp = ptByIdx[minTIdx];
+        if (minTIdx !== 0) {
+          svg += '<circle class="pg-wchart-dot-sub" cx="' + fmt(lp.x) + '" cy="' + fmt(lp.y) + '" r="2.3"/>';
+        }
+        var minLblY = Math.max(12, Math.min(baseY - 4, lp.y + 11));
+        if (minLblY > baseY - 2) minLblY = Math.max(12, lp.y - 6);
+        svg += '<text class="pg-wchart-val is-temp" x="' + fmt(clampLblX(lp.x)) + '" y="' + fmt(minLblY) + '" text-anchor="middle">' + Math.round(lp.val) + '°</text>';
+      }
+    }
+
+    // Active dot (selected slot or current hour)
+    var activeIdx = selIdx >= 0 ? selIdx : 0;
+    var activePt = ptByIdx[activeIdx];
+    if (activePt) {
+      svg += '<circle class="pg-wchart-dot-halo" cx="' + fmt(activePt.x) + '" cy="' + fmt(activePt.y) + '" r="5.5"/>';
+      svg += '<circle class="pg-wchart-dot" cx="' + fmt(activePt.x) + '" cy="' + fmt(activePt.y) + '" r="3.2"/>';
+    }
+
+    // X-axis labels
+    var xLabelY = H - 5;
+    for (i = 0; i < n; i++) {
+      var isTick = (i === 0) || (i % 4 === 0) || (i === n - 1 && (n - 1) - 20 >= 3);
+      if (!isTick) continue;
+      var lbl = i === 0 ? '今' : (series[i].hour + '時');
+      var cls = 'pg-wchart-axis' + (i === 0 ? ' is-now' : '') + (i === selIdx ? ' is-selected' : '');
+      svg += '<text class="' + cls + '" x="' + fmt(xAt(i)) + '" y="' + xLabelY + '" text-anchor="middle">' + esc(lbl) + '</text>';
+    }
+
+    // Transparent full-height tap hit targets
+    for (i = 0; i < n; i++) {
+      var hx = padL + step * i;
+      svg += '<rect class="pg-wchart-hit" data-whour="' + i + '" x="' + fmt(hx) + '" y="0" width="' + fmt(step) + '" height="' + H + '" fill="transparent"/>';
+    }
+
+    svg += '</svg>';
+    return headHtml + svg;
+  }
+
+  function refreshWeatherChartBox() {
+    var box = $('pgWeatherChartBox');
+    if (box) box.innerHTML = renderWeatherChartInnerHtml(state.weather);
   }
 
   function pendingSchedules(mode) {
@@ -1145,7 +1476,9 @@
     html += '<div class="pg-wstat"><span>最高 / 最低</span><b>' + (w.max != null ? Math.round(w.max) + '°' : '--') + ' / ' + (w.min != null ? Math.round(w.min) + '°' : '--') + '</b></div>';
     html += '<div class="pg-wstat"><span>風速</span><b>' + (w.wind != null ? esc(w.wind) + ' m/s' : '--') + '</b></div>';
     html += '<div class="pg-wstat"><span>降水確率</span><b>' + (w.pop != null ? esc(w.pop) + '%' : '--') + '</b></div>';
-    html += '</div></section>';
+    html += '</div>';
+    html += '<div class="pg-weather-chart" id="pgWeatherChartBox">' + renderWeatherChartInnerHtml(w) + '</div>';
+    html += '</section>';
 
     // Quick Actions
     html += '<section class="pg-quick-grid" aria-label="クイック操作">';
@@ -5024,6 +5357,21 @@
       }
 
       // Quick actions & home
+      var whClear = el.closest('[data-whour-clear]');
+      if (whClear) {
+        state.weatherHourIdx = -1;
+        refreshWeatherChartBox();
+        return;
+      }
+      var whBtn = el.closest('[data-whour]');
+      if (whBtn) {
+        var whIdx = Number(whBtn.getAttribute('data-whour'));
+        if (isFinite(whIdx)) {
+          state.weatherHourIdx = (state.weatherHourIdx === whIdx) ? -1 : whIdx;
+          refreshWeatherChartBox();
+        }
+        return;
+      }
       var qa = el.closest('[data-qa]');
       if (qa) {
         var q = qa.getAttribute('data-qa');

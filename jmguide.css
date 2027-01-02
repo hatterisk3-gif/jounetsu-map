@@ -54,6 +54,8 @@
   --hero-b: #111c17;
   --hero-c: #121c22;
   --hero-glow: rgba(61, 220, 132, 0.22);
+  --wchart-temp: #ff9f43;
+  --wchart-rain: #56b6f7;
   --banner-a: rgba(22, 53, 36, 0.94);
   --banner-b: rgba(17, 34, 28, 0.94);
   --banner-text: #ffffff;
@@ -941,6 +943,196 @@ html.jg-no-session #pgLogin {
 }
 .pg-wstat span { display: block; font-size: 10px; color: var(--muted); font-weight: 700; }
 .pg-wstat b { display: block; font-size: 14px; font-weight: 800; margin-top: 2px; }
+
+/* ---------- Home Weather 24h Chart ---------- */
+.pg-weather-chart {
+  margin-top: 12px;
+  padding: 10px 10px 6px;
+  border-radius: 14px;
+  background: var(--wash);
+  border: 1px solid var(--hairline);
+}
+.pg-wchart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  min-height: 20px;
+}
+.pg-wchart-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pg-wchart-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+.pg-wchart-sum {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--wash-2);
+  white-space: nowrap;
+}
+.pg-wchart-sum.has-rain {
+  color: var(--wchart-rain);
+  border: 1px solid color-mix(in srgb, var(--wchart-rain) 35%, transparent);
+}
+.pg-wchart-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.pg-wchart-leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pg-wchart-leg i {
+  display: inline-block;
+  flex-shrink: 0;
+}
+.pg-wchart-leg i.is-temp {
+  width: 10px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--wchart-temp);
+}
+.pg-wchart-leg i.is-rain {
+  width: 6px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--wchart-rain);
+}
+.pg-wchart-focus {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pg-wchart-focus .is-temp { color: var(--wchart-temp); }
+.pg-wchart-focus .is-rain { color: var(--wchart-rain); }
+.pg-wchart-pop {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.pg-wchart-clear {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--wash-2);
+  color: var(--text-sub);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.pg-wchart-clear:active { transform: scale(0.92); }
+.pg-wchart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pg-wchart-grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+.pg-wchart-grid.is-dash {
+  stroke-dasharray: 2.5 3;
+}
+.pg-wchart-midnight {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2.5;
+}
+.pg-wchart-guide {
+  stroke: var(--text-sub);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+.pg-wchart-axis {
+  fill: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pg-wchart-axis.is-rain { fill: var(--wchart-rain); opacity: 0.9; }
+.pg-wchart-axis.is-now,
+.pg-wchart-axis.is-selected { fill: var(--text); font-weight: 800; }
+.pg-wchart-daytag {
+  fill: var(--muted);
+  font-size: 8.5px;
+  font-weight: 800;
+}
+.pg-wchart-line {
+  fill: none;
+  stroke: var(--wchart-temp);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pg-wchart-bar {
+  fill: url(#pgWchartRainFill);
+  transition: opacity 0.15s;
+}
+.pg-wchart-bar.is-selected {
+  fill: var(--wchart-rain);
+}
+.pg-wchart-dot-halo {
+  fill: var(--wchart-temp);
+  opacity: 0.24;
+}
+.pg-wchart-dot {
+  fill: var(--wchart-temp);
+  stroke: var(--card);
+  stroke-width: 1.5;
+}
+.pg-wchart-dot-sub {
+  fill: var(--wchart-temp);
+  stroke: var(--card);
+  stroke-width: 1;
+}
+.pg-wchart-val {
+  font-size: 8.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pg-wchart-val.is-temp { fill: var(--wchart-temp); }
+.pg-wchart-val.is-rain { fill: var(--wchart-rain); }
+.pg-wchart-hit { cursor: pointer; }
+.pg-wchart-empty {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+  padding: 20px 8px;
+}
 
 /* ---------- Quick Actions ---------- */
 .pg-quick-grid {
@@ -2724,7 +2916,7 @@ body.jg-radar-on .pg-toast {
   background-size: 220px 100%;
   animation: pgShimmer 1.3s ease-in-out infinite;
 }
-.pg-skel-hero { height: 132px; border-radius: 20px; margin-bottom: 12px; }
+.pg-skel-hero { height: 260px; border-radius: 20px; margin-bottom: 12px; }
 .pg-skel-row { height: 68px; margin-bottom: 10px; }
 .pg-skel-card { height: 120px; border-radius: 16px; margin-bottom: 12px; }
 
@@ -2961,6 +3153,8 @@ html[data-jg-skin="white"] {
   --hero-b: #f7faf8;
   --hero-c: #eef3f6;
   --hero-glow: rgba(28, 138, 75, 0.18);
+  --wchart-temp: #e0621b;
+  --wchart-rain: #1e88e5;
   --banner-a: #e7f6ee;
   --banner-b: #f7faf8;
   --banner-text: #1a2420;
@@ -3038,6 +3232,8 @@ html[data-jg-skin="daylight"] {
   --hero-b: #fffdf6;
   --hero-c: #fff6df;
   --hero-glow: rgba(11, 107, 52, 0.2);
+  --wchart-temp: #c84b08;
+  --wchart-rain: #0d5bd9;
   --banner-a: #e5f8ea;
   --banner-b: #fffdf6;
   --banner-text: #121410;
@@ -3115,6 +3311,8 @@ html[data-jg-skin="night"] {
   --hero-b: #10192b;
   --hero-c: #12182a;
   --hero-glow: rgba(108, 182, 255, 0.24);
+  --wchart-temp: #ffad5c;
+  --wchart-rain: #64b5f6;
   --banner-a: rgba(22, 48, 86, 0.94);
   --banner-b: rgba(16, 28, 48, 0.94);
   --banner-text: #e8eef8;
@@ -3184,6 +3382,8 @@ html[data-jg-skin="contrast"] {
   --hero-b: #0c0c0c;
   --hero-c: #161616;
   --hero-glow: rgba(255, 225, 74, 0.28);
+  --wchart-temp: #ffe14a;
+  --wchart-rain: #66d9ff;
   --banner-a: #1c1800;
   --banner-b: #111111;
   --banner-text: #ffffff;
@@ -3253,6 +3453,8 @@ html[data-jg-skin="harvest"] {
   --hero-b: #2c1e14;
   --hero-c: #241910;
   --hero-glow: rgba(240, 160, 74, 0.24);
+  --wchart-temp: #ff9e57;
+  --wchart-rain: #64b5f6;
   --banner-a: rgba(90, 56, 24, 0.94);
   --banner-b: rgba(44, 30, 20, 0.94);
   --banner-text: #f8f1e6;
@@ -3323,6 +3525,8 @@ html[data-jg-skin="field-photo"] {
   --hero-b: #e7f6df;
   --hero-c: #f3e6cc;
   --hero-glow: rgba(126, 174, 69, 0.28);
+  --wchart-temp: #d96b1f;
+  --wchart-rain: #2b82c9;
   --banner-a: #e7f6df;
   --banner-b: #fbf6ea;
   --banner-text: #2a2418;
