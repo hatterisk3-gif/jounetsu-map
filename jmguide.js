@@ -13,10 +13,10 @@
   var WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
   var INSTALL_BANNER_DISMISS_KEY = 'jgHideInstallBanner';
   var SKIN_KEY = 'jmguideSkin';
-  var DEFAULT_SKIN = 'field';
+  var DEFAULT_SKIN = 'field-photo';
   var SKINS = [
-    { id: 'field', name: '農地', desc: '標準・空と畑のグラデーション', colors: ['#b9ddf4', '#c5dd78', '#2e7d32'], theme: '#fbf6ea' },
-    { id: 'field-photo', name: '農地（写真）', desc: '畑の写真を背景に使う', colors: ['#7eae45', '#f3e6cc', '#2e7d32'], theme: '#fbf6ea' },
+    { id: 'field-photo', name: '農地（写真）', desc: '標準・畑の写真を背景に使う', colors: ['#7eae45', '#f3e6cc', '#2e7d32'], theme: '#fbf6ea' },
+    { id: 'field', name: '農地', desc: '空と畑のグラデーション', colors: ['#b9ddf4', '#c5dd78', '#2e7d32'], theme: '#fbf6ea' },
     { id: 'forest', name: 'フォレスト', desc: '落ち着いた深緑', colors: ['#0a0f0c', '#161f1a', '#3ddc84'], theme: '#0a0f0c' },
     { id: 'white', name: 'ホワイト', desc: '紙のような白背景', colors: ['#f4f6f3', '#ffffff', '#1c8a4b'], theme: '#f4f6f3' },
     { id: 'daylight', name: 'デイライト', desc: '屋外向けの高コントラスト', colors: ['#fffdf6', '#121410', '#0b6b34'], theme: '#fffdf6' },
